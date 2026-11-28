@@ -22,5 +22,12 @@ final class PlaylistSyncHttp {
             return new Reply(code,out.size()==0?new JSONObject():new JSONObject(out.toString(StandardCharsets.UTF_8.name())));
         }finally{if(cancel!=null)cancel.detach(c);c.disconnect();}
     }
-    JSONObject snapshot()throws Exception {Reply r=request("/api/sync/v1/playlists",null);if(r.code!=200)throw new IOException(r.code==401||r.code==403?"Playlist access rejected; reconnect with the private access code":"Playlist server unavailable (HTTP "+r.code+")");return r.body;}
+    static String snapshotFailure(int code,JSONObject body) {
+        if(code==403 && "playlist_binding_changed".equals(body.optString("code")))
+            return "Server pairing changed. Reconnect to the server and enable playlist sync again. Local edits are retained.";
+        if(code==401||code==403)
+            return "Playlist access denied. Reconnect to the selected server; enter its access code if required. Local edits are retained.";
+        return "Playlist server unavailable (HTTP "+code+"); local edits are retained.";
+    }
+    JSONObject snapshot()throws Exception {Reply r=request("/api/sync/v1/playlists",null);if(r.code!=200)throw new IOException(snapshotFailure(r.code,r.body));return r.body;}
 }

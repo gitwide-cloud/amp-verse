@@ -20,12 +20,32 @@ pub fn routes() -> Router<Arc<Cast>> {
 fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(json!({"error":message.to_string()}))).into_response()
 }
-fn authority(c: &Cast, h: &HeaderMap) -> bool {
-    c.password.as_ref().is_none_or(|p| !p.is_empty())
-        && c.authorized(h)
-        && h.get("x-amp-server").and_then(|v| v.to_str().ok()) == Some(c.server_id.as_str())
-        && h.get("x-amp-library").and_then(|v| v.to_str().ok()) == c.library_id.as_deref()
-        && c.library_id.is_some()
+fn authority_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+    // Authenticate first: never reveal binding diagnostics to a rejected caller.
+    let mut credentials = h.clone();
+    credentials.remove("x-amp-server");
+    // This copy is used only to choose an error, never to grant access.
+    if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !c.authorized(&credentials) {
+        return Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "code": "playlist_access_denied", "error": "Playlist access denied"
+                })),
+            )
+                .into_response(),
+        );
+    }
+    if c.library_id.is_none()
+        || h.get("x-amp-server").and_then(|v| v.to_str().ok()) != Some(c.server_id.as_str())
+        || h.get("x-amp-library").and_then(|v| v.to_str().ok()) != c.library_id.as_deref()
+    {
+        return Some((StatusCode::FORBIDDEN, Json(json!({
+            "code": "playlist_binding_changed",
+            "error": "Server pairing changed. Reconnect to the server and enable playlist sync again. Local edits are retained."
+        }))).into_response());
+    }
+    None
 }
 fn raw(path: &Path) -> Result<Option<Value>, String> {
     let bytes = if let Some(b) = amp_core::catalog_db::read(path)? {
@@ -285,11 +305,8 @@ fn collect(c: &Cast) -> Result<Value, String> {
     Ok(response)
 }
 async fn snapshot(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
-    if !authority(&c, &h) {
-        return error(
-            StatusCode::FORBIDDEN,
-            "Authentication and exact server/library identity required",
-        );
+    if let Some(response) = authority_failure(&c, &h) {
+        return response;
     }
     match tokio::task::spawn_blocking(move || collect(&c)).await {
         Ok(Ok(v)) => Json(v).into_response(),
@@ -540,11 +557,8 @@ fn execute(c: &Cast, op: Operation) -> Result<(StatusCode, Value), String> {
     Ok((StatusCode::OK, result))
 }
 async fn apply(State(c): State<Arc<Cast>>, h: HeaderMap, Json(op): Json<Operation>) -> Response {
-    if !authority(&c, &h) {
-        return error(
-            StatusCode::FORBIDDEN,
-            "Authentication and exact server/library identity required",
-        );
+    if let Some(response) = authority_failure(&c, &h) {
+        return response;
     }
     if let Err(e) = op.validate(&c.server_id, c.library_id.as_deref().unwrap()) {
         return error(StatusCode::BAD_REQUEST, e);
@@ -835,6 +849,37 @@ mod tests {
         assert!(execute(&c, f.op("symlink")).unwrap().1["status"] == "uncertain");
         assert!(!outside.path().join("saved.json").exists());
     }
+    #[tokio::test]
+    async fn snapshot_distinguishes_stale_pairing_without_disclosing_to_unauthorized_callers() {
+        let f = Fixture::new();
+        let c = f.cast();
+        for (password, expected) in [
+            ("secret", "playlist_binding_changed"),
+            ("wrong", "playlist_access_denied"),
+        ] {
+            let response = router(c.clone())
+                .oneshot(
+                    Request::get("/api/sync/v1/playlists")
+                        .header("x-amp-password", password)
+                        .header("x-amp-server", "old-server")
+                        .header("x-amp-library", c.library_id.as_deref().unwrap())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], expected);
+            assert!(body.get("server_id").is_none());
+            assert!(body.get("library_id").is_none());
+        }
+        assert!(!f.config.join("playlist-sync").exists());
+    }
+
     #[tokio::test]
     async fn auth_authority_and_delete_reject_before_ledger_writes() {
         let f = Fixture::new();
