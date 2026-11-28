@@ -1,5 +1,6 @@
 //! Immutable 500-song snapshots, selected by one atomically published index.
-//! Callers hold catalog-publication. A crash before index publication leaves only
+//! Single-record callers hold catalog-publication; full scans copy each shard under it.
+//! A crash before index publication leaves only
 //! an unreferenced snapshot; readers continue seeing the previous complete revision.
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -275,16 +276,52 @@ pub fn write(
     }
     Ok(())
 }
+/// Copy only the current shard while holding publication. Decoding the local
+/// snapshot never keeps a NAS connection or publication lock alive.
+fn copy_current_shard(root: &Path, id: i64, target: &Path) -> Result<bool, String> {
+    let _guard = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-publication"))?;
+    let index = read_db(&super::catalog_db::path(root))?;
+    let name: Option<String> = index
+        .query_row("SELECT file FROM shards WHERE id=?1", [id], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    let Some(name) = name else { return Ok(false) };
+    let source = snapshot(root, &name)?;
+    // Apply the same symlink rejection as every other catalog reader.
+    drop(read_db(&source)?);
+    fs::copy(source, target).map_err(err)?;
+    Ok(true)
+}
 pub fn preparations(
     root: &Path,
 ) -> Result<std::collections::BTreeMap<String, crate::Preparation>, String> {
-    let index = read_db(&super::catalog_db::path(root))?;
+    preparations_with_snapshot(root, |_| {})
+}
+fn preparations_with_snapshot(
+    root: &Path,
+    mut copied: impl FnMut(i64),
+) -> Result<std::collections::BTreeMap<String, crate::Preparation>, String> {
+    let ids = {
+        let _guard = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-publication"))?;
+        let index = read_db(&super::catalog_db::path(root))?;
+        let mut query = index
+            .prepare("SELECT id FROM shards ORDER BY id")
+            .map_err(err)?;
+        query
+            .query_map([], |r| r.get::<_, i64>(0))
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?
+    };
     let mut result = std::collections::BTreeMap::new();
-    let mut q = index
-        .prepare("SELECT file FROM shards ORDER BY id")
-        .map_err(err)?;
-    for row in q.query_map([], |r| r.get::<_, String>(0)).map_err(err)? {
-        let db = read_db(&snapshot(root, &row.map_err(err)?)?)?;
+    let work = tempfile::tempdir().map_err(err)?;
+    let local = work.path().join("songs.ampdb");
+    for id in ids {
+        if !copy_current_shard(root, id, &local)? {
+            continue;
+        }
+        copied(id);
+        let db = read_db(&local)?;
         let mut q = db
             .prepare("SELECT key,document FROM records")
             .map_err(err)?;
@@ -297,6 +334,7 @@ pub fn preparations(
             p.validate()?;
             result.insert(key, p);
         }
+        // Connections close here before overwriting the one bounded local copy.
     }
     Ok(result)
 }
@@ -304,6 +342,78 @@ pub fn preparations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_scan_releases_publication_and_reads_current_future_shards() {
+        let root = tempfile::tempdir().unwrap();
+        crate::storage::register(root.path());
+        fs::create_dir(root.path().join("ampdj")).unwrap();
+        let db = records(&crate::catalog_db::path(root.path())).unwrap();
+        let original = serde_json::to_string(&crate::Preparation::default()).unwrap();
+        db.execute_batch("BEGIN").unwrap();
+        for i in 0..501 {
+            db.execute(
+                "INSERT INTO records VALUES(?1,?2)",
+                params![format!("tracks/{i:04}.mp3.json"), original],
+            )
+            .unwrap();
+        }
+        db.execute_batch("COMMIT").unwrap();
+        drop(db);
+        {
+            let _lock =
+                crate::coordination::Lock::acquire(&root.path().join("ampdj/catalog-publication"))
+                    .unwrap();
+            migrate(root.path(), true).unwrap();
+        }
+        let updated = crate::Preparation {
+            bpm: Some(131.),
+            ..Default::default()
+        };
+        let updated_json = serde_json::to_string(&updated).unwrap();
+        let scanned = preparations_with_snapshot(root.path(), |id| {
+            if id != 1 {
+                return;
+            }
+            // This would fail with a nested publication lock in the old full scan.
+            let _lock =
+                crate::coordination::Lock::acquire(&root.path().join("ampdj/catalog-publication"))
+                    .unwrap();
+            assert!(read(root.path(), "tracks/0000.mp3.json").unwrap().is_some());
+            // Retire both the copied shard and a shard the scanner has not reached.
+            write(
+                root.path(),
+                "tracks/0000.mp3.json",
+                &updated_json,
+                || Ok(()),
+            )
+            .unwrap();
+            write(
+                root.path(),
+                "tracks/0500.mp3.json",
+                &updated_json,
+                || Ok(()),
+            )
+            .unwrap();
+        })
+        .unwrap();
+        assert_eq!(scanned.len(), 501);
+        assert_eq!(
+            scanned["tracks/0000.mp3.json"].bpm, None,
+            "copied snapshot is stable after retirement"
+        );
+        assert_eq!(
+            scanned["tracks/0500.mp3.json"].bpm,
+            Some(131.),
+            "future shard uses the current index location"
+        );
+        assert_eq!(
+            fs::read_dir(root.path().join("ampdj/catalogs"))
+                .unwrap()
+                .count(),
+            2,
+            "no NAS handles prevent retired snapshot cleanup"
+        );
+    }
     #[test]
     fn five_thousand_songs_roll_over_without_a_catalog_count_limit() {
         let root = tempfile::tempdir().unwrap();
@@ -373,6 +483,7 @@ mod tests {
                 *count
             );
         }
+        drop(_guard);
         assert_eq!(preparations(root.path()).unwrap().len(), 5001);
         let backups: Vec<_> = fs::read_dir(root.path().join("ampdj"))
             .unwrap()
@@ -400,6 +511,9 @@ mod tests {
             label: "Keep cue".into(),
             ..Default::default()
         });
+        let _guard =
+            crate::coordination::Lock::acquire(&root.path().join("ampdj/catalog-publication"))
+                .unwrap();
         write(
             root.path(),
             "tracks/0.mp3.json",
@@ -432,6 +546,7 @@ mod tests {
             );
         }
         write(root.path(), "tracks/new.mp3.json", &prep, || Ok(())).unwrap();
+        drop(_guard);
         assert_eq!(preparations(root.path()).unwrap().len(), 5002);
     }
 }
