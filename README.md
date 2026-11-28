@@ -1,13 +1,13 @@
 # AMP⚡VERSE
 
-## Latest test release: 1.1.0-rc.12
+## Latest test release: 1.1.0-rc.13
 
-**[Download RC12 for all platforms](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.12)**
+**[Download RC13 for all platforms](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.13)**
 
-- [Windows desktop installer (.exe)](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.12/AMP-Verse-Desktop-Setup-1.1.0-rc.12.exe)
-- [Android Full APK, build 56](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.12/amp-verse-full-1.1.0-rc.12-b56-arm64-v8a.apk)
-- [Windows standalone server (.zip)](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.12/amp-verse-server-windows-v1.1.0-rc.12.zip)
-- [Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.12/amp-verse-linux-v1.1.0-rc.12.zip) / [Linux standalone server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.12/amp-verse-server-linux-v1.1.0-rc.12.zip)
+- [Windows desktop installer (.exe)](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.13/AMP-Verse-Desktop-Setup-1.1.0-rc.13.exe)
+- [Android Full APK, build 57](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.13/amp-verse-full-1.1.0-rc.13-b57-arm64-v8a.apk)
+- [Windows standalone server (.zip)](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.13/amp-verse-server-windows-v1.1.0-rc.13.zip)
+- [Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.13/amp-verse-linux-v1.1.0-rc.13.zip) / [Linux standalone server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.13/amp-verse-server-linux-v1.1.0-rc.13.zip)
 
 This is a release candidate for testing. Android Lite, the five existing Android add-ons, matching analysis engines, the Bitfocus Companion module and verified checksums are on the release page. RC11 and newer can update inside the desktop app, server web UI and Android app. Android retains its normal installation permission and approval. Older stable-only updaters need the installer once; install over the existing app to retain data. See the release notes for qualification evidence and known issues.
 
