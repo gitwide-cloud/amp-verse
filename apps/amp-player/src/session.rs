@@ -137,6 +137,7 @@ pub struct Recovery {
     pub error: Option<String>,
     source_probe: Option<mpsc::Receiver<Vec<String>>>,
     sources_checked: bool,
+    probe_retry_after: Option<std::time::Instant>,
     probe_started: Option<std::time::Instant>,
     probe_wait_notice: bool,
     details: Vec<String>,
@@ -192,6 +193,18 @@ impl Recovery {
         if let Some(rx) = &self.source_probe {
             match rx.try_recv() {
                 Ok(details) => {
+                    if details
+                        .iter()
+                        .any(|e| e.contains("Shared record busy; retry after reloading"))
+                    {
+                        // Busy is not proof that a saved deck is unavailable. Retry
+                        // off the UI thread without consuming the saved checkpoint.
+                        self.source_probe = None;
+                        self.probe_retry_after =
+                            Some(std::time::Instant::now() + Duration::from_millis(250));
+                        ctx.request_repaint_after(Duration::from_millis(250));
+                        return false;
+                    }
                     self.details.extend(details);
                     self.probe_started = None;
                     if self.probe_wait_notice {
@@ -223,6 +236,13 @@ impl Recovery {
                 }
             }
         }
+        if let Some(retry) = self.probe_retry_after.take()
+            && let Some(wait) = retry.checked_duration_since(std::time::Instant::now())
+        {
+            self.probe_retry_after = Some(retry);
+            ctx.request_repaint_after(wait);
+            return false;
+        }
         let Some(snapshot) = &self.pending else {
             return false;
         };
@@ -234,7 +254,8 @@ impl Recovery {
         let root = snapshot.root.clone();
         let (tx, rx) = mpsc::channel();
         self.source_probe = Some(rx);
-        self.probe_started = Some(std::time::Instant::now());
+        self.probe_started
+            .get_or_insert_with(std::time::Instant::now);
         ctx.request_repaint_after(Duration::from_secs(15));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -926,6 +947,28 @@ mod tests {
             b"fixture, never decoded by the source check"
         );
         assert_eq!(std::fs::read(&corrupt).unwrap(), b"not json");
+    }
+    #[test]
+    fn busy_probe_never_marks_sources_ready_or_consumes_the_checkpoint() {
+        let (tx, rx) = mpsc::channel();
+        let mut recovery = Recovery {
+            source_probe: Some(rx),
+            ..Default::default()
+        };
+        tx.send(vec![
+            "Deck A1: Shared record busy; retry after reloading".into(),
+        ])
+        .unwrap();
+        let ctx = egui::Context::default();
+        assert!(!recovery.sources_ready(&ctx));
+        assert!(!recovery.sources_checked && !recovery.attempted);
+        assert!(recovery.details.is_empty());
+        assert!(recovery.probe_retry_after.is_some());
+        assert!(!recovery.sources_ready(&ctx));
+        assert!(
+            recovery.source_probe.is_none(),
+            "backoff does not start a duplicate worker"
+        );
     }
     #[test]
     fn recovery_probe_completion_is_independent_of_the_full_scan() {

@@ -211,8 +211,9 @@ pub fn preparations(
     if !path(root).is_file() {
         return Ok(Default::default());
     }
-    let _guard = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-publication"))?;
+    let guard = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-publication"))?;
     if crate::catalog_shards::active(root)? {
+        drop(guard);
         let mut preparations = crate::catalog_shards::preparations(root)?;
         for preparation in preparations.values_mut() {
             crate::cue_policy::repair_legacy_entry(preparation);
@@ -220,7 +221,15 @@ pub fn preparations(
         }
         return Ok(preparations);
     }
-    let db = open_read(root)?;
+    // The legacy catalog is immutable too. Copy under publication, then release
+    // shared storage before parsing every preparation on this device.
+    let work = tempfile::tempdir().map_err(error)?;
+    let local = work.path().join("catalog.ampdb");
+    drop(open_read(root)?);
+    fs::copy(path(root), &local).map_err(error)?;
+    drop(guard);
+    let db = Connection::open_with_flags(&local, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(error)?;
     let mut query = db
         .prepare("SELECT key,document FROM records WHERE key LIKE 'tracks/%'")
         .map_err(error)?;
