@@ -516,7 +516,7 @@ mod tests {
         if !root.join("ampdj/library.json").exists() {
             std::fs::write(
                 root.join("ampdj/library.json"),
-                r#"{"version":1,"id":"library"}"#,
+                r#"{"version":1,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}"#,
             )
             .unwrap();
         }
@@ -527,8 +527,12 @@ mod tests {
             "station".into(),
             "Radio".into(),
         );
-        host.publish_initial(root.into(), amp_core::scan(root).unwrap(), "library".into())
-            .await;
+        host.publish_initial(
+            root.into(),
+            amp_core::scan(root).unwrap(),
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
+        )
+        .await;
         host
     }
     fn request(method: &str, path: &str, body: Body) -> Request<Body> {
@@ -537,7 +541,7 @@ mod tests {
             .uri(path)
             .header("x-amp-password", "secret")
             .header("x-amp-server", "server")
-            .header("x-amp-library", "library")
+            .header("x-amp-library", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
             .body(body)
             .unwrap()
     }
@@ -578,7 +582,7 @@ mod tests {
             .publish_initial(
                 root.path().into(),
                 amp_core::scan(root.path()).unwrap(),
-                "library".into(),
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
             )
             .await;
         let old = first.current();
@@ -590,8 +594,9 @@ mod tests {
             .oneshot(upload_request(&hash, bytes.clone(), "wav"))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        let response_status = response.status();
         let answer = json(response).await;
+        assert_eq!(response_status, StatusCode::OK, "{answer}");
         let relative = answer["relative_path"].as_str().unwrap();
         assert_eq!(std::fs::read(root.path().join(relative)).unwrap(), bytes);
         assert_eq!(first.current().tracks.len(), 2);
@@ -723,9 +728,13 @@ mod tests {
         assert!(host.current().tracks.is_empty());
         assert!(!root.path().join("AMP Imports").exists());
         assert!(
-            host.append(root.path(), amp_core::scan(root.path()).unwrap(), "library")
-                .await
-                .is_err()
+            host.append(
+                root.path(),
+                amp_core::scan(root.path()).unwrap(),
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            )
+            .await
+            .is_err()
         );
         assert!(!host.current().station.lock().await.running);
     }
