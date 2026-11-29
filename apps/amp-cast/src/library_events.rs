@@ -114,6 +114,7 @@ impl Hub {
         self.tx
             .send_modify(|r| r.external_watch_state = "unsupported");
     }
+    #[cfg(test)]
     pub fn state(&self) -> Revision {
         self.tx.borrow().clone()
     }

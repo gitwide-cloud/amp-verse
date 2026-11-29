@@ -719,9 +719,6 @@ impl Remote {
     pub fn cleared(&self, deck: usize) {
         self.residency.clear(deck);
     }
-    pub fn clear_all(&self) {
-        self.residency.clear_all();
-    }
     pub fn retain_candidates(&mut self, desired: &BTreeSet<PathBuf>) {
         for (path, ready) in &mut self.ready {
             if !desired.contains(path) {

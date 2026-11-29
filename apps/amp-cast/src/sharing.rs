@@ -74,6 +74,7 @@ pub(crate) fn normal_playlist_data(
     // hide the rest of a saved playlist or rewrite its durable references.
     Ok((playlist, value))
 }
+#[cfg(test)]
 fn normal_playlist(cast: &Cast, path: &std::path::Path) -> Result<amp_core::Playlist, String> {
     normal_playlist_data(cast, path).map(|(playlist, _)| playlist)
 }

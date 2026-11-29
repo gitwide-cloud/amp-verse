@@ -93,6 +93,7 @@ mod skin;
 mod smart_actions;
 mod smart_filter_ui;
 mod smart_preview;
+#[cfg(test)]
 mod station_download;
 mod transcription;
 use dj_engine::stems;

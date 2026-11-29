@@ -91,13 +91,6 @@ impl Residency {
             state.pending.retain(|_, (d, _)| *d != deck);
         }
     }
-    pub fn clear_all(&self) {
-        if let Ok(mut state) = self.lock() {
-            state.active.clear();
-            state.retiring.clear();
-            state.pending.clear();
-        }
-    }
 }
 impl Admission {
     pub fn commit(mut self) -> Result<(), String> {
