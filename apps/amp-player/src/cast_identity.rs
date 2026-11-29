@@ -489,6 +489,53 @@ mod publication_tests {
     use super::*;
     use std::io::{BufRead, Read, Write};
 
+    fn configure_fixture_stream(stream: &std::net::TcpStream) {
+        // Windows can inherit the nonblocking listener mode. HTTP parsing below uses
+        // blocking reads, so reset the accepted socket before applying its deadline.
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+    }
+
+    #[test]
+    fn fixture_reads_delayed_fragmented_request_from_nonblocking_accepted_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let client = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+            stream.write_all(b"GET /api/").unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+            stream.write_all(b"status HTTP/1.1\r\n").unwrap();
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("fixture client did not connect: {error}"),
+            }
+        };
+        // Exercise Windows-style inherited mode on every test platform.
+        stream.set_nonblocking(true).unwrap();
+        configure_fixture_stream(&stream);
+        let mut reader = std::io::BufReader::new(stream);
+        ready_tx.send(()).unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "GET /api/status HTTP/1.1\r\n");
+        client.join().unwrap();
+    }
+
     fn api_fixture(
         server: &'static str,
         requests: usize,
@@ -517,9 +564,7 @@ mod publication_tests {
                         Err(error) => panic!("status publication request did not arrive: {error}"),
                     }
                 };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
+                configure_fixture_stream(&stream);
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
