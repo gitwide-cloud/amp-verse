@@ -21,3 +21,6 @@ Android and desktop discovery probes are bounded read-only requests. Replies mus
 ## Qualification
 
 Regression tests cover ownership/authorization, bounded leases/generations, stale state, correct source navigation, preservation of browser audio, DLNA transport/media identity, publisher operation without UI frames and withholding saved credentials from a changed host. Build, package, actual device and physical listening evidence remain separate; see the release verification receipt.
+
+
+RC16 physical-device corrections: Android uses compact dark status pills and opens bound station controls directly beneath Control source. Desktop paints its activity dot and uses plain source-to-receiver text so platform font coverage cannot replace symbols with missing-glyph boxes. The Android card emulator suite includes measured badge width and source-control entry tests. Opening controls remains a display-only action.
