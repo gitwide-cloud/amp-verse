@@ -8,7 +8,7 @@ Put on an album while you work. Make a playlist for a road trip. Mix music for a
 
 Ordinary local playback needs no cloud account or music subscription. Your music can stay on your computer, shared storage, or home server.
 
-**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC17](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.17)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
+**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC18](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.18)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
 
 ## Find your way in
 
@@ -43,13 +43,15 @@ These tools are still improving. They are a starting point for making a mix your
 
 ## Install or update
 
-**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.17/AMP-Verse-Desktop-Setup-1.1.0-rc.17.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.17/amp-verse-full-1.1.0-rc.17-b61-arm64-v8a.apk)**
+**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.18/AMP-Verse-Desktop-Setup-1.1.0-rc.18.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.18/amp-verse-full-1.1.0-rc.18-b62-arm64-v8a.apk)**
 
-**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.17/amp-verse-linux-v1.1.0-rc.17.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.17/amp-verse-server-windows-v1.1.0-rc.17.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.17/amp-verse-server-linux-v1.1.0-rc.17.zip)**
+**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.18/amp-verse-linux-v1.1.0-rc.18.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.18/amp-verse-server-windows-v1.1.0-rc.18.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.18/amp-verse-server-linux-v1.1.0-rc.18.zip)**
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.17) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.18) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
 
 Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
+
+Add-ons show their status on each card: green **Installed**, red **Update available**, or yellow **Available**. A separate add-on app may need its own update even when it is included in Full.
 
 The website and GitHub downloads above are public.
 
@@ -76,7 +78,7 @@ Feedback is welcome: [report a problem or suggest an improvement](https://github
 To build from source, install Rust and the audio/runtime dependencies described in the platform documentation:
 
 ```bash
-git checkout v1.1.0-rc.17
+git checkout v1.1.0-rc.18
 cargo build --workspace --release --locked
 cargo test --workspace --locked
 cargo run -p amp-player -- /path/to/music
