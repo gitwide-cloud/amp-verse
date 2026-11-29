@@ -65,6 +65,7 @@ pub struct Cast {
     pub updater: updater::Updater,
     operation: Mutex<()>,
     google_cast: google_cast::Service,
+    casting_leases: std::sync::Mutex<casting::Leases>,
     player_intent: std::sync::atomic::AtomicU64,
     pub listen_address: std::sync::Mutex<Option<std::net::SocketAddr>>,
     server_output: std::sync::Mutex<Option<server_output::Output>>,
@@ -111,6 +112,7 @@ impl Cast {
             updater: Default::default(),
             operation: Mutex::new(()),
             google_cast: Default::default(),
+            casting_leases: Default::default(),
             player_intent: std::sync::atomic::AtomicU64::new(0),
             listen_address: std::sync::Mutex::new(None),
             server_output: std::sync::Mutex::new(None),
@@ -193,6 +195,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(playlist_sync::routes())
         .merge(player_control::routes())
         .merge(google_cast::routes())
+        .merge(casting::routes())
         .route(
             "/",
             get(|| async { Html(include_str!("../web/studio.html")) }),
