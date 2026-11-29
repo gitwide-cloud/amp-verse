@@ -17,7 +17,10 @@ public final class PlaybackService extends MediaSessionService {
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
     private volatile PhoneMasterBroadcast phoneBroadcast;
-    private PhoneRemoteServer phoneRemote;private long phoneRemoteVersion;
+    private PhoneRemoteServer phoneRemote;private volatile long phoneRemoteVersion;
+    private volatile long phoneRemoteIntent;
+    static long phoneControlIntent(){PlaybackService current=instance;return current==null?-1:current.phoneRemoteIntent;}
+    static void phoneControlChanged(){PlaybackService current=instance;if(current!=null)current.phoneRemoteIntent++;}
     private final PhoneRemotePolicy phoneRemotePolicy=new PhoneRemotePolicy();
     static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
     static String phoneRemoteControl(boolean enabled,String password){
@@ -55,7 +58,7 @@ public final class PlaybackService extends MediaSessionService {
         return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),instance==null?"":instance.phoneTargetBase);
     }
     private void notePhoneSource(){
-        phoneSourceVersion++;
+        phoneSourceVersion++;phoneRemoteIntent++;
         boolean allowed=djOwner?(dj!=null&&!ampReceiver(dj.decks[0].getCurrentMediaItem())&&!ampReceiver(dj.decks[1].getCurrentMediaItem())):session!=null&&!ampReceiver(session.getPlayer().getCurrentMediaItem());
         phoneSourceAllowed=allowed;if(!allowed&&phoneBroadcast!=null)phoneBroadcast.stop();
     }
@@ -139,7 +142,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setRepeatMode(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("repeat", false) ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
         player.setShuffleModeEnabled(settings.getBoolean("shuffle",false));
         player.addListener(new Player.Listener(){
-            @Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(ready)claimPlayer();else{if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)suppressOwnedOutput(true);cancelRadioRetry();bufferingSince=0;hlsAttemptSince=0;}}
+            @Override public void onPlayWhenReadyChanged(boolean ready,int reason){phoneControlChanged();if(ready)claimPlayer();else{if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)suppressOwnedOutput(true);cancelRadioRetry();bufferingSince=0;hlsAttemptSince=0;}}
             @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item,int reason){
                 notePhoneSource();bufferingSince=0;lastLiveCatchup=0;
                 String selected=item!=null&&item.localConfiguration!=null?item.localConfiguration.uri.toString():"";
@@ -147,6 +150,7 @@ public final class PlaybackService extends MediaSessionService {
                 player.setWakeMode(isRadio(item)?C.WAKE_MODE_NETWORK:C.WAKE_MODE_LOCAL);
                 if(!isRadio(item)){cancelRadioRetry();radioAttempts=0;}
             }
+            @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){phoneControlChanged();}
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error){retryRadio(player);}
             @Override public void onPlaybackStateChanged(int state){bufferingSince=state==Player.STATE_BUFFERING?android.os.SystemClock.elapsedRealtime():0;if(state==Player.STATE_ENDED)retryRadio(player);}
             @Override public void onIsPlayingChanged(boolean playing){if(playing){hlsReady=true;hlsAttemptSince=0;radioAttempts=0;cancelRadioRetry();}else{AudioDsp.spectrum=new float[24];AudioDsp.spectrumTime=0;}}
