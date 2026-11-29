@@ -6,7 +6,6 @@ const pendingWaves=new Map(),pendingExports=new Map();let updateInitialized=fals
 function requireServerEvents(){if(!statusStream?.active)throw Error('Disconnected: connect live updates before controlling this server.');}
 function setServerAccess(ready){for(const id of ['remote-source-stop','player-server-stop','station-start','station-stop','listen','google-cast-start','google-cast-stop','analysis-control','server-update'])$(id).disabled=!ready;$('library-reload').disabled=!statusStream?.active;}
 const CAST_IDENTITY_PANELS=['player','station'];
-let castIdentityTimer;
 function castIdentity(s){
  const c=s?.casting, outputs=c?.outputs;
  if(c?.version!==1||!s.server_id||!s.station_id||c.owner_server_id!==s.server_id||c.owner_station_id!==s.station_id)return null;
@@ -15,9 +14,7 @@ function castIdentity(s){
  return {text:source+' → '+(active.length?active.map(o=>o.receiver_name||'Google speaker').join(', '):'No active cast'),badges:active.map(o=>({protocol:o.protocol==='google_cast'?'Google':'DLNA',receiver:o.receiver_name||'Speaker'})),active:active.length>0,target:c.control_target==='player'?'player':c.control_target==='station'?'cast':null};
 }
 function renderCastIdentity(s){
- clearTimeout(castIdentityTimer);
  const info=castIdentity(s);
- if(info?.active)castIdentityTimer=setTimeout(()=>renderCastIdentity(null),10000);
  for(const prefix of CAST_IDENTITY_PANELS){
   const text=$(prefix+'-cast-route'),badge=$(prefix+'-cast-badge'),control=$(prefix+'-cast-control');
   text.textContent=info?.text||'Cast status unavailable';badge.hidden=!info?.active;
