@@ -157,7 +157,7 @@ async fn lookup(
     };
     let bytes = match axum::body::to_bytes(body, 4096).await {
         Ok(v) => v,
-        Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid lookup"),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "Lookup exceeds 4096 bytes"),
     };
     let request: Lookup = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
@@ -652,6 +652,24 @@ mod tests {
                 .count(),
             0
         );
+    }
+    #[tokio::test]
+    async fn oversized_lookup_is_rejected_without_catalog_or_audio_mutation() {
+        let root = tempfile::tempdir().unwrap();
+        let host = host(root.path()).await;
+        let response = host
+            .router()
+            .oneshot(request(
+                "POST",
+                "/api/library/ingest/lookup",
+                Body::from(vec![b' '; 4097]),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(host.current().tracks.is_empty());
+        assert!(!host.current().station.lock().await.running);
+        assert!(!root.path().join("AMP Imports").exists());
     }
     #[test]
     fn content_index_rechecks_actual_bytes_and_reuses_existing_original_paths() {
