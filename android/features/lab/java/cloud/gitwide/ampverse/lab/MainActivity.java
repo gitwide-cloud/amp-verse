@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     final Handler handler=new Handler(Looper.getMainLooper());
     LinearLayout root;
     TextView status,filename,clock,gainLabel,fadeInLabel,fadeOutLabel,selectionLabel;
-    Button trimIn,trimOut;
+    Button trimIn,trimOut,previewMode;
     SeekBar inBar,outBar,gainBar,fadeInBar,fadeOutBar;
     CheckBox normalize;
     File input;
@@ -90,11 +90,11 @@ public class MainActivity extends Activity {
         button(localForm,"Open local audio",v->pick());add(localForm,label("Choose audio from this phone or a connected drive. Your original stays unchanged.",14,Retro.appearance.muted));
         linkTab.setOnClickListener(v->{linkForm.setVisibility(View.VISIBLE);localForm.setVisibility(View.GONE);linkTab.setSelected(true);localTab.setSelected(false);linkTab.setTextColor(Retro.CYAN);localTab.setTextColor(Retro.appearance.muted);});
         localTab.setOnClickListener(v->{linkForm.setVisibility(View.GONE);localForm.setVisibility(View.VISIBLE);localTab.setSelected(true);linkTab.setSelected(false);localTab.setTextColor(Retro.CYAN);linkTab.setTextColor(Retro.appearance.muted);});
-        EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a YouTube video URL");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("YouTube video URL");add(linkForm,url);
-        LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect link");Retro.button(paste);Retro.button(inspect);urlActions.addView(paste,new LinearLayout.LayoutParams(0,dp(48),1));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,dp(48),1));add(linkForm,urlActions);
+        EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a YouTube video URL");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("YouTube video URL");url.setMinHeight(dp(48));LinearLayout entry=new LinearLayout(this);entry.addView(url,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,entry);
+        LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect link");Retro.button(paste);Retro.button(inspect);entry.addView(paste,new LinearLayout.LayoutParams(-2,-2));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,urlActions);
         paste.setOnClickListener(v->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)url.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));});
         inspect.setOnClickListener(v->{if(busy||urlDownload!=null)return;final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}inspectUrl(link);});
-        add(linkForm,label("MP3 · 256 kbps. Conversion does not improve source quality.",12,Retro.appearance.muted));
+
         downloadButton=button(linkForm,"Download MP3",v->{
             if(busy||urlDownload!=null)return;
             final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}
@@ -102,10 +102,11 @@ public class MainActivity extends Activity {
                 .setMessage("Only download audio you own or have permission to use. One video will be downloaded, then opened for editing. The original MP3 is kept separately.")
                 .setPositiveButton("Download",(dialog,which)->beginDownload(link)).setNegativeButton("Cancel",null).show();
         });
-        urlStatus=label("Paste one video link. Playlist parameters are ignored.",13,Retro.appearance.muted);add(linkForm,urlStatus);
-        cancelDownload=button(linkForm,"Cancel download",v->{if(urlDownload!=null){urlStatus.setText("Cancelling…");urlDownload.cancel();}});cancelDownload.setVisibility(View.GONE);
-        openDownload=button(linkForm,"Open downloaded MP3",v->{if(downloadedSource!=null)openSource(Uri.fromFile(downloadedSource));});openDownload.setVisibility(View.GONE);
-        button(linkForm,"Downloaded audio",v->{File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));if(files==null||files.length==0){urlStatus.setText("No completed downloads yet.");return;}java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();new android.app.AlertDialog.Builder(this).setTitle("Original downloaded MP3s").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();});
+        linkForm.removeView(downloadButton);urlActions.addView(downloadButton,new LinearLayout.LayoutParams(0,-2,1));add(form,label("MP3 · 256 kbps · One video per link. Conversion does not improve source quality.",14,Retro.appearance.muted));
+        urlStatus=label("Paste one video link. Playlist parameters are ignored.",13,Retro.appearance.muted);add(form,urlStatus);
+        cancelDownload=button(form,"Cancel download",v->{if(urlDownload!=null){urlStatus.setText("Cancelling…");urlDownload.cancel();}});cancelDownload.setVisibility(View.GONE);
+        openDownload=button(form,"Open downloaded MP3",v->{if(downloadedSource!=null)openSource(Uri.fromFile(downloadedSource));});openDownload.setVisibility(View.GONE);
+        button(form,"Downloaded audio",v->{File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));if(files==null||files.length==0){urlStatus.setText("No completed downloads yet.");return;}java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();new android.app.AlertDialog.Builder(this).setTitle("Original downloaded MP3s").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();});
         Retro.primary(downloadButton,Retro.CYAN);addSection("IMPORT AUDIO",form);
     }
     void beginDownload(String link){
@@ -186,6 +187,7 @@ public class MainActivity extends Activity {
         if(fadeInLabel!=null)fadeInLabel.setText(String.format(Locale.US,"Fade In  %.2f s",fadeIn));
         if(fadeOutLabel!=null)fadeOutLabel.setText(String.format(Locale.US,"Fade Out  %.2f s",fadeOut));
         if(gainLabel!=null)gainLabel.setText(String.format(Locale.US,"Gain: %+.1f dB",gainDb));
+        if(previewMode!=null)previewMode.setText(editedPreview?"A/B preview · Edited":"A/B preview · Original");
         if(trimIn!=null)trimIn.setText("IN  "+time(start));
         if(trimOut!=null)trimOut.setText("OUT  "+time(end));
         if(selectionLabel!=null)selectionLabel.setText("Selected: "+time(len));

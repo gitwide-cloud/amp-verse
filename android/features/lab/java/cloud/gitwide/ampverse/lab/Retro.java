@@ -31,7 +31,7 @@ final class Retro {
     }
     static void text(TextView v){v.setTextColor(appearance.text);v.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));if(appearance.classic)v.setShadowLayer(1,1,1,Color.BLACK);}
     static void button(Button b){
-        b.setBackground(plate(true));b.setTextColor(appearance.classic?0xff101216:appearance.text);b.setAllCaps(false);
+        b.setBackgroundTintList(null);b.setBackground(plate(false));b.setTextColor(appearance.text);b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));b.setTextSize(16);int target=(int)(48*b.getResources().getDisplayMetrics().density);b.setMinHeight(target);b.setMinimumHeight(target);b.setMinWidth(target);b.setMinimumWidth(target);
         b.setStateListAnimator(null);b.setPadding(6,4,6,4);
         b.setOnTouchListener((v,e)->{v.setAlpha(e.getAction()==MotionEvent.ACTION_DOWN?.7f:1);return false;});
