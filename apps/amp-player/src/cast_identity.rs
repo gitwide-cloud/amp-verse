@@ -571,9 +571,11 @@ mod publication_tests {
             server_id: "s".into(),
             station_id: "t".into(),
         };
-        let mut dashboard = Dashboard::default();
-        dashboard.dlna = owner;
-        dashboard.connected_address = address.clone();
+        let mut dashboard = Dashboard {
+            dlna: owner,
+            connected_address: address.clone(),
+            ..Default::default()
+        };
         dashboard.source_contexts.push(context);
         dashboard.report_verified_receiver();
         let first = events.recv_timeout(Duration::from_secs(8)).unwrap();

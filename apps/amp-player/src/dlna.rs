@@ -58,7 +58,7 @@ fn receiver_name(raw: &str) -> String {
     if human.is_empty() || human.len() > 160 || human.contains('/') {
         "DLNA speaker".into()
     } else {
-        human.into()
+        human
     }
 }
 fn description(location: &str, xml: &str) -> Result<Renderer, String> {
