@@ -42,6 +42,7 @@ public final class ModuleProvider extends ContentProvider {
     }
     private JSONObject dispatch(String action,JSONObject args,Selection selection)throws Exception {
         Context context=getContext();
+        if(selection!=null)LibraryOffline.requireCurrent(context,selection.items());
         if("sampler_slots".equals(action))return SamplerStore.slots(context.getSharedPreferences("dj",0));
         if("sampler_import".equals(action)){SamplerStore.Imported sample=selection.sample();SharedPreferences prefs=context.getSharedPreferences("dj",0);SamplerStore.expect(prefs,sample.side(),sample.pad(),sample.expected());DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.assign(sample.side(),sample.pad(),sample.file().toString(),sample.name(),sample.loop());else SamplerStore.save(prefs,sample.side(),sample.pad(),sample.file().toString(),sample.name(),sample.loop());return new JSONObject().put("message","Clip saved to sampler "+(sample.side()==0?"A":"B")+" pad "+(sample.pad()+1));}
         if("sampler_clear".equals(action)){int side=args.getInt("side"),pad=args.getInt("pad");SharedPreferences prefs=context.getSharedPreferences("dj",0);SamplerStore.expect(prefs,side,pad,args.getLong("revision"));DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.clearPad(side,pad);else SamplerStore.clear(prefs,side,pad);return new JSONObject().put("message","Sampler pad cleared; source files retained");}

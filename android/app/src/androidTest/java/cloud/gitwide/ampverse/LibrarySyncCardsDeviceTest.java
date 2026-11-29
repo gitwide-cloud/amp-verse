@@ -1,0 +1,101 @@
+package cloud.gitwide.ampverse;
+
+import android.content.*;
+import android.view.*;
+import android.widget.*;
+import androidx.media3.common.*;
+import androidx.test.core.app.*;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Test;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import static org.junit.Assert.*;
+
+/** Generated WAVs and a local authority exercise actual Library downloads; no external media/device install. */
+@androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+public class LibrarySyncCardsDeviceTest {
+    private static final class Fixture implements AutoCloseable {
+        final ServerSocket server=new ServerSocket(0,16,CastTestAddress.privateAddress());
+        final ExecutorService clients=Executors.newCachedThreadPool();final Thread accept;
+        final String identity="library-cards-"+UUID.randomUUID(),library="library-"+UUID.randomUUID();
+        final List<String> requests=Collections.synchronizedList(new ArrayList<>());
+        final AtomicReference<Throwable> failure=new AtomicReference<>();
+        final byte[] wave;volatile boolean slowSecond,failSecond;volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
+        Fixture()throws Exception{
+            ByteBuffer bytes=ByteBuffer.allocate(44+44100*2).order(ByteOrder.LITTLE_ENDIAN);bytes.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+44100*2).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(44100).putInt(88200).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(88200);wave=bytes.array();
+            accept=new Thread(()->{while(!server.isClosed())try{Socket socket=server.accept();clients.execute(()->serve(socket));}catch(Exception error){if(!server.isClosed())failure.compareAndSet(null,error);}},"library-download-fixture");accept.start();
+        }
+        String base(){return "http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort();}
+        JSONObject ref(String path)throws Exception{return new JSONObject().put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path).put("library_id",library);}
+        JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav"))));}
+        JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1"));}
+        void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
+            if(path.equals("/api/status"))body=status();
+            else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm")));
+            else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
+            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));}
+            else if(path.startsWith("/api/player/audio?")){
+                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
+                boolean second="b.wav".equals(android.net.Uri.parse(base()+path).getQueryParameter("path"));if(second&&failSecond){code=503;body=new JSONObject().put("error","Fixture song unavailable");}else{audio=wave;if(second&&slowSecond){OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "+wave.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();blocked.countDown();release.await(12,TimeUnit.SECONDS);try{out.write(wave);out.flush();}catch(IOException cancelled){}return;}}
+            }else{failure.compareAndSet(null,new AssertionError("Unexpected request "+first));code=404;body=new JSONObject();}
+            byte[] payload=audio!=null?audio:body.toString().getBytes(StandardCharsets.UTF_8);OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 "+code+" OK\r\nContent-Type: "+(audio==null?"application/json":"audio/wav")+"\r\nContent-Length: "+payload.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(payload);out.flush();
+        }catch(Throwable error){if(!server.isClosed())failure.compareAndSet(null,error);}}
+        void slow(){failSecond=false;slowSecond=true;blocked=new CountDownLatch(1);release=new CountDownLatch(1);}
+        void normal(){slowSecond=false;failSecond=false;release.countDown();}
+        public void close()throws Exception{release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
+    }
+    private interface Check {boolean ready()throws Exception;}
+    private static void await(Check check)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(System.nanoTime()<end){InstrumentationRegistry.getInstrumentation().waitForIdleSync();if(check.ready())return;Thread.sleep(25);}fail("Library operation did not finish");}
+    private static View described(View view,String text){if(text.contentEquals(view.getContentDescription()==null?"":view.getContentDescription()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++){View found=described(group.getChildAt(n),text);if(found!=null)return found;}}return null;}
+    private static TextView text(View view,String text){if(view instanceof TextView&&text.contentEquals(((TextView)view).getText()))return (TextView)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++){TextView found=text(group.getChildAt(n),text);if(found!=null)return found;}}return null;}
+    private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
+    private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
+    private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject edm=list(c,"edm"),office=list(c,"Office mix");
+            PhonePlaylists.save(c,new JSONObject().put("id","gospel-fixture").put("name","Gospel").put("songs",new JSONArray()).put("smart",false));
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->{TextView tab=text(a.getWindow().getDecorView(),"Playlists");assertNotNull(tab);tab.performClick();});
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->{try{java.lang.reflect.Field f=MainActivity.class.getDeclaredField("player");f.setAccessible(true);ready.set(f.get(a)!=null);}catch(Exception e){throw new AssertionError(e);}});return ready.get();});
+                click(screen,"Download offline edm");finish(c,edm);assertTrue(LibraryOffline.job(edm).error,LibraryOffline.job(edm).error.isEmpty());JSONObject saved=LibraryOffline.saved(c,edm);assertEquals(2,saved.getInt("count"));assertEquals(fixture.wave.length*2L,saved.getLong("bytes"));List<MediaItem> oldItems=LibraryOffline.items(c,edm);assertEquals(2,oldItems.size());
+                fixture.slow();click(screen,"Download offline Office mix");assertTrue(fixture.blocked.await(8,TimeUnit.SECONDS));assertEquals(1,LibraryOffline.job(office).completed);assertNull("Partial audio must not be advertised",LibraryOffline.saved(c,office));assertEquals(1,RadioOffline.albums(c).stream().filter(f->f.getName().startsWith("library-")).count());
+                screen.onActivity(a->{text(a.getWindow().getDecorView(),"Songs").performClick();});screen.onActivity(a->{text(a.getWindow().getDecorView(),"Playlists").performClick();});assertFalse("Changing tabs must not cancel",LibraryOffline.job(office).done);
+                screen.onActivity(a->{View sync=text(a.getWindow().getDecorView(),"Sync now");sync.requestRectangleOnScreen(new android.graphics.Rect(0,0,sync.getWidth(),sync.getHeight()),true);});InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("library-sync-playlist-cards.png");
+                click(screen,"Cancel download Office mix");finish(c,office);fixture.normal();assertNull(LibraryOffline.saved(c,office));assertEquals(saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
+                fixture.failSecond=true;screen.onActivity(a->{try{LibraryOffline.start(a,edm);}catch(Exception error){throw new AssertionError(error);}});finish(c,edm);assertFalse(LibraryOffline.job(edm).error.isEmpty());assertEquals("Failed refresh keeps playable copy",saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
+                fixture.normal();screen.onActivity(a->{try{LibraryOffline.start(a,edm);}catch(Exception error){throw new AssertionError(error);}});finish(c,edm);assertTrue(LibraryOffline.job(edm).error,LibraryOffline.job(edm).error.isEmpty());assertNotEquals(saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
+                screen.onActivity(a->{try{LibraryOffline.requireCurrent(a,oldItems);fail("A stale prepared selection must not start playback");}catch(IOException expected){}});
+                File pointer=new File(c.getFilesDir(),"library-offline-index/"+LibraryOffline.key(edm)+".json"),backup=new File(pointer.getPath()+".bak");assertTrue(pointer.renameTo(backup));assertNotNull("Interrupted index write must recover backup",LibraryOffline.saved(c,edm));
+                PlaylistSync.pause(c);fixture.server.close();click(screen,"Play playlist edm");
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();ready.set(player!=null&&player.getMediaItemCount()==2&&player.getCurrentMediaItem().localConfiguration.uri.toString().contains("/radio-offline/library-")&&player.getPlaybackState()!=Player.STATE_IDLE);});return ready.get();});
+                screen.onActivity(a->{Player player=PlaybackService.player();assertNull(player.getPlayerError());try{LibraryOffline.remove(a,edm);fail("Loaded audio must be retained");}catch(Exception expected){}player.stop();player.clearMediaItems();});
+                CardScreenshots.capture("library-playlist-offline-ready.png");
+                screen.onActivity(a->{try{LibraryOffline.remove(a,edm);}catch(Exception e){throw new AssertionError(e);}});assertNull(LibraryOffline.saved(c,edm));
+                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->!x.startsWith("GET ")||x.contains("/api/player/play?")||x.contains("/api/station/")));
+            }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
+        }
+    }
+    @Test public void narrowCardsKeepTouchTargetsWithLargerText()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selected=c.getSharedPreferences("playlist-sync-selection",0);String previous=selected.getString("active","");
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                final android.content.res.Configuration[] original=new android.content.res.Configuration[1];final android.app.AlertDialog[] dialog=new android.app.AlertDialog[1];
+                try{
+                    screen.onActivity(a->{original[0]=new android.content.res.Configuration(a.getResources().getConfiguration());android.content.res.Configuration large=new android.content.res.Configuration(original[0]);large.fontScale=1.3f;large.screenWidthDp=320;a.getResources().updateConfiguration(large,a.getResources().getDisplayMetrics());PhoneLibraryPanel panel=new PhoneLibraryPanel(a,new Appearance(a),items->{});ScrollView scroll=new ScrollView(a);scroll.addView(panel);dialog[0]=new android.app.AlertDialog.Builder(a).setTitle("Library playlists").setView(scroll).setPositiveButton("Done",null).show();int width=Math.round(320*a.getResources().getDisplayMetrics().density);panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));panel.layout(0,0,width,panel.getMeasuredHeight());touchTargets(panel,Math.round(48*a.getResources().getDisplayMetrics().density));assertNotNull(described(panel,"Download offline edm"));});
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("library-sync-large-text.png");
+                }finally{screen.onActivity(a->{if(dialog[0]!=null)dialog[0].dismiss();if(original[0]!=null)a.getResources().updateConfiguration(original[0],a.getResources().getDisplayMetrics());});}
+            }
+        }finally{selected.edit().putString("active",previous).commit();}
+    }
+    private static void touchTargets(View view,int minimum){if(view instanceof Button){assertTrue("Button touch width: "+((Button)view).getText(),view.getMeasuredWidth()>=minimum);assertTrue("Button touch height: "+((Button)view).getText(),view.getMeasuredHeight()>=minimum);}if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++)touchTargets(group.getChildAt(n),minimum);}}
+
+}

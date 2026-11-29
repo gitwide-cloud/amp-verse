@@ -43,6 +43,7 @@ final class PlaylistSync {
         status="Playlist sync enabled; checking server delivery. Phone-only drafts stay local until explicitly published.";wake(c);changed();
     }
     static void pause(Context c)throws Exception {synchronized(LOCK){String key=active(c);JSONObject state=read(c,key);state.put("enabled",false);selectionGeneration++;write(c,key,state);}status="Playlist sync paused; phone drafts retained.";changed();}
+    static void resume(Context c)throws Exception {synchronized(LOCK){String key=active(c);if(key.isEmpty())throw new IOException("Choose a server first");JSONObject state=read(c,key);credential(c,key);state.put("enabled",true);selectionGeneration++;write(c,key,state);}status="Checking playlist sync…";wake(c);changed();}
     private static boolean selected(Context c,String key,JSONObject state) {
         return PlaylistSyncBoundary.selected(active(c),key,state.optBoolean("enabled"));
     }
@@ -107,6 +108,21 @@ final class PlaylistSync {
             if(PhoneSmartRules.matches(c,m,local))out.add(m);
         }return out;
     }
+    static final class DownloadPlan {
+        final JSONObject captured,access;final CastLibraryModel.Snapshot snapshot;
+        DownloadPlan(JSONObject c,JSONObject a,CastLibraryModel.Snapshot s){captured=c;access=a;snapshot=s;}
+    }
+    static DownloadPlan downloadPlan(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
+        if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))throw new IOException("Finish syncing this playlist before downloading its server copy");
+        JSONObject captured=stateFor(c,list),access;
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!searchCurrent(c,captured))throw new IOException("Connect to this playlist server first");access=credential(c,active(c));}
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),access.getString("password"),captured.getString("server_id"),captured.getString("library_id"));
+        CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&searchCurrent(c,captured);}},captured.getString("server_id"),captured.getString("library_id"),list.getJSONObject("_sync_envelope"));
+        return new DownloadPlan(captured,access,snapshot);
+    }
+    interface DownloadCommit {void run()throws Exception;}
+    static void commitDownload(Context c,DownloadPlan plan,DownloadCommit commit)throws Exception{synchronized(LOCK){if(!searchCurrent(c,plan.captured))throw new IOException("Selected server changed; previous offline copy kept");commit.run();}}
+    static boolean downloadCurrent(Context c,DownloadPlan plan)throws Exception {synchronized(LOCK){return searchCurrent(c,plan.captured);}}
     static final class StreamedPlaylist {
         final JSONObject captured; final List<MediaItem> items; final String token;
         StreamedPlaylist(JSONObject state,List<MediaItem> songs,String key){captured=state;items=songs;token=key;}

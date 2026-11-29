@@ -94,6 +94,12 @@ final class DjEngine {
     private static boolean readable(Context context,android.net.Uri uri){try(android.content.res.AssetFileDescriptor descriptor=context.getContentResolver().openAssetFileDescriptor(uri,"r")){return descriptor!=null;}catch(Exception e){return false;}}
     static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
     static Bundle preparedExtras(String json){Bundle extras=new Bundle();extras.putString("amp-preparation",json);return extras;}
+    boolean usesOfflineFolder(String prefix){
+        java.util.function.Predicate<MediaItem> inside=item->item!=null&&item.localConfiguration!=null&&item.localConfiguration.uri.toString().startsWith(prefix);
+        for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)if(inside.test(deck.getMediaItemAt(n)))return true;
+        for(MediaItem item:staged)if(inside.test(item))return true;
+        return autoQueue.stream().anyMatch(inside)||autoSource.stream().anyMatch(inside);
+    }
     static long cueIn(MediaItem item){return DjLogic.cueIn(item);}
     static long cueOut(MediaItem item,long duration){return DjLogic.cueOut(item,duration);}
     void fadeSeconds(int value){fadeSeconds=Math.max(1,Math.min(30,value));prefs.edit().putInt("fade-seconds",fadeSeconds).apply();}
@@ -111,6 +117,7 @@ final class DjEngine {
     String title(int deck){MediaItem item=decks[deck].getCurrentMediaItem();return item==null?"No track loaded":String.valueOf(item.mediaMetadata.title);}
     boolean active(int deck){return scratch!=null&&scratch.busy(deck)||decks[deck].getPlayWhenReady()&&decks[deck].getPlaybackState()!=Player.STATE_ENDED;}
     void load(int deck,MediaItem item,long position) {
+        try{LibraryOffline.requireCurrent(context,Collections.singletonList(item));}catch(Exception unavailable){message=unavailable.getMessage();return;}
         if(active(deck)||(deck<2&&mixing)) {staged[deck]=item;stagedPosition[deck]=position;message="Replacement staged. Stop this deck, then Apply staged track.";return;}
         if(scratch!=null)scratch.invalidate(deck);
         decks[deck].setPlaybackParameters(PlaybackParameters.DEFAULT);
@@ -147,8 +154,8 @@ final class DjEngine {
         setFader(mixFrom+(mixTo-mixFrom)*progress);
         if(progress>=1){decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
     }
-    void queue(List<MediaItem> items,JSONObject rules){queue(items);try{autoRules=rules==null?new JSONObject():new JSONObject(rules.toString());}catch(JSONException e){autoRules=new JSONObject();}}
-    void queue(List<MediaItem> items){autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";}
+    void queue(List<MediaItem> items,JSONObject rules){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}queue(items);try{autoRules=rules==null?new JSONObject():new JSONObject(rules.toString());}catch(JSONException e){autoRules=new JSONObject();}}
+    void queue(List<MediaItem> items){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";}
     void auto(boolean enabled){
         if(enabled&&scratch!=null&&scratch.any()){message="Release the vinyl before enabling Auto Mix.";return;}
         if(!enabled){auto=false;cancelMix();handler.removeCallbacks(autoTick);message="Auto DJ off; current playback retained.";return;}

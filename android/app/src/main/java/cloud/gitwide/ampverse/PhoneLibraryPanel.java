@@ -15,15 +15,18 @@ final class PhoneLibraryPanel extends LinearLayout {
     private Button action(String text,Runnable run){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
     private void error(Exception error){Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}
     private final Runnable syncRefresh;
+    private final Runnable downloadRefresh=this::refreshDownloads;
+    private final Map<String,LinearLayout> downloadCards=new LinkedHashMap<>();
+    private final Map<String,JSONObject> downloadLists=new LinkedHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong playEpoch=new java.util.concurrent.atomic.AtomicLong();
     private java.util.concurrent.ExecutorService playbackWorker;
-    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();PlaylistSync.listen(syncRefresh);PlaylistSync.start(activity);}
-    @Override protected void onDetachedFromWindow(){playEpoch.incrementAndGet();if(playbackWorker!=null)playbackWorker.shutdownNow();PlaylistSync.unlisten(syncRefresh);super.onDetachedFromWindow();}
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();PlaylistSync.listen(syncRefresh);LibraryOffline.listen(downloadRefresh);PlaylistSync.start(activity);refreshDownloads();}
+    @Override protected void onDetachedFromWindow(){playEpoch.incrementAndGet();if(playbackWorker!=null)playbackWorker.shutdownNow();PlaylistSync.unlisten(syncRefresh);LibraryOffline.unlisten(downloadRefresh);super.onDetachedFromWindow();}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout card(){LinearLayout c=new LinearLayout(activity);c.setOrientation(VERTICAL);c.setPadding(dp(10),dp(10),dp(10),dp(10));c.setBackground(Chrome.panel(colors,false));LayoutParams p=new LayoutParams(-1,-2);p.setMargins(0,dp(8),0,0);addView(c,p);return c;}
     private void actionRow(LinearLayout parent,Button left,Button right){LinearLayout row=new LinearLayout(activity);LayoutParams a=new LayoutParams(0,-2,1);a.setMargins(0,dp(3),dp(3),dp(3));row.addView(left,a);LayoutParams b=new LayoutParams(0,-2,1);b.setMargins(dp(3),dp(3),0,dp(3));row.addView(right,b);parent.addView(row);}
     private void draw(){
-        removeAllViews();
+        removeAllViews();downloadCards.clear();downloadLists.clear();
         try{
             JSONArray lists=PhonePlaylists.read(activity);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
             boolean enabled=PlaylistSync.enabled(activity);
@@ -36,17 +39,36 @@ final class PhoneLibraryPanel extends LinearLayout {
             if(!enabled){TextView hint=label("Enable server sync from Devices before creating server playlists.");hint.setTextSize(12);hint.setTextColor(colors.muted);create.addView(hint);}
             actionRow(create,action("+ Playlist",()->create(false)),action("+ Smart Playlist",()->create(true)));
             if(lists.length()==0){LinearLayout empty=card();empty.addView(label("Your playlists will appear here"));TextView note=label("Create a phone playlist or enable sync with your server. Original songs stay in place.");note.setTextColor(colors.muted);note.setTextSize(14);empty.addView(note);}
-            for(int i=0;i<lists.length();i++){
-                JSONObject list=lists.getJSONObject(i);LinearLayout c=card();c.setOrientation(HORIZONTAL);c.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                android.widget.ImageView cover=new android.widget.ImageView(activity);MediaItem first=null;JSONArray songIds=list.optJSONArray("songs");if(songIds!=null)for(int n=0;n<songIds.length()&&first==null;n++)first=artworkSongs.get(songIds.optString(n));Chrome.artwork(cover,first,list.optBoolean("smart")?0xff38d6df:colors.accent);cover.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);LayoutParams art=new LayoutParams(dp(52),dp(52));art.setMargins(0,0,dp(8),0);c.addView(cover,art);
-                String scope=list.has("_sync_envelope")?"SERVER":"LOCAL";String detail=list.optBoolean("smart")?"Smart rules":list.optJSONArray("songs")!=null?list.optJSONArray("songs").length()+" songs":"Saved references";
-                if(list.optBoolean("_sync_blocked"))detail+=" · Review needed";else if(list.optBoolean("_sync_pending"))detail+=" · Saved draft";
-                Button name=action(list.optString("name")+"\n"+scope+" · "+detail,()->edit(list));name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);name.setTextSize(14);name.setMaxLines(3);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setBackgroundColor(android.graphics.Color.TRANSPARENT);name.setOnLongClickListener(v->{menu(list);return true;});c.addView(name,new LayoutParams(0,-2,1));
-                Button play=action("▶",()->play(list));play.setTextColor(colors.accent);play.setContentDescription("Play playlist "+list.optString("name"));c.addView(play,new LayoutParams(dp(48),dp(52)));
-                Button more=action("⋮",()->menu(list));more.setContentDescription("Playlist options for "+list.optString("name"));c.addView(more,new LayoutParams(dp(48),dp(52)));
-            }
+            for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope"))playlistCard(list,artworkSongs);}
+            boolean serverHeading=false;
+            for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope"))continue;if(!serverHeading){TextView divider=label("Server playlists");divider.setTypeface(null,android.graphics.Typeface.BOLD);divider.setTextColor(colors.muted);divider.setTag("library-server-playlists");addView(divider);serverHeading=true;}playlistCard(list,artworkSongs);}
+
         }catch(Exception problem){error(problem);addView(label("Playlists could not be loaded. Your saved data is retained."));addView(action("Retry",this::draw));}
     }
+    private void playlistCard(JSONObject list,Map<String,MediaItem> artworkSongs)throws Exception{
+        boolean server=list.has("_sync_envelope");LinearLayout c=card();c.setTag("library-playlist-"+list.getString("id"));LinearLayout row=new LinearLayout(activity);row.setGravity(android.view.Gravity.CENTER_VERTICAL);c.addView(row);
+        ImageView cover=new ImageView(activity);MediaItem first=null;JSONArray ids=list.optJSONArray("songs");if(ids!=null)for(int n=0;n<ids.length()&&first==null;n++)first=artworkSongs.get(ids.optString(n));Chrome.artwork(cover,first,server?0xff38d6df:colors.accent);cover.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);LayoutParams art=new LayoutParams(dp(52),dp(52));art.setMargins(0,0,dp(8),0);row.addView(cover,art);
+        String detail=server?(list.optBoolean("smart")?"Smart playlist":"Playlist"):(list.optBoolean("smart")?"Smart playlist":(ids==null?0:ids.length())+" songs");
+        if(list.optBoolean("_sync_blocked"))detail+=" · Review needed";else if(list.optBoolean("_sync_pending"))detail+=" · Sync pending";
+        Button name=action(list.optString("name")+"\n"+(server?"SERVER":"LOCAL")+" · "+detail,()->edit(list));name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);name.setTextSize(16);name.setMaxLines(3);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setBackgroundColor(android.graphics.Color.TRANSPARENT);name.setOnLongClickListener(v->{menu(list);return true;});row.addView(name,new LayoutParams(0,-2,1));
+        Button play=action("▶",()->play(list));play.setTextColor(colors.accent);play.setContentDescription("Play playlist "+list.optString("name"));row.addView(play,new LayoutParams(dp(48),dp(52)));
+        Button more=action("⋮",()->menu(list));more.setContentDescription("Playlist options for "+list.optString("name"));row.addView(more,new LayoutParams(dp(48),dp(52)));
+        if(server){LinearLayout footer=new LinearLayout(activity);footer.setOrientation(VERTICAL);footer.setPadding(dp(60),dp(3),0,0);c.addView(footer);String key=LibraryOffline.key(list);downloadCards.put(key,footer);downloadLists.put(key,list);downloadState(footer,list);}
+    }
+    private void refreshDownloads(){for(String key:downloadCards.keySet())try{downloadState(downloadCards.get(key),downloadLists.get(key));}catch(Exception e){error(e);}}
+    private void downloadState(LinearLayout footer,JSONObject list)throws Exception{
+        footer.removeAllViews();LibraryOffline.Job job=LibraryOffline.job(list);JSONObject saved=LibraryOffline.saved(activity,list);
+        if(job!=null&&!job.done){
+            LinearLayout row=new LinearLayout(activity);ProgressBar progress=new ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(job.total==0);progress.setMax(Math.max(1,job.total));progress.setProgress(job.completed);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(colors.accent));row.addView(progress,new LayoutParams(0,dp(48),1));Button cancel=action("×",()->cancelDownload(list));cancel.setTextSize(24);cancel.setContentDescription("Cancel download "+list.optString("name"));cancel.setEnabled(!job.cancel.get());row.addView(cancel,new LayoutParams(dp(48),dp(48)));footer.addView(row);
+            TextView state=label(job.cancel.get()?"Cancelling…":job.total==0?"Preparing download…":"Downloading · "+job.completed+" of "+job.total+" songs");state.setTextSize(14);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);footer.addView(state);return;
+        }
+        if(saved!=null){TextView ready=label("✓ Available offline");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));row.addView(action("Manage",()->manageOffline(list)));footer.addView(row);}
+        else{Button download=action("↓ Download offline",()->startDownload(list));download.setTextColor(colors.accent);download.setContentDescription("Download offline "+list.optString("name"));footer.addView(download,new LayoutParams(-1,-2));TextView hint=label("Save audio on this phone");hint.setTextSize(13);hint.setTextColor(colors.muted);footer.addView(hint);}
+        if(job!=null&&!job.error.isEmpty()){TextView failed=label(job.error);failed.setTextSize(13);failed.setTextColor(colors.muted);footer.addView(failed);}
+    }
+    private void startDownload(JSONObject list){try{LibraryOffline.start(activity,list);}catch(Exception e){error(e);}}
+    private void cancelDownload(JSONObject list){try{LibraryOffline.cancel(list);}catch(Exception e){error(e);}}
+    private void manageOffline(JSONObject list){new AlertDialog.Builder(activity).setTitle(list.optString("name")+" · Offline copy").setItems(new String[]{"Play offline","Update downloaded songs","Remove download from phone"},(d,n)->{try{if(n==0)play(list);if(n==1)LibraryOffline.start(activity,list);if(n==2)new AlertDialog.Builder(activity).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(x,y)->{try{LibraryOffline.remove(activity,list);}catch(Exception e){error(e);}}).setNegativeButton("Keep",null).show();}catch(Exception e){error(e);}}).setNegativeButton("Close",null).show();}
     private void createPrimary(boolean smart){try{if(PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,smart);else create(smart);}catch(Exception error){error(error);}}
     private void create(boolean smart){EditText name=new EditText(activity);name.setHint(smart?"Smart Playlist name":"Playlist name");new AlertDialog.Builder(activity).setTitle("New phone-only playlist").setView(name).setPositiveButton("Create",(d,w)->{try{String value=name.getText().toString().trim();if(value.isEmpty()){Toast.makeText(activity,"Enter a playlist name",Toast.LENGTH_SHORT).show();return;}JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",value).put("smart",smart).put("songs",new JSONArray()).put("source","");PhonePlaylists.save(activity,list);draw();edit(list);}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}
     private void menu(JSONObject list){if(list.has("_sync_envelope")){edit(list);return;}new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(new String[]{"Edit","Play / rebuild order","Publish reviewed copy to server…","Delete"},(d,n)->{if(n==0)edit(list);if(n==1)play(list);if(n==2)PlaylistSyncUi.publishLocal(activity,list);if(n==3)new AlertDialog.Builder(activity).setTitle("Delete playlist?").setMessage("Songs and original files are retained.").setPositiveButton("Delete",(a,b)->{try{PhonePlaylists.remove(activity,list.getString("id"));draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}).show();}
@@ -58,6 +80,10 @@ final class PhoneLibraryPanel extends LinearLayout {
         playbackWorker.execute(()->{
             if(request!=playEpoch.get())return;
             try{
+                if(list.has("_sync_envelope")&&LibraryOffline.saved(activity,list)!=null){
+                    List<MediaItem> offline=LibraryOffline.items(activity,list);
+                    activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,offline);host.play(offline);}catch(Exception error){error(error);}});return;
+                }
                 if(list.has("_sync_envelope")&&PlaylistSync.enabled(activity)){
                     PlaylistSync.StreamedPlaylist prepared=PlaylistSync.stream(activity,list,()->request==playEpoch.get());
                     activity.runOnUiThread(()->{
@@ -69,7 +95,7 @@ final class PhoneLibraryPanel extends LinearLayout {
                 }
                 List<MediaItem> songs=PhonePlaylists.tracks(activity,list);
                 if(songs.isEmpty())throw new IllegalArgumentException(list.has("_sync_envelope")?"Connect to the playlist server or download its songs first":"Choose a music source or add songs first");
-                activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())host.play(songs);});
+                activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,songs);host.play(songs);}catch(Exception error){error(error);}});
             }catch(Exception failure){activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())error(failure);});}
         });
     }
