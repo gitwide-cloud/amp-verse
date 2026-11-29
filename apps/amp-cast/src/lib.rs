@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod config;
 mod google_cast;
 mod hls;
+mod ingestion;
 mod knowledge;
 mod live;
 mod player_control;

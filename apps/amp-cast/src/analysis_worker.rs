@@ -153,6 +153,9 @@ impl Worker {
                                 amp_core::library_engine::analyze_job(&host.root, &job.path, false);
                             let knowledge = match &outcome {
                                 Ok(amp_core::coordination::AnalysisResult::Prepared(prep)) => {
+                                    if job.path.starts_with("AMP Imports") {
+                                        let _ = crate::ingestion::publish_generation(&host.root);
+                                    }
                                     Some(crate::knowledge::index_preparation(&host, prep))
                                 }
                                 _ => None,

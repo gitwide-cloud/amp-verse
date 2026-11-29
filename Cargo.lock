@@ -70,6 +70,8 @@ dependencies = [
  "async-stream",
  "axum",
  "bytes",
+ "fs2",
+ "http-body-util",
  "if-addrs",
  "mdns-sd",
  "protobuf",

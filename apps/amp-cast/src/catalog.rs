@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use tower::ServiceExt;
 
 pub struct Catalog {
+    pub(super) ingestion: Mutex<()>,
     current: RwLock<(Arc<Cast>, Router)>,
     failed: std::sync::atomic::AtomicBool,
     analysis_options: std::sync::Mutex<Option<(usize, u64, bool)>>,
@@ -38,6 +39,7 @@ impl Catalog {
         );
         Arc::get_mut(&mut cast).unwrap().catalog_ready = false;
         Arc::new(Self {
+            ingestion: Mutex::new(()),
             current: RwLock::new((cast.clone(), super::router(cast))),
             failed: std::sync::atomic::AtomicBool::new(false),
             analysis_options: Default::default(),
@@ -90,9 +92,9 @@ impl Catalog {
         {
             return Err("Catalog identity changed; existing playback was retained".into());
         }
-        let tracks = appended_tracks(&previous.tracks, library.tracks)?;
+        let (tracks, changed) = appended_tracks(&previous.tracks, library.tracks)?;
         let added = tracks.len() - previous.tracks.len();
-        if added == 0 {
+        if !changed {
             return Ok(0);
         }
         let mut next = (*previous).clone();
@@ -105,7 +107,7 @@ impl Catalog {
     }
     pub fn router(self: &Arc<Self>) -> Router {
         let host = self.clone();
-        Router::new().fallback_service(tower::service_fn(move |request: axum::extract::Request| {
+        Router::new().merge(super::ingestion::routes(self.clone())).fallback_service(tower::service_fn(move |request: axum::extract::Request| {
             let host = host.clone();
             async move {
                 let (cast, app) = host.current.read().unwrap().clone();
@@ -130,14 +132,18 @@ impl Catalog {
         }))
     }
 }
-fn appended_tracks(previous: &[Track], discovered: Vec<Track>) -> Result<Vec<Track>, String> {
-    let mut paths = std::collections::HashSet::new();
-    for track in previous {
-        if !paths.insert(track.path.clone()) {
+fn appended_tracks(
+    previous: &[Track],
+    discovered: Vec<Track>,
+) -> Result<(Vec<Track>, bool), String> {
+    let mut paths = std::collections::HashMap::new();
+    for (index, track) in previous.iter().enumerate() {
+        if paths.insert(track.path.clone(), index).is_some() {
             return Err("Existing catalog contains duplicate path identities".into());
         }
     }
     let mut next = previous.to_vec();
+    let mut changed = false;
     for track in discovered {
         if track.path.is_absolute()
             || track
@@ -147,11 +153,20 @@ fn appended_tracks(previous: &[Track], discovered: Vec<Track>) -> Result<Vec<Tra
         {
             return Err("Discovered track path left the music library".into());
         }
-        if paths.insert(track.path.clone()) {
+        if let Some(&index) = paths.get(&track.path) {
+            if serde_json::to_value(&next[index]).map_err(|e| e.to_string())?
+                != serde_json::to_value(&track).map_err(|e| e.to_string())?
+            {
+                next[index] = track;
+                changed = true;
+            }
+        } else {
+            paths.insert(track.path.clone(), next.len());
             next.push(track);
+            changed = true;
         }
     }
-    Ok(next)
+    Ok((next, changed))
 }
 /// The injected loader is the production blocking scan/identity seam.
 pub async fn serve<F>(
@@ -205,7 +220,9 @@ where
             tokio::time::sleep(retry_delay).await;
         }
     });
+    let ingest_watcher = super::ingestion::watch(&host);
     let result = updater::serve_router(listener, initial, host.router()).await;
+    ingest_watcher.abort();
     bootstrap.abort();
     result
 }
@@ -283,11 +300,14 @@ mod tests {
         assert_eq!(host.current().tracks[0].title, "B");
     }
     #[test]
-    fn append_rejects_external_paths_and_keeps_existing_metadata() {
+    fn append_rejects_external_paths_and_refreshes_metadata_without_moving_indices() {
         let before = library(&["A"]).tracks;
         let mut scanned = library(&["A", "B"]).tracks;
         scanned[0].title = "Changed".into();
-        assert_eq!(appended_tracks(&before, scanned).unwrap()[0].title, "A");
+        assert_eq!(
+            appended_tracks(&before, scanned).unwrap().0[0].title,
+            "Changed"
+        );
         let mut invalid = library(&["B"]).tracks;
         invalid[0].path = "../outside.wav".into();
         assert!(appended_tracks(&before, invalid).is_err());
