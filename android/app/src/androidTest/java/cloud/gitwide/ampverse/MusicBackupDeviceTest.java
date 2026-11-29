@@ -62,4 +62,24 @@ public class MusicBackupDeviceTest {
    }finally{server.close();service.join(2000);}
   }finally{CatalogStore.put(c,"library",old==null?"[]":old);source.delete();if(oldCache==null)new android.util.AtomicFile(cache).delete();else java.nio.file.Files.write(cache.toPath(),oldCache);}
  }
+ @Test public void oneSyncCompletesMoreThanEightOriginalsWithoutWaitingForAnotherEvent()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();String old=CatalogStore.get(c,"library");File cache=new File(c.getNoBackupFilesDir(),"music-backup-state.json");byte[] oldCache=cache.isFile()?java.nio.file.Files.readAllBytes(cache.toPath()):null;
+  List<File> files=new ArrayList<>();List<MediaItem> songs=new ArrayList<>();AtomicInteger lookups=new AtomicInteger();AtomicReference<Throwable> failure=new AtomicReference<>();
+  try(ServerSocket server=new ServerSocket(0,16,InetAddress.getByName("127.0.0.1"))){
+   server.setSoTimeout(10000);Thread service=new Thread(()->{try{for(int n=0;n<34;n++)try(Socket socket=server.accept()){
+    socket.setSoTimeout(3000);BufferedReader reader=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));String line=reader.readLine(),header;Map<String,String> headers=new HashMap<>();while((header=reader.readLine())!=null&&!header.isEmpty()){String[] pair=header.split(":",2);headers.put(pair[0].toLowerCase(Locale.ROOT),pair[1].trim());}
+    JSONObject response=new JSONObject().put("server_id","batch-server").put("library_id","batch-library");
+    if(line.startsWith("GET /api/status ")){assertFalse(headers.containsKey("x-amp-password"));}
+    else{assertTrue("Backed-up originals must not upload again",line.startsWith("POST /api/library/ingest/lookup "));assertEquals("secret",headers.get("x-amp-password"));int length=Integer.parseInt(headers.get("content-length"));char[] body=new char[length];for(int offset=0;offset<length;){int count=reader.read(body,offset,length-offset);assertTrue(count>0);offset+=count;}String hash=new JSONObject(new String(body)).getString("sha256");response.put("present",true).put("sha256",hash).put("relative_path","Already stored/"+hash+".wav");lookups.incrementAndGet();}
+    byte[] body=response.toString().getBytes(StandardCharsets.UTF_8);OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(body);out.flush();
+   }}catch(Throwable error){if(!server.isClosed())failure.set(error);}},"Finite backup fixture");service.start();
+   try{
+    File directory=new File(c.getFilesDir(),"audio");directory.mkdirs();for(int n=0;n<17;n++){File file=File.createTempFile("finite-backup-",".wav",directory);files.add(file);java.nio.file.Files.write(file.toPath(),wav((short)(100+n)));songs.add(new MediaItem.Builder().setMediaId("batch-"+n).setUri(Uri.fromFile(file)).build());}
+    LibraryStore.write(c,songs);JSONObject access=new JSONObject().put("base","http://127.0.0.1:"+server.getLocalPort()).put("password","secret").put("server_id","batch-server").put("library_id","batch-library");List<String> mappings=new ArrayList<>();String owner=PlaybackService.owner();run(c,access,()->true,(path,id,title)->mappings.add(path));
+    assertEquals("The finite task must not stop at the old eight-file batch boundary",17,mappings.size());assertEquals(17,lookups.get());service.join(3000);assertFalse(service.isAlive());assertNull(failure.get());server.close();
+    run(c,access,()->true,(path,id,title)->fail("Unchanged receipts must need neither a new mapping nor a new request"));assertEquals(17,lookups.get());assertEquals(owner,PlaybackService.owner());
+   }finally{server.close();service.join(3000);}
+  }finally{CatalogStore.put(c,"library",old==null?"[]":old);for(File file:files)file.delete();if(oldCache==null)new android.util.AtomicFile(cache).delete();else java.nio.file.Files.write(cache.toPath(),oldCache);}
+ }
+
 }

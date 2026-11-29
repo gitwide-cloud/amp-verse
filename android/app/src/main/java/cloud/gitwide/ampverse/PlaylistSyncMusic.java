@@ -16,7 +16,7 @@ import java.util.function.BooleanSupplier;
 import okhttp3.*;
 import org.json.*;
 
-/** Bounded background backup of phone Library originals. Never runs for Cast downloads. */
+/** One finite pass over phone originals, with bounded per-file transfers and durable checkpoints. */
 final class PlaylistSyncMusic {
     private static final ExecutorService WORK=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean RUNNING=new AtomicBoolean();
@@ -93,12 +93,11 @@ final class PlaylistSyncMusic {
         List<MediaItem> songs=LibraryStore.read(c);if(songs.isEmpty())return;
         JSONObject state=read(c),sources=state.getJSONObject("sources");
         int cursor=Math.floorMod(state.optInt("cursor"),songs.size()),visited=0,transfers=0;
-        long deadline=android.os.SystemClock.elapsedRealtime()+120000;
         String base=access.getString("base"),server=access.getString("server_id"),library=access.getString("library_id"),password=access.getString("password");
         HttpUrl origin=HttpUrl.get(base);
         if(!origin.username().isEmpty()||!origin.password().isEmpty()||!origin.encodedPath().equals("/")||origin.query()!=null)throw new IOException("Invalid selected backup authority");
         OkHttpClient client=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).callTimeout(10,TimeUnit.MINUTES).build();
-        while(visited<Math.min(256,songs.size())&&transfers<8&&android.os.SystemClock.elapsedRealtime()<deadline){
+        while(visited<songs.size()){
             check(wanted);MediaItem item=songs.get(cursor);int next=(cursor+1)%songs.size();visited++;
             if(item.localConfiguration==null){cursor=next;continue;}
             Uri uri=item.localConfiguration.uri;
@@ -135,8 +134,9 @@ final class PlaylistSyncMusic {
             if(destinations==null)destinations=new JSONObject();
             destinations.put(binding,new JSONObject().put("relative_path",path));
             sources.put(identity,new JSONObject().put("size",stat[0]).put("modified",stat[1]).put("sha256",hash).put("checked",System.currentTimeMillis()).put("destinations",destinations));
-            cursor=next;state.put("cursor",cursor);save(c,state);transfers++;
+            cursor=next;state.put("cursor",cursor);transfers++;
+            if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}
         }
-        state.put("cursor",cursor);save(c,state);
+        state.put("cursor",cursor);if(transfers>0)save(c,state);
     }
 }
