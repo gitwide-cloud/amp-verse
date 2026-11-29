@@ -36,17 +36,7 @@ jobs:
       - name: Typecheck actual desktop and server targets
         run: cargo check --locked -p amp-player -p amp-cast --all-targets
       - name: Original ingestion and shared catalog contracts
-        run: |
-          cargo test --locked -p amp-cast ingestion::tests
-          cargo test --locked -p amp-cast catalog::tests
-          cargo test --locked -p amp-cast library_events::tests
-          cargo test --locked -p amp-cast library_peers::tests
-          cargo test --locked -p amp-cast ingest_analysis::tests
-          cargo test --locked -p amp-cast analysis_worker::tests
-          cargo test --locked -p amp-cast player_control::tests::library_analysis
+        run: python tools/verify_library_contracts.py server
       - name: Desktop private assets, local destinations and Remote
-        run: |
-          cargo test --locked -p amp-player library_
-          cargo test --locked -p amp-player remote_devices::tests
-          cargo test --locked -p amp-player remote_subscription::tests
-          cargo test --locked -p amp-player control::tests::source_events
+        if: success() || failure()
+        run: python tools/verify_library_contracts.py desktop
