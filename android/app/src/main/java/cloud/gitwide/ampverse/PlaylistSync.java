@@ -19,11 +19,11 @@ final class PlaylistSync {
     private static final PlaylistSyncBoundary PUBLICATION=new PlaylistSyncBoundary();
     private static final ExecutorService WORK=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"amp-playlist-sync");t.setDaemon(true);return t;});
     private static final java.util.Set<Runnable> LISTENERS=new java.util.concurrent.CopyOnWriteArraySet<>();
-    private static boolean started;private static long selectionGeneration,bindingGeneration;static volatile String status="Choose a Library server to synchronize saved playlists.";
+    private static final LibraryConnectionLifecycle.Startup STARTUP=new LibraryConnectionLifecycle.Startup();private static long selectionGeneration,bindingGeneration;static volatile String status="Choose a Library server to synchronize saved playlists.";
     private enum Phase {CHECKING,WAITING,REVIEW,SYNCED,RETRY,PAUSED,MUSIC_PENDING,SMART_REVIEW,CONNECTING,DISCONNECTED,UNSUPPORTED}
     private static volatile Phase phase=Phase.CHECKING;
     static String summary(Context c){try{if(active(c).isEmpty())return phase==Phase.CHECKING?"Finding Library servers…":phase==Phase.REVIEW?"Choose your Library collection.":"No Library server connected · Saved local playlists kept.";if(!enabled(c))return "Sync paused · Offline music stays available.";}catch(Exception error){return "Open Sync settings to reconnect.";}String result=switch(phase){case CONNECTING->"Connecting to Library updates…";case DISCONNECTED->"Library disconnected · Reconnect to sync.";case UNSUPPORTED->"Server update required · Push sync is unavailable.";case MUSIC_PENDING->"Phone playlists pending · Waiting for missing music backups.";case SMART_REVIEW->"Phone Smart Playlists need source review before sync.";case CHECKING->"Checking playlists…";case WAITING->"Sending saved playlist changes…";case REVIEW->"Some playlist changes need review.";case SYNCED->"Saved playlists cached · Last sync complete.";case RETRY->"Server unavailable · Saved playlists kept.";case PAUSED->"Sync paused · Offline music stays available.";};return result+(PlaylistSyncMusic.status.isEmpty()?"":"\n"+PlaylistSyncMusic.status);}
-    static void checkNow(Context c)throws Exception{if(!enabled(c))throw new IOException("Resume playlist sync first");phase=Phase.CONNECTING;requestConnection(c,false);changed();}
+    static void checkNow(Context c)throws Exception{if(!enabled(c))throw new IOException("Resume playlist sync first");if(subscriptionReady(active(c))){wake(c);return;}phase=Phase.CONNECTING;requestConnection(c,false);changed();}
     private static Phase deliveryPhase(JSONObject state)throws JSONException{boolean queued=false;JSONObject entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){JSONObject entry=entries.getJSONObject(ids.next());if(entry.has("blocked"))return Phase.REVIEW;queued|=entry.has("desired")||entry.has("pending");}return queued?Phase.WAITING:state.optInt("phone_backup_pending")>0?Phase.MUSIC_PENDING:state.optInt("phone_backup_smart_review")>0?Phase.SMART_REVIEW:Phase.SYNCED;}
     static String hash(String s)throws Exception {StringBuilder out=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)))out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}
     private static File folder(Context c){return new File(c.getNoBackupFilesDir(),"playlist-sync");}
@@ -42,7 +42,7 @@ final class PlaylistSync {
     static String connectionLabel(Context c){try{if(!hasBinding(c))return "No server";if(!enabled(c))return "Paused";}catch(Exception error){return "Disconnected";}return subscriptionReady(active(c))?"Connected":phase==Phase.CONNECTING?"Connecting":phase==Phase.UNSUPPORTED?"Update server":"Disconnected";}
     private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";if(previous!=null)previous.close();}
     static void start(Context context){
-        Context c=context.getApplicationContext();synchronized(LOCK){if(started)return;started=true;}
+        Context c=context.getApplicationContext();if(!STARTUP.begin())return;
         android.net.ConnectivityManager network=c.getSystemService(android.net.ConnectivityManager.class);
         if(network!=null){LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
             network.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
@@ -52,7 +52,7 @@ final class PlaylistSync {
         }
         requestConnection(c,false);
     }
-    static void onForeground(Context c){start(c);requestConnection(c,false);}
+    static void onForeground(Context c){start(c);}
     static void wake(Context context){Context c=context.getApplicationContext();start(c);if(!cycleQueued.compareAndSet(false,true))return;WORK.execute(()->{cycleQueued.set(false);cycle(c);});}
     private static void requestConnection(Context context,boolean networkEdge){
         Context c=context.getApplicationContext();if(!CONNECTIONS.request(networkEdge))return;
@@ -71,7 +71,7 @@ final class PlaylistSync {
             if(automatic!=null){enableInitial(c,automatic);}else{phase=hosts.isEmpty()?Phase.DISCONNECTED:Phase.REVIEW;status=hosts.isEmpty()?"No Library server discovered. Choose Library servers to connect.":"Choose your Library collection.";changed();}return;
         }
         JSONObject state,access;long generation;
-        synchronized(LOCK){state=read(c,key);if(!selected(c,key,state)){closePush();return;}if(!networkEdge&&key.equals(pushKey)&&push!=null&&push.active()){if(push.ready())wake(c);return;}access=credential(c,key);generation=bindingGeneration;}
+        synchronized(LOCK){state=read(c,key);if(!selected(c,key,state)){closePush();return;}if(!networkEdge&&key.equals(pushKey)&&push!=null&&push.active())return;access=credential(c,key);generation=bindingGeneration;}
         phase=Phase.CONNECTING;changed();
         LibraryDiscovery.Host verified;
         if(networkEdge){verified=null;for(LibraryDiscovery.Host candidate:LibraryDiscovery.find())if(candidate.matches(state.getString("server_id"),state.getString("library_id"))){verified=candidate;break;}if(verified==null)throw new IOException("The paired Library was not discovered on this network. Reconnect Library explicitly.");}

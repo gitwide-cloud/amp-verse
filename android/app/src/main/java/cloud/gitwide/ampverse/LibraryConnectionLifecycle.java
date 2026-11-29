@@ -4,6 +4,11 @@ import java.util.Objects;
 
 /** Local lifecycle admission only: no timers, network requests, or automatic retry. */
 final class LibraryConnectionLifecycle {
+    /** Returning to the app does not retry a failed or already-live subscription. */
+    static final class Startup {
+        private boolean begun;
+        synchronized boolean begin(){if(begun)return false;begun=true;return true;}
+    }
     /** One worker drains actual requests, retaining the latest request made during a probe. */
     static final class Requests {
         private boolean running,pending,networkEdge;

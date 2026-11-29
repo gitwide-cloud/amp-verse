@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LibraryConnectionLifecycleTest {
+    @Test public void foregroundStartsOnceAndNeverRetriesWithoutExplicitRequest() {
+        LibraryConnectionLifecycle.Startup startup=new LibraryConnectionLifecycle.Startup();
+        LibraryConnectionLifecycle.Requests requests=new LibraryConnectionLifecycle.Requests();
+        assertTrue(startup.begin());assertTrue(requests.request(false));assertEquals(Boolean.FALSE,requests.next());assertNull(requests.next());
+        // The first connection has ended. Repeated foreground entries admit no replacement.
+        for(int i=0;i<10;i++){assertFalse(startup.begin());assertNull(requests.next());}
+        assertTrue(requests.request(false)); // Explicit reconnect still works.
+        assertEquals(Boolean.FALSE,requests.next());assertNull(requests.next());
+    }
     @Test public void latestSelectionDuringBlockedProbeIsRetainedWithoutRetry() {
         LibraryConnectionLifecycle.Requests requests=new LibraryConnectionLifecycle.Requests();
         assertTrue(requests.request(false));assertEquals(Boolean.FALSE,requests.next());
