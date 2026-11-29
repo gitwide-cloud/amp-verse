@@ -366,11 +366,19 @@ impl Transport {
             .header("x-amp-password", &self.password)
             .header("x-amp-server", &self.binding.server_id)
             .header("x-amp-library", &self.binding.library_id)
+            .config()
+            .http_status_as_error(false)
+            .build()
             .call()
-            .map_err(|_| "Playlist server unavailable or access denied; local changes retained")?;
+            .map_err(|_| "Playlist server unavailable; local changes retained")?;
+        let status = response.status().as_u16();
         let bytes = bounded(response.body_mut().as_reader(), MAX)?;
         if bytes.len() as u64 > MAX {
             return Err("Server playlist snapshot exceeds bound".into());
+        }
+        if status != 200 {
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            return Err(snapshot_failure(status, &body).into());
         }
         let result: Snapshot = serde_json::from_slice(&bytes).map_err(err)?;
         if result.protocol != 1
@@ -876,6 +884,16 @@ impl Client {
             ui.spinner();
         }
         ui.label(&self.status);
+    }
+}
+
+fn snapshot_failure(status: u16, body: &serde_json::Value) -> &'static str {
+    if status == 403 && body["code"] == "playlist_binding_changed" {
+        "Server pairing changed. Reconnect to the server and enable playlist sync again. Local edits are retained."
+    } else if status == 401 || status == 403 {
+        "Playlist access denied. Reconnect to the selected server; enter its access code if required. Local edits are retained."
+    } else {
+        "Playlist server unavailable; local edits are retained."
     }
 }
 
@@ -1424,10 +1442,24 @@ mod tests {
         assert!(Transport::new(&server.binding).unwrap().get().is_ok());
         let mut wrong = server.binding.clone();
         wrong.server_id = "not-the-selected-server".into();
-        assert!(Transport::new(&wrong).unwrap().get().is_err());
+        assert!(
+            Transport::new(&wrong)
+                .unwrap()
+                .get()
+                .err()
+                .unwrap()
+                .contains("Server pairing changed")
+        );
         wrong = server.binding.clone();
         wrong.library_id = "not-the-selected-library".into();
-        assert!(Transport::new(&wrong).unwrap().get().is_err());
+        assert!(
+            Transport::new(&wrong)
+                .unwrap()
+                .get()
+                .err()
+                .unwrap()
+                .contains("Server pairing changed")
+        );
         let root = server._dir.path().join("open-copy");
         std::fs::create_dir_all(root.join("ampdj")).unwrap();
         std::fs::copy(
@@ -1453,7 +1485,14 @@ mod tests {
             let mut unauthorized = server.binding.clone();
             unauthorized.password_required = false;
             unauthorized.secret.clear();
-            assert!(Transport::new(&unauthorized).unwrap().get().is_err());
+            assert!(
+                Transport::new(&unauthorized)
+                    .unwrap()
+                    .get()
+                    .err()
+                    .unwrap()
+                    .contains("access denied")
+            );
             assert!(!server.directory.join("playlist-sync/operations").exists());
         }
     }
