@@ -14,7 +14,7 @@ import java.util.List;
 
 /** Local references stay in place. Only AMP playlist downloads enter managed sync storage. */
 final class LibraryStore {
-    static List<MediaItem> read(Context context) {
+    static synchronized List<MediaItem> read(Context context) {
         List<MediaItem> items = new ArrayList<>();
         File index = new File(context.getFilesDir(), "ampdj/library.json");
         if(!index.exists())index=new File(context.getFilesDir(),"library.json");
@@ -67,7 +67,7 @@ final class LibraryStore {
         if(prep.isFile()||packedPrep!=null)try{android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-preparation",packedPrep!=null?packedPrep:new String(Files.readAllBytes(prep.toPath()),StandardCharsets.UTF_8));metadata.setExtras(extras);}catch(Exception error){throw new IllegalStateException("Cannot read prepared cues",error);}
         return new MediaItem.Builder().setMediaId(file.getName()).setUri(Uri.fromFile(file)).setMediaMetadata(metadata.build()).build();
     }
-    static void write(Context context, List<MediaItem> items) throws Exception {
+    static synchronized void write(Context context, List<MediaItem> items) throws Exception {
         JSONArray array = new JSONArray();
         for (MediaItem item : items) {
             if(item.localConfiguration==null)continue;
