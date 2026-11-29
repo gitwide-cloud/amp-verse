@@ -67,5 +67,5 @@ final class ModuleManager extends LinearLayout {
         if(installed!=null)dialog.setNeutralButton("Manage companion",(d,w)->new AlertDialog.Builder(a).setTitle(Modules.label(id)).setItems(new String[]{"Update from GitHub","Enable / disable","Uninstall companion"},(menu,n)->{if(n==0)Modules.download(a,id);else if(n==1){SharedPreferences prefs=a.getSharedPreferences("modules",0);boolean enabled=!prefs.getBoolean("enabled-"+id,true);prefs.edit().putBoolean("enabled-"+id,enabled).apply();Toast.makeText(a,enabled?"Enabled":"Disabled",Toast.LENGTH_SHORT).show();}else a.startActivity(new Intent(Intent.ACTION_DELETE,Uri.parse("package:"+Modules.BASE+"."+id)));}).setNegativeButton("Close",null).show());
         dialog.show();
     }
-    static void show(Activity a){ScrollView scroll=new ScrollView(a);scroll.addView(new ModuleManager(a));new AlertDialog.Builder(a).setTitle("AMP Add-ons").setView(scroll).setPositiveButton("Done",null).show();}
+    static void show(Activity a){ScrollView scroll=new ScrollView(a);scroll.addView(new ModuleManager(a));new AlertDialog.Builder(a).setTitle("Add-ons and updates").setView(scroll).setPositiveButton("Done",null).show();}
 }
