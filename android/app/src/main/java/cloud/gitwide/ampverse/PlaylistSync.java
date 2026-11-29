@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-/** Automatic playlist-only synchronization while this app process is alive; resume retries durable work. */
+/** Change-driven Library synchronization; disconnected work remains durable until an explicit reconnect. */
 final class PlaylistSync {
     private static final Object LOCK=new Object();
     private static final PlaylistSyncBoundary PUBLICATION=new PlaylistSyncBoundary();
@@ -68,7 +68,7 @@ final class PlaylistSync {
         phase=Phase.CONNECTING;changed();
         LibraryDiscovery.Host verified;
         if(networkEdge){verified=null;for(LibraryDiscovery.Host candidate:LibraryDiscovery.find())if(candidate.matches(state.getString("server_id"),state.getString("library_id"))){verified=candidate;break;}if(verified==null)throw new IOException("The paired Library was not discovered on this network. Reconnect Library explicitly.");}
-        else verified=LibraryDiscovery.probe(access.getString("base"));
+        else verified=LibraryDiscovery.paired(access.getString("base"),state.getString("server_id"),state.getString("library_id"),LibraryDiscovery::probe);
         if(!verified.matches(state.getString("server_id"),state.getString("library_id")))throw new IOException("Selected Library identity changed. No saved password was sent.");
         final LibraryEventStream[] source=new LibraryEventStream[1];
         source[0]=new LibraryEventStream(verified.base,access.getString("password"),verified.server,verified.library,new LibraryEventStream.Listener(){
@@ -174,16 +174,6 @@ final class PlaylistSync {
         }catch(Exception e){
             if(!active(c).equals(key))return;
             closePush();phase=Phase.DISCONNECTED;status="Library sync disconnected: "+(e.getMessage()==null?"connection unavailable":e.getMessage());changed();
-        }
-    }
-    private static void refreshCatalog(Context c,String key,PlaylistSyncHttp http)throws Exception {
-        synchronized(LOCK){JSONObject current=read(c,key);if(!selected(c,key,current)||current.optBoolean("catalog_loaded")&&current.optBoolean("catalog_verified"))return;if(current.optBoolean("catalog_loaded")){current.put("catalog_loaded",false);write(c,key,current);}}
-        PlaylistSyncCatalog.Result result=PlaylistSyncCatalog.fetch(offset->http.request("/api/studio/tracks?offset="+offset+"&limit=200",null),http.library);
-        synchronized(LOCK){
-            JSONObject state=read(c,key);if(!deliveryCurrent(c,key,state))return;
-            JSONObject catalog=result.entries,previous=state.getJSONObject("catalog");Iterator<String> oldKeys=previous.keys();
-            while(oldKeys.hasNext()){String old=oldKeys.next();if(!catalog.has(old))catalog.put(old,previous.get(old));}
-            state.put("catalog",catalog).put("catalog_loaded",true).put("catalog_verified",true).put("catalog_truncated",result.truncated);write(c,key,state);
         }
     }
     static JSONArray lists(Context c){JSONArray out=new JSONArray();String key=active(c);if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired"))continue;JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}out.put(row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_pending",e.has("desired")||e.has("pending")));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}

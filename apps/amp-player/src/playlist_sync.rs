@@ -352,7 +352,7 @@ impl Transport {
         }
         Ok(Self {
             agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(5)))
+                .timeout_global(Some(std::time::Duration::from_secs(5)))
                 .max_redirects(0)
                 .proxy(None)
                 .build()

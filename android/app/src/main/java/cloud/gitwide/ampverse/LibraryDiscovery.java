@@ -23,7 +23,7 @@ final class LibraryDiscovery {
         return new URI(uri.getScheme(),null,host,uri.getPort(),null,null,null).toString();
     }
     static Host fromStatus(String base,JSONObject status)throws Exception{
-        if(status.has("catalog_state")&&!"ready".equals(status.optString("catalog_state")))throw new IOException("The server Library is loading. It will reconnect when ready.");
+        if(status.has("catalog_state")&&!"ready".equals(status.optString("catalog_state")))throw new IOException("The server Library is loading. Reconnect when it is ready.");
         if(status.isNull("server_id")||status.isNull("library_id"))throw new IOException("The server Library is not ready yet.");
         String server=status.optString("server_id"),library=status.optString("library_id");JSONObject caps=status.optJSONObject("capabilities");
         if(server.isEmpty()||library.isEmpty()||caps==null||!"library_path_v1".equals(caps.optString("player_track_refs"))||!"library_path_v1".equals(caps.optString("playlist_snapshot")))throw new IOException("This host does not offer the server library");
@@ -55,13 +55,9 @@ final class LibraryDiscovery {
         Set<String> libraries=new HashSet<>();for(Host host:hosts)libraries.add(host.library);if(libraries.size()!=1)return null;
         Host selected=null;for(Host host:hosts)if(!host.passwordRequired&&(selected==null||host.server.compareTo(selected.server)<0))selected=host;return selected;
     }
-    static Host reconnect(String base,String server,String library)throws Exception{return reconnect(base,server,library,LibraryDiscovery::probe,CastDiscovery::find);}
-    static Host reconnect(String base,String server,String library,Probe probe,Nearby nearby)throws Exception{
-        try{Host remembered=probe.read(base);if(remembered.matches(server,library))return remembered;}catch(Exception unavailable){}
-        for(CastDiscovery.Server candidate:nearby.find()){
-            if(!candidate.id.startsWith(server+"/"))continue;
-            try{Host found=probe.read(candidate.url);if(found.matches(server,library))return found;}catch(Exception unavailable){}
-        }
-        throw new IOException("Paired library is unavailable. Saved playlists and edits are kept; no other server was selected.");
+    static Host paired(String base,String server,String library,Probe probe)throws Exception {
+        Host selected=probe.read(base);
+        if(!selected.matches(server,library))throw new IOException("Selected Library identity changed. Reconnect explicitly; no other server was selected.");
+        return selected;
     }
 }

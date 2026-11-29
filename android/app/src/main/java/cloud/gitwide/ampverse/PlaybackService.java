@@ -151,12 +151,11 @@ public final class PlaybackService extends MediaSessionService {
                 player.setWakeMode(isRadio(item)?C.WAKE_MODE_NETWORK:C.WAKE_MODE_LOCAL);
                 if(!isRadio(item)){cancelRadioRetry();radioAttempts=0;}
             }
-            @Override public void onPlaybackStateChanged(int state){phoneStateChanged();}
             @Override public void onMediaMetadataChanged(androidx.media3.common.MediaMetadata metadata){phoneStateChanged();}
             @Override public void onVolumeChanged(float volume){phoneStateChanged();}
             @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){phoneControlChanged();}
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error){retryRadio(player);}
-            @Override public void onPlaybackStateChanged(int state){bufferingSince=state==Player.STATE_BUFFERING?android.os.SystemClock.elapsedRealtime():0;if(state==Player.STATE_ENDED)retryRadio(player);}
+            @Override public void onPlaybackStateChanged(int state){phoneStateChanged();bufferingSince=state==Player.STATE_BUFFERING?android.os.SystemClock.elapsedRealtime():0;if(state==Player.STATE_ENDED)retryRadio(player);}
             @Override public void onIsPlayingChanged(boolean playing){if(playing){hlsReady=true;hlsAttemptSince=0;radioAttempts=0;cancelRadioRetry();}else{AudioDsp.spectrum=new float[24];AudioDsp.spectrumTime=0;}}
         });
         player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener(){

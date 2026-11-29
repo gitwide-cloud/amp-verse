@@ -43,16 +43,18 @@ final class LibraryEventStream implements AutoCloseable {
     private static final OkHttpClient HTTP=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(0,TimeUnit.MILLISECONDS).build();
     private final AtomicBoolean closed=new AtomicBoolean();
     private final Listener listener;
+    private final LibraryDiscovery.Probe probe;
     private final String base,password,server,library;
     private volatile Call call;
     private volatile boolean ready;
-    LibraryEventStream(String base,String password,String server,String library,Listener listener){this.base=base;this.password=password;this.server=server;this.library=library;this.listener=listener;}
+    LibraryEventStream(String base,String password,String server,String library,Listener listener){this(base,password,server,library,listener,LibraryDiscovery::probe);}
+    LibraryEventStream(String base,String password,String server,String library,Listener listener,LibraryDiscovery.Probe probe){this.base=base;this.password=password;this.server=server;this.library=library;this.listener=listener;this.probe=probe;}
     boolean active(){return !closed.get();}
     boolean ready(){return ready&&!closed.get();}
     void start(){
         Thread reader=new Thread(()->{
             try{
-                LibraryDiscovery.Host verified=LibraryDiscovery.probe(base);
+                LibraryDiscovery.Host verified=probe.read(base);
                 if(!verified.matches(server,library))throw new IOException("Selected Library identity changed; saved password was not sent");
                 if(closed.get())return;
                 Request.Builder request=new Request.Builder().url(base+"/api/library/events").header("Accept","text/event-stream").header("x-amp-server",server).header("x-amp-library",library);

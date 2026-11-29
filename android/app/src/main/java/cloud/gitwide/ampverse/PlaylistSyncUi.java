@@ -6,9 +6,8 @@ import androidx.media3.common.MediaItem;
 import java.util.*;
 import org.json.*;
 
-/** Explicit binding/review UI. Open editors own copies; polling never changes those drafts. */
+/** Explicit binding/review UI. Open editors own copies; incoming changes never overwrite those drafts. */
 final class PlaylistSyncUi {
-    private static final java.util.concurrent.atomic.AtomicBoolean LIBRARY_DISCOVERY=new java.util.concurrent.atomic.AtomicBoolean();
     private static void error(Activity a,Exception e){Toast.makeText(a,e.getMessage()==null?"Playlist operation failed":e.getMessage(),Toast.LENGTH_LONG).show();}
     static void authorize(Activity a,String base,String password,String server,String library){
         new AlertDialog.Builder(a).setTitle("Enable saved-playlist sync?").setMessage("Use this authorized host for normal and Smart Playlists? Saved edits synchronize automatically while AMP Verse is running and after reopening. Missing phone music is uploaded once for backup and server analysis. Existing originals are kept, and current playback is unchanged. An optional configured access code is encrypted in Android Keystore. Open LAN servers need no code. Other discovered stations cannot change this binding.\n\n"+base).setPositiveButton("Enable",(d,n)->{java.util.concurrent.ExecutorService work=java.util.concurrent.Executors.newSingleThreadExecutor();work.execute(()->{try{PlaylistSync.enable(a,base,password,server,library);a.runOnUiThread(()->Toast.makeText(a,"Sync enabled; checking saved playlists and missing phone music.",Toast.LENGTH_LONG).show());}catch(Exception e){a.runOnUiThread(()->error(a,e));}finally{work.shutdown();}});}).setNegativeButton("Cancel",null).show();
