@@ -25,6 +25,7 @@ public class LibrarySyncCardsDeviceTest {
         final ExecutorService clients=Executors.newCachedThreadPool();final Thread accept;
         final String identity="library-cards-"+UUID.randomUUID(),library="library-"+UUID.randomUUID();
         final List<String> requests=Collections.synchronizedList(new ArrayList<>());
+        final Map<String,JSONObject> published=new ConcurrentHashMap<>();
         final AtomicReference<Throwable> failure=new AtomicReference<>();
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{
@@ -35,9 +36,16 @@ public class LibrarySyncCardsDeviceTest {
         JSONObject ref(String path)throws Exception{return new JSONObject().put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path).put("library_id",library);}
         JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav")).put(ref("a.wav"))));}
         JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1"));}
+        JSONArray documents()throws Exception{JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));for(JSONObject entry:published.values())docs.put(entry);return docs;}
         void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
             if(path.equals("/api/status"))body=status();
-            else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm")));
+            else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",documents());
+            else if(path.equals("/api/sync/v1/playlist-operations")){
+                assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
+                int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture operation size");StringBuilder encoded=new StringBuilder();for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}
+                JSONObject operation=new JSONObject(encoded.toString()),canonical=new JSONObject().put("document_id",operation.getString("document_id")).put("kind",operation.getString("kind")).put("document_version",operation.getInt("document_version")).put("revision","fixture-"+operation.getString("operation_id")).put("document",operation.getJSONObject("document"));published.put(canonical.getString("document_id"),canonical);
+                body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
+            }
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
             else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
@@ -67,6 +75,7 @@ public class LibrarySyncCardsDeviceTest {
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
+        locals.edit().putString("lists","[]").commit();
         try(Fixture fixture=new Fixture()){
             PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject edm=list(c,"edm"),office=list(c,"Office mix");
             PhonePlaylists.save(c,new JSONObject().put("id","gospel-fixture").put("name","Gospel").put("songs",new JSONArray()).put("smart",false));
@@ -101,7 +110,7 @@ public class LibrarySyncCardsDeviceTest {
                 await(()->{AtomicBoolean shown=new AtomicBoolean();screen.onActivity(a->{View card=a.getWindow().getDecorView().findViewWithTag("library-playlist-"+edm.optString("id"));if(card!=null&&card.isLaidOut()){card.requestRectangleOnScreen(new android.graphics.Rect(0,0,card.getWidth(),card.getHeight()),true);android.graphics.Rect bounds=new android.graphics.Rect();shown.set(described(a.getWindow().getDecorView(),"Manage offline edm").getGlobalVisibleRect(bounds));}});return shown.get();});Thread.sleep(2200); // Let the short preparation toast finish before visual evidence.
                 CardScreenshots.capture("library-playlist-offline-ready.png");
                 screen.onActivity(a->{try{LibraryOffline.remove(a,edm);LibraryOffline.remove(a,office);}catch(Exception e){throw new AssertionError(e);}});assertNull(LibraryOffline.saved(c,edm));
-                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->!x.startsWith("GET ")||x.contains("/api/player/play?")||x.contains("/api/station/")));
+                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }
     }
