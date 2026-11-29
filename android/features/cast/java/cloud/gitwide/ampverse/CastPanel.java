@@ -29,6 +29,14 @@ class CastPanel extends LinearLayout {
     private Button selectedStation,controlSource;
     private TextView castPath,castBadge;
     private CastIdentity casting;
+    private final ExecutorService discoveryStatusWorkers=Executors.newFixedThreadPool(2);
+    private final java.util.Map<String,TextView> discoveredBadges=new java.util.LinkedHashMap<>();
+    private final java.util.Map<String,CastDiscovery.Server> discoveredHosts=new java.util.LinkedHashMap<>();
+    private final java.util.Map<String,Long> discoveredStatusAt=new java.util.HashMap<>();
+    private final java.util.Map<String,okhttp3.Call> discoveryStatusCalls=new java.util.HashMap<>();
+    private final okhttp3.OkHttpClient discoveryStatusHttp=new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(700,TimeUnit.MILLISECONDS).readTimeout(700,TimeUnit.MILLISECONDS).callTimeout(1200,TimeUnit.MILLISECONDS).build();
+    private int discoveryStatusGeneration;
+
     private Button chromecast,hostBroadcast,serverPlay,serverStop,stationPlaylist,phoneSend,phoneStop;
     private TextView phoneSendNote;
     private volatile boolean verified;
@@ -49,7 +57,7 @@ class CastPanel extends LinearLayout {
     private final java.util.List<TextView> feedbackViews=new java.util.ArrayList<>();
     private String stationName="AMP Cast";
     private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable poll=new Runnable(){public void run(){if(closed)return;if(!busy&&!polling){if(client!=null&&verified)refresh(false);else resumeConnection();}handler.postDelayed(this,3000);}};
+    private final Runnable poll=new Runnable(){public void run(){if(closed)return;refreshDiscoveredBadges();if(!busy&&!polling){if(client!=null&&verified)refresh(false);else resumeConnection();}handler.postDelayed(this,3000);}};
     CastPanel(Activity activity,Appearance colors,Listener listener) {
         super(activity);this.activity=activity;this.colors=colors;this.listener=listener;this.hostSession=CastHostSession.get(activity);
         setOrientation(VERTICAL);setPadding(dp(10),dp(10),dp(10),dp(10));setBackground(Chrome.panel(colors,false));
@@ -352,7 +360,7 @@ class CastPanel extends LinearLayout {
         }catch(RuntimeException unavailable){networkCallback=null;}
     }
     private void renderServers(java.util.List<CastDiscovery.Server> servers){
-        serverList.removeAllViews();
+        invalidateDiscoveredBadges();serverList.removeAllViews();
         CastHostSelection.Host saved=hostSession.selection.selected();
         if(saved!=null)serverList.addView(label("Your selected server · remembered across navigation",14));
         java.util.Map<String,Integer> counts=new java.util.HashMap<>(),shown=new java.util.HashMap<>();
@@ -361,6 +369,38 @@ class CastPanel extends LinearLayout {
             String name=server.name.trim().isEmpty()?"AMP Verse Server":server.name;
             if(counts.get(server.name)>1)name+=" ("+shown.merge(server.name,1,Integer::sum)+")";
             serverList.addView(action(name,()->{address.setText(server.url);password.setText("");connect(server.id);}));
+            {
+                String key=server.id+"|"+server.url;TextView badge=label("",13);badge.setTextColor(0xff082d16);badge.setBackgroundColor(0xff8ce6a9);badge.setTypeface(null,android.graphics.Typeface.BOLD);badge.setVisibility(GONE);serverList.addView(badge);discoveredHosts.put(key,server);discoveredBadges.put(key,badge);
+            }
+        }
+        refreshDiscoveredBadges();
+    }
+    private void invalidateDiscoveredBadges(){
+        discoveryStatusGeneration++;for(okhttp3.Call call:discoveryStatusCalls.values())call.cancel();discoveryStatusCalls.clear();discoveredStatusAt.clear();discoveredHosts.clear();discoveredBadges.clear();
+    }
+    private void refreshDiscoveredBadges(){
+        if(closed)return;final long now=android.os.SystemClock.elapsedRealtime();final int generation=discoveryStatusGeneration;
+        for(java.util.Map.Entry<String,CastDiscovery.Server> entry:discoveredHosts.entrySet()){
+            final String key=entry.getKey();Long checked=discoveredStatusAt.get(key);if(checked!=null&&now-checked<15000||discoveryStatusCalls.containsKey(key))continue;
+            if(discoveryStatusCalls.size()>=2)break;
+            final TextView badge=discoveredBadges.get(key);badge.setVisibility(GONE);final CastDiscovery.Server host=entry.getValue();
+            final okhttp3.Call call=discoveryStatusHttp.newCall(new okhttp3.Request.Builder().url(host.url+"/api/status").build());discoveryStatusCalls.put(key,call);discoveredStatusAt.put(key,now);
+            discoveryStatusWorkers.execute(()->{
+                JSONObject snapshot=null;
+                try(okhttp3.Response response=call.execute()){
+                    if(response.code()==200&&response.body()!=null)try(java.io.InputStream input=response.body().byteStream();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
+                        byte[] buffer=new byte[2048];int count;while((count=input.read(buffer))!=-1){if(bytes.size()+count>65536)throw new java.io.IOException("Status too large");bytes.write(buffer,0,count);}snapshot=new JSONObject(bytes.toString("UTF-8"));
+                    }
+                }catch(Exception ignored){}
+                final JSONObject result=snapshot;final long received=android.os.SystemClock.elapsedRealtime();
+                activity.runOnUiThread(()->{
+                    if(closed||generation!=discoveryStatusGeneration)return;discoveryStatusCalls.remove(key);discoveredStatusAt.put(key,received);
+                    CastIdentity identity=result==null?null:CastIdentity.discovered(result,host.id,received,android.os.SystemClock.elapsedRealtime());
+                    boolean active=identity!=null&&!identity.badge.isEmpty();badge.setText(active?identity.badge+" · "+identity.receivers:"");badge.setVisibility(active?VISIBLE:GONE);
+                    refreshDiscoveredBadges();
+                    if(active)handler.postDelayed(()->{if(!closed&&generation==discoveryStatusGeneration){badge.setVisibility(GONE);discoveredStatusAt.remove(key);refreshDiscoveredBadges();}},15000);
+                });
+            });
         }
     }
     void findServers() {
@@ -373,5 +413,5 @@ class CastPanel extends LinearLayout {
                 :"Choose a server to connect. Previously selected host is unchanged.";
         });
     }
-    void close(){if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
+    void close(){invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
 }

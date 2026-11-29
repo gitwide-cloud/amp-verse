@@ -19,5 +19,9 @@ final class CastIdentity {
   }
   return new CastIdentity(host+" · "+source,receivers.toString(),badges.toString(),"player".equals(cast.optString("control_target")));
  }
+ static CastIdentity discovered(JSONObject snapshot,String identity,long received,long now){
+  if(now<received||now-received>=15000||!identity.equals(snapshot.optString("server_id")+"/"+snapshot.optString("station_id")))return null;
+  return read(snapshot);
+ }
  static String label(String value,String fallback){String clean=value.replaceAll("[\\p{Cntrl}\\p{Cf}]"," ").trim();if(clean.isEmpty()||clean.length()>100||clean.contains("://")||clean.matches(".*\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b.*")||clean.contains("@"))return fallback;return clean;}
 }
