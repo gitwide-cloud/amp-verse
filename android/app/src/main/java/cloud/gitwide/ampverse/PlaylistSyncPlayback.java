@@ -12,6 +12,7 @@ final class PlaylistSyncPlayback {
         if (!current.selected()) throw new IOException("Selected server changed; reopen the playlist before playing");
     }
     private static void identity(JSONObject status, String server, String library) throws Exception {
+        if(status.has("catalog_state")&&!"ready".equals(status.optString("catalog_state")))throw new IOException("Server Library is loading. Try again when it is ready; current playback was kept.");
         if (!server.equals(status.optString("server_id")) || !library.equals(status.optString("library_id")))
             throw new IOException("Server pairing changed; reconnect before playing this playlist");
         JSONObject caps = status.optJSONObject("capabilities");

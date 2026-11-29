@@ -23,6 +23,8 @@ final class LibraryDiscovery {
         return new URI(uri.getScheme(),null,host,uri.getPort(),null,null,null).toString();
     }
     static Host fromStatus(String base,JSONObject status)throws Exception{
+        if(status.has("catalog_state")&&!"ready".equals(status.optString("catalog_state")))throw new IOException("The server Library is loading. It will reconnect when ready.");
+        if(status.isNull("server_id")||status.isNull("library_id"))throw new IOException("The server Library is not ready yet.");
         String server=status.optString("server_id"),library=status.optString("library_id");JSONObject caps=status.optJSONObject("capabilities");
         if(server.isEmpty()||library.isEmpty()||caps==null||!"library_path_v1".equals(caps.optString("player_track_refs"))||!"library_path_v1".equals(caps.optString("playlist_snapshot")))throw new IOException("This host does not offer the server library");
         JSONObject casting=status.optJSONObject("casting");String name=status.optString("host_label",casting==null?"":casting.optString("host_label"));

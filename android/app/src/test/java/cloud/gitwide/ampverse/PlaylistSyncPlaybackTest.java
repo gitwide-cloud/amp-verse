@@ -46,5 +46,9 @@ public class PlaylistSyncPlaybackTest {
                 fail("Unavailable selection must not replace playback");
             } catch(IOException expected){assertTrue(expected.getMessage().contains(empty?"Current playback was kept":"pairing changed"));}
         }
+    }    @Test public void loadingCatalogIsNotMistakenForChangedPairing()throws Exception{
+        try{PlaylistSyncPlayback.resolve(path->status().put("catalog_state","starting").put("library_id",JSONObject.NULL),()->true,"server-A","library-A",envelope(false));fail("Loading library must wait");}
+        catch(IOException expected){assertTrue(expected.getMessage().contains("loading"));assertFalse(expected.getMessage().contains("pairing changed"));}
     }
+
 }
