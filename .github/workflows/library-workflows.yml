@@ -42,3 +42,6 @@ jobs:
       - name: Desktop private assets, local destinations and Remote
         if: success() || failure()
         run: python tools/verify_library_contracts.py desktop
+      - name: Strict integrated code checks
+        if: success() || failure()
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
