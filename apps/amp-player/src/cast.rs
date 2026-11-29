@@ -73,7 +73,13 @@ impl Client {
             .agent
             .get(format!("{}/api/status", self.base))
             .call()
-            .map_err(failure)?
+            .map_err(|error| match error {
+                ureq::Error::StatusCode(503) => {
+                    "The server music library is loading or temporarily unavailable. Retry shortly."
+                        .into()
+                }
+                other => failure(other),
+            })?
             .body_mut()
             .read_json::<Status>()
             .map_err(failure)?;
@@ -138,6 +144,7 @@ impl Client {
                 "Access denied. Enter the server's admin password and reconnect.".into()
             }
             ureq::Error::StatusCode(409) => "The server music folder is empty.".into(),
+            ureq::Error::StatusCode(503) => "The server is not ready. Its music library may still be loading; refresh its status and retry shortly.".into(),
             other => failure(other),
         })?;
         Ok(())

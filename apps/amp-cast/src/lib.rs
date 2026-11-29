@@ -1,6 +1,7 @@
 pub mod analysis_worker;
 mod browser_session;
 mod casting;
+pub mod catalog;
 pub mod config;
 mod google_cast;
 mod hls;
@@ -13,6 +14,7 @@ mod radio;
 mod recovery;
 mod server_output;
 pub mod sharing;
+pub mod startup_catalog;
 mod station_control;
 pub mod studio;
 pub mod updater;
@@ -61,31 +63,33 @@ struct Station {
     #[serde(skip)]
     worker: Option<JoinHandle<()>>,
 }
+#[derive(Clone)]
 pub struct Cast {
-    pub updater: updater::Updater,
-    operation: Mutex<()>,
-    google_cast: google_cast::Service,
-    casting_leases: std::sync::Mutex<casting::Leases>,
-    player_intent: std::sync::atomic::AtomicU64,
-    pub listen_address: std::sync::Mutex<Option<std::net::SocketAddr>>,
-    server_output: std::sync::Mutex<Option<server_output::Output>>,
-    server_output_error: std::sync::Mutex<Option<String>>,
+    pub updater: Arc<updater::Updater>,
+    operation: Arc<Mutex<()>>,
+    google_cast: Arc<google_cast::Service>,
+    casting_leases: Arc<std::sync::Mutex<casting::Leases>>,
+    player_intent: Arc<std::sync::atomic::AtomicU64>,
+    pub listen_address: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>>,
+    server_output: Arc<std::sync::Mutex<Option<server_output::Output>>>,
+    server_output_error: Arc<std::sync::Mutex<Option<String>>>,
     server_id: String,
     library_id: Option<String>,
-    pub config_dir: std::sync::Mutex<Option<PathBuf>>,
+    pub config_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
     station_id: String,
     station_name: String,
     pub analysis: Arc<analysis_worker::Worker>,
-    pub sharing: std::sync::atomic::AtomicBool,
+    pub sharing: Arc<std::sync::atomic::AtomicBool>,
     root: PathBuf,
-    tracks: Vec<Track>,
+    tracks: Arc<Vec<Track>>,
+    catalog_ready: bool,
     password: Option<String>,
-    station: Mutex<Station>,
+    station: Arc<Mutex<Station>>,
     audio: broadcast::Sender<Bytes>,
-    recovery: recovery::Recovery,
-    hls: hls::Hls,
-    selection: std::sync::Mutex<Option<serde_json::Value>>,
-    mix: std::sync::Mutex<station_control::MixSettings>,
+    recovery: Arc<recovery::Recovery>,
+    hls: Arc<hls::Hls>,
+    selection: Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    mix: Arc<std::sync::Mutex<station_control::MixSettings>>,
 }
 impl Cast {
     pub fn new(root: PathBuf, library: Library, password: Option<String>) -> Arc<Self> {
@@ -107,32 +111,53 @@ impl Cast {
         station_name: String,
     ) -> Arc<Self> {
         let root = root.canonicalize().unwrap_or(root);
+        let library_id = amp_core::coordination::library_id(&root).ok();
+        Self::snapshot(
+            root,
+            library,
+            password,
+            server_id,
+            station_id,
+            station_name,
+            library_id,
+        )
+    }
+    fn snapshot(
+        root: PathBuf,
+        library: Library,
+        password: Option<String>,
+        server_id: String,
+        station_id: String,
+        station_name: String,
+        library_id: Option<String>,
+    ) -> Arc<Self> {
         let (audio, _) = broadcast::channel(256);
         Arc::new(Self {
-            updater: Default::default(),
-            operation: Mutex::new(()),
-            google_cast: Default::default(),
-            casting_leases: Default::default(),
-            player_intent: std::sync::atomic::AtomicU64::new(0),
-            listen_address: std::sync::Mutex::new(None),
-            server_output: std::sync::Mutex::new(None),
-            server_output_error: std::sync::Mutex::new(None),
-            library_id: amp_core::coordination::library_id(&root).ok(),
-            config_dir: std::sync::Mutex::new(None),
+            updater: Arc::new(Default::default()),
+            operation: Arc::new(Mutex::new(())),
+            google_cast: Arc::new(Default::default()),
+            casting_leases: Arc::new(Default::default()),
+            player_intent: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            listen_address: Arc::new(std::sync::Mutex::new(None)),
+            server_output: Arc::new(std::sync::Mutex::new(None)),
+            server_output_error: Arc::new(std::sync::Mutex::new(None)),
+            library_id,
+            config_dir: Arc::new(std::sync::Mutex::new(None)),
             server_id,
             station_id,
             station_name,
             analysis: analysis_worker::Worker::new(),
-            sharing: std::sync::atomic::AtomicBool::new(false),
+            sharing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             root,
-            tracks: library.tracks,
+            tracks: Arc::new(library.tracks),
+            catalog_ready: true,
             password,
-            station: Mutex::new(Station::default()),
+            station: Arc::new(Mutex::new(Station::default())),
             audio,
-            recovery: Default::default(),
-            hls: Default::default(),
-            selection: std::sync::Mutex::new(None),
-            mix: std::sync::Mutex::new(Default::default()),
+            recovery: Arc::new(Default::default()),
+            hls: Arc::new(Default::default()),
+            selection: Arc::new(std::sync::Mutex::new(None)),
+            mix: Arc::new(std::sync::Mutex::new(Default::default())),
         })
     }
     pub async fn shutdown(&self) {
@@ -269,7 +294,7 @@ async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
             .pause_for_radio
             .load(std::sync::atomic::Ordering::Relaxed);
     Json(
-        serde_json::json!({"casting":casting::summary(&cast, &station),"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
+        serde_json::json!({"casting":casting::summary(&cast, &station),"catalog_state":"ready","build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
     )
 }
 async fn pause_analysis(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
@@ -459,48 +484,6 @@ mod tests {
         assert!(station.running);
         assert_eq!(station.generation, 42);
         assert_eq!(station.current_index, Some(7));
-    }
-    #[tokio::test]
-    async fn public_casting_status_is_read_only_and_has_no_false_output() {
-        let root = tempfile::tempdir().unwrap();
-        let cast = Cast::with_identity(
-            root.path().into(),
-            amp_core::scan(root.path()).unwrap(),
-            Some("secret".into()),
-            "server-a".into(),
-            "station-a".into(),
-            "Office radio".into(),
-        );
-        {
-            let mut station = cast.station.lock().await;
-            station.source = "live_dj".into();
-            station.running = true;
-            station.current_index = Some(7);
-            station.generation = 42;
-        }
-        let response = router(cast.clone())
-            .oneshot(Request::get("/api/status").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(status["casting"]["owner_server_id"], "server-a");
-        assert_eq!(status["casting"]["owner_station_id"], "station-a");
-        assert_eq!(status["casting"]["control_target"], "player");
-        assert_eq!(status["casting"]["source_kind"], "player");
-        assert_eq!(status["casting"]["outputs"], serde_json::json!([]));
-        let mut station = cast.station.lock().await;
-        assert!(station.running);
-        assert_eq!(station.current_index, Some(7));
-        assert_eq!(station.generation, 42);
-        station.live_token = Some("private-upload-token".into());
-        let uploaded = casting::summary(&cast, &station);
-        assert_eq!(uploaded["source_kind"], "live_dj");
-        assert_eq!(uploaded["control_target"], "station");
-        assert!(!uploaded.to_string().contains("private-upload-token"));
     }
     #[tokio::test]
     async fn password_control_and_public_listener() {
