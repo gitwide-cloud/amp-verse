@@ -42,11 +42,33 @@ fn wait(pid: u32) -> Result<(), String> {
     }
     Ok(())
 }
+/// Replace the Linux service main process only after its listeners have drained.
+#[cfg(target_os = "linux")]
+pub fn in_place_command(
+    command: std::process::Command,
+    job: &std::path::Path,
+) -> std::process::Command {
+    let mut handoff = std::process::Command::new(command.get_program());
+    handoff.arg("--in-place").arg(job);
+    handoff
+}
 fn run() -> Result<(), String> {
-    let path = PathBuf::from(std::env::args_os().nth(1).ok_or("Missing update job")?);
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next().ok_or("Missing update job")?;
+    let in_place = cfg!(target_os = "linux") && first == "--in-place";
+    let path = PathBuf::from(if in_place {
+        args.next().ok_or("Missing update job")?
+    } else {
+        first
+    });
     let job: Job = serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    wait(job.parent)?;
+    if in_place && !job.server {
+        return Err("In-place update requires a server job".into());
+    }
+    if !in_place {
+        wait(job.parent)?;
+    }
     let outcome = crate::package::install(&job.stage, &job.destination, &job.files);
     if outcome.is_ok() && !job.server {
         // Older local launchers copy this staged file on every launch. A stale
@@ -75,7 +97,11 @@ fn run() -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         restart.creation_flags(0x08000000); // Keep a headless server headless.
     }
-    restart.spawn().map_err(|e| e.to_string())?;
+    // The handoff keeps systemd's main PID, cgroup and supervision intact.
+    // Failed transactions also exec the restored server, after recording failure.
+    if !in_place {
+        restart.spawn().map_err(|e| e.to_string())?;
+    }
     // Reclaim the owned download/staging directory after applying the transaction.
     // On Windows the running helper itself remains locked until it exits; large
     // archives and extracted payloads must not accumulate between updates.
@@ -97,6 +123,11 @@ fn run() -> Result<(), String> {
             }
         }
         let _ = std::fs::remove_dir(job_root);
+    }
+    #[cfg(target_os = "linux")]
+    if in_place {
+        use std::os::unix::process::CommandExt;
+        return Err(format!("Could not restart server: {}", restart.exec()));
     }
     outcome
 }

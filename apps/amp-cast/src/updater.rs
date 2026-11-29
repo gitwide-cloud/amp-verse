@@ -9,6 +9,8 @@ pub struct Updater {
     state: std::sync::Mutex<Value>,
     committed: AtomicBool,
     pub exit: tokio::sync::Notify,
+    #[cfg(target_os = "linux")]
+    handoff: std::sync::Mutex<Option<std::process::Command>>,
 }
 fn available() -> bool {
     std::env::current_exe()
@@ -181,6 +183,14 @@ fn prepare(cast: &Cast) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    #[cfg(target_os = "linux")]
+    {
+        // A systemd service must keep its main PID alive: exiting would kill
+        // every child in its cgroup before the transaction could complete.
+        command = amp_updater::helper::in_place_command(command, &job);
+        *cast.updater.handoff.lock().unwrap() = Some(command);
+    }
+    #[cfg(not(target_os = "linux"))]
     command
         .spawn()
         .map_err(|e| format!("Could not start updater: {e}"))?;
@@ -240,7 +250,9 @@ async fn optional_signal<E>(signal: impl std::future::Future<Output = Result<(),
 }
 pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::io::Result<()> {
     let app = super::router(cast.clone());
-    drain(listener,app,async move {
+    #[cfg(target_os = "linux")]
+    let shutdown_cast = cast.clone();
+    let result = drain(listener,app,async move {
         #[cfg(unix)] {
             let mut terminate=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
             tokio::select!{_=optional_signal(tokio::signal::ctrl_c())=>{},_=terminate.recv()=>{},_=cast.updater.exit.notified()=>{}}
@@ -248,7 +260,13 @@ pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::i
         #[cfg(not(unix))]
         tokio::select!{_=optional_signal(tokio::signal::ctrl_c())=>{},_=cast.updater.exit.notified()=>{}};
         cast.analysis.stop();cast.shutdown().await;
-    },std::time::Duration::from_secs(3)).await
+    },std::time::Duration::from_secs(3)).await;
+    #[cfg(target_os = "linux")]
+    if let Some(mut command) = shutdown_cast.updater.handoff.lock().unwrap().take() {
+        use std::os::unix::process::CommandExt;
+        return Err(command.exec());
+    }
+    result
 }
 
 #[cfg(test)]
