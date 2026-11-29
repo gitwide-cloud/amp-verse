@@ -92,8 +92,9 @@ impl Catalog {
                     if !public_audio && !matches!(path, "/api/status" | "/api/playlist" | "/listen.mp3" | "/amp-protected.mp3") && !cast.authorized(request.headers()) {
                         return Ok(StatusCode::UNAUTHORIZED.into_response());
                     }
-                    return Ok((StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2"), ("cache-control", "no-store")],
-                        Json(serde_json::json!({"code":if host.failed.load(std::sync::atomic::Ordering::Relaxed) {"catalog_unavailable"} else {"catalog_loading"},"catalog_state":if host.failed.load(std::sync::atomic::Ordering::Relaxed) {"unavailable"} else {"loading"},"server_id":cast.server_id,"station_id":cast.station_id,"error":if host.failed.load(std::sync::atomic::Ordering::Relaxed) {"The server cannot read its music library. Check that the music source is online; the server will retry."} else {"The server music library is loading. Retry shortly."}}))).into_response());
+                    let failed = host.failed.load(std::sync::atomic::Ordering::Relaxed);
+                    return Ok((StatusCode::SERVICE_UNAVAILABLE, [("retry-after", if failed {"60"} else {"2"}), ("cache-control", "no-store")],
+                        Json(serde_json::json!({"code":if failed {"catalog_unavailable"} else {"catalog_loading"},"catalog_state":if failed {"unavailable"} else {"loading"},"server_id":cast.server_id,"station_id":cast.station_id,"error":if failed {"The server cannot read its music library. Check that the music source is online; the server will retry."} else {"The server music library is loading. Retry shortly."}}))).into_response());
                 }
                 app.oneshot(request).await
             }
@@ -104,48 +105,52 @@ impl Catalog {
 pub async fn serve<F>(
     listener: tokio::net::TcpListener,
     host: Arc<Catalog>,
-    mut load: F,
+    load: F,
 ) -> std::io::Result<()>
 where
-    F: FnMut() -> Result<(PathBuf, Library, String), String> + Send + 'static,
+    F: Fn() -> Result<(PathBuf, Library, String), String> + Send + Sync + 'static,
+{
+    serve_with_retry(listener, host, load, std::time::Duration::from_secs(60)).await
+}
+async fn serve_with_retry<F>(
+    listener: tokio::net::TcpListener,
+    host: Arc<Catalog>,
+    load: F,
+    retry_delay: std::time::Duration,
+) -> std::io::Result<()>
+where
+    F: Fn() -> Result<(PathBuf, Library, String), String> + Send + Sync + 'static,
 {
     let initial = host.current();
     let loader_host = host.clone();
+    // Retain a reusable loader outside the task that can panic. A JoinError must
+    // not destroy the only copy and strand an otherwise healthy HTTP service.
+    let load = Arc::new(load);
     let bootstrap = tokio::spawn(async move {
         loop {
-            match tokio::task::spawn_blocking(move || {
-                let result = load();
-                (load, result)
-            })
-            .await
-            {
-                Ok((next_load, outcome)) => {
-                    load = next_load;
-                    match outcome {
-                        Ok((root, library, identity)) => {
-                            loader_host.publish_initial(root, library, identity).await;
-                            break;
-                        }
-                        Err(error) => {
-                            loader_host
-                                .failed
-                                .store(true, std::sync::atomic::Ordering::Relaxed);
-                            eprintln!("Catalog unavailable; last ready snapshot retained: {error}");
-                            if loader_host.current().catalog_ready {
-                                break;
-                            }
-                        }
-                    }
-                }
-                Err(error) => {
-                    loader_host
-                        .failed
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    eprintln!("Catalog worker failed: {error}");
+            let attempt = load.clone();
+            let failure = match tokio::task::spawn_blocking(move || attempt()).await {
+                Ok(Ok((root, library, identity))) => {
+                    loader_host.publish_initial(root, library, identity).await;
                     break;
                 }
+                Ok(Err(error)) => format!("Catalog source unavailable: {error}"),
+                Err(error) => format!("Catalog blocking worker failed: {error}"),
+            };
+            // A warm refresh failure cannot change ready state or initiate a
+            // second live publication. Cold failures (including panic) retry.
+            if loader_host.current().catalog_ready {
+                eprintln!("{failure}; ready catalog retained, disk refresh stopped");
+                break;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            loader_host
+                .failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            eprintln!(
+                "{failure}; retrying cold bootstrap in {} seconds",
+                retry_delay.as_secs()
+            );
+            tokio::time::sleep(retry_delay).await;
         }
     });
     let result = updater::serve_router(listener, initial, host.router()).await;
@@ -185,10 +190,11 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let (entered, ready) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
-        let mut entered = Some(entered);
+        let entered = std::sync::Mutex::new(Some(entered));
+        let blocked = std::sync::Mutex::new(blocked);
         let task = tokio::spawn(serve(listener, host.clone(), move || {
-            entered.take().unwrap().send(()).unwrap();
-            blocked.recv().unwrap();
+            entered.lock().unwrap().take().unwrap().send(()).unwrap();
+            blocked.lock().unwrap().recv().unwrap();
             Ok((path.clone(), library(&["A", "B"]), "library".into()))
         }));
         ready.await.unwrap();
@@ -498,5 +504,68 @@ mod tests {
         assert!(!status.contains("library_id"));
         task.abort();
         let _ = task.await;
+    }
+    #[tokio::test]
+    async fn loader_panic_keeps_http_alive_and_retries_to_ready() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_path_buf();
+        let host = Catalog::loading(
+            path.clone(),
+            None,
+            "server".into(),
+            "station".into(),
+            "Radio".into(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = attempts.clone();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let blocked = std::sync::Mutex::new(blocked);
+        let task = tokio::spawn(serve_with_retry(
+            listener,
+            host.clone(),
+            move || {
+                if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                    panic!("injected catalog panic");
+                }
+                blocked.lock().unwrap().recv().unwrap();
+                Ok((path.clone(), library(&["Recovered"]), "library".into()))
+            },
+            std::time::Duration::from_millis(10),
+        ));
+        let retried = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while attempts.load(Ordering::SeqCst) < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        if retried.is_ok() {
+            assert!(get(address, "/health").await.starts_with("HTTP/1.1 200"));
+            let unavailable = get(address, "/api/status").await;
+            assert!(unavailable.starts_with("HTTP/1.1 503"));
+            assert!(unavailable.contains("catalog_unavailable"));
+        }
+        let _ = release.send(());
+        if retried.is_ok() {
+            tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                while !host.current().catalog_ready {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let ready = get(address, "/api/status").await;
+            assert!(ready.starts_with("HTTP/1.1 200"));
+            assert!(ready.contains("\"server_id\":\"server\""));
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        }
+        task.abort();
+        let _ = task.await;
+        assert!(
+            retried.is_ok(),
+            "panicked catalog loader was lost instead of retried"
+        );
     }
 }

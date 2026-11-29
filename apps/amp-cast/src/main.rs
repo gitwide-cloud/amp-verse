@@ -1,5 +1,5 @@
+use amp_cast::startup_catalog;
 use std::{net::SocketAddr, path::PathBuf};
-mod startup_catalog;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -131,18 +131,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Handle::current();
     let loader_host = host.clone();
     amp_cast::catalog::serve(listener, host, move || {
-        // All network-backed path/identity work happens after HTTP is available.
-        let root = root.canonicalize().map_err(|e| e.to_string())?;
-        amp_core::coordination::device_id()?;
-        let identity = amp_core::coordination::library_id(&root)?;
-        if let Some(cached) = startup_catalog::load(&catalog_file, &root) {
-            runtime.block_on(loader_host.publish_initial(root.clone(), cached, identity.clone()));
-        }
-        let library = amp_core::scan(&root).map_err(|e| e.to_string())?;
-        if let Err(error) = startup_catalog::save(&catalog_file, &root, &library) {
-            eprintln!("Catalog refresh could not be saved: {error}");
-        }
-        Ok((root, library, identity))
+        startup_catalog::load_initial(&loader_host, &runtime, &root, &catalog_file)
     })
     .await?;
     Ok(())

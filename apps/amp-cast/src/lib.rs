@@ -13,6 +13,7 @@ mod radio;
 mod recovery;
 mod server_output;
 pub mod sharing;
+pub mod startup_catalog;
 mod station_control;
 pub mod studio;
 pub mod updater;
