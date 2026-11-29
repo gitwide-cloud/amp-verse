@@ -2,6 +2,7 @@ pub mod analysis_worker;
 mod browser_session;
 mod casting;
 pub mod catalog;
+mod catalog_reload;
 pub mod config;
 mod google_cast;
 mod hls;
