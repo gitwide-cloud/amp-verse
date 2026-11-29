@@ -75,6 +75,7 @@ struct Shared {
     view: status_events::Tracked<View>,
     cancel: AtomicBool,
     valid: AtomicBool,
+    revoked: tokio::sync::watch::Sender<bool>,
     done: AtomicBool,
     socket: StdMutex<Option<TcpStream>>,
     diagnostics: Diagnostics,
@@ -98,6 +99,10 @@ impl Default for Diagnostics {
     }
 }
 impl Shared {
+    fn revoke(&self) {
+        self.valid.store(false, Relaxed);
+        self.revoked.send_replace(true);
+    }
     fn snapshot(&self) -> View {
         let mut v = self.view.lock().unwrap().clone();
         v.stream_requests = self.diagnostics.requests.load(Relaxed);
@@ -134,7 +139,7 @@ struct Controller {
 impl Drop for Controller {
     fn drop(&mut self) {
         self.shared.cancel.store(true, Relaxed);
-        self.shared.valid.store(false, Relaxed);
+        self.shared.revoke();
         if let Some(socket) = self.shared.socket.lock().unwrap().as_ref() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
@@ -186,7 +191,7 @@ impl Service {
     }
     fn stop(&self) {
         if let Some(c) = self.controller.lock().unwrap().as_ref() {
-            c.shared.valid.store(false, Relaxed);
+            c.shared.revoke();
             c.shared.cancel.store(true, Relaxed);
             let mut v = c.shared.view.lock().unwrap();
             if !["stopped", "error", "idle"].contains(&v.state.as_str()) {
@@ -430,6 +435,7 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         ),
         cancel: AtomicBool::new(false),
         valid: AtomicBool::new(true),
+        revoked: tokio::sync::watch::channel(false).0,
         done: AtomicBool::new(false),
         socket: StdMutex::new(None),
         diagnostics: Diagnostics::default(),
@@ -441,7 +447,7 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
     c.status_events.publish(status_events::Topic::Status);
     std::thread::spawn(move || {
         let result = control(device, url, shared.clone());
-        shared.valid.store(false, Relaxed);
+        shared.revoke();
         shared.socket.lock().unwrap().take();
         if let Err(error) = result {
             let mut view = shared.view.lock().unwrap();
@@ -477,9 +483,10 @@ async fn stream(State(c): State<Arc<Cast>>, Path(token): Path<String>) -> Respon
     }
     shared.diagnostics.requests.fetch_add(1, Relaxed);
     let mut source_changes = c.status_events.subscribe();
+    let mut revoked = shared.revoked.subscribe();
     let body = async_stream::stream! {loop{
      if !c.google_cast.valid(&token){break}
-     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},change=source_changes.changed()=>{if change.is_err()||!c.station.lock().await.running{break}}}
+     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},_=revoked.changed()=>break,change=source_changes.changed()=>{if change.is_err()||!c.station.lock().await.running{break}}}
     }};
     (
         [
@@ -686,7 +693,7 @@ fn session_with_limits(
     let mut buffering: Option<Instant> = None;
     loop {
         if shared.cancel.load(Relaxed) && stopping.is_none() {
-            shared.valid.store(false, Relaxed);
+            shared.revoke();
             if let Some((_, id)) = &app {
                 wire.send(
                     RECEIVER,
@@ -817,6 +824,7 @@ mod tests {
             ),
             cancel: AtomicBool::new(false),
             valid: AtomicBool::new(true),
+            revoked: tokio::sync::watch::channel(false).0,
             done: AtomicBool::new(false),
             socket: StdMutex::new(None),
             diagnostics: Diagnostics::default(),
