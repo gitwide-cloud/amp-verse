@@ -63,6 +63,7 @@ mod organized_library;
 use dj_logic as performance;
 mod playback_owner;
 mod player_sequence;
+pub mod library_assets;
 mod playlist_sync;
 mod playlist_sync_secret;
 mod podcast_cache;
