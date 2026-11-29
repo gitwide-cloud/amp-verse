@@ -239,7 +239,13 @@ async fn optional_signal<E>(signal: impl std::future::Future<Output = Result<(),
     }
 }
 pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::io::Result<()> {
-    let app = super::router(cast.clone());
+    serve_router(listener, cast.clone(), super::router(cast)).await
+}
+pub(crate) async fn serve_router(
+    listener: tokio::net::TcpListener,
+    cast: Arc<Cast>,
+    app: Router,
+) -> std::io::Result<()> {
     drain(listener,app,async move {
         #[cfg(unix)] {
             let mut terminate=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
