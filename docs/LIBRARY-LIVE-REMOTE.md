@@ -26,3 +26,17 @@ User acceptance contract, clarified 2026-11-29. These are requirements, not a cl
 ## Navigation preservation
 
 Keep Settings, remove its Updates section, and rename the existing Add-ons entry/window to Add-ons and updates. Leave the add-on cards, tabs and update/install behavior unchanged.
+
+## Change delivery and explicit failure
+
+- Library definitions, preparation status, Remote state and server tasks use subscriptions and actual change notifications. No scheduled GET loops, periodic library scans or automatic retry loops.
+- A subscription delivers one initial snapshot, then meaningful changes. Coalesced notifications carry per-kind counters so an intervening playlist change is not lost behind analysis progress.
+- App-managed shared-storage commits notify peer servers directly. Native filesystem notifications supplement external edits; NAS notification support is not assumed.
+- Startup, an explicit reconnect and an actual network-availability change may perform one discovery/connection attempt. Disconnection stays visible until one of those triggers. An older server without the required protocol shows update required.
+- Saved passwords are sent only after verifying the selected server and collection. A failed selected authority never silently switches to another server or endpoint.
+- Server stream, downloaded offline copy and retained phone originals are explicit playback choices. A failed stream does not silently replace the source with cached or phone audio. Current playback and retained drafts survive disconnection.
+- Local animation/audio clocks, bounded request deadlines and audio ownership safety deadlines are not network polling. They must not issue recurring server reads or create synthetic state-change events.
+
+### Candidate evidence (not a published release)
+
+2026-11-29: ten focused JVM tests passed for Library event counters, identity/session guards, idle transport, one actual change, cancellation, unsupported-protocol closure and no authority substitution. Windows/Linux and complete Android CI remain required after integration. RC19 remains the public release until the complete candidate qualifies.
