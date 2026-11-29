@@ -99,7 +99,7 @@ final class PhoneLibraryPanel extends LinearLayout {
                     List<MediaItem> offline=LibraryOffline.items(activity,list);
                     activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,offline);deliver(list,offline,destination);}catch(Exception error){error(error);}});return;
                 }
-                if(list.has("_sync_envelope")&&PlaylistSync.enabled(activity)){
+                if(list.has("_sync_envelope")&&PlaylistSync.hasBinding(activity)){
                     PlaylistSync.StreamedPlaylist prepared=PlaylistSync.stream(activity,list,()->request==playEpoch.get());
                     activity.runOnUiThread(()->{
                         if(activity.isFinishing()||request!=playEpoch.get()){PrivateLibraryPlayback.discard(prepared.token);return;}
