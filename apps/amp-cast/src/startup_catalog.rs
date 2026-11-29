@@ -352,7 +352,9 @@ mod tests {
             .expect("warm result must finish bootstrap without retry");
             assert_eq!(attempts.load(Ordering::SeqCst), 1);
             assert!(Arc::ptr_eq(&cached, &host.current()));
-            let stored = load(&file, &root).unwrap();
+            // Production reads with the canonical root. Windows temporary roots
+            // may start as an 8.3 alias and save back with their full path.
+            let stored = load(&file, &root.canonicalize().unwrap()).unwrap();
             assert_eq!(stored.tracks.len(), if scan_fails { 2 } else { 3 });
             assert_eq!(stored.tracks[0].title, if scan_fails { "A" } else { "B" });
             let app = host.router();
