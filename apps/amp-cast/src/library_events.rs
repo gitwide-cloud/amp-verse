@@ -167,7 +167,28 @@ impl Hub {
 }
 /// Event-only shared secret. Never reused for audio, control or user authentication.
 /// Creation is serialized on the shared root; replaced-library keys are rejected.
+fn verify_event_root(root: &std::path::Path, library_id: &str) -> Result<(), String> {
+    // A cached catalog is not evidence that its mount is online. Never create
+    // a replacement local directory at a missing NAS path.
+    if !root.is_dir() || !root.join("ampdj").is_dir() {
+        return Err("Shared Library source unavailable".into());
+    }
+    let path = root.join("ampdj/library.json");
+    let metadata =
+        std::fs::symlink_metadata(&path).map_err(|_| "Canonical Library identity unavailable")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 65536 {
+        return Err("Canonical Library identity unavailable".into());
+    }
+    let file = std::fs::File::open(path).map_err(|_| "Canonical Library identity unavailable")?;
+    let identity: serde_json::Value =
+        serde_json::from_reader(file).map_err(|_| "Canonical Library identity unavailable")?;
+    if identity["id"].as_str() != Some(library_id) {
+        return Err("Mounted Library identity changed".into());
+    }
+    Ok(())
+}
 pub(super) fn read_event_key(root: &std::path::Path, library_id: &str) -> Result<String, String> {
+    verify_event_root(root, library_id)?;
     let path = root.join("ampdj/library-events.key");
     let file = std::fs::File::open(&path).map_err(|_| "Library event key unavailable")?;
     if file.metadata().map_err(|e| e.to_string())?.len() > 1024 {
@@ -184,6 +205,7 @@ pub(super) fn read_event_key(root: &std::path::Path, library_id: &str) -> Result
         .ok_or_else(|| "Invalid event key record".into())
 }
 pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<String, String> {
+    verify_event_root(root, library_id)?;
     let metadata = root.join("ampdj");
     amp_core::coordination::directory(&metadata)?;
     let _guard =
@@ -325,6 +347,12 @@ mod tests {
     #[test]
     fn shared_event_key_is_stable_private_and_library_bound() {
         let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("ampdj")).unwrap();
+        std::fs::write(
+            root.path().join("ampdj/library.json"),
+            r#"{"version":1,"id":"library-one"}"#,
+        )
+        .unwrap();
         let key = event_key(root.path(), "library-one").unwrap();
         assert_eq!(key.len(), 72);
         assert_eq!(event_key(root.path(), "library-one").unwrap(), key);
@@ -474,5 +502,23 @@ mod tests {
         let all = client.borrow_and_update().clone();
         assert_eq!(all.changes.playlists, 1);
         assert_eq!(all.changes.preparation, 1);
+    }
+    #[test]
+    fn missing_or_replaced_library_never_creates_event_key_or_mount_path() {
+        let parent = tempfile::tempdir().unwrap();
+        let missing = parent.path().join("offline-mount");
+        assert!(event_key(&missing, "expected").is_err());
+        assert!(!missing.exists());
+        std::fs::create_dir(&missing).unwrap();
+        assert!(event_key(&missing, "expected").is_err());
+        assert!(!missing.join("ampdj").exists());
+        std::fs::create_dir(missing.join("ampdj")).unwrap();
+        std::fs::write(
+            missing.join("ampdj/library.json"),
+            r#"{"version":1,"id":"replacement"}"#,
+        )
+        .unwrap();
+        assert!(event_key(&missing, "expected").is_err());
+        assert!(!missing.join("ampdj/library-events.key").exists());
     }
 }
