@@ -40,7 +40,7 @@ public class RadioOfflineTest {
    offline.click();
    assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Offline playlists")),3000));
    assertNotNull(device.findObject(androidx.test.uiautomator.By.text("Download a server playlist from Library to listen offline.")));
-   assertNotNull(device.findObject(androidx.test.uiautomator.By.desc("Library")));
+   assertNotNull(device.findObject(androidx.test.uiautomator.By.desc("Open Library")));
    scenario.onActivity(activity->before.get().assertUnchanged());
    CardScreenshots.capture("card-offline-recovery.png");
    device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("Close",java.util.regex.Pattern.CASE_INSENSITIVE))).click();
