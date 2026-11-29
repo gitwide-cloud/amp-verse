@@ -56,7 +56,11 @@ impl Casting {
             "station" => "cast",
             _ => return None,
         };
-        Some(format!("http://{address}/#{target}"))
+        if target == "player" {
+            Some(format!("http://{address}/?control=source#player"))
+        } else {
+            Some(format!("http://{address}/#{target}"))
+        }
     }
 }
 impl Output {
@@ -103,7 +107,7 @@ mod tests {
         value.control_target = "player".into();
         assert_eq!(
             value.control_url("officecomp:8787", "s", "t").as_deref(),
-            Some("http://officecomp:8787/#player")
+            Some("http://officecomp:8787/?control=source#player")
         );
     }
     #[test]
@@ -288,6 +292,7 @@ pub(super) struct ReceiverReport {
     sender_id: String,
     receiver_name: String,
     playing: bool,
+    generation: u64,
 }
 impl Client {
     pub(super) fn report_receiver(&self, report: &ReceiverReport) -> Result<(), String> {
@@ -311,7 +316,7 @@ impl Client {
             .header("x-amp-station", &report.station_id)
             .send_json(serde_json::json!({"protocol":"dlna","sender_id":report.sender_id,
                 "receiver_name":report.receiver_name,"state":if report.playing {"playing"} else {"unconfirmed"},
-                "confirmed_active":report.playing}))
+                "confirmed_active":report.playing,"generation":report.generation}))
             .map_err(failure)?;
         Ok(())
     }
@@ -368,6 +373,8 @@ impl ReceiverPublisher {
         context: SourceContext,
         sender_id: String,
     ) -> Self {
+        static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = Self {
             observer: observer.clone(),
@@ -389,6 +396,7 @@ impl ReceiverPublisher {
                     sender_id: sender_id.clone(),
                     receiver_name: observer.receiver().into(),
                     playing: !ending && observer.confirmed(),
+                    generation,
                 };
                 let _ = client.report_receiver(&report);
                 if ending {
@@ -586,6 +594,7 @@ mod publication_tests {
         let second = events.recv_timeout(Duration::from_secs(8)).unwrap();
         assert_eq!(second["receiver_name"], "Living room");
         assert_eq!(second["sender_id"], first["sender_id"]);
+        assert_eq!(second["generation"], first["generation"]);
         drop(dashboard);
         assert_eq!(server.join().unwrap(), 2);
     }
