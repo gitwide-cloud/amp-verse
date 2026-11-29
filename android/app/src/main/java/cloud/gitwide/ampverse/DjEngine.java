@@ -37,6 +37,7 @@ final class DjEngine {
     int fadeSeconds=3;
     private int mixOutgoing;
     private boolean mixing,closed;
+    private float remoteMaster=Float.NaN,remoteFader=Float.NaN;
     private VinylScratch scratch;
     final List<MediaItem> autoQueue=new ArrayList<>();
     boolean auto;
@@ -61,7 +62,7 @@ final class DjEngine {
             decks[i].setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),false);
             decks[i].setHandleAudioBecomingNoisy(true);decks[i].setWakeMode(C.WAKE_MODE_LOCAL);
             final int deck=i;
-            decks[i].addListener(new Player.Listener(){@Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(ready){if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);if(deck<2)PlaybackService.claimDj();}}@Override public void onPlayerError(PlaybackException error){if(scratch!=null)scratch.invalidate(deck);message=title(deck)+": "+error.getErrorCodeName();}@Override public void onMediaItemTransition(MediaItem item,int reason){if(deck<2)PlaybackService.phoneSourceChanged();if(scratch!=null)scratch.invalidate(deck);}@Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);}});
+            decks[i].addListener(new Player.Listener(){@Override public void onPlaybackStateChanged(int state){if(deck<2)PlaybackService.phoneStateChanged();}@Override public void onMediaMetadataChanged(MediaMetadata metadata){if(deck<2)PlaybackService.phoneStateChanged();}@Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(ready){if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);if(deck<2)PlaybackService.claimDj();}}@Override public void onPlayerError(PlaybackException error){if(scratch!=null)scratch.invalidate(deck);message=title(deck)+": "+error.getErrorCodeName();}@Override public void onMediaItemTransition(MediaItem item,int reason){if(deck<2)PlaybackService.phoneSourceChanged();if(scratch!=null)scratch.invalidate(deck);}@Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);}});
             // Remote/notification commands silence scratch before the normal player can run.
             Player guarded=new ForwardingPlayer(decks[i]){
                 private void stopScratch(){if(scratch!=null)scratch.invalidate(deck);}
@@ -132,7 +133,7 @@ final class DjEngine {
     void pause(int deck){if(scratch!=null)scratch.end(deck,false);decks[deck].pause();}
     void stop(int deck){if(scratch!=null)scratch.invalidate(deck);if(deck<2)cancelMix();decks[deck].pause();decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));}
     void seek(int deck,long value){if(scratch!=null)scratch.invalidate(deck);decks[deck].seekTo(Math.max(0,value));checkpoint();}
-    void setFader(float value){if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}}
+    void setFader(float value){boolean remoteChanged=remoteMaster!=master||remoteFader!=Math.max(0,Math.min(1,value));remoteMaster=master;remoteFader=Math.max(0,Math.min(1,value));if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}if(remoteChanged)PlaybackService.phoneStateChanged();}
     void cancelMix(){mixing=false;handler.removeCallbacks(mixTick);}
     boolean mixing(){return mixing;}
     void mixNext(){
@@ -173,14 +174,14 @@ final class DjEngine {
     void queue(List<MediaItem> items){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";}
     void auto(boolean enabled){
         if(enabled&&scratch!=null&&scratch.any()){message="Release the vinyl before enabling Auto Mix.";return;}
-        if(!enabled){auto=false;cancelMix();handler.removeCallbacks(autoTick);message="Auto DJ off; current playback retained.";return;}
+        if(!enabled){boolean changed=auto;auto=false;if(changed)PlaybackService.phoneStateChanged();cancelMix();handler.removeCallbacks(autoTick);message="Auto DJ off; current playback retained.";return;}
         if(autoQueue.isEmpty()){message="Choose a playlist for Auto DJ first.";return;}
         if(active(0)&&active(1)){message="Stop one main deck before starting Auto DJ.";return;}
         decks[0].setRepeatMode(Player.REPEAT_MODE_OFF);decks[1].setRepeatMode(Player.REPEAT_MODE_OFF);
         int current=active(1)?1:0;setFader(current);
         if(!active(current)){load(current,autoQueue.get(0),DjLogic.entry(autoQueue.get(0),autoRules));play(current);rememberAuto(autoQueue.get(0));nextAuto=1;}else{nextAuto=0;MediaItem loaded=decks[current].getCurrentMediaItem();for(int i=0;i<autoQueue.size();i++)if(loaded!=null&&loaded.mediaId.equals(autoQueue.get(i).mediaId)){nextAuto=i+1;break;}}
         if(!active(current)){message="Could not start playback; Auto DJ remains off.";return;}
-        auto=true;handler.post(autoTick);message="Auto DJ running.";
+        auto=true;PlaybackService.phoneStateChanged();handler.post(autoTick);message="Auto DJ running.";
     }
     private void advanceAuto(){
         if(!auto||closed)return;

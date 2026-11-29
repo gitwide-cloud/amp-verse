@@ -20,7 +20,8 @@ public final class PlaybackService extends MediaSessionService {
     private PhoneRemoteServer phoneRemote;private volatile long phoneRemoteVersion;
     private volatile long phoneRemoteIntent;
     static long phoneControlIntent(){PlaybackService current=instance;return current==null?-1:current.phoneRemoteIntent;}
-    static void phoneControlChanged(){PlaybackService current=instance;if(current!=null)current.phoneRemoteIntent++;}
+    static void phoneControlChanged(){PlaybackService current=instance;if(current!=null){current.phoneRemoteIntent++;phoneStateChanged();}}
+    static void phoneStateChanged(){PlaybackService current=instance;if(current!=null&&current.phoneRemote!=null)current.phoneRemote.changed();}
     private final PhoneRemotePolicy phoneRemotePolicy=new PhoneRemotePolicy();
     static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
     static String phoneRemoteControl(boolean enabled,String password){
@@ -58,7 +59,7 @@ public final class PlaybackService extends MediaSessionService {
         return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),instance==null?"":instance.phoneTargetBase);
     }
     private void notePhoneSource(){
-        phoneSourceVersion++;phoneRemoteIntent++;
+        phoneSourceVersion++;phoneRemoteIntent++;phoneStateChanged();
         boolean allowed=djOwner?(dj!=null&&!ampReceiver(dj.decks[0].getCurrentMediaItem())&&!ampReceiver(dj.decks[1].getCurrentMediaItem())):session!=null&&!ampReceiver(session.getPlayer().getCurrentMediaItem());
         phoneSourceAllowed=allowed;if(!allowed&&phoneBroadcast!=null)phoneBroadcast.stop();
     }
@@ -150,6 +151,9 @@ public final class PlaybackService extends MediaSessionService {
                 player.setWakeMode(isRadio(item)?C.WAKE_MODE_NETWORK:C.WAKE_MODE_LOCAL);
                 if(!isRadio(item)){cancelRadioRetry();radioAttempts=0;}
             }
+            @Override public void onPlaybackStateChanged(int state){phoneStateChanged();}
+            @Override public void onMediaMetadataChanged(androidx.media3.common.MediaMetadata metadata){phoneStateChanged();}
+            @Override public void onVolumeChanged(float volume){phoneStateChanged();}
             @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){phoneControlChanged();}
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error){retryRadio(player);}
             @Override public void onPlaybackStateChanged(int state){bufferingSince=state==Player.STATE_BUFFERING?android.os.SystemClock.elapsedRealtime():0;if(state==Player.STATE_ENDED)retryRadio(player);}
