@@ -1,0 +1,410 @@
+//! Ephemeral Library tracks retain stable session indices; local roots and saved sources stay unchanged.
+use super::*;
+#[derive(Clone)]
+pub(super) struct RemoteLoad {
+    path: PathBuf,
+    play: bool,
+    owner: playback_owner::Owner,
+    previous: Option<PathBuf>,
+    was_playing: bool,
+}
+impl Player {
+    pub(super) fn remote_library_ui(&mut self, ui: &mut egui::Ui) {
+        let action = self.server_library.show(ui);
+        if let Some(destination) = action {
+            let Some(preview) = self.server_library.preview() else {
+                return;
+            };
+            let name = preview.name.clone();
+            let paths = preview.paths.clone();
+            if self.library_preview_blocked() {
+                self.status="Pause the current session before loading a different Library playlist; existing mix kept".into();
+                return;
+            }
+            self.install_server_preview(library_remote::Preview {
+                name: name.clone(),
+                paths: paths.clone(),
+            });
+            let indices: Vec<_> = paths
+                .iter()
+                .filter_map(|path| {
+                    self.library
+                        .as_ref()?
+                        .tracks
+                        .iter()
+                        .position(|track| &track.path == path)
+                })
+                .collect();
+            if indices.len() != paths.len() || indices.is_empty() {
+                self.status = "Wait for the Library preview to become available".into();
+                return;
+            }
+            self.remote_loads = Default::default();
+            self.remote_dj_load = None;
+            self.auto = false;
+            self.server_library.mark_loaded();
+            self.queue = indices;
+            self.queue_selected = None;
+            self.player_sequence.smart = None;
+            self.player_sequence.explicit_regular = true;
+            match destination {
+                library_remote::Destination::Player => {
+                    if let Some(index) = self.queue.first().copied() {
+                        self.selected = Some(index);
+                        self.queue.remove(0);
+                        self.load_deck_owned(0, index, false, playback_owner::Owner::Player);
+                        self.status = format!("{name} loading into Player · press Play when ready");
+                    }
+                }
+                library_remote::Destination::Dj => {
+                    self.run.load_regular_playlist(name);
+                    self.remote_dj_load = Some(paths.clone());
+                    self.status = match self.execute_control(control::Action::PreloadNext) {
+                        Ok(()) => {
+                            self.remote_dj_load = None;
+                            "Library playlist loaded to DJ · press Play when ready".into()
+                        }
+                        Err(error) => error,
+                    };
+                }
+            }
+        }
+    }
+    fn remote_pins(&self) -> Vec<PathBuf> {
+        let Some(root) = self.server_library.cache_root() else {
+            return Vec::new();
+        };
+        self.loaded_origin
+            .iter()
+            .zip(&self.loaded_snapshot)
+            .filter_map(|(origin, track)| {
+                if origin.as_deref() == Some(root) {
+                    track.as_ref().map(|track| track.path.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+    pub(super) fn remote_asset_ready(&mut self, index: usize) -> Result<bool, String> {
+        let path = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tracks.get(index))
+            .ok_or("Song unavailable")?
+            .path
+            .clone();
+        if !self.server_library.owns(&path) {
+            return Ok(true);
+        }
+        if let Some(error) = self.server_library.failure(&path) {
+            return Err(error.into());
+        }
+        let pins = self.remote_pins();
+        Ok(self.server_library.prepare(&path, pins))
+    }
+    pub(super) fn queue_has_remote_assets(&self) -> bool {
+        self.queue.iter().any(|index| {
+            self.library
+                .as_ref()
+                .and_then(|library| library.tracks.get(*index))
+                .is_some_and(|track| self.server_library.owns(&track.path))
+        })
+    }
+    pub(super) fn play_pending_remote(
+        &mut self,
+        deck: usize,
+        owner: playback_owner::Owner,
+    ) -> bool {
+        if deck >= 6 {
+            return false;
+        }
+        if self.audio.as_ref().is_some_and(|audio| audio.playing(deck)) {
+            self.remote_loads[deck] = None;
+            return false;
+        }
+        if let Some(pending) = &mut self.remote_loads[deck] {
+            pending.play = true;
+            pending.owner = owner;
+            self.status = library_remote::BUFFERING.into();
+            return true;
+        }
+        false
+    }
+    pub(super) fn root_for_track(&self, index: usize) -> PathBuf {
+        self.library
+            .as_ref()
+            .and_then(|lib| lib.tracks.get(index))
+            .and_then(|track| self.server_library.prepared(&track.path))
+            .map_or_else(|| self.root.clone(), |prepared| prepared.root)
+    }
+    pub(super) fn install_server_preview(&mut self, preview: library_remote::Preview) {
+        let lib = self.library.get_or_insert_with(|| Library {
+            tracks: Vec::new(),
+            tree: Folder {
+                name: "Library".into(),
+                folders: Vec::new(),
+                tracks: Vec::new(),
+            },
+        });
+        for path in preview.paths {
+            if !lib.tracks.iter().any(|track| track.path == path)
+                && let Some(track) = self.server_library.placeholder(&path)
+            {
+                lib.tracks.push(track);
+            }
+        }
+        self.library_generation = self.library_generation.wrapping_add(1);
+    }
+    pub(super) fn poll_server_library(&mut self) {
+        let pins = self.remote_pins();
+        self.server_library.pin(pins);
+        if self.server_library.poll().is_some() {
+            self.status =
+                "Server Library preview ready · current queue and playback unchanged".into();
+        }
+        for (path, fresh) in self.server_library.updates() {
+            if let Some(track) = self
+                .library
+                .as_mut()
+                .and_then(|lib| lib.tracks.iter_mut().find(|track| track.path == path))
+            {
+                track.preparation = fresh.preparation;
+                track.title = fresh.title;
+            }
+        }
+        let preview_paths = self.server_library.preview_prefetch();
+        let next = self
+            .queue
+            .iter()
+            .filter_map(|index| {
+                self.library
+                    .as_ref()?
+                    .tracks
+                    .get(*index)
+                    .map(|track| track.path.clone())
+            })
+            .take(2)
+            .collect::<Vec<_>>();
+        for path in next.into_iter().chain(preview_paths) {
+            if self.server_library.owns(&path) {
+                let pins = self.remote_pins();
+                self.server_library.prepare(&path, pins);
+            }
+        }
+        if let Some(expected) = self.remote_dj_load.clone() {
+            let current = self
+                .queue
+                .iter()
+                .filter_map(|index| {
+                    self.library
+                        .as_ref()?
+                        .tracks
+                        .get(*index)
+                        .map(|track| track.path.clone())
+                })
+                .collect::<Vec<_>>();
+            if current != expected || self.library_preview_blocked() {
+                self.remote_dj_load = None;
+                self.status =
+                    "Library DJ load cancelled because the session changed; current mix kept"
+                        .into();
+            } else {
+                match self.execute_control(control::Action::PreloadNext) {
+                    Ok(()) => {
+                        self.remote_dj_load = None;
+                        self.status =
+                            "Library playlist loaded to DJ · press Play when ready".into();
+                    }
+                    Err(error) if error == library_remote::BUFFERING => {}
+                    Err(error) => {
+                        self.remote_dj_load = None;
+                        self.status = error;
+                    }
+                }
+            }
+        }
+        for deck in 0..6 {
+            let Some(pending) = self.remote_loads[deck].clone() else {
+                continue;
+            };
+            if self.server_library.prepared(&pending.path).is_none() {
+                continue;
+            }
+            self.remote_loads[deck] = None;
+            let previous = self.loaded_snapshot[deck]
+                .as_ref()
+                .map(|track| track.path.clone());
+            let playing = self.audio.as_ref().is_some_and(|audio| audio.playing(deck));
+            if previous != pending.previous || playing != pending.was_playing {
+                self.status =
+                    "Library load cancelled because the deck changed; current audio kept".into();
+                continue;
+            }
+            if let Some(index) = self.library.as_ref().and_then(|lib| {
+                lib.tracks
+                    .iter()
+                    .position(|track| track.path == pending.path)
+            }) {
+                self.load_deck_owned(deck, index, pending.play, pending.owner);
+            }
+        }
+    }
+    pub(super) fn defer_remote_load(
+        &mut self,
+        deck: usize,
+        index: usize,
+        play: bool,
+        owner: playback_owner::Owner,
+    ) -> bool {
+        self.remote_loads[deck] = None;
+        let Some(path) = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tracks.get(index))
+            .map(|track| track.path.clone())
+        else {
+            return false;
+        };
+        if !self.server_library.owns(&path) {
+            return false;
+        }
+        match self.remote_asset_ready(index) {
+            Ok(true) => false,
+            Ok(false) => {
+                self.remote_loads[deck] = Some(RemoteLoad {
+                    path,
+                    play,
+                    owner,
+                    previous: self.loaded_snapshot[deck]
+                        .as_ref()
+                        .map(|track| track.path.clone()),
+                    was_playing: self.audio.as_ref().is_some_and(|audio| audio.playing(deck)),
+                });
+                self.status = library_remote::BUFFERING.into();
+                true
+            }
+            Err(error) => {
+                self.status = error;
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library_assets::{Item, Prepared};
+    #[test]
+    fn remote_preview_keeps_local_root_active_indices_and_duplicate_order() {
+        let local = amp_core::Track {
+            path: "local.mp3".into(),
+            title: "Local".into(),
+            preparation: Default::default(),
+        };
+        let mut player = Player {
+            root: PathBuf::from("/original-library"),
+            library: Some(Library {
+                tracks: vec![local.clone()],
+                tree: Folder {
+                    name: "Local".into(),
+                    folders: vec![],
+                    tracks: vec![0],
+                },
+            }),
+            loaded: [Some(0), None, None, None, None, None],
+            loaded_snapshot: [Some(local), None, None, None, None, None],
+            queue: vec![0],
+            ..Default::default()
+        };
+        let item = Item {
+            path: "server/song.mp3".into(),
+            title: "Server song".into(),
+        };
+        let preview = player
+            .server_library
+            .fixture_preview(vec![item.clone(), item]);
+        assert_eq!(preview.paths[0], preview.paths[1]);
+        let remote = preview.paths[0].clone();
+        player.install_server_preview(preview);
+        assert_eq!(player.root, PathBuf::from("/original-library"));
+        assert_eq!(player.loaded[0], Some(0));
+        assert_eq!(player.queue, vec![0]);
+        assert_eq!(player.library.as_ref().unwrap().tracks.len(), 2);
+        assert_eq!(player.library.as_ref().unwrap().tracks[1].path, remote);
+        player.accept_library_scan(Library {
+            tracks: vec![player.library.as_ref().unwrap().tracks[0].clone()],
+            tree: Folder {
+                name: "Local".into(),
+                folders: vec![],
+                tracks: vec![0],
+            },
+        });
+        assert_eq!(player.library.as_ref().unwrap().tracks.len(), 2);
+        assert_eq!(player.loaded[0], Some(0));
+    }
+    #[test]
+    fn remote_track_uses_its_own_cache_root_and_keeps_original_cues() {
+        let local = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        amp_core::coordination::library_id(cache.path()).unwrap();
+        std::fs::write(cache.path().join("cached.mp3"), b"audio").unwrap();
+        let mut prep = amp_core::Preparation {
+            bpm: Some(128.),
+            ..Default::default()
+        };
+        prep.manual_cues.push(amp_core::preparation::Cue {
+            id: "drop".into(),
+            label: "Drop".into(),
+            seconds: 2.5,
+            ..Default::default()
+        });
+        amp_core::preparation::save(cache.path(), Path::new("cached.mp3"), &prep).unwrap();
+        let mut player = Player {
+            root: local.path().into(),
+            ..Default::default()
+        };
+        let preview = player.server_library.fixture_preview(vec![Item {
+            path: "original.mp3".into(),
+            title: "Server song".into(),
+        }]);
+        let path = preview.paths[0].clone();
+        player.install_server_preview(preview);
+        player.server_library.fixture_prepared(
+            path,
+            Prepared {
+                root: cache.path().into(),
+                track: amp_core::Track {
+                    path: "cached.mp3".into(),
+                    title: "Server song".into(),
+                    preparation: prep,
+                },
+            },
+        );
+        assert_eq!(player.root_for_track(0), cache.path());
+        assert_eq!(player.root, local.path());
+        let track = player.fresh_track(0).unwrap();
+        assert_eq!(track.path, PathBuf::from("cached.mp3"));
+        assert_eq!(track.preparation.manual_cues[0].seconds, 2.5);
+        assert!(player.audio.is_none());
+    }
+    #[test]
+    fn stopping_or_pausing_cancels_deferred_remote_audio() {
+        let mut player = Player::default();
+        let request = RemoteLoad {
+            path: "__amp_remote/pending".into(),
+            play: true,
+            owner: playback_owner::Owner::Player,
+            previous: None,
+            was_playing: false,
+        };
+        player.remote_loads[0] = Some(request.clone());
+        player.pause_playback();
+        assert!(player.remote_loads[0].is_none());
+        player.remote_loads[0] = Some(request);
+        player.stop(0);
+        assert!(player.remote_loads[0].is_none());
+        assert!(player.audio.is_none());
+    }
+}

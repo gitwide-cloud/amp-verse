@@ -840,7 +840,7 @@ impl Client {
     pub fn show(&mut self, ui: &mut eframe::egui::Ui, candidate: Option<Candidate>, root: &Path) {
         ui.separator();
         ui.strong("Automatic saved-playlist sync");
-        ui.label("Uses the selected station. Keeps playback and unsaved edits unchanged. Deletions are not synchronized.");
+        ui.label("Uses the Library server selected in Sources. Keeps playback and unsaved edits unchanged. Deletions are not synchronized.");
         if self.binding.is_some() {
             if ui
                 .add_enabled(
@@ -862,23 +862,23 @@ impl Client {
             if ui
                 .add_enabled(
                     self.pending.is_none() && !root.as_os_str().is_empty(),
-                    eframe::egui::Button::new("Enable sync with this station"),
+                    eframe::egui::Button::new("Enable sync with this Library server"),
                 )
                 .clicked()
             {
                 let ui_root = root.to_path_buf();
-                self.status = "Checking the selected station and music library…".into();
+                self.status = "Checking the selected Library server and music library…".into();
                 self.spawn(move||{
                     if !ui_root.is_absolute(){return Err("Choose this music folder with Library's folder picker before enabling sync".into());}
                     let root=ui_root.canonicalize().map_err(err)?;
                     if local_identity(&root)?!=candidate.library_id{return Err("This is a different library. Explicit source remapping is required; nothing was changed.".into());}
-                    if candidate.password_required&&candidate.password.is_empty(){return Err("Reconnect the selected protected station with its access code first".into());}
-                    let binding=Binding{base:format!("http://{}",candidate.address),server_id:candidate.server_id,library_id:candidate.library_id,root,ui_root,password_required:candidate.password_required,secret:if candidate.password.is_empty(){Vec::new()}else{crate::playlist_sync_secret::seal(candidate.password.as_bytes())?}};
+                    if candidate.password_required&&candidate.password.is_empty(){return Err("Connect the selected Library server with its configured password first".into());}
+                    let binding=Binding{base:if candidate.address.contains("://"){candidate.address}else{format!("http://{}",candidate.address)},server_id:candidate.server_id,library_id:candidate.library_id,root,ui_root,password_required:candidate.password_required,secret:if candidate.password.is_empty(){Vec::new()}else{crate::playlist_sync_secret::seal(candidate.password.as_bytes())?}};
                     run_binding(binding,true)
                 });
             }
         } else {
-            ui.weak("Connect to your chosen station first. Protected stations also need their access code.");
+            ui.weak("Choose a Library server above. Only a configured server password is required.");
         }
         if self.pending.is_some() {
             ui.spinner();

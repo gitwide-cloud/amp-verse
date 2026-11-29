@@ -183,7 +183,7 @@ pub fn cell(t: &amp_core::Track, key: &str) -> String {
             .map(|a| format!("{:.0}%", a.key_confidence * 100.))
             .unwrap_or_default(),
         "engine" => analysis.map(|a| a.engine.clone()).unwrap_or_default(),
-        "path" => t.path.display().to_string(),
+        "path" => p.extensions.get("library_source").and_then(|source|source["path"].as_str()).map_or_else(||t.path.display().to_string(),|path|format!("Server Library / {path}")),
         "bitrate" | "sample_rate" | "channels" => p
             .extensions
             .get("audio_properties")

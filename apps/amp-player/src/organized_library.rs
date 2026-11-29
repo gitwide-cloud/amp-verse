@@ -85,6 +85,7 @@ impl Player {
     }
 
     pub(super) fn library_ui(&mut self, ui: &mut egui::Ui) {
+        let mut server_window=self.server_library_window;egui::Window::new("Server Library").open(&mut server_window).default_size(egui::vec2(560.,520.)).show(ui.ctx(),|ui|{egui::ScrollArea::vertical().id_salt("server-library-window").max_height(520.).show(ui,|ui|self.remote_library_ui(ui));});self.server_library_window=server_window;
         let blocked = self.live_mix.as_ref().is_some_and(|b| b.running())
             || self.run.auto
             || self.auto
@@ -193,7 +194,7 @@ impl Player {
                 match self.library_page {
                     0 => self.organized_music(ui,height),
                     1 => self.organized_smart(ui,height),
-                    2 => self.organized_playlists(ui,height),
+                    2 => {if ui.button("Server Library · online playlists & offline copies").clicked(){self.server_library_window=true;}self.organized_playlists(ui,(height-40.).max(180.));},
                     3 => {egui::ScrollArea::vertical().max_height(height-50.).show(ui,|ui| {self.remote_access_button(ui);ui.weak("Control Player / DJ from Android or a web browser; open Cast and song requests.");ui.separator();if self.outputs.show(ui,blocked) {
                         let prepared=self.loaded;
                         self.audio=None;self.right_sample_audio=None;
@@ -202,7 +203,7 @@ impl Player {
                     }
                     ui.separator();self.controllers.show(ui);ui.separator();ui.heading("AMP Cast devices");self.cast.show(ui, &self.root, self.library.is_some());});},
                     4 => {ui.heading("Playback history");ui.weak("Tracks started by this desktop session. A start does not mean the full track was played.");egui::ScrollArea::vertical().max_height(height-80.).show(ui,|ui|{for (deck,title) in self.playback_history.iter().rev(){ui.label(format!("Deck {}    {title}",deck+1));}if self.playback_history.is_empty(){ui.weak("Play a song to begin your session history.");}});},
-                    5 => {ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);},
+                    5 => {egui::ScrollArea::vertical().id_salt("library-sources").max_height((height-50.).max(180.)).show(ui,|ui|{self.remote_library_ui(ui);ui.separator();self.playlist_sync.show(ui,self.server_library.sync_candidate(),&self.root);ui.separator();ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);});},
                     7 => self.library_equalizer(ui),
                     9 => {if self.selected.is_none() && self.library.as_ref().is_some_and(|l|!l.tracks.is_empty()){self.selected=Some(0);}egui::ScrollArea::vertical().id_salt("tags-artwork-page").max_height((height-60.).max(180.)).show(ui,|ui|{
                         self.lookup.batch_controls(ui,&self.root,self.library.as_ref());
@@ -1195,6 +1196,7 @@ impl Player {
         }
     }
     fn save_playlist_copy(&mut self) {
+        if self.queue_has_remote_assets(){self.status="Use Download offline in Server Library to save the original songs and analysis; temporary playback paths are not saved into local playlists.".into();return;}
         let suggested = self
             .playlist_snapshot
             .as_ref()

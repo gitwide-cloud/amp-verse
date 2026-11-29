@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone)]
 pub struct Authority {
     pub base: String,
     pub server: String,
@@ -18,6 +19,7 @@ pub struct Item {
     pub path: String,
     pub title: String,
 }
+#[derive(Clone)]
 pub struct Prepared {
     pub root: PathBuf,
     pub track: amp_core::Track,
@@ -77,9 +79,18 @@ fn query(path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
 }
 impl Source for Http {
     fn json(&self, a: &Authority, path: &str, private: bool) -> Result<Value, String> {
-        let request = self
-            .agent
-            .get(format!("{}{}", a.base.trim_end_matches('/'), path));
+        let agent = if path == "/api/status" {
+            ureq::Agent::config_builder()
+                .max_redirects(0)
+                .proxy(None)
+                .timeout_connect(Some(std::time::Duration::from_millis(700)))
+                .timeout_global(Some(std::time::Duration::from_secs(2)))
+                .build()
+                .into()
+        } else {
+            self.agent.clone()
+        };
+        let request = agent.get(format!("{}{}", a.base.trim_end_matches('/'), path));
         let mut response = if private {
             request
                 .header("x-amp-password", &a.password)
@@ -194,6 +205,41 @@ impl Cache {
             clock: 0,
         })
     }
+    pub fn save_offline(
+        source: &impl Source,
+        a: &Authority,
+        id: &str,
+        name: &str,
+        destination: &Path,
+    ) -> Result<PathBuf, String> {
+        let items = Self::playlist(source, a, id)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".amp-library-offline-")
+            .tempdir_in(destination)
+            .map_err(error)?;
+        amp_core::coordination::library_id(stage.path())?;
+        let mut window = Self::new(2 * 1024 * 1024 * 1024, 1)?;
+        let mut paths = Vec::new();
+        for item in items {
+            let prepared = window.prepare(source, a, &item, &[])?;
+            let path = prepared.track.path.clone();
+            if !stage.path().join(&path).is_file() {
+                std::fs::copy(prepared.root.join(&path), stage.path().join(&path))
+                    .map_err(error)?;
+                save_preparation(stage.path(), &path, &prepared.track.preparation)?;
+            }
+            paths.push(path);
+        }
+        let document = serde_json::json!({"version":1,"name":name,"tracks":paths,"library_source":{"server_id":a.server,"library_id":a.library,"playlist_id":id},"offline_changes":"local_only"});
+        std::fs::write(
+            stage.path().join("playlist.json"),
+            serde_json::to_vec_pretty(&document).map_err(error)?,
+        )
+        .map_err(error)?;
+        let target = destination.join(format!("AMP-Library-{}", amp_core::coordination::token()));
+        std::fs::rename(stage.path(), &target).map_err(error)?;
+        Ok(target)
+    }
     pub fn playlist(source: &impl Source, a: &Authority, id: &str) -> Result<Vec<Item>, String> {
         verify(source, a)?;
         let path = query(
@@ -237,6 +283,15 @@ impl Cache {
         item: &Item,
         pinned: &[PathBuf],
     ) -> Result<Prepared, String> {
+        self.prepare_guarded(source, a, item, || pinned.to_vec())
+    }
+    pub fn prepare_guarded(
+        &mut self,
+        source: &impl Source,
+        a: &Authority,
+        item: &Item,
+        current_pins: impl Fn() -> Vec<PathBuf>,
+    ) -> Result<Prepared, String> {
         if !valid_path(&item.path) {
             return Err("Invalid Library track path".into());
         }
@@ -270,17 +325,27 @@ impl Cache {
             serde_json::from_value(metadata["preparation"].clone()).map_err(error)?;
         preparation.validate()?;
         preparation.source_sha256 = Some(checksum.into());
+        preparation
+            .extensions
+            .entry("title".into())
+            .or_insert_with(|| serde_json::json!(item.title));
+        preparation.extensions.insert(
+            "library_source".into(),
+            serde_json::json!({"server_id":a.server,"library_id":a.library,"path":item.path}),
+        );
         let key = format!(
             "{:x}",
-            Sha256::digest(format!(
-                "{}\n{}\n{}\n{}",
-                a.server, a.library, item.path, checksum
-            ))
+            Sha256::digest(
+                serde_json::to_vec(&(&a.server, &a.library, &item.path, checksum))
+                    .map_err(error)?
+            )
         );
         let ext = Path::new(&item.path)
             .extension()
             .and_then(|v| v.to_str())
-            .filter(|v| v.len() <= 8 && v.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 8 && v.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
             .unwrap_or("audio");
         let relative = PathBuf::from(format!("{key}.{ext}"));
         self.clock += 1;
@@ -299,7 +364,11 @@ impl Cache {
             a,
             &query(
                 "/api/player/audio",
-                &[("library_id", &a.library), ("path", &item.path)],
+                &[
+                    ("library_id", &a.library),
+                    ("path", &item.path),
+                    ("download", "true"),
+                ],
             )?,
             stage.as_file_mut(),
             size,
@@ -320,6 +389,7 @@ impl Cache {
         if bytes != size || format!("{:x}", hash.finalize()) != checksum {
             return Err("Library audio integrity check failed; prior cache kept".into());
         }
+        let pinned = current_pins();
         let mut removable = self
             .entries
             .iter()
@@ -489,5 +559,114 @@ mod tests {
             std::fs::read(prepared.root.join(prepared.track.path)).unwrap(),
             b"audio"
         );
+    }
+    #[test]
+    fn explicit_offline_copy_preserves_duplicates_and_excludes_credentials() {
+        let source = Fixture::new();
+        let destination = tempfile::tempdir().unwrap();
+        let saved = Cache::save_offline(
+            &source,
+            &authority(),
+            "normal_x",
+            "Saved mix",
+            destination.path(),
+        )
+        .unwrap();
+        let json = std::fs::read_to_string(saved.join("playlist.json")).unwrap();
+        assert!(!json.contains("secret"));
+        let list = amp_core::Playlist::load(&saved.join("playlist.json"), &saved).unwrap();
+        assert_eq!(list.tracks.len(), 2);
+        assert_eq!(list.tracks[0], list.tracks[1]);
+        assert_eq!(
+            std::fs::read(saved.join(&list.tracks[0])).unwrap(),
+            b"audio"
+        );
+    }
+    #[test]
+    fn private_server_assets_preserve_cues_without_starting_station_or_sharing() {
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("song.wav"), b"unchanged original").unwrap();
+        let mut prep = amp_core::Preparation {
+            bpm: Some(128.),
+            ..Default::default()
+        };
+        prep.manual_cues.push(amp_core::preparation::Cue {
+            id: "drop".into(),
+            label: "Drop".into(),
+            seconds: 1.25,
+            ..Default::default()
+        });
+        amp_core::preparation::save(source.path(), Path::new("song.wav"), &prep).unwrap();
+        std::fs::create_dir_all(source.path().join("ampdj/playlists")).unwrap();
+        std::fs::write(
+            source.path().join("ampdj/playlists/remote.json"),
+            br#"{"version":1,"name":"Remote fixture","tracks":["song.wav","song.wav"]}"#,
+        )
+        .unwrap();
+        let cast = amp_cast::Cast::new(
+            source.path().into(),
+            amp_core::scan(source.path()).unwrap(),
+            Some("secret".into()),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let server = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(listener.local_addr().unwrap()).unwrap();
+                axum::serve(listener, amp_cast::router(cast))
+                    .with_graceful_shutdown(async {
+                        let _ = stopped.await;
+                    })
+                    .await
+                    .unwrap();
+            })
+        });
+        let base = format!("http://{}", rx.recv().unwrap());
+        let http = Http::default();
+        let mut a = Authority {
+            base,
+            server: String::new(),
+            library: String::new(),
+            password: "secret".into(),
+        };
+        let before = http.json(&a, "/api/status", false).unwrap();
+        a.server = before["server_id"].as_str().unwrap().into();
+        a.library = before["library_id"].as_str().unwrap().into();
+        let documents = http.json(&a, "/api/sync/v1/playlists", true).unwrap();
+        let id = documents["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["document"]["name"] == "Remote fixture")
+            .unwrap()["document_id"]
+            .as_str()
+            .unwrap();
+        let items = Cache::playlist(&http, &a, id).unwrap();
+        assert_eq!(items.len(), 2);
+        let mut window = Cache::new(1024, 2).unwrap();
+        let ready = window.prepare(&http, &a, &items[0], &[]).unwrap();
+        assert_eq!(
+            std::fs::read(ready.root.join(&ready.track.path)).unwrap(),
+            b"unchanged original"
+        );
+        assert_eq!(ready.track.preparation.manual_cues[0].seconds, 1.25);
+        let after = http.json(&a, "/api/status", false).unwrap();
+        for field in ["running", "source", "server_output", "listeners"] {
+            assert_eq!(
+                before[field], after[field],
+                "Private Library GET changed {field}"
+            );
+        }
+        assert_eq!(after["capabilities"]["smart_sharing"], false);
+        assert_eq!(
+            amp_core::preparation::load(&source.path().join("song.wav"))
+                .unwrap()
+                .manual_cues[0]
+                .seconds,
+            1.25
+        );
+        let _ = stop.send(());
+        server.join().unwrap();
     }
 }

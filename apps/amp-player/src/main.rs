@@ -64,6 +64,8 @@ use dj_logic as performance;
 mod playback_owner;
 mod player_sequence;
 pub mod library_assets;
+mod library_remote;
+mod library_remote_player;
 mod playlist_sync;
 mod playlist_sync_secret;
 mod podcast_cache;
@@ -211,6 +213,10 @@ struct Player {
     run: performance::Run,
     show_editor: show_editor::Editor,
     playlist_sync: playlist_sync::Client,
+    server_library: library_remote::Remote,
+    server_library_window:bool,
+    remote_loads: [Option<library_remote_player::RemoteLoad>;6],
+    remote_dj_load:Option<Vec<PathBuf>>,
     smart_preview: smart_preview::Preview,
     control: Option<control::Control>,
     control_attempted: bool,
@@ -332,6 +338,10 @@ impl Default for Player {
             run: Default::default(),
             show_editor: Default::default(),
             playlist_sync: Default::default(),
+            server_library: Default::default(),
+            server_library_window:false,
+            remote_loads: Default::default(),
+            remote_dj_load:None,
             smart_preview: Default::default(),
             control: None,
             control_attempted: false,
@@ -707,6 +717,8 @@ impl Player {
         }
     }
     fn accept_library_scan(&mut self, mut lib: Library) {
+        // Runtime-only remote entries never enter the persisted local scan snapshot.
+        if let Some(current)=&self.library{for track in &current.tracks{if self.server_library.owns(&track.path)&&!lib.tracks.iter().any(|found|found.path==track.path){lib.tracks.push(track.clone());}}}
         if let Some(current) = &self.library {
             let known: std::collections::HashMap<_, _> = current
                 .tracks
@@ -966,6 +978,7 @@ impl Player {
         self.player_sequence_tick();
         if self.playback_owner == playback_owner::Owner::Player
             && self.auto
+            && self.remote_loads[0].is_none()
             && (self.loaded[0].is_none()
                 || self.player_sequence.advance
                 || self.audio.as_ref().is_some_and(|a| {
@@ -1010,6 +1023,8 @@ impl Player {
             self.status = "Choose a valid deck".into();
             return;
         }
+        if self.defer_remote_load(deck,index,play,owner){return;}
+        let playback_root=self.root_for_track(index);
         if let Some(_track) = self
             .library
             .as_ref()
@@ -1029,15 +1044,15 @@ impl Player {
             let result = self.ensure_audio().and_then(|_| {
                 let audio = self.audio.as_mut().unwrap();
                 if owner == playback_owner::Owner::Player {
-                    audio.load_original(deck, &self.root, &runtime, play)
+                    audio.load_original(deck, &playback_root, &runtime, play)
                 } else if self.run.auto || self.auto {
-                    audio.load_automix(deck, &self.root, &runtime, play)
+                    audio.load_automix(deck, &playback_root, &runtime, play)
                 } else {
-                    audio.load(deck, &self.root, &runtime, play)
+                    audio.load(deck, &playback_root, &runtime, play)
                 }
             });
             if result.is_ok() {
-                self.loaded_origin[deck] = Some(self.root.clone());
+                self.loaded_origin[deck] = Some(playback_root.clone());
             }
             match result {
                 Ok(()) => {
@@ -1077,7 +1092,7 @@ impl Player {
                         }
                     }
                     self.loaded_snapshot[deck] = Some(track.clone());
-                    self.loaded_origin[deck] = Some(self.root.clone());
+                    self.loaded_origin[deck] = Some(playback_root.clone());
                     self.loaded[deck] = Some(index);
                     self.playing[deck] = play;
                     if play && owner == playback_owner::Owner::Player {
@@ -1099,6 +1114,9 @@ impl Player {
             self.status = "Choose a valid cue and deck".into();
             return;
         }
+        self.remote_loads[deck]=None;
+        match self.remote_asset_ready(index){Ok(true)=>{},Ok(false)=>{self.status=library_remote::BUFFERING.into();return;},Err(error)=>{self.status=error;return;}}
+        let playback_root=self.root_for_track(index);
         if let Some(_track) = self
             .library
             .as_ref()
@@ -1121,13 +1139,13 @@ impl Player {
                 self.audio
                     .as_mut()
                     .unwrap()
-                    .load_original(deck, &self.root, &runtime, true)
+                    .load_original(deck, &playback_root, &runtime, true)
             });
             match result {
                 Ok(()) => {
                     self.cancel_deck_automation(deck);
                     self.loaded_snapshot[deck] = Some(track.clone());
-                    self.loaded_origin[deck] = Some(self.root.clone());
+                    self.loaded_origin[deck] = Some(playback_root.clone());
                     self.loaded[deck] = Some(index);
                     self.status = format!("Deck {} cue {:.2}s", deck + 1, seconds);
                     self.claim_playback(playback_owner::Owner::Player, deck, false);
@@ -1137,6 +1155,7 @@ impl Player {
         }
     }
     fn cancel_deck_automation(&mut self, deck: usize) {
+        if deck<6{self.remote_loads[deck]=None;}self.remote_dj_load=None;
         if self.pair().contains(&deck) {
             self.run.cancel_automation();
         }
@@ -1278,6 +1297,7 @@ impl Player {
             .and_then(|l| l.tracks.get(index))
             .cloned()
             .ok_or("Song unavailable")?;
+        if self.server_library.owns(&track.path){let prepared=self.server_library.prepared(&track.path).ok_or(library_remote::BUFFERING)?;let mut track=prepared.track;track.preparation=amp_core::preparation::load(&prepared.root.join(&track.path))?;return Ok(track);}
         let audio = amp_core::resolve(&self.root, &track.path).map_err(|e| e.to_string())?;
         track.preparation = amp_core::preparation::load(&audio)?;
         if let Some(title) = track
@@ -1310,6 +1330,7 @@ impl Player {
             self.status = "That music folder is unavailable. Existing library and playback were kept. Choose a connected folder.".into();
             return;
         }
+        self.remote_loads=Default::default();self.remote_dj_load=None;
         self.checkpoint(true);
         let recover = self.recovery.enabled();
         if let Some(audio) = &mut self.audio {
@@ -1407,6 +1428,7 @@ impl Player {
         Ok(())
     }
     fn save_playlist(&mut self) {
+        if self.queue_has_remote_assets(){self.status="Download this server playlist in Library before saving a local copy; temporary playback files are not local library sources.".into();return;}
         let path = self
             .playlist_snapshot
             .as_ref()
@@ -3687,6 +3709,7 @@ impl eframe::App for Player {
             return;
         }
 
+        self.poll_server_library();
         if let Some(saved) = self.playlist_sync.poll(&self.root) {
             self.dj_browser.refresh_sync_saved(
                 saved,

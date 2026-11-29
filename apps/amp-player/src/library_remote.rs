@@ -1,0 +1,690 @@
+//! Library-only server browser and asynchronous working window for the local audio engine.
+use crate::library_assets::{Authority, Cache, Http, Item, Prepared, Source};
+use eframe::egui;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+};
+pub const BUFFERING: &str = "Library song is buffering; existing playback is kept";
+#[derive(Clone)]
+struct Host {
+    authority: Authority,
+    name: String,
+    password_required: bool,
+}
+enum Event {
+    Offline(Result<PathBuf, String>),
+    Hosts(Result<Vec<Host>, String>),
+    Connected(u64, Result<(Authority, Vec<Value>), String>),
+    Preview(u64, String, Result<Vec<Item>, String>),
+    Ready(PathBuf, Result<(Prepared, Authority), String>),
+}
+#[derive(Clone, Copy)]
+pub enum Destination {
+    Player,
+    Dj,
+}
+pub struct Preview {
+    pub name: String,
+    pub paths: Vec<PathBuf>,
+}
+pub struct Remote {
+    address: String,
+    password: String,
+    hosts: Vec<Host>,
+    authority: Option<Authority>,
+    lists: Vec<Value>,
+    preview: Option<Preview>,
+    pub status: String,
+    busy: bool,
+    epoch: u64,
+    entries: BTreeMap<PathBuf, (Authority, Item)>,
+    ready: BTreeMap<PathBuf, Prepared>,
+    pending: BTreeSet<PathBuf>,
+    pins: Arc<Mutex<Vec<PathBuf>>>,
+    failures: BTreeMap<PathBuf, String>,
+    password_for: Option<(String, String)>,
+    settings_open: bool,
+    sought: bool,
+    prefetch_preview: bool,
+    cache_directory: Option<PathBuf>,
+    cache: Arc<Mutex<Option<Cache>>>,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+    updates: Vec<(PathBuf, amp_core::Track)>,
+    new_preview: bool,
+}
+impl Default for Remote {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            address: String::new(),
+            password: String::new(),
+            hosts: Vec::new(),
+            authority: None,
+            lists: Vec::new(),
+            preview: None,
+            status: String::new(),
+            busy: false,
+            epoch: 0,
+            entries: BTreeMap::new(),
+            ready: BTreeMap::new(),
+            pending: BTreeSet::new(),
+            pins: Arc::new(Mutex::new(Vec::new())),
+            failures: BTreeMap::new(),
+            password_for: None,
+            settings_open: false,
+            sought: false,
+            prefetch_preview: false,
+            cache_directory: None,
+            cache: Arc::new(Mutex::new(None)),
+            tx,
+            rx,
+            updates: Vec::new(),
+            new_preview: false,
+        }
+    }
+}
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn host(base: String, status: Value) -> Result<Host, String> {
+    let server = status["server_id"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or("Server identity unavailable")?
+        .to_owned();
+    let library = status["library_id"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or("Library identity unavailable")?
+        .to_owned();
+    if status["capabilities"]["playlist_snapshot"] != "library_path_v1" {
+        return Err("This host does not offer Library playlists".into());
+    }
+    let name = status["casting"]["host_label"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .unwrap_or("Library server")
+        .to_owned();
+    Ok(Host {
+        authority: Authority {
+            base,
+            server,
+            library,
+            password: String::new(),
+        },
+        name,
+        password_required: status["password_required"] == true,
+    })
+}
+fn probe(base: &str) -> Result<Host, String> {
+    let mut url = url::Url::parse(if base.contains("://") {
+        base
+    } else {
+        return probe(&format!("http://{base}"));
+    })
+    .map_err(err)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err("Enter a Library server address".into());
+    }
+    url.set_path("");
+    let base = url.as_str().trim_end_matches('/').to_owned();
+    let public = Authority {
+        base: base.clone(),
+        server: String::new(),
+        library: String::new(),
+        password: String::new(),
+    };
+    host(base, Http::default().json(&public, "/api/status", false)?)
+}
+fn reconnect(authority: &Authority) -> Result<Authority, String> {
+    let matches = |found: &Host| {
+        found.authority.server == authority.server && found.authority.library == authority.library
+    };
+    if let Ok(found) = probe(&authority.base)
+        && matches(&found)
+    {
+        return Ok(authority.clone());
+    }
+    for found in amp_core::discovery::discover()? {
+        if found.info.server_id != authority.server {
+            continue;
+        }
+        for address in std::iter::once(format!("http://{}", found.address)).chain(found.info.paths)
+        {
+            if let Ok(host) = probe(&address)
+                && matches(&host)
+            {
+                let mut restored = authority.clone();
+                restored.base = host.authority.base;
+                return Ok(restored);
+            }
+        }
+    }
+    Err("The paired Library is unavailable; existing playback and local music are kept".into())
+}
+impl Remote {
+    fn discover(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.status = "Finding Library servers…".into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = amp_core::discovery::discover().map(|found| {
+                found
+                    .into_iter()
+                    .filter_map(|f| {
+                        let h = probe(&format!("http://{}", f.address)).ok()?;
+                        (h.authority.server == f.info.server_id).then_some(h)
+                    })
+                    .collect()
+            });
+            let _ = tx.send(Event::Hosts(result));
+        });
+    }
+    fn connect(&mut self, mut selected: Host) {
+        if self.busy {
+            return;
+        }
+        if selected.password_required
+            && (self.password.is_empty()
+                || self.password_for.as_ref()
+                    != Some(&(
+                        selected.authority.server.clone(),
+                        selected.authority.library.clone(),
+                    )))
+        {
+            if self.password_for.as_ref()
+                != Some(&(
+                    selected.authority.server.clone(),
+                    selected.authority.library.clone(),
+                ))
+            {
+                self.password.clear();
+            }
+            self.password_for = Some((
+                selected.authority.server.clone(),
+                selected.authority.library.clone(),
+            ));
+            self.settings_open = true;
+            self.address = selected.authority.base;
+            self.status =
+                "This Library server requires its configured password; enter it below.".into();
+            return;
+        }
+        self.epoch += 1;
+        let epoch = self.epoch;
+        self.busy = true;
+        selected.authority.password = if selected.password_required {
+            self.password.clone()
+        } else {
+            String::new()
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let verified = probe(&selected.authority.base)?;
+                if verified.authority.server != selected.authority.server
+                    || verified.authority.library != selected.authority.library
+                {
+                    return Err("Selected Library identity changed; password was not sent".into());
+                }
+                let snapshot =
+                    Http::default().json(&selected.authority, "/api/sync/v1/playlists", true)?;
+                if snapshot["server_id"] != selected.authority.server
+                    || snapshot["library_id"] != selected.authority.library
+                {
+                    return Err("Library pairing changed; existing local music kept".into());
+                }
+                Ok((
+                    selected.authority,
+                    snapshot["documents"]
+                        .as_array()
+                        .ok_or("Server playlists unavailable")?
+                        .clone(),
+                ))
+            })();
+            let _ = tx.send(Event::Connected(epoch, result));
+        });
+    }
+    fn request_preview(&mut self, id: String, name: String) {
+        let Some(a) = self.authority.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.epoch += 1;
+        let epoch = self.epoch;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = Cache::playlist(&Http::default(), &a, &id);
+            let _ = tx.send(Event::Preview(epoch, name, result));
+        });
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
+        if !self.sought {
+            self.sought = true;
+            self.discover();
+        }
+        ui.heading("Server Library");
+        ui.weak("Saved playlists and original songs play or mix on this device. Browsing never starts a server station.");
+        if ui
+            .add_enabled(!self.busy, egui::Button::new("Find Library servers"))
+            .clicked()
+        {
+            self.discover();
+        }
+        for h in self.hosts.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&h.name);
+                ui.weak(if h.password_required {
+                    "Password required"
+                } else {
+                    "Open Library"
+                });
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("Connect Library"))
+                    .clicked()
+                {
+                    self.connect(h);
+                }
+            });
+        }
+        egui::CollapsingHeader::new("Library connection settings")
+            .open(self.settings_open.then_some(true))
+            .show(ui, |ui| {
+                ui.text_edit_singleline(&mut self.address);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.password)
+                        .password(true)
+                        .hint_text("Optional configured password"),
+                );
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("Check Library address"))
+                    .clicked()
+                {
+                    let base = self.address.clone();
+                    self.busy = true;
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Event::Hosts(probe(&base).map(|h| vec![h])));
+                    });
+                }
+            });
+        for list in self.lists.clone() {
+            let name = list["document"]["name"]
+                .as_str()
+                .unwrap_or("Saved playlist");
+            let id = list["document_id"].as_str().unwrap_or("");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(name);
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("Preview"))
+                    .clicked()
+                {
+                    self.request_preview(id.into(), name.into());
+                }
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("Download offline…"))
+                    .clicked()
+                    && let Some(destination) = rfd::FileDialog::new()
+                        .set_title("Save an independent offline Library playlist")
+                        .pick_folder()
+                    && let Some(a) = self.authority.clone()
+                {
+                    self.busy = true;
+                    let tx = self.tx.clone();
+                    let id = id.to_owned();
+                    let name = name.to_owned();
+                    std::thread::spawn(move || {
+                        let result =
+                            Cache::save_offline(&Http::default(), &a, &id, &name, &destination);
+                        let _ = tx.send(Event::Offline(result));
+                    });
+                }
+            });
+        }
+        let mut action = None;
+        if let Some(preview) = &self.preview {
+            ui.separator();
+            ui.strong(&preview.name);
+            ui.label(format!(
+                "{} song occurrences · local playback",
+                preview.paths.len()
+            ));
+            egui::ScrollArea::vertical()
+                .id_salt("server-library-preview")
+                .max_height(160.)
+                .show(ui, |ui| {
+                    for path in &preview.paths {
+                        if let Some((_, item)) = self.entries.get(path) {
+                            ui.label(&item.title);
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Send to Player").clicked() {
+                    action = Some(Destination::Player);
+                }
+                if ui.button("Send to DJ").clicked() {
+                    action = Some(Destination::Dj);
+                }
+            });
+            ui.weak("Loads the selected playlist ready on this device. Press Play when ready; current audio is kept while songs buffer.");
+        }
+        if !self.failures.is_empty() && ui.button("Retry unavailable Library songs").clicked() {
+            self.failures.clear();
+        }
+        if self.busy || !self.pending.is_empty() {
+            ui.spinner();
+        }
+        ui.label(&self.status);
+        action
+    }
+    pub fn poll(&mut self) -> Option<Preview> {
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                Event::Offline(result) => {
+                    self.busy = false;
+                    self.status = match result {
+                        Ok(path) => format!(
+                            "Offline Library playlist saved to {}. Original files unchanged.",
+                            path.display()
+                        ),
+                        Err(error) => error,
+                    };
+                }
+                Event::Hosts(result) => {
+                    self.busy = false;
+                    match result {
+                        Ok(hosts) => {
+                            self.hosts = hosts;
+                            if self.authority.is_none() {
+                                let libraries = self
+                                    .hosts
+                                    .iter()
+                                    .map(|host| host.authority.library.clone())
+                                    .collect::<BTreeSet<_>>();
+                                if libraries.len() == 1
+                                    && let Some(host) = self
+                                        .hosts
+                                        .iter()
+                                        .find(|host| !host.password_required)
+                                        .cloned()
+                                {
+                                    self.connect(host);
+                                }
+                            }
+                            self.status = if self.busy {
+                                "Connecting to Library…".into()
+                            } else if self.hosts.is_empty() {
+                                "No Library servers replied. Check network or address settings."
+                                    .into()
+                            } else {
+                                "Choose a Library server.".into()
+                            };
+                        }
+                        Err(e) => {
+                            self.status = e;
+                        }
+                    }
+                }
+                Event::Connected(epoch, result) => {
+                    if epoch != self.epoch {
+                        continue;
+                    }
+                    self.busy = false;
+                    match result {
+                        Ok((a, lists)) => {
+                            self.authority = Some(a);
+                            self.lists = lists;
+                            self.settings_open = false;
+                            self.preview = None;
+                            self.status = "Library connected · saved playlists available".into();
+                        }
+                        Err(e) => {
+                            self.status = e;
+                        }
+                    }
+                }
+                Event::Preview(epoch, name, result) => {
+                    if epoch != self.epoch {
+                        continue;
+                    }
+                    self.busy = false;
+                    match result {
+                        Ok(items) => {
+                            let Some(a) = self.authority.clone() else {
+                                continue;
+                            };
+                            let items = items
+                                .into_iter()
+                                .map(|item| {
+                                    let key = format!(
+                                        "{:x}",
+                                        Sha256::digest(
+                                            serde_json::to_vec(&(
+                                                &a.server, &a.library, &item.path
+                                            ))
+                                            .unwrap()
+                                        )
+                                    );
+                                    (PathBuf::from("__amp_remote").join(key), item)
+                                })
+                                .collect::<Vec<_>>();
+                            let added = items
+                                .iter()
+                                .map(|(path, _)| path)
+                                .filter(|path| !self.entries.contains_key(*path))
+                                .collect::<BTreeSet<_>>()
+                                .len();
+                            if self.entries.len() + added > 20000 {
+                                self.status="Library working selection limit reached; existing playback kept".into();
+                                continue;
+                            }
+                            let mut paths = Vec::new();
+                            for (path, item) in items {
+                                self.failures.remove(&path);
+                                self.ready.remove(&path);
+                                self.entries.insert(path.clone(), (a.clone(), item));
+                                paths.push(path);
+                            }
+                            self.preview = Some(Preview { name, paths });
+                            self.new_preview = true;
+                            self.prefetch_preview = true;
+                        }
+                        Err(e) => {
+                            self.status = e;
+                        }
+                    }
+                }
+                Event::Ready(path, result) => {
+                    self.pending.remove(&path);
+                    match result {
+                        Ok((prepared, restored)) => {
+                            for (authority, _) in self.entries.values_mut() {
+                                if authority.server == restored.server
+                                    && authority.library == restored.library
+                                {
+                                    authority.base = restored.base.clone();
+                                }
+                            }
+                            if let Some(authority) = &mut self.authority
+                                && authority.server == restored.server
+                                && authority.library == restored.library
+                            {
+                                authority.base = restored.base;
+                            }
+                            self.cache_directory = Some(prepared.root.clone());
+                            self.updates.push((path.clone(), prepared.track.clone()));
+                            self.ready
+                                .retain(|_, value| value.root.join(&value.track.path).is_file());
+                            self.ready.insert(path, prepared);
+                            self.status = "Library song ready for local playback".into();
+                        }
+                        Err(e) => {
+                            self.failures.insert(path, e.clone());
+                            self.status = e;
+                        }
+                    }
+                }
+            }
+        }
+        if self.new_preview {
+            self.new_preview = false;
+            return self.preview.as_ref().map(|p| Preview {
+                name: p.name.clone(),
+                paths: p.paths.clone(),
+            });
+        }
+        None
+    }
+    pub fn placeholder(&self, path: &Path) -> Option<amp_core::Track> {
+        let (_, item) = self.entries.get(path)?;
+        if let Some(prepared) = self.prepared(path) {
+            let mut track = prepared.track;
+            track.path = path.into();
+            return Some(track);
+        }
+        let mut preparation = amp_core::Preparation::default();
+        let (authority, _) = self.entries.get(path)?;
+        preparation.extensions.insert("library_source".into(),serde_json::json!({"server_id":authority.server,"library_id":authority.library,"path":item.path,"ephemeral":true}));
+        Some(amp_core::Track {
+            path: path.into(),
+            title: item.title.clone(),
+            preparation,
+        })
+    }
+    #[cfg(test)]
+    pub(super) fn fixture_preview(&mut self, items: Vec<Item>) -> Preview {
+        self.authority = Some(Authority {
+            base: "http://192.168.1.2:8787".into(),
+            server: "fixture-server".into(),
+            library: "fixture-library".into(),
+            password: String::new(),
+        });
+        self.tx
+            .send(Event::Preview(
+                self.epoch,
+                "Fixture playlist".into(),
+                Ok(items),
+            ))
+            .unwrap();
+        self.poll().unwrap()
+    }
+    #[cfg(test)]
+    pub(super) fn fixture_prepared(&mut self, path: PathBuf, prepared: Prepared) {
+        self.cache_directory = Some(prepared.root.clone());
+        self.ready.insert(path, prepared);
+    }
+    pub fn owns(&self, path: &Path) -> bool {
+        self.entries.contains_key(path)
+    }
+    pub fn prepared(&self, path: &Path) -> Option<Prepared> {
+        let prepared = self.ready.get(path)?;
+        prepared
+            .root
+            .join(&prepared.track.path)
+            .is_file()
+            .then(|| prepared.clone())
+    }
+    pub fn updates(&mut self) -> Vec<(PathBuf, amp_core::Track)> {
+        std::mem::take(&mut self.updates)
+    }
+    pub fn mark_loaded(&mut self) {
+        self.prefetch_preview = false;
+    }
+    pub fn preview_prefetch(&self) -> Vec<PathBuf> {
+        if self.prefetch_preview {
+            self.preview
+                .as_ref()
+                .map(|preview| preview.paths.iter().take(2).cloned().collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+    pub fn sync_candidate(&self) -> Option<crate::playlist_sync::Candidate> {
+        let authority = self.authority.as_ref()?;
+        Some(crate::playlist_sync::Candidate {
+            address: authority.base.clone(),
+            password: authority.password.clone(),
+            server_id: authority.server.clone(),
+            library_id: authority.library.clone(),
+            password_required: !authority.password.is_empty(),
+        })
+    }
+    pub fn preview(&self) -> Option<&Preview> {
+        self.preview.as_ref()
+    }
+    pub fn failure(&self, path: &Path) -> Option<&str> {
+        self.failures.get(path).map(String::as_str)
+    }
+    pub fn pin(&mut self, paths: Vec<PathBuf>) {
+        if let Ok(mut pins) = self.pins.lock() {
+            *pins = paths;
+        }
+    }
+    pub fn cache_root(&self) -> Option<&Path> {
+        self.cache_directory.as_deref()
+    }
+    pub fn prepare(&mut self, path: &Path, pinned: Vec<PathBuf>) -> bool {
+        if self.prepared(path).is_some() {
+            return true;
+        }
+        if self.failures.contains_key(path) {
+            return false;
+        }
+        if let Ok(mut current) = self.pins.lock() {
+            *current = pinned;
+        }
+        if self.pending.contains(path) || self.pending.len() >= 3 {
+            return false;
+        }
+        let Some((a, item)) = self.entries.get(path).cloned() else {
+            return true;
+        };
+        let path = path.to_owned();
+        self.pending.insert(path.clone());
+        let tx = self.tx.clone();
+        let cache = Arc::clone(&self.cache);
+        let current_pins = Arc::clone(&self.pins);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let mut cache = cache.lock().map_err(err)?;
+                if cache.is_none() {
+                    *cache = Some(Cache::new(1024 * 1024 * 1024, 8)?);
+                }
+                let restored = reconnect(&a)?;
+                let prepared = cache.as_mut().unwrap().prepare_guarded(
+                    &Http::default(),
+                    &restored,
+                    &item,
+                    || {
+                        current_pins
+                            .lock()
+                            .map(|pins| pins.clone())
+                            .unwrap_or_default()
+                    },
+                )?;
+                Ok((prepared, restored))
+            })();
+            let _ = tx.send(Event::Ready(path, result));
+        });
+        false
+    }
+}

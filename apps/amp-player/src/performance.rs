@@ -612,6 +612,7 @@ impl Player {
         } else {
             self.requested_deck(deck, true)
         };
+        self.remote_loads[d]=None;
         let active = self.active_deck();
         let paired = self.pair().contains(&d);
         if !paired && execution == Execution::AutoFade {
@@ -626,6 +627,8 @@ impl Player {
         {
             return Err("Auto Fade requires the opposite deck".into());
         }
+        if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+        let playback_root=self.root_for_track(index);
         let mut track = self.fresh_track(index)?;
         let mut automatic_section = false;
         if let Some(cue) = cue {
@@ -752,9 +755,9 @@ impl Player {
         }
         let engine = self.audio.as_mut().unwrap();
         if self.run.auto || self.auto {
-            engine.load_automix(d, &self.root, &track, execution == Execution::PlayNow)?;
+            engine.load_automix(d, &playback_root, &track, execution == Execution::PlayNow)?;
         } else {
-            engine.load(d, &self.root, &track, execution == Execution::PlayNow)?;
+            engine.load(d, &playback_root, &track, execution == Execution::PlayNow)?;
         }
         self.run.regular_deck_replaced(d);
         self.audio.as_ref().unwrap().set_rate(d, rate);
@@ -768,7 +771,7 @@ impl Player {
         let engine = self.audio.as_mut().unwrap();
         self.pitch[d] = (rate - 1.) * 100.;
         self.loaded_snapshot[d] = Some(track.clone());
-        self.loaded_origin[d] = Some(self.root.clone());
+        self.loaded_origin[d] = Some(playback_root);
         self.loaded[d] = Some(index);
         if !paired {
             return Ok(());
@@ -875,7 +878,8 @@ impl Player {
                     })
                 });
             if let Some(index) = index {
-                match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
+                if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+            match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                     Ok(()) => return Ok(()),
                     Err(e) => self.status = format!("Requested song unavailable: {e}"),
                 }
@@ -907,6 +911,7 @@ impl Player {
             .clone();
         p.style = self.run.style;
         p.excluded.extend(self.run.failed_songs.iter().cloned());
+        if let Some(library)=&self.library{p.excluded.extend(library.tracks.iter().filter(|track|self.server_library.owns(&track.path)).map(show::song_id));}
         let current = self.loaded[self.active_deck()];
         let tracks = &self.library.as_ref().ok_or("Library unavailable")?.tracks;
         let target = self
@@ -999,6 +1004,7 @@ impl Player {
                     index = best;
                 }
             }
+            if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
@@ -1187,6 +1193,7 @@ impl Player {
             )) {
                 continue;
             }
+            if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                 Ok(()) => {
                     let deck = self
@@ -1438,6 +1445,7 @@ impl Player {
                 self.stop_player();
             }
             Action::StopAllDecks => {
+                self.remote_loads=Default::default();self.remote_dj_load=None;
                 self.run.auto = false;
                 self.auto = false;
                 self.run.cancel_automation();
@@ -2877,8 +2885,7 @@ impl Player {
                 && let Err(e) = self.preload_smart()
             {
                 self.status = e;
-                self.run.failure = Some(self.status.clone());
-                self.run.auto = false;
+                if self.status!=library_remote::BUFFERING{self.run.failure = Some(self.status.clone());self.run.auto = false;}
             }
             let finished = self
                 .audio

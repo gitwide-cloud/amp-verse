@@ -79,6 +79,7 @@ impl Player {
         }
     }
     pub(super) fn transport_play(&mut self, owner: Owner, deck: usize) -> Result<(), String> {
+        if self.play_pending_remote(deck,owner){return Ok(());}
         let audio = self.audio.as_ref().ok_or("Load a track first")?;
         if deck >= 6 {
             return Err("Choose a valid deck".into());
@@ -122,6 +123,7 @@ impl Player {
         self.podcasts.flush_progress(path.as_deref(), position);
     }
     pub(super) fn pause_playback(&mut self) {
+        self.remote_loads=Default::default();self.remote_dj_load=None;
         self.flush_podcast_progress();
         if self.playback_owner == Owner::Dj {
             let was_auto = self.run.auto;
@@ -166,6 +168,7 @@ impl Player {
         }
     }
     pub(super) fn stop_playback(&mut self) {
+        self.remote_loads=Default::default();self.remote_dj_load=None;
         if self.playback_owner == Owner::Player {
             self.stop_player();
         } else {
@@ -177,6 +180,7 @@ impl Player {
         }
     }
     pub(super) fn toggle_owned_deck(&mut self, owner: Owner, deck: usize) {
+        if self.play_pending_remote(deck,owner){return;}
         let switched = self.playback_owner != owner;
         if self.audio.as_ref().is_some_and(|a| {
             a.loaded(deck) && !a.controls.finished[deck].load(std::sync::atomic::Ordering::Relaxed)
