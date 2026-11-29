@@ -25,11 +25,12 @@ pub(super) struct Revision {
 }
 pub(super) struct Hub {
     tx: watch::Sender<Revision>,
+    local: watch::Sender<Revision>,
     watcher: StdMutex<Option<notify::RecommendedWatcher>>,
 }
 impl Hub {
     pub fn new() -> Self {
-        let (tx, _) = watch::channel(Revision {
+        let initial = Revision {
             version: 1,
             epoch: amp_core::coordination::token(),
             revision: 0,
@@ -37,14 +38,17 @@ impl Hub {
             external_watch_state: "starting",
             kind: "library",
             changes: Changes::default(),
-        });
+        };
+        let (tx, _) = watch::channel(initial.clone());
+        let (local, _) = watch::channel(initial);
         Self {
             tx,
+            local,
             watcher: StdMutex::new(None),
         }
     }
-    pub fn publish(&self, kind: &'static str) {
-        self.tx.send_modify(|r| {
+    fn advance(sender: &watch::Sender<Revision>, kind: &'static str) {
+        sender.send_modify(|r| {
             r.revision = r.revision.saturating_add(1);
             r.kind = kind;
             let counter = match kind {
@@ -57,28 +61,42 @@ impl Hub {
             *counter = counter.saturating_add(1);
         });
     }
+    pub fn publish(&self, kind: &'static str) {
+        Self::advance(&self.tx, kind);
+        Self::advance(&self.local, kind);
+    }
+    /// Peer transport subscribes ONLY to locally-originated changes. Peer injection
+    /// must never be reflected back onto the outbound stream.
+    pub fn subscribe_local(&self) -> watch::Receiver<Revision> {
+        self.local.subscribe()
+    }
     pub fn subscribe(&self) -> watch::Receiver<Revision> {
         self.tx.subscribe()
     }
     /// Only the authenticated peer transport may invoke this after validating HMAC,
     /// library identity and a new peer cursor. It performs no audio/control action.
     pub fn verified_peer(&self, kind: &str) {
-        self.publish(match kind {
-            "catalog" => "catalog",
-            "playlists" => "playlists",
-            "preparation" => "preparation",
-            "analysis" => "analysis",
-            _ => "library",
-        });
+        Self::advance(
+            &self.tx,
+            match kind {
+                "catalog" => "catalog",
+                "playlists" => "playlists",
+                "preparation" => "preparation",
+                "analysis" => "analysis",
+                _ => "library",
+            },
+        );
     }
     pub fn state(&self) -> Revision {
         self.tx.borrow().clone()
     }
     pub fn ready(&self) {
-        self.tx.send_modify(|r| {
-            r.watch_state = "ready";
-            r.revision = r.revision.saturating_add(1);
-        });
+        for sender in [&self.tx, &self.local] {
+            sender.send_modify(|r| {
+                r.watch_state = "ready";
+                r.revision = r.revision.saturating_add(1);
+            });
+        }
     }
     pub fn start_external(self: &Arc<Self>, root: &std::path::Path) {
         use notify::Watcher;
@@ -363,5 +381,25 @@ mod tests {
         assert!(text.contains("event: changed"));
         assert!(text.contains(r#""playlists":1"#));
         assert!(text.contains(r#""preparation":1"#));
+    }
+    #[tokio::test]
+    async fn verified_peer_changes_notify_clients_without_echoing_to_peers() {
+        let hub = Hub::new();
+        let mut client = hub.subscribe();
+        let mut peers = hub.subscribe_local();
+        client.borrow_and_update();
+        peers.borrow_and_update();
+        hub.verified_peer("playlists");
+        assert!(client.has_changed().unwrap());
+        assert!(!peers.has_changed().unwrap());
+        assert_eq!(client.borrow_and_update().changes.playlists, 1);
+        hub.publish("preparation");
+        assert!(peers.has_changed().unwrap());
+        let local = peers.borrow_and_update().clone();
+        assert_eq!(local.changes.playlists, 0);
+        assert_eq!(local.changes.preparation, 1);
+        let all = client.borrow_and_update().clone();
+        assert_eq!(all.changes.playlists, 1);
+        assert_eq!(all.changes.preparation, 1);
     }
 }
