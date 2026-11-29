@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Explicit desktop control through the existing Companion API. */
+/** Desktop controls use Companion; verified library servers open their full web UI. */
 final class RemotePanel extends LinearLayout {
     private final Activity activity;private final Appearance colors;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -83,7 +83,7 @@ final class RemotePanel extends LinearLayout {
         removeAllViews();setBackgroundColor(android.graphics.Color.TRANSPARENT);setPadding(dp(6),dp(6),dp(6),dp(6));
         addView(label("Remote control",22));addView(label("Choose a computer to control. Audio stays there.",14));
         LinearLayout discovery=card("Available to control","remote-discovery-card");discoverButton.setText("Refresh");TextView discoveryHeading=(TextView)discovery.getChildAt(0);discovery.removeView(discoveryHeading);LinearLayout header=new LinearLayout(activity);boolean stackHeader=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;header.setOrientation(stackHeader?VERTICAL:HORIZONTAL);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.addView(discoveryHeading,stackHeader?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));header.addView(discoverButton,new LayoutParams(stackHeader?-1:-2,-2));discovery.addView(header);discovery.addView(discoveryStatus);discovery.addView(nearbyDevices);
-        LinearLayout stations=card("Stations","remote-stations-card");stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stations.addView(stationDevices);stations.addView(label("Station controls and listening open in Listen & Cast. Choosing a station does not start audio.",13));
+        LinearLayout stations=card("Servers & stations","remote-stations-card");stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stations.addView(stationDevices);stations.addView(label("Servers open their full web interface. Station controls and listening open in Listen & Cast. Choosing either keeps playback unchanged.",13));
         LinearLayout host=card("Connected host","remote-host-card");connectedCard=host;host.setVisibility(GONE);connectedHost=label("No host connected",18);connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);host.addView(connectedHost);
         outputRoute=label("Choose a computer above. Audio stays on that computer.",14);host.addView(outputRoute);host.addView(now);host.addView(button("Host settings",this::openConnectionSettings));
         java.util.List<android.view.View> dj=new ArrayList<>();while(controls.getChildCount()>0){android.view.View child=controls.getChildAt(0);controls.removeViewAt(0);dj.add(child);}
@@ -159,11 +159,19 @@ final class RemotePanel extends LinearLayout {
                     });
     }
     private void addStationHost(CastDiscovery.Server host){
+                    if(host.fullWebUi){addDiscoveredCard(stationDevices,host.hostLabel,"Server · Full web UI · Library on demand","Open server",()->openServer(host));return;}
                     addDiscoveredCard(stationDevices,host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Station controls & listening","Open station",()->{
                         if(closed)return;
                         activity.getSharedPreferences("settings",0).edit().putString("cast-server",host.url).apply();
                         activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").putExtra("module","AMP Cast").addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
                     });
+    }
+    private void openServer(CastDiscovery.Server host){
+        status.setText("Verifying server identity before opening its web interface…");
+        submit(()->new JSONObject().put("url",CastDiscovery.verifiedWebUiUrl(host)),result->{
+            try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(result.optString("url"))));status.setText("Opened server web interface · playback is unchanged. Sign in there only if this server requires it.");}
+            catch(android.content.ActivityNotFoundException error){status.setText("No browser is available to open this server.");}
+        },error->{status.setText("Could not open this server. Discover again to verify its identity. Playback is unchanged.");});
     }
     private void addDiscoveredCard(LinearLayout target,String host,String capabilities,String action,Runnable select){
         boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;

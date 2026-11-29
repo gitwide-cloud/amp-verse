@@ -84,3 +84,9 @@ including historical version-suffixed folders. Multiple candidates require an
 explicit existing InstallDirectory instead of silently adding another copy.
 Running Cast/server processes and linked destinations are refused before copying.
 No process or playback is stopped automatically.
+
+### Server role and Remote navigation
+
+Standalone AMP Cast advertises the optional `server_role: "library_server"` hint and exposes that role plus `capabilities.full_web_ui: 1` in `/api/status`. A discovery advertisement alone does not authorize a web interface: Android checks the HTTP server/station identity and capability, then checks them again when Open server is selected. The browser opens only the verified origin root; advertised control URLs and credentials are never placed in the browser URL. Optional server sign-in remains in that full interface. Legacy stations still open station controls in Cast.
+
+The server library supplies requested assets on demand. Discovering or opening the web interface does not start a broadcast or listening session, select a playlist, or change an existing playback owner.

@@ -12,11 +12,13 @@ final class CastDiscovery {
     static final class Server {
         final String name,url,id,hostLabel;
         final List<String> paths;
+        final boolean fullWebUi;
         Server(String name,String url,String id){this(name,url,id,Collections.singletonList(url));}
         Server(String name,String url,String id,List<String> paths){this(name,url,id,paths,"");}
-        Server(String name,String url,String id,List<String> paths,String hostLabel){this.name=name;this.url=url;this.id=id;this.paths=paths;this.hostLabel=displayLabel(hostLabel,"Host name unavailable");}
-        Server atUrl(String reachable){return new Server(name,reachable,id,paths,hostLabel);}
-        Server mergedWith(Server incoming){List<String> merged=new ArrayList<>(paths);for(String path:incoming.paths)if(merged.size()<9&&!merged.contains(path))merged.add(path);return new Server(name,url,id,merged,incoming.hostLabel.equals("Host name unavailable")?hostLabel:incoming.hostLabel);}
+        Server(String name,String url,String id,List<String> paths,String hostLabel){this(name,url,id,paths,hostLabel,false);}
+        Server(String name,String url,String id,List<String> paths,String hostLabel,boolean fullWebUi){this.fullWebUi=fullWebUi;this.name=name;this.url=url;this.id=id;this.paths=paths;this.hostLabel=displayLabel(hostLabel,"Host name unavailable");}
+        Server atUrl(String reachable){return new Server(name,reachable,id,paths,hostLabel,fullWebUi);}
+        Server mergedWith(Server incoming){List<String> merged=new ArrayList<>(paths);for(String path:incoming.paths)if(merged.size()<9&&!merged.contains(path))merged.add(path);return new Server(name,url,id,merged,incoming.hostLabel.equals("Host name unavailable")?hostLabel:incoming.hostLabel,fullWebUi||incoming.fullWebUi);}
     }
     static Server parse(byte[] data,int size,InetAddress peer)throws Exception {
         JSONObject json=new JSONObject(new String(data,0,size,StandardCharsets.UTF_8));
@@ -44,16 +46,18 @@ final class CastDiscovery {
     }
     private static final okhttp3.OkHttpClient PROBE=new okhttp3.OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
         .connectTimeout(700,TimeUnit.MILLISECONDS).readTimeout(700,TimeUnit.MILLISECONDS).callTimeout(1200,TimeUnit.MILLISECONDS).build();
-    private static boolean verified(String path,String identity){
+    static boolean fullWebUiStatus(JSONObject status,String identity){JSONObject capabilities=status.optJSONObject("capabilities");return identity.equals(status.optString("server_id")+"/"+status.optString("station_id"))&&"library_server".equals(status.optString("server_role"))&&capabilities!=null&&capabilities.optInt("full_web_ui")==1;}
+    static String verifiedWebUiUrl(Server server)throws IOException{Server verified=verified(server.url,server);if(verified==null||!verified.fullWebUi)throw new IOException("Server identity or web interface changed. Discover again before opening it.");return verified.url+"/";}
+    private static Server verified(String path,Server server){
         okhttp3.Call call=PROBE.newCall(new okhttp3.Request.Builder().url(path+"/api/status").build());
         try(okhttp3.Response response=call.execute()){
-            if(response.code()!=200||response.body()==null)return false;
+            if(response.code()!=200||response.body()==null)return null;
             try(InputStream input=response.body().byteStream();ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[2048];int count;
-                while((count=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted()||bytes.size()+count>65536){call.cancel();return false;}bytes.write(buffer,0,count);}
-                JSONObject status=new JSONObject(bytes.toString("UTF-8"));return identity.equals(status.optString("server_id")+"/"+status.optString("station_id"));
+                while((count=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted()||bytes.size()+count>65536){call.cancel();return null;}bytes.write(buffer,0,count);}
+                JSONObject status=new JSONObject(bytes.toString("UTF-8"));if(!server.id.equals(status.optString("server_id")+"/"+status.optString("station_id")))return null;return new Server(server.name,path,server.id,server.paths,server.hostLabel,fullWebUiStatus(status,server.id));
             }
-        }catch(Exception error){return false;}
+        }catch(Exception error){return null;}
     }
     static List<Server> find()throws Exception {
         Map<String,Server> found=new LinkedHashMap<>();Set<InetAddress> destinations=new HashSet<>();
@@ -79,16 +83,16 @@ final class CastDiscovery {
             long probeDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             for(Server server:found.values()){
                 if(System.nanoTime()>=probeDeadline||Thread.currentThread().isInterrupted())break;
-                CompletionService<String> completed=new ExecutorCompletionService<>(probes);List<Future<String>> pending=new ArrayList<>();
-                for(String path:server.paths)pending.add(completed.submit(()->verified(path,server.id)?path:null));
+                CompletionService<Server> completed=new ExecutorCompletionService<>(probes);List<Future<Server>> pending=new ArrayList<>();
+                for(String path:server.paths)pending.add(completed.submit(()->verified(path,server)));
                 try{
                     long until=Math.min(probeDeadline,System.nanoTime()+TimeUnit.SECONDS.toNanos(4));
                     for(int i=0;i<pending.size();i++){
                         long remaining=until-System.nanoTime();if(remaining<=0)break;
-                        Future<String> result=completed.poll(remaining,TimeUnit.NANOSECONDS);if(result==null)break;
-                        String url=result.get();if(url!=null){reachable.add(server.atUrl(url));break;}
+                        Future<Server> result=completed.poll(remaining,TimeUnit.NANOSECONDS);if(result==null)break;
+                        Server verified=result.get();if(verified!=null){reachable.add(verified);break;}
                     }
-                }finally{for(Future<String> probe:pending)probe.cancel(true);}
+                }finally{for(Future<Server> probe:pending)probe.cancel(true);}
             }
         }finally{probes.shutdownNow();}
         return reachable;

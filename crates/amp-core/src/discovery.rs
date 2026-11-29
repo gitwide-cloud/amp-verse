@@ -15,6 +15,9 @@ pub struct Advertisement {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host_label: String,
+    /// Optional role hint; clients must verify capabilities and identity over HTTP.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server_role: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
@@ -180,6 +183,7 @@ mod tests {
             station_id: "station-a".into(),
             name: "Home radio".into(),
             host_label: "OFFICECOMP".into(),
+            server_role: "library_server".into(),
             port: 8787,
             paths: vec!["http://192.168.1.93:8787".into()],
         };
