@@ -24,6 +24,7 @@ pub struct Worker {
     started: AtomicBool,
     stopped: AtomicBool,
     progress: Mutex<Progress>,
+    host: Arc<Mutex<std::sync::Weak<crate::Cast>>>,
 }
 impl Worker {
     pub fn new() -> Arc<Self> {
@@ -33,6 +34,7 @@ impl Worker {
             started: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             progress: Mutex::new(Progress::default()),
+            host: Default::default(),
         })
     }
     pub fn stop(&self) {
@@ -43,6 +45,9 @@ impl Worker {
         p.enabled = self.enabled.load(Ordering::Relaxed);
         p
     }
+    pub(crate) fn follow(&self, cast: &Arc<crate::Cast>) {
+        *self.host.lock().unwrap() = Arc::downgrade(cast);
+    }
     pub fn start(
         self: &Arc<Self>,
         cast: &Arc<crate::Cast>,
@@ -50,21 +55,25 @@ impl Worker {
         interval: u64,
         pause_for_radio: bool,
     ) {
+        self.follow(cast);
         if self.started.swap(true, Ordering::Relaxed) {
             return;
         }
         self.pause_for_radio
             .store(pause_for_radio, Ordering::Relaxed);
         let state = self.clone();
-        let cast = Arc::downgrade(cast);
+        let cast = self.host.clone();
         std::thread::spawn(move || {
             while !state.enabled.load(Ordering::Relaxed) {
-                if state.stopped.load(Ordering::Relaxed) || cast.strong_count() == 0 {
+                if state.stopped.load(Ordering::Relaxed) || cast.lock().unwrap().strong_count() == 0
+                {
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
-            let Some(host) = cast.upgrade() else { return };
+            let Some(host) = cast.lock().unwrap().upgrade() else {
+                return;
+            };
             let queue = match amp_core::analysis_queue::Queue::for_library(&host.root, "cast") {
                 Ok(q) => q,
                 Err(e) => {
@@ -84,7 +93,7 @@ impl Worker {
                     if scanner_state.stopped.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Some(host) = scanner_cast.upgrade() else {
+                    let Some(host) = scanner_cast.lock().unwrap().upgrade() else {
                         break;
                     };
                     if scanner_state.enabled.load(Ordering::Relaxed) {
@@ -113,7 +122,9 @@ impl Worker {
                 if state.stopped.load(Ordering::Relaxed) {
                     break;
                 }
-                let Some(host) = cast.upgrade() else { break };
+                let Some(host) = cast.lock().unwrap().upgrade() else {
+                    break;
+                };
                 let busy = state.pause_for_radio.load(Ordering::Relaxed)
                     && host.station.blocking_lock().running;
                 state.progress.lock().unwrap().paused_for_radio = busy;

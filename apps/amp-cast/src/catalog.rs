@@ -1,8 +1,7 @@
 //! HTTP readiness before network-backed catalog/identity I/O.
 //!
-//! Publish exactly one initial catalog. A warm refresh still updates disk only:
-//! external numeric track IDs and active queue indices cannot safely be reindexed
-//! until every external reader/writer has stable path IDs or version checks.
+//! Requests own immutable catalog snapshots. Live publication only appends new paths:
+//! existing numeric IDs and active queue indices retain their original meaning.
 use super::*;
 use std::sync::RwLock;
 use tower::ServiceExt;
@@ -74,6 +73,36 @@ impl Catalog {
         self.failed
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
+    /// Publish newly discovered paths without moving or replacing any existing index.
+    /// Existing requests and audio workers continue using their immutable snapshots.
+    pub async fn append(
+        &self,
+        root: &std::path::Path,
+        library: Library,
+        library_id: &str,
+    ) -> Result<usize, String> {
+        let anchor = self.current();
+        let _operation = anchor.operation.lock().await;
+        let previous = self.current();
+        if !previous.catalog_ready
+            || previous.root != root
+            || previous.library_id.as_deref() != Some(library_id)
+        {
+            return Err("Catalog identity changed; existing playback was retained".into());
+        }
+        let tracks = appended_tracks(&previous.tracks, library.tracks)?;
+        let added = tracks.len() - previous.tracks.len();
+        if added == 0 {
+            return Ok(0);
+        }
+        let mut next = (*previous).clone();
+        next.tracks = Arc::new(tracks);
+        let next = Arc::new(next);
+        let app = super::router(next.clone());
+        next.analysis.follow(&next);
+        *self.current.write().unwrap() = (next, app);
+        Ok(added)
+    }
     pub fn router(self: &Arc<Self>) -> Router {
         let host = self.clone();
         Router::new().fallback_service(tower::service_fn(move |request: axum::extract::Request| {
@@ -100,6 +129,29 @@ impl Catalog {
             }
         }))
     }
+}
+fn appended_tracks(previous: &[Track], discovered: Vec<Track>) -> Result<Vec<Track>, String> {
+    let mut paths = std::collections::HashSet::new();
+    for track in previous {
+        if !paths.insert(track.path.clone()) {
+            return Err("Existing catalog contains duplicate path identities".into());
+        }
+    }
+    let mut next = previous.to_vec();
+    for track in discovered {
+        if track.path.is_absolute()
+            || track
+                .path
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err("Discovered track path left the music library".into());
+        }
+        if paths.insert(track.path.clone()) {
+            next.push(track);
+        }
+    }
+    Ok(next)
 }
 /// The injected loader is the production blocking scan/identity seam.
 pub async fn serve<F>(
@@ -174,6 +226,71 @@ mod tests {
         let mut result = String::new();
         stream.read_to_string(&mut result).await.unwrap();
         result
+    }
+    #[tokio::test]
+    async fn append_preserves_old_indices_runtime_and_inflight_snapshots() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Catalog::loading(
+            root.path().into(),
+            None,
+            "server".into(),
+            "station".into(),
+            "Radio".into(),
+        );
+        host.publish_initial(root.path().into(), library(&["B", "A"]), "library".into())
+            .await;
+        let old = host.current();
+        {
+            let mut station = old.station.lock().await;
+            station.running = true;
+            station.current_index = Some(1);
+            station.generation = 42;
+        }
+        assert_eq!(
+            host.append(root.path(), library(&["A", "C", "B"]), "library")
+                .await
+                .unwrap(),
+            1
+        );
+        let current = host.current();
+        assert_eq!(
+            current
+                .tracks
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["B", "A", "C"]
+        );
+        assert_eq!(old.tracks.len(), 2);
+        assert!(Arc::ptr_eq(&old.station, &current.station));
+        let station = current.station.lock().await;
+        assert!(station.running);
+        assert_eq!(station.current_index, Some(1));
+        assert_eq!(station.generation, 42);
+        drop(station);
+        assert!(
+            host.append(root.path(), library(&["D"]), "other-library")
+                .await
+                .is_err()
+        );
+        assert_eq!(host.current().tracks.len(), 3);
+        assert_eq!(
+            host.append(root.path(), library(&["C"]), "library")
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(host.current().tracks[0].title, "B");
+    }
+    #[test]
+    fn append_rejects_external_paths_and_keeps_existing_metadata() {
+        let before = library(&["A"]).tracks;
+        let mut scanned = library(&["A", "B"]).tracks;
+        scanned[0].title = "Changed".into();
+        assert_eq!(appended_tracks(&before, scanned).unwrap()[0].title, "A");
+        let mut invalid = library(&["B"]).tracks;
+        invalid[0].path = "../outside.wav".into();
+        assert!(appended_tracks(&before, invalid).is_err());
     }
     #[tokio::test]
     async fn health_answers_while_production_loader_is_blocked() {
