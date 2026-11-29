@@ -284,10 +284,13 @@ pub(super) fn watch(host: &Arc<crate::catalog::Catalog>) -> tokio::task::JoinHan
             let cast = host.current();
             if latest.catalog != previous.catalog {
                 cast.analysis.wake(true, false);
-            } else if latest.tasks != previous.tasks || latest.preparation != previous.preparation {
+            } else if latest.tasks != previous.tasks
+                || latest.preparation != previous.preparation
+                || latest.library != previous.library
+            {
                 cast.analysis.wake(false, false);
             }
-            if latest.preparation != previous.preparation {
+            if latest.preparation != previous.preparation || latest.library != previous.library {
                 cast.ingest_analysis.wake(false);
             }
             previous = latest;
