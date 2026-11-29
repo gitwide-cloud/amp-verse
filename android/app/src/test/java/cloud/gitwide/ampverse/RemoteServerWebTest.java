@@ -15,7 +15,7 @@ public class RemoteServerWebTest {
   int port(){return server.getLocalPort();}
   public void close()throws Exception{closed=true;server.close();worker.join(2000);}
  }
- private JSONObject status()throws Exception{return new JSONObject().put("server_id","s").put("station_id","t").put("server_role","library_server").put("capabilities",new JSONObject().put("full_web_ui",1)).put("control_url","https://untrusted.example/").put("password_required",true);}
+ private JSONObject status()throws Exception{return new JSONObject().put("server_id","s").put("station_id","t").put("server_role","library_server").put("capabilities",new JSONObject().put("full_web_ui",1).put("status_events",1)).put("control_url","https://untrusted.example/").put("password_required",true);}
  @Test public void roleRequiresVerifiedIdentityAndExactCapability()throws Exception{
   JSONObject s=status();assertTrue(CastDiscovery.fullWebUiStatus(s,"s/t"));assertFalse(CastDiscovery.fullWebUiStatus(s,"other/t"));s.put("server_role","desktop");assertFalse(CastDiscovery.fullWebUiStatus(s,"s/t"));s.put("server_role","library_server");s.put("capabilities",new JSONObject());assertFalse(CastDiscovery.fullWebUiStatus(s,"s/t"));
   JSONObject advert=new JSONObject().put("protocol",1).put("service","amp-cast").put("server_id","s").put("station_id","t").put("port",8787).put("server_role","library_server").put("full_web_ui",1);byte[] bytes=advert.toString().getBytes(StandardCharsets.UTF_8);assertFalse(CastDiscovery.parse(bytes,bytes.length,InetAddress.getByName("192.168.1.20")).fullWebUi);

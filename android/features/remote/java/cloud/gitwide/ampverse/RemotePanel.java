@@ -165,18 +165,15 @@ final class RemotePanel extends LinearLayout {
     }
     private void addStationHost(CastDiscovery.Server host){
                     if(host.fullWebUi){addDiscoveredCard(stationDevices,host.hostLabel,"Server · Full web UI · Library on demand","Open server",()->openServer(host));return;}
-                    addDiscoveredCard(stationDevices,host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Station controls & listening","Open station",()->{
-                        if(closed)return;
-                        activity.getSharedPreferences("settings",0).edit().putString("cast-server",host.url).apply();
-                        activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").putExtra("module","AMP Cast").addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                    });
+                    addDiscoveredCard(stationDevices,host.hostLabel,"Unsupported station · event-enabled server required","Update required",()->status.setText("Unsupported source: update this server for its event-driven web interface. No alternate control mode was selected."));
     }
+
     private void openServer(CastDiscovery.Server host){
         status.setText("Verifying server identity before opening its web interface…");
         submit(()->new JSONObject().put("url",CastDiscovery.verifiedWebUiUrl(host)),result->{
             try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(result.optString("url"))));status.setText("Opened server web interface · playback is unchanged. Sign in there only if this server requires it.");}
             catch(android.content.ActivityNotFoundException error){status.setText("No browser is available to open this server.");}
-        },error->{status.setText("Could not open this server. Discover again to verify its identity. Playback is unchanged.");});
+        },error->{status.setText(error.getMessage()==null?"Disconnected: could not verify this server. Playback is unchanged.":error.getMessage());});
     }
     private void addDiscoveredCard(LinearLayout target,String host,String capabilities,String action,Runnable select){
         boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;

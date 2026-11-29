@@ -14,7 +14,7 @@ function page(){
  const requests=[];let rejectSave=false,confirm=false;
  const response=(status,value)=>({ok:status<400,status,json:async()=>clone(value),text:async()=>JSON.stringify(value)});
  const fetch=async(url,options={})=>{requests.push({url,options});
-  if(url==='/api/studio/bootstrap')return response(200,{library_id:'library',password_required:false,capabilities:{}});
+  if(url==='/api/studio/bootstrap')return response(200,{library_id:'library',password_required:false,capabilities:{status_events:1}});
   if(url.startsWith('/api/studio/tracks?'))return response(200,{tracks:[{id:20573,path:'far/song-20573.mp3',title:'Outside any initial catalog page'}],total:20574});
   if(url==='/api/status')return response(200,{listeners:0,running:false});
   if(url==='/api/studio/playlists'){
@@ -24,6 +24,7 @@ function page(){
   throw Error('Unexpected request '+url);
  };
  const context={document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[]},window:{confirm:()=>confirm,addEventListener(){}},fetch,AbortController,clearTimeout,location:{hash:''},history:{replaceState(){}},setTimeout(){},Audio:Element,URL,URLSearchParams,console};
+ context.AmpStatusStream=class {constructor(callbacks){this.callbacks=callbacks;this.active=false;}close(){this.active=false;}connect(){this.active=true;this.callbacks.snapshot({server_id:'server',station_id:'station',capabilities:{status_events:1},listeners:0,running:false,server_output:false});this.callbacks.ready();}};
  vm.runInNewContext(fs.readFileSync(__dirname+'/studio.js','utf8'),context);
  return {get,requests,data,rules,normal,setReject:value=>rejectSave=value,setConfirm:value=>confirm=value,settle:async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));}};
 }

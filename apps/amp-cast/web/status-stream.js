@@ -1,0 +1,23 @@
+'use strict';
+// One same-origin SSE subscription. Source errors close it; only explicit Connect can resume.
+(() => {
+class AmpStatusStream {
+ constructor(callbacks){this.callbacks=callbacks;this.generation=0;this.controller=null;this.active=false;this.identity=null;this.epoch=null;this.revision=-1;this.counters=null;}
+ close(){this.generation++;this.active=false;clearTimeout(this.deadline);if(this.controller)this.controller.abort();this.controller=null;}
+ async connect(){this.close();const generation=this.generation,controller=new AbortController();this.controller=controller;let ready=false;this.deadline=setTimeout(()=>controller.abort(),8000);
+  try{const response=await fetch('/api/status/events',{credentials:'same-origin',redirect:'error',cache:'no-store',headers:{accept:'text/event-stream'},signal:controller.signal});if(generation!==this.generation)return;if(!response.ok||!response.body?.getReader||!response.headers?.get?.('content-type')?.toLowerCase().includes('text/event-stream'))throw Error('Unsupported or disconnected server: live event subscriptions are required.');
+   const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',frame={event:'',data:[],id:''};
+   while(generation===this.generation){const chunk=await reader.read();if(chunk.done)throw Error('Disconnected: server event subscription closed. Choose Connect to resume.');buffer+=decoder.decode(chunk.value,{stream:true});if(buffer.length>2*1024*1024)throw Error('Unsupported server event size');
+    for(let end;(end=buffer.indexOf('\n'))>=0;){let line=buffer.slice(0,end);buffer=buffer.slice(end+1);frame.size=(frame.size||0)+line.length;if(frame.size>2*1024*1024)throw Error('Unsupported source event size');if(line.endsWith('\r'))line=line.slice(0,-1);if(line===''){if(frame.data.length){const packet=JSON.parse(frame.data.join('\n'));this.accept(frame,packet,ready);if(frame.event==='ready'){ready=true;clearTimeout(this.deadline);}}frame={event:'',data:[],id:''};}else if(!line.startsWith(':')){const at=line.indexOf(':'),field=at<0?line:line.slice(0,at);let value=at<0?'':line.slice(at+1);if(value.startsWith(' '))value=value.slice(1);if(field==='event')frame.event=value;else if(field==='data')frame.data.push(value);else if(field==='id')frame.id=value;}}
+   }
+  }catch(error){if(generation!==this.generation)return;const expired=controller.signal.aborted;this.close();this.callbacks.disconnected?.(expired?'Disconnected: source event request timed out. Choose Connect to resume.':error.message||String(error));}
+ }
+ accept(frame,packet,ready){if(packet.version!==1||typeof packet.server_id!=='string'||!packet.server_id||typeof packet.epoch!=='string'||!packet.epoch||!Number.isSafeInteger(packet.revision)||packet.revision<0||frame.id!==packet.epoch+':'+packet.revision)throw Error('Unsupported source event protocol');
+  const counters=packet.changes;if(!counters||['status','tasks','update'].some(key=>!Number.isSafeInteger(counters[key])||counters[key]<0))throw Error('Unsupported source event counters');
+  if(frame.event==='ready'){if(ready)throw Error('Source subscription restarted unexpectedly');const status=packet.status;if(status?.server_id!==packet.server_id||!packet.station_id||status?.station_id!==packet.station_id||status?.capabilities?.status_events!==1)throw Error('Unsupported server: change-driven status events are required.');if(this.identity&&this.identity!==packet.server_id)throw Error('Disconnected: server identity changed. Reload before selecting this source.');if(this.station&&this.station!==packet.station_id)throw Error('Disconnected: station identity changed. Reload before selecting it.');this.identity=packet.server_id;this.station=packet.station_id;this.epoch=packet.epoch;this.revision=packet.revision;this.counters={...counters};this.active=true;this.callbacks.snapshot?.(status);this.callbacks.ready?.(status);return;}
+  if(frame.event!=='changed'||!ready||packet.server_id!==this.identity||packet.station_id!==this.station||packet.epoch!==this.epoch)throw Error('Disconnected: source event identity changed.');if(packet.revision<=this.revision)return;
+  const changed={};for(const key of ['status','tasks','update']){if(counters[key]<this.counters[key])throw Error('Disconnected: source event history changed');changed[key]=counters[key]>this.counters[key];}this.revision=packet.revision;this.counters={...counters};if(changed.status){if(packet.status?.server_id!==this.identity||packet.status?.station_id!==this.station)throw Error('Disconnected: status owner changed');this.callbacks.snapshot?.(packet.status);}this.callbacks.changed?.(changed);
+ }
+}
+globalThis.AmpStatusStream=AmpStatusStream;
+})();

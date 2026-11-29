@@ -46,8 +46,8 @@ final class CastDiscovery {
     }
     private static final okhttp3.OkHttpClient PROBE=new okhttp3.OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
         .connectTimeout(700,TimeUnit.MILLISECONDS).readTimeout(700,TimeUnit.MILLISECONDS).callTimeout(1200,TimeUnit.MILLISECONDS).build();
-    static boolean fullWebUiStatus(JSONObject status,String identity){JSONObject capabilities=status.optJSONObject("capabilities");return identity.equals(status.optString("server_id")+"/"+status.optString("station_id"))&&"library_server".equals(status.optString("server_role"))&&capabilities!=null&&capabilities.optInt("full_web_ui")==1;}
-    static String verifiedWebUiUrl(Server server)throws IOException{Server verified=verified(server.url,server);if(verified==null||!verified.fullWebUi)throw new IOException("Server identity or web interface changed. Discover again before opening it.");return verified.url+"/";}
+    static boolean fullWebUiStatus(JSONObject status,String identity){JSONObject capabilities=status.optJSONObject("capabilities");return identity.equals(status.optString("server_id")+"/"+status.optString("station_id"))&&"library_server".equals(status.optString("server_role"))&&capabilities!=null&&capabilities.optInt("full_web_ui")==1&&capabilities.optInt("status_events")==1;}
+    static String verifiedWebUiUrl(Server server)throws IOException{Server verified=verified(server.url,server);if(verified==null)throw new IOException("Disconnected: server identity changed or is unavailable. Discover again.");if(!verified.fullWebUi)throw new IOException("Unsupported server: update to a change-driven web interface.");return verified.url+"/";}
     private static Server verified(String path,Server server){
         okhttp3.Call call=PROBE.newCall(new okhttp3.Request.Builder().url(path+"/api/status").build());
         try(okhttp3.Response response=call.execute()){
