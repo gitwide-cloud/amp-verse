@@ -177,6 +177,8 @@ public final class MainActivity extends Activity {
             remotePanel=new RemotePanel(this,appearance);page.addView(remotePanel);
         }else if(module.equals("AMP Cast")){
             castPanel=new FullCastPanel(this,appearance,new CastPanel.Listener(){
+                public boolean phoneRemoteEnabled(){return PlaybackService.phoneRemoteEnabled();}
+                public String phoneRemoteControl(boolean enabled,String password){return PlaybackService.phoneRemoteControl(enabled,password);}
                 public boolean phoneSending(){return PlaybackService.phoneSending();}
                 public boolean phoneSenderAvailable(){return PlaybackService.phoneSenderAvailable();}
                 public String phoneBroadcastStatus(){return PlaybackService.phoneBroadcastStatus();}

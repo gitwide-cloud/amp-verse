@@ -17,6 +17,15 @@ public final class PlaybackService extends MediaSessionService {
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
     private volatile PhoneMasterBroadcast phoneBroadcast;
+    private PhoneRemoteServer phoneRemote;private long phoneRemoteVersion;
+    static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
+    static String phoneRemoteControl(boolean enabled,String password){
+        PlaybackService service=instance;if(service==null)return "Open Player first; phone playback service is not ready.";
+        final long version=++service.phoneRemoteVersion;
+        if(service.phoneRemote!=null){service.phoneRemote.close();service.phoneRemote=null;}
+        if(!enabled)return "Remote controls on this phone are off; playback was kept.";
+        try{service.phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,password,new PhoneRemotePlayback(service,()->instance==service&&service.phoneRemoteVersion==version));return password.isEmpty()?"Phone remote controls are available on this LAN without a password. Playback was kept.":"Phone remote controls are available on this LAN with the local password. Playback was kept.";}catch(Exception unavailable){return "Phone remote controls could not start. Another service may be using the control port; playback was kept.";}
+    }
     private volatile boolean phoneSourceAllowed;
     private volatile long phoneSourceVersion;
     private volatile String phoneTargetBase="";
@@ -228,6 +237,7 @@ public final class PlaybackService extends MediaSessionService {
     @Override public void onDestroy() {
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();
         if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}
+        phoneRemoteVersion++;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
         instance=null;
         if(dj!=null){dj.close(this);dj=null;}
         if(settings!=null)settings.unregisterOnSharedPreferenceChangeListener(changed);

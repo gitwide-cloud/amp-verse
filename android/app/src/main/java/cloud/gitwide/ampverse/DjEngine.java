@@ -146,6 +146,17 @@ final class DjEngine {
         if(auto&&nextAuto<autoQueue.size()&&autoQueue.get(nextAuto).mediaId.equals(decks[next].getCurrentMediaItem().mediaId)){requests.remove(autoQueue.get(nextAuto).mediaId);rememberAuto(autoQueue.get(nextAuto));nextAuto++;}
         handler.post(mixTick);
     }
+    /** Explicit Remote next/mix uses the same prepared deck transition and queue cursor. */
+    boolean remoteMixNext(){
+        if((scratch!=null&&scratch.any())||mixing){message="Finish the current scratch or mix before requesting the next song.";return false;}
+        int outgoing=fader<.5?0:1,other=1-outgoing;if(active(other)){message="The other main deck is already playing.";return false;}
+        if(auto){mixNext();return mixing;}
+        int queued=nextAuto;MediaItem current=decks[outgoing].getCurrentMediaItem();
+        while(queued<autoQueue.size()&&current!=null&&autoQueue.get(queued).mediaId.equals(current.mediaId))queued++;
+        if(queued<autoQueue.size()){MediaItem next=autoQueue.get(queued);load(other,next,DjLogic.entry(next,autoRules));if(decks[other].getCurrentMediaItem()==null||!next.mediaId.equals(decks[other].getCurrentMediaItem().mediaId))return false;}
+        else if(!autoQueue.isEmpty()||decks[other].getCurrentMediaItem()==null){message="No next song is available.";return false;}
+        mixNext();if(mixing&&queued<autoQueue.size())nextAuto=queued+1;return mixing;
+    }
     private void advanceMix(){
         if(!mixing||closed)return;
         int incoming=1-mixOutgoing;

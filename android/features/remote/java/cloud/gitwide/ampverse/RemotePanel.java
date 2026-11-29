@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Desktop controls use Companion; verified library servers open their full web UI. */
+/** Explicit desktop control through the existing Companion API. */
 final class RemotePanel extends LinearLayout {
     private final Activity activity;private final Appearance colors;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -21,7 +21,8 @@ final class RemotePanel extends LinearLayout {
     private int discoveryGeneration,discoveryPending,discoveryFound,discoveryErrors;
     private final EditText address,password,search;private final TextView status,now;
     private final LinearLayout songs,controls;
-    private LinearLayout connectionOptions,transport,libraryCard;
+    private LinearLayout connectionOptions,transport,libraryCard,basicControls;
+    private Switch basicAutoMix;private boolean basicRemote;
     private TextView connectedHost,outputRoute,deckStatus,diagnosticDetails,passwordPrompt;
     private Button shuffle,repeat;
     private String connectedName="Connected computer";
@@ -89,6 +90,10 @@ final class RemotePanel extends LinearLayout {
         java.util.List<android.view.View> dj=new ArrayList<>();while(controls.getChildCount()>0){android.view.View child=controls.getChildAt(0);controls.removeViewAt(0);dj.add(child);}
         controls.setPadding(dp(8),dp(8),dp(8),dp(8));controls.setBackground(Chrome.panel(colors,false));controls.setTag("remote-controls-card");controls.addView(label("Remote controls",18));controls.addView(transport);
         int first=controls.getChildCount();deckStatus=label("",14);controls.addView(deckStatus);for(android.view.View child:dj)controls.addView(child);UiSections.fold(controls,colors,"DJ decks & performance tools",first);addView(controls,new LayoutParams(-1,-2));
+        basicControls=card("Live source controls","remote-basic-controls");basicControls.setVisibility(GONE);
+        row(basicControls,button("Play",()->command("play","deck","auto")),button("Pause",()->command("pause","deck","auto")),button("Next",()->command("player_next")));
+        row(basicControls,button("Mix now",()->command("mix_next","immediate",true)),button("Volume −",()->command("adjust_volume","delta",-.05)),button("Volume +",()->command("adjust_volume","delta",.05)));
+        basicAutoMix=new Switch(activity);basicAutoMix.setText("Auto Mix");basicAutoMix.setTextColor(colors.text);basicAutoMix.setMinHeight(dp(48));Chrome.toggle(basicAutoMix,colors);basicAutoMix.setOnCheckedChangeListener((v,enabled)->{if(!updatingAutoMix)command("auto_dj","enabled",enabled);});basicControls.addView(basicAutoMix);basicControls.addView(button("Change playlist",this::choosePlaylist));
         android.view.ViewGroup searchParent=(android.view.ViewGroup)search.getParent();if(searchParent!=null)searchParent.removeView(search);
         libraryCard=card("Host music","remote-library-card");libraryCard.addView(search);libraryCard.addView(songs);libraryCard.setVisibility(GONE);
         diagnosticDetails=label("No connection problems reported.",14);connectionOptions.addView(diagnosticDetails);connectionOptions.setVisibility(GONE);
@@ -120,9 +125,9 @@ final class RemotePanel extends LinearLayout {
     private void submitOn(ExecutorService executor,Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){if(closed)return;final int expected=generation;executor.execute(()->{if(closed||expected!=generation)return;try{JSONObject value=work.run();activity.runOnUiThread(()->{if(!closed&&expected==generation)done.accept(value);});}catch(Exception error){activity.runOnUiThread(()->{if(!closed&&expected==generation)failed.accept(error);});}});}
 
     private void pendingConnection(String label){
-        connectedCard.setVisibility(VISIBLE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
+        connectedCard.setVisibility(VISIBLE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
     }
-    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
+    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
     private void discover(){
         if(closed||discoveryPending>0)return;
         final int scan=++discoveryGeneration;
@@ -199,11 +204,15 @@ final class RemotePanel extends LinearLayout {
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
         String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
         submit(()->handshake(endpoint,credential),value->{
+            JSONObject info=value.optJSONObject("control");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
             session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
             catalog=new JSONArray();playlists=new JSONArray();
-            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(VISIBLE);search.setVisibility(VISIBLE);songs.setVisibility(VISIBLE);libraryCard.setVisibility(VISIBLE);status.setText("Connected to "+connectedName);showState(value.optJSONObject("state"));renderSongs();openEvents(generation,endpoint,credential,session);
+            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote?GONE:VISIBLE);songs.setVisibility(basicRemote?GONE:VISIBLE);libraryCard.setVisibility(basicRemote?GONE:VISIBLE);if(basicRemote)outputRoute.setText("Controls this phone’s Player/DJ source. Its live cast destinations are unchanged.");status.setText("Connected to "+connectedName);showState(value.optJSONObject("state"));renderSongs();if(basicRemote)pollState(generation,endpoint,credential,session);else openEvents(generation,endpoint,credential,session);
         },error->{if(automatic&&retryable(error))lost(generation,error);else problem("Could not connect.",error);});
     }catch(Exception error){problem("Could not connect.",error);}}
+    private void pollState(final int expected,String endpoint,String credential,String identity){
+        handler.postDelayed(()->{if(closed||expected!=generation||!connected)return;submit(()->request(endpoint,credential,"/api/v1/state",null,identity),value->{showState(value);pollState(expected,endpoint,credential,identity);},error->lost(expected,error));},1500);
+    }
     private void openEvents(final int expected,String endpoint,String credential,String identity){
         okhttp3.Request request=new okhttp3.Request.Builder().url(endpoint.replaceFirst("^http","ws")+"/api/v1/events").header("x-amp-password",credential).header("x-amp-session",identity).build();
         socket=socketClient.newWebSocket(request,new okhttp3.WebSocketListener(){
@@ -217,7 +226,7 @@ final class RemotePanel extends LinearLayout {
     private void showState(JSONObject state){
         if(state!=null)latestState=state;
         JSONObject amp=state==null?null:state.optJSONObject("amp");if(amp==null){now.setText("Playback status unavailable");shuffle.setEnabled(false);repeat.setEnabled(false);shuffle.setText("Shuffle unavailable");repeat.setText("Repeat unavailable");return;}
-        updatingAutoMix=true;autoMix.setChecked(amp.optBoolean("auto_dj_enabled"));updatingAutoMix=false;
+        updatingAutoMix=true;autoMix.setChecked(amp.optBoolean("auto_dj_enabled"));if(basicAutoMix!=null)basicAutoMix.setChecked(amp.optBoolean("auto_dj_enabled"));updatingAutoMix=false;
         StringBuilder text=new StringBuilder(amp.isNull("current_song")?"No track":amp.optString("current_song"));
         text.append(" · ").append(amp.optString("playback_state","stopped")).append(" · ").append(amp.optBoolean("auto_dj_enabled")?"Auto Mix ON":"Auto Mix OFF");
         text.append("\nPlaylist: ").append(amp.isNull("playlist")?"None":amp.optString("playlist")).append(" · Master ").append(Math.round(amp.optDouble("master_level",0)*100)).append('%');
@@ -260,10 +269,10 @@ final class RemotePanel extends LinearLayout {
         submitBrowse(()->request(endpoint,credential,"/api/v1/playlists",null,identity),value->{
             if(!identity.equals(value.optString("session"))){status.setText("Host changed. Connect again.");return;}
             playlists=value.optJSONArray("playlists");if(playlists==null)playlists=new JSONArray();
-            if(playlists.length()==0){status.setText("Connected · no playlists saved on the desktop yet");return;}
+            if(playlists.length()==0){status.setText(basicRemote?"Connected · no playlists saved on this phone yet":"Connected · no playlists saved on the desktop yet");return;}
             String[] names=new String[playlists.length()];for(int i=0;i<names.length;i++)names[i]=playlists.optJSONObject(i).optString("name");
             status.setText("Connected · choose a playlist");
-            new AlertDialog.Builder(activity).setTitle("Change desktop playlist").setItems(names,(d,i)->loadPlaylist(playlists.optJSONObject(i))).setNegativeButton("Cancel",null).show();
+            new AlertDialog.Builder(activity).setTitle(basicRemote?"Change phone playlist":"Change desktop playlist").setItems(names,(d,i)->loadPlaylist(playlists.optJSONObject(i))).setNegativeButton("Cancel",null).show();
         },error->problem("Could not load playlists. Playback stays connected.",error));
     }
     private void searchSongs(){
