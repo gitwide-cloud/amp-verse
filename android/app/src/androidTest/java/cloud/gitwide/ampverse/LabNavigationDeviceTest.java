@@ -31,6 +31,7 @@ public class LabNavigationDeviceTest {
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    screen.onActivity(a->{View root=a.getWindow().getDecorView();visible(root.findViewWithTag("lab-module-menu"));visible(root.findViewWithTag("lab-nav-library"));visible(text(root,"Tools"));root.findViewWithTag("lab-nav-library").performClick();});
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   assertTrue("Library navigation should become visible and selected",device.wait(Until.hasObject(By.desc("Open Library").selected(true)),10000));
    InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
     java.util.Collection<android.app.Activity> resumed=androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED);
     android.app.Activity library=null;for(android.app.Activity active:resumed)if(active instanceof MainActivity)library=active;
