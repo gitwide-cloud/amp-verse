@@ -18,6 +18,11 @@ public class CastIdentityTest {
   JSONObject value=snapshot("playing",true,true);assertNotNull(CastIdentity.discovered(value,"host/station",100,15099));assertNull(CastIdentity.discovered(value,"host/station",100,15100));assertNull(CastIdentity.discovered(value,"other/station",100,101));assertNull(CastIdentity.discovered(value,"host/other",100,101));assertNull(CastIdentity.discovered(value,"host/station",100,99));
   value.getJSONObject("casting").put("owner_server_id","other");assertNull(CastIdentity.discovered(value,"host/station",100,101));
  }
+ @Test public void officeSmartRadioUsesBoundStationControlsAndTurnsGreenWhenConfirmed()throws Exception {
+  JSONObject value=new JSONObject("{\"running\":true,\"server_id\":\"s\",\"station_id\":\"t\",\"casting\":{\"version\":1,\"host_label\":\"OFFICECOMP\",\"source_kind\":\"smart_radio\",\"source_label\":\"R&B\",\"control_target\":\"station\",\"owner_server_id\":\"s\",\"owner_station_id\":\"t\",\"outputs\":[{\"protocol\":\"google_cast\",\"receiver_name\":\"Bigo speaker\",\"state\":\"playing\",\"confirmed_active\":true,\"controller_active\":true}]}}");
+  CastIdentity identity=CastIdentity.read(value);assertFalse(identity.player);assertEquals("Google CASTING",identity.badge);assertTrue(identity.receivers.contains("OFFICECOMP · R&B → Bigo speaker"));
+  JSONObject output=value.getJSONObject("casting").getJSONArray("outputs").getJSONObject(0);output.put("confirmed_active",false);assertEquals("",CastIdentity.read(value).badge);output.put("confirmed_active",true);assertEquals("Google CASTING",CastIdentity.read(value).badge);
+ }
  @Test public void stoppedSourceCannotShowCastingEvenWhileReceiverBufferPlays()throws Exception {
   JSONObject value=snapshot("playing",true,true).put("running",false);CastIdentity identity=CastIdentity.read(value);assertEquals("",identity.badge);assertFalse(identity.receivers.endsWith(" · Casting"));assertTrue(identity.receivers.contains("Kitchen speaker"));assertTrue(identity.player);
  }
