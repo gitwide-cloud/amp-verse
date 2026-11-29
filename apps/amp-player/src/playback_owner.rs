@@ -22,6 +22,7 @@ impl Player {
             audio.set_fader(0.);
             audio.scratch(0, false, 0.);
         }
+        if self.playback_owner!=owner{self.note_remote_intent_all();}
         if self.playback_owner == owner {
             if owner == Owner::Player && self.player_sequence.explicit_regular {
                 self.player_sequence.smart = None;
@@ -79,7 +80,7 @@ impl Player {
         }
     }
     pub(super) fn transport_play(&mut self, owner: Owner, deck: usize) -> Result<(), String> {
-        if self.play_pending_remote(deck,owner){return Ok(());}
+        if self.play_pending_remote(deck,owner){return Ok(());}self.note_remote_intent(deck);
         let audio = self.audio.as_ref().ok_or("Load a track first")?;
         if deck >= 6 {
             return Err("Choose a valid deck".into());
@@ -122,7 +123,7 @@ impl Player {
         let position = self.audio.as_ref().map_or(0., |a| a.source_position(0));
         self.podcasts.flush_progress(path.as_deref(), position);
     }
-    pub(super) fn pause_playback(&mut self) {
+    pub(super) fn pause_playback(&mut self) {self.note_remote_intent_all();
         self.remote_loads=Default::default();self.remote_dj_load=None;
         self.flush_podcast_progress();
         if self.playback_owner == Owner::Dj {
@@ -167,7 +168,7 @@ impl Player {
             self.stop(0);
         }
     }
-    pub(super) fn stop_playback(&mut self) {
+    pub(super) fn stop_playback(&mut self) {self.note_remote_intent_all();
         self.remote_loads=Default::default();self.remote_dj_load=None;
         if self.playback_owner == Owner::Player {
             self.stop_player();
@@ -180,7 +181,7 @@ impl Player {
         }
     }
     pub(super) fn toggle_owned_deck(&mut self, owner: Owner, deck: usize) {
-        if self.play_pending_remote(deck,owner){return;}
+        if self.play_pending_remote(deck,owner){return;}self.note_remote_intent(deck);
         let switched = self.playback_owner != owner;
         if self.audio.as_ref().is_some_and(|a| {
             a.loaded(deck) && !a.controls.finished[deck].load(std::sync::atomic::Ordering::Relaxed)

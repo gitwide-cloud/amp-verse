@@ -1,5 +1,7 @@
 //! Library-only server browser and asynchronous working window for the local audio engine.
-use crate::library_assets::{Authority, Cache, Http, Item, Prepared, Source};
+use crate::library_assets::{
+    Admission, Authority, Cache, Candidate, Http, Item, Prepared, Residency, Source,
+};
 use eframe::egui;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,12 +17,16 @@ struct Host {
     name: String,
     password_required: bool,
 }
+struct ReadyAsset {
+    prepared: Prepared,
+    candidate: Option<Candidate>,
+}
 enum Event {
     Offline(Result<PathBuf, String>),
     Hosts(Result<Vec<Host>, String>),
     Connected(u64, Result<(Authority, Vec<Value>), String>),
     Preview(u64, String, Result<Vec<Item>, String>),
-    Ready(PathBuf, Result<(Prepared, Authority), String>),
+    Ready(PathBuf, Result<(Prepared, Candidate, Authority), String>),
 }
 #[derive(Clone, Copy)]
 pub enum Destination {
@@ -42,7 +48,9 @@ pub struct Remote {
     busy: bool,
     epoch: u64,
     entries: BTreeMap<PathBuf, (Authority, Item)>,
-    ready: BTreeMap<PathBuf, Prepared>,
+    ready: BTreeMap<PathBuf, ReadyAsset>,
+    residency: Residency,
+    refresh_needed: BTreeSet<PathBuf>,
     pending: BTreeSet<PathBuf>,
     pins: Arc<Mutex<Vec<PathBuf>>>,
     failures: BTreeMap<PathBuf, String>,
@@ -72,6 +80,8 @@ impl Default for Remote {
             epoch: 0,
             entries: BTreeMap::new(),
             ready: BTreeMap::new(),
+            residency: Residency::default(),
+            refresh_needed: BTreeSet::new(),
             pending: BTreeSet::new(),
             pins: Arc::new(Mutex::new(Vec::new())),
             failures: BTreeMap::new(),
@@ -499,7 +509,7 @@ impl Remote {
                             let mut paths = Vec::new();
                             for (path, item) in items {
                                 self.failures.remove(&path);
-                                self.ready.remove(&path);
+                                self.refresh_needed.insert(path.clone());
                                 self.entries.insert(path.clone(), (a.clone(), item));
                                 paths.push(path);
                             }
@@ -515,7 +525,7 @@ impl Remote {
                 Event::Ready(path, result) => {
                     self.pending.remove(&path);
                     match result {
-                        Ok((prepared, restored)) => {
+                        Ok((prepared, candidate, restored)) => {
                             for (authority, _) in self.entries.values_mut() {
                                 if authority.server == restored.server
                                     && authority.library == restored.library
@@ -531,9 +541,20 @@ impl Remote {
                             }
                             self.cache_directory = Some(prepared.root.clone());
                             self.updates.push((path.clone(), prepared.track.clone()));
-                            self.ready
-                                .retain(|_, value| value.root.join(&value.track.path).is_file());
-                            self.ready.insert(path, prepared);
+                            self.ready.retain(|_, value| {
+                                value
+                                    .prepared
+                                    .root
+                                    .join(&value.prepared.track.path)
+                                    .is_file()
+                            });
+                            self.ready.insert(
+                                path,
+                                ReadyAsset {
+                                    prepared,
+                                    candidate: Some(candidate),
+                                },
+                            );
                             self.status = "Library song ready for local playback".into();
                         }
                         Err(e) => {
@@ -589,18 +610,52 @@ impl Remote {
     #[cfg(test)]
     pub(super) fn fixture_prepared(&mut self, path: PathBuf, prepared: Prepared) {
         self.cache_directory = Some(prepared.root.clone());
-        self.ready.insert(path, prepared);
+        let candidate = self
+            .residency
+            .candidate(&prepared.root, &prepared.track.path)
+            .unwrap();
+        self.ready.insert(
+            path,
+            ReadyAsset {
+                prepared,
+                candidate: Some(candidate),
+            },
+        );
     }
     pub fn owns(&self, path: &Path) -> bool {
         self.entries.contains_key(path)
     }
     pub fn prepared(&self, path: &Path) -> Option<Prepared> {
-        let prepared = self.ready.get(path)?;
+        let prepared = &self.ready.get(path)?.prepared;
         prepared
             .root
             .join(&prepared.track.path)
             .is_file()
             .then(|| prepared.clone())
+    }
+    pub fn admit(&self, path: &Path, deck: usize) -> Result<Admission, String> {
+        let prepared = self.prepared(path).ok_or("Library asset needs buffering")?;
+        self.residency
+            .admit(&prepared.root, &prepared.track.path, deck)
+    }
+    pub fn local_replacement(&self, deck: usize) {
+        self.residency.local_replacement(deck);
+    }
+    pub fn confirmed(&self, deck: usize) {
+        self.residency.confirmed(deck);
+    }
+    pub fn cleared(&self, deck: usize) {
+        self.residency.clear(deck);
+    }
+    pub fn clear_all(&self) {
+        self.residency.clear_all();
+    }
+    pub fn retain_candidates(&mut self, desired: &BTreeSet<PathBuf>) {
+        for (path, ready) in &mut self.ready {
+            if !desired.contains(path) {
+                ready.candidate = None;
+            }
+        }
     }
     pub fn updates(&mut self) -> Vec<(PathBuf, amp_core::Track)> {
         std::mem::take(&mut self.updates)
@@ -643,8 +698,20 @@ impl Remote {
         self.cache_directory.as_deref()
     }
     pub fn prepare(&mut self, path: &Path, pinned: Vec<PathBuf>) -> bool {
-        if self.prepared(path).is_some() {
-            return true;
+        let mut available = self.prepared(path).is_some();
+        if available {
+            if let Some(ready) = self.ready.get_mut(path)
+                && ready.candidate.is_none()
+            {
+                ready.candidate = self
+                    .residency
+                    .candidate(&ready.prepared.root, &ready.prepared.track.path)
+                    .ok();
+                available = ready.candidate.is_some();
+            }
+            if available && !self.refresh_needed.contains(path) {
+                return true;
+            }
         }
         if self.failures.contains_key(path) {
             return false;
@@ -653,8 +720,9 @@ impl Remote {
             *current = pinned;
         }
         if self.pending.contains(path) || self.pending.len() >= 3 {
-            return false;
+            return available;
         }
+        self.refresh_needed.remove(path);
         let Some((a, item)) = self.entries.get(path).cloned() else {
             return true;
         };
@@ -663,14 +731,15 @@ impl Remote {
         let tx = self.tx.clone();
         let cache = Arc::clone(&self.cache);
         let current_pins = Arc::clone(&self.pins);
+        let residency = self.residency.clone();
         std::thread::spawn(move || {
             let result = (|| {
                 let mut cache = cache.lock().map_err(err)?;
                 if cache.is_none() {
-                    *cache = Some(Cache::new(1024 * 1024 * 1024, 8)?);
+                    *cache = Some(Cache::with_residency(1024 * 1024 * 1024, 8, residency)?);
                 }
                 let restored = reconnect(&a)?;
-                let prepared = cache.as_mut().unwrap().prepare_guarded(
+                let (prepared, candidate) = cache.as_mut().unwrap().prepare_reserved(
                     &Http::default(),
                     &restored,
                     &item,
@@ -681,10 +750,10 @@ impl Remote {
                             .unwrap_or_default()
                     },
                 )?;
-                Ok((prepared, restored))
+                Ok((prepared, candidate, restored))
             })();
             let _ = tx.send(Event::Ready(path, result));
         });
-        false
+        available
     }
 }

@@ -1,5 +1,16 @@
 //! Ephemeral Library tracks retain stable session indices; local roots and saved sources stay unchanged.
 use super::*;
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RemoteIntent {
+    app: u64,
+    engine: Option<(u64, u64)>,
+    owner: playback_owner::Owner,
+}
+#[derive(Clone)]
+pub(super) struct RemoteDjLoad {
+    paths: Vec<PathBuf>,
+    intent: [RemoteIntent; 6],
+}
 #[derive(Clone)]
 pub(super) struct RemoteLoad {
     path: PathBuf,
@@ -7,8 +18,60 @@ pub(super) struct RemoteLoad {
     owner: playback_owner::Owner,
     previous: Option<PathBuf>,
     was_playing: bool,
+    intent: RemoteIntent,
 }
 impl Player {
+    pub(super) fn note_remote_intent(&mut self, deck: usize) {
+        if deck < 6 {
+            self.remote_intent[deck] = self.remote_intent[deck]
+                .checked_add(1)
+                .expect("audio intent generation exhausted");
+        }
+    }
+    pub(super) fn note_remote_intent_all(&mut self) {
+        for deck in 0..6 {
+            self.note_remote_intent(deck);
+        }
+    }
+    fn remote_intent_token(&self, deck: usize) -> RemoteIntent {
+        RemoteIntent {
+            app: self.remote_intent[deck],
+            engine: self
+                .audio
+                .as_ref()
+                .map(|audio| (audio.intent_identity(), audio.intent_generation(deck))),
+            owner: self.playback_owner,
+        }
+    }
+    pub(super) fn admit_remote_track(
+        &self,
+        index: usize,
+        deck: usize,
+    ) -> Result<Option<crate::library_assets::Admission>, String> {
+        let path = &self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tracks.get(index))
+            .ok_or("Song unavailable")?
+            .path;
+        if self.server_library.owns(path) {
+            self.server_library.admit(path, deck).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+    pub(super) fn commit_remote_track(
+        &self,
+        deck: usize,
+        admission: Option<crate::library_assets::Admission>,
+    ) -> Result<(), String> {
+        if let Some(admission) = admission {
+            admission.commit()
+        } else {
+            self.server_library.local_replacement(deck);
+            Ok(())
+        }
+    }
     pub(super) fn remote_library_ui(&mut self, ui: &mut egui::Ui) {
         let action = self.server_library.show(ui);
         if let Some(destination) = action {
@@ -58,7 +121,10 @@ impl Player {
                 }
                 library_remote::Destination::Dj => {
                     self.run.load_regular_playlist(name);
-                    self.remote_dj_load = Some(paths.clone());
+                    self.remote_dj_load = Some(RemoteDjLoad {
+                        paths: paths.clone(),
+                        intent: std::array::from_fn(|deck| self.remote_intent_token(deck)),
+                    });
                     self.status = match self.execute_control(control::Action::PreloadNext) {
                         Ok(()) => {
                             self.remote_dj_load = None;
@@ -123,9 +189,14 @@ impl Player {
             self.remote_loads[deck] = None;
             return false;
         }
+        if self.remote_loads[deck].is_some() {
+            self.note_remote_intent(deck);
+        }
+        let token = self.remote_intent_token(deck);
         if let Some(pending) = &mut self.remote_loads[deck] {
             pending.play = true;
             pending.owner = owner;
+            pending.intent = token;
             self.status = library_remote::BUFFERING.into();
             return true;
         }
@@ -157,6 +228,22 @@ impl Player {
         self.library_generation = self.library_generation.wrapping_add(1);
     }
     pub(super) fn poll_server_library(&mut self) {
+        for deck in 0..6 {
+            if self.loaded[deck].is_none()
+                && !self.audio.as_ref().is_some_and(|audio| audio.playing(deck))
+            {
+                self.server_library.cleared(deck);
+            } else if self
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.load_current(deck))
+            {
+                if self.loaded_origin[deck].as_deref() != self.server_library.cache_root() {
+                    self.server_library.local_replacement(deck);
+                }
+                self.server_library.confirmed(deck);
+            }
+        }
         let pins = self.remote_pins();
         self.server_library.pin(pins);
         if self.server_library.poll().is_some() {
@@ -186,6 +273,18 @@ impl Player {
             })
             .take(2)
             .collect::<Vec<_>>();
+        let mut desired = next
+            .iter()
+            .chain(&preview_paths)
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        desired.extend(
+            self.remote_loads
+                .iter()
+                .flatten()
+                .map(|pending| pending.path.clone()),
+        );
+        self.server_library.retain_candidates(&desired);
         for path in next.into_iter().chain(preview_paths) {
             if self.server_library.owns(&path) {
                 let pins = self.remote_pins();
@@ -204,7 +303,10 @@ impl Player {
                         .map(|track| track.path.clone())
                 })
                 .collect::<Vec<_>>();
-            if current != expected || self.library_preview_blocked() {
+            if current != expected.paths
+                || expected.intent != std::array::from_fn(|deck| self.remote_intent_token(deck))
+                || self.library_preview_blocked()
+            {
                 self.remote_dj_load = None;
                 self.status =
                     "Library DJ load cancelled because the session changed; current mix kept"
@@ -236,9 +338,16 @@ impl Player {
                 .as_ref()
                 .map(|track| track.path.clone());
             let playing = self.audio.as_ref().is_some_and(|audio| audio.playing(deck));
-            if previous != pending.previous || playing != pending.was_playing {
+            if pending.intent != self.remote_intent_token(deck)
+                || previous != pending.previous
+                || playing != pending.was_playing
+            {
+                if deck == 0 && pending.owner == playback_owner::Owner::Player {
+                    self.auto = false;
+                }
                 self.status =
-                    "Library load cancelled because the deck changed; current audio kept".into();
+                    "Library load cancelled because audio intent changed; current audio kept"
+                        .into();
                 continue;
             }
             if let Some(index) = self.library.as_ref().and_then(|lib| {
@@ -280,6 +389,7 @@ impl Player {
                         .as_ref()
                         .map(|track| track.path.clone()),
                     was_playing: self.audio.as_ref().is_some_and(|audio| audio.playing(deck)),
+                    intent: self.remote_intent_token(deck),
                 });
                 self.status = library_remote::BUFFERING.into();
                 true
@@ -398,6 +508,7 @@ mod tests {
             owner: playback_owner::Owner::Player,
             previous: None,
             was_playing: false,
+            intent: player.remote_intent_token(0),
         };
         player.remote_loads[0] = Some(request.clone());
         player.pause_playback();
@@ -406,5 +517,46 @@ mod tests {
         player.stop(0);
         assert!(player.remote_loads[0].is_none());
         assert!(player.audio.is_none());
+    }
+    #[test]
+    fn monotonically_changed_intent_rejects_path_and_playing_aba() {
+        let mut player = Player::default();
+        let original = player.remote_intent_token(0);
+        player.note_remote_intent(0);
+        player.note_remote_intent(0);
+        assert_ne!(original, player.remote_intent_token(0));
+        let owner = player.remote_intent_token(0);
+        player.playback_owner = playback_owner::Owner::Dj;
+        player.note_remote_intent_all();
+        player.playback_owner = playback_owner::Owner::Player;
+        player.note_remote_intent_all();
+        assert_ne!(owner, player.remote_intent_token(0));
+    }
+    #[test]
+    fn reopening_preview_keeps_admitted_cached_track_available() {
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(cache.path().join("cached.mp3"), b"audio").unwrap();
+        let mut remote = library_remote::Remote::default();
+        let item = Item {
+            path: "song.mp3".into(),
+            title: "Song".into(),
+        };
+        let preview = remote.fixture_preview(vec![item.clone()]);
+        let path = preview.paths[0].clone();
+        remote.fixture_prepared(
+            path.clone(),
+            Prepared {
+                root: cache.path().into(),
+                track: amp_core::Track {
+                    path: "cached.mp3".into(),
+                    title: "Song".into(),
+                    preparation: Default::default(),
+                },
+            },
+        );
+        remote.admit(&path, 0).unwrap().commit().unwrap();
+        remote.fixture_preview(vec![item]);
+        assert!(remote.prepared(&path).is_some());
+        assert!(cache.path().join("cached.mp3").is_file());
     }
 }

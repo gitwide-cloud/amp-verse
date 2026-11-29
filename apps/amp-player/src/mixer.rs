@@ -73,7 +73,9 @@ impl LiveTakeoverCleanup {
         Ok(())
     }
 }
+static NEXT_INTENT_ID:AtomicU64=AtomicU64::new(1);
 pub struct Controls {
+    intent_identity:u64,
     pub(crate) output_gate: Arc<crate::output_admission::Gate>,
     pub broadcast_player_only: AtomicBool,
     pub pair: [AtomicU32; 2],
@@ -92,6 +94,7 @@ pub struct Controls {
     sample_gain: [AtomicU32; 9],
     sample_master: AtomicU32,
     pub deck_generation: [AtomicU64; 6],
+    pub intent_generation:[AtomicU64;6],
     pub level_fading: AtomicBool,
     pub fade_progress: AtomicU32,
     pub play: [AtomicBool; 6],
@@ -214,6 +217,8 @@ impl Default for Controls {
             sample_gain: std::array::from_fn(|_| atom(1.)),
             sample_master: atom(0.7),
             deck_generation: std::array::from_fn(|_| AtomicU64::new(0)),
+            intent_identity:NEXT_INTENT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),
+            intent_generation:std::array::from_fn(|_|AtomicU64::new(0)),
             level_fading: AtomicBool::new(false),
             fade_progress: atom(0.),
             play: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -427,6 +432,9 @@ enum Command {
     LoopHalve(usize),
 }
 impl Command {
+    fn intent_mask(&self)->[bool;6]{let mut changed=[false;6];match self{
+        Self::Load(d,..)|Self::LoadHoldingStemFilters(d,..)|Self::Stop(d)|Self::Pause(d)|Self::Play(d)|Self::Launch(d)|Self::Section(d,..)|Self::CancelSection(d)|Self::Loop(d,..)|Self::LoopHalve(d)=>{if *d<6{changed[*d]=true;}},
+        Self::HandoffMode(_)|Self::Pair(_)|Self::SelectLive(..)|Self::Fader(_)|Self::Fade{..}|Self::ScheduledFade{..}|Self::ScratchFade{..}|Self::Mashup{..}|Self::Cancel=>changed.fill(true),_=>{}}changed}
     fn starts_audio(&self) -> bool {
         matches!(
             self,
@@ -2651,6 +2659,8 @@ impl Engine {
         self.controls.play[deck].store(play, Relaxed);
         Ok(())
     }
+    pub fn intent_generation(&self,deck:usize)->u64{self.controls.intent_generation[deck].load(std::sync::atomic::Ordering::Acquire)}
+    pub fn intent_identity(&self)->u64{self.controls.intent_identity}
     pub fn load_current(&self, d: usize) -> bool {
         self.controls.deck_generation[d].load(std::sync::atomic::Ordering::Acquire)
             == self.requested_generation[d]
@@ -2725,6 +2735,7 @@ impl Engine {
         }
     }
     fn send(&self, command: Command) -> Result<(), String> {
+        for(deck,changed)in command.intent_mask().iter().enumerate(){if *changed{self.controls.intent_generation[deck].fetch_add(1,std::sync::atomic::Ordering::AcqRel);}}
         if command.starts_audio() {
             self.controls.output_gate.local_allowed()?;
         }
@@ -2892,6 +2903,7 @@ impl Engine {
         );
     }
     pub fn scratch(&self, deck: usize, active: bool, rate: f32) {
+        if deck<6&&(active||self.controls.scratching[deck].load(Relaxed)!=active){self.controls.intent_generation[deck].fetch_add(1,std::sync::atomic::Ordering::AcqRel);}
         if deck >= DECKS {
             return;
         }
@@ -2913,6 +2925,7 @@ impl Engine {
         self.controls.scratching[deck].store(active, std::sync::atomic::Ordering::Release);
     }
     pub fn vinyl_target(&self, deck: usize, seconds: f64) {
+        if deck<6{self.controls.intent_generation[deck].fetch_add(1,std::sync::atomic::Ordering::AcqRel);}
         if deck >= DECKS || !seconds.is_finite() {
             return;
         }

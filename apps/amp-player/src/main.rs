@@ -64,6 +64,7 @@ use dj_logic as performance;
 mod playback_owner;
 mod player_sequence;
 pub mod library_assets;
+mod library_cache_admission;
 mod library_remote;
 mod library_remote_player;
 mod playlist_sync;
@@ -216,7 +217,8 @@ struct Player {
     server_library: library_remote::Remote,
     server_library_window:bool,
     remote_loads: [Option<library_remote_player::RemoteLoad>;6],
-    remote_dj_load:Option<Vec<PathBuf>>,
+    remote_intent:[u64;6],
+    remote_dj_load:Option<library_remote_player::RemoteDjLoad>,
     smart_preview: smart_preview::Preview,
     control: Option<control::Control>,
     control_attempted: bool,
@@ -341,6 +343,7 @@ impl Default for Player {
             server_library: Default::default(),
             server_library_window:false,
             remote_loads: Default::default(),
+            remote_intent:[0;6],
             remote_dj_load:None,
             smart_preview: Default::default(),
             control: None,
@@ -1023,7 +1026,9 @@ impl Player {
             self.status = "Choose a valid deck".into();
             return;
         }
+        self.note_remote_intent(deck);
         if self.defer_remote_load(deck,index,play,owner){return;}
+        let admission=match self.admit_remote_track(index,deck){Ok(value)=>value,Err(error)=>{if !self.defer_remote_load(deck,index,play,owner){self.status=error;}return;}};
         let playback_root=self.root_for_track(index);
         if let Some(_track) = self
             .library
@@ -1051,6 +1056,7 @@ impl Player {
                     audio.load(deck, &playback_root, &runtime, play)
                 }
             });
+            let result=result.and_then(|_|self.commit_remote_track(deck,admission));
             if result.is_ok() {
                 self.loaded_origin[deck] = Some(playback_root.clone());
             }
@@ -1114,8 +1120,10 @@ impl Player {
             self.status = "Choose a valid cue and deck".into();
             return;
         }
+        self.note_remote_intent(deck);
         self.remote_loads[deck]=None;
         match self.remote_asset_ready(index){Ok(true)=>{},Ok(false)=>{self.status=library_remote::BUFFERING.into();return;},Err(error)=>{self.status=error;return;}}
+        let admission=match self.admit_remote_track(index,deck){Ok(value)=>value,Err(error)=>{self.status=error;return;}};
         let playback_root=self.root_for_track(index);
         if let Some(_track) = self
             .library
@@ -1141,6 +1149,7 @@ impl Player {
                     .unwrap()
                     .load_original(deck, &playback_root, &runtime, true)
             });
+            let result=result.and_then(|_|self.commit_remote_track(deck,admission));
             match result {
                 Ok(()) => {
                     self.cancel_deck_automation(deck);
@@ -1155,6 +1164,7 @@ impl Player {
         }
     }
     fn cancel_deck_automation(&mut self, deck: usize) {
+        self.note_remote_intent(deck);
         if deck<6{self.remote_loads[deck]=None;}self.remote_dj_load=None;
         if self.pair().contains(&deck) {
             self.run.cancel_automation();
@@ -3190,6 +3200,7 @@ impl Player {
         }
     }
     fn seek_deck_relative(&mut self, deck: usize, delta: f64) {
+        self.note_remote_intent(deck);
         if deck >= 6 || !delta.is_finite() {
             self.status = "Choose a valid seek and deck".into();
             return;

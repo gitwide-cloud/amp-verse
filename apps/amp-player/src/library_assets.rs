@@ -1,4 +1,5 @@
 //! Private Library assets for local Player/DJ decoding; no station, queue or output commands.
+pub use crate::library_cache_admission::{Admission, Candidate, Residency};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -28,6 +29,7 @@ struct Entry {
     bytes: u64,
     used: u64,
     track: amp_core::Track,
+    baseline: amp_core::Preparation,
 }
 /// Implementations must refuse redirects and must not put credentials in URLs.
 pub trait Source {
@@ -178,6 +180,120 @@ fn save_preparation(
     stage.persist(path).map_err(error)?;
     Ok(())
 }
+fn merge_value(
+    base: Option<&Value>,
+    local: Option<&Value>,
+    remote: Option<&Value>,
+    field: &str,
+) -> Option<Value> {
+    if local == base {
+        return remote.cloned();
+    }
+    if remote == base {
+        return local.cloned();
+    }
+    if let (Some(Value::Object(base)), Some(Value::Object(local)), Some(Value::Object(remote))) =
+        (base, local, remote)
+    {
+        let keys = base
+            .keys()
+            .chain(local.keys())
+            .chain(remote.keys())
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut result = serde_json::Map::new();
+        for key in keys {
+            if let Some(value) =
+                merge_value(base.get(&key), local.get(&key), remote.get(&key), &key)
+            {
+                result.insert(key, value);
+            }
+        }
+        return Some(Value::Object(result));
+    }
+    if matches!(field, "cues" | "manual_cues")
+        && let (Some(Value::Array(base)), Some(Value::Array(local)), Some(Value::Array(remote))) =
+            (base, local, remote)
+    {
+        let ids = |values: &Vec<Value>| {
+            values
+                .iter()
+                .filter_map(|value| value["id"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let base_order = ids(base);
+        let local_order = ids(local);
+        let remote_order = ids(remote);
+        let keyed = |values: &Vec<Value>| {
+            values
+                .iter()
+                .map(|value| {
+                    value["id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(|id| (id.to_owned(), value.clone()))
+                })
+                .collect::<Option<BTreeMap<_, _>>>()
+        };
+        if let (Some(base), Some(local), Some(remote)) = (keyed(base), keyed(local), keyed(remote))
+        {
+            let mut order = if local_order != base_order {
+                local_order
+            } else {
+                remote_order
+            };
+            for id in local.keys().chain(remote.keys()) {
+                if !order.contains(id) {
+                    order.push(id.clone());
+                }
+            }
+            return Some(Value::Array(
+                order
+                    .into_iter()
+                    .filter_map(|id| {
+                        merge_value(base.get(&id), local.get(&id), remote.get(&id), "")
+                    })
+                    .collect(),
+            ));
+        }
+    }
+    local.cloned()
+}
+fn merge_local_preparation(
+    root: &Path,
+    path: &Path,
+    baseline: &amp_core::Preparation,
+    incoming: &amp_core::Preparation,
+) -> Result<amp_core::Preparation, String> {
+    let baseline = serde_json::to_value(baseline).map_err(error)?;
+    let incoming_json = serde_json::to_value(incoming).map_err(error)?;
+    for _ in 0..3 {
+        let (local, revision) = amp_core::preparation::load_with_revision(&root.join(path))?;
+        let local_json = serde_json::to_value(&local).map_err(error)?;
+        let merged = merge_value(Some(&baseline), Some(&local_json), Some(&incoming_json), "")
+            .ok_or("Library preparation merge unavailable")?;
+        let mut merged: amp_core::Preparation = serde_json::from_value(merged).map_err(error)?;
+        merged.source_sha256 = incoming.source_sha256.clone();
+        if let Some(source) = incoming.extensions.get("library_source") {
+            merged
+                .extensions
+                .insert("library_source".into(), source.clone());
+        }
+        merged.validate()?;
+        if serde_json::to_value(&merged).map_err(error)? == local_json {
+            return Ok(merged);
+        }
+        match amp_core::preparation::save_if_unchanged(root, path, &merged, revision.as_deref()) {
+            Ok(()) => return amp_core::preparation::load(&root.join(path)),
+            Err(error) => {
+                if amp_core::preparation::revision(&root.join(path)) == revision {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Err("Local cues changed while refreshing Library metadata; local version kept".into())
+}
 /// A small private working window, separate from explicit persistent Offline downloads.
 /// Pinned paths are supplied by the playback owner and can never be evicted.
 pub struct Cache {
@@ -186,9 +302,17 @@ pub struct Cache {
     max_bytes: u64,
     max_tracks: usize,
     clock: u64,
+    residency: Residency,
 }
 impl Cache {
     pub fn new(max_bytes: u64, max_tracks: usize) -> Result<Self, String> {
+        Self::with_residency(max_bytes, max_tracks, Residency::default())
+    }
+    pub fn with_residency(
+        max_bytes: u64,
+        max_tracks: usize,
+        residency: Residency,
+    ) -> Result<Self, String> {
         if max_bytes == 0 || max_tracks == 0 {
             return Err("Choose a nonempty Library cache window".into());
         }
@@ -203,6 +327,7 @@ impl Cache {
             max_bytes,
             max_tracks,
             clock: 0,
+            residency,
         })
     }
     pub fn save_offline(
@@ -292,6 +417,27 @@ impl Cache {
         item: &Item,
         current_pins: impl Fn() -> Vec<PathBuf>,
     ) -> Result<Prepared, String> {
+        self.prepare_inner(source, a, item, current_pins, false)
+            .map(|(prepared, _)| prepared)
+    }
+    pub fn prepare_reserved(
+        &mut self,
+        source: &impl Source,
+        a: &Authority,
+        item: &Item,
+        current_pins: impl Fn() -> Vec<PathBuf>,
+    ) -> Result<(Prepared, Candidate), String> {
+        let (prepared, candidate) = self.prepare_inner(source, a, item, current_pins, true)?;
+        Ok((prepared, candidate.expect("reserved Library candidate")))
+    }
+    fn prepare_inner(
+        &mut self,
+        source: &impl Source,
+        a: &Authority,
+        item: &Item,
+        current_pins: impl Fn() -> Vec<PathBuf>,
+        reserve: bool,
+    ) -> Result<(Prepared, Option<Candidate>), String> {
         if !valid_path(&item.path) {
             return Err("Invalid Library track path".into());
         }
@@ -323,6 +469,8 @@ impl Cache {
         }
         let mut preparation: amp_core::Preparation =
             serde_json::from_value(metadata["preparation"].clone()).map_err(error)?;
+        preparation.extensions.remove("_amp_sync");
+        amp_core::preparation::assign_numbers(&mut preparation);
         preparation.validate()?;
         preparation.source_sha256 = Some(checksum.into());
         preparation
@@ -331,7 +479,7 @@ impl Cache {
             .or_insert_with(|| serde_json::json!(item.title));
         preparation.extensions.insert(
             "library_source".into(),
-            serde_json::json!({"server_id":a.server,"library_id":a.library,"path":item.path}),
+            serde_json::json!({"server_id":a.server,"library_id":a.library,"path":item.path,"preparation_revision":metadata["revision"]}),
         );
         let key = format!(
             "{:x}",
@@ -351,12 +499,21 @@ impl Cache {
         self.clock += 1;
         if let Some(entry) = self.entries.get_mut(&relative) {
             entry.used = self.clock;
-            entry.track.preparation = preparation;
-            save_preparation(self.directory.path(), &relative, &entry.track.preparation)?;
-            return Ok(Prepared {
+            let merged = merge_local_preparation(
+                self.directory.path(),
+                &relative,
+                &entry.baseline,
+                &preparation,
+            )?;
+            entry.baseline = preparation;
+            entry.track.preparation = merged;
+            let prepared = Prepared {
                 root: self.directory.path().into(),
                 track: entry.track.clone(),
-            });
+            };
+            let mut gate = self.residency.lock()?;
+            let candidate = reserve.then(|| self.residency.candidate_locked(&mut gate, &relative));
+            return Ok((prepared, candidate));
         }
         // Stage first: a failed fetch never destroys an old playable cache item.
         let mut stage = tempfile::NamedTempFile::new_in(self.directory.path()).map_err(error)?;
@@ -389,11 +546,12 @@ impl Cache {
         if bytes != size || format!("{:x}", hash.finalize()) != checksum {
             return Err("Library audio integrity check failed; prior cache kept".into());
         }
+        let mut gate = self.residency.lock()?;
         let pinned = current_pins();
         let mut removable = self
             .entries
             .iter()
-            .filter(|(path, _)| !pinned.contains(path))
+            .filter(|(path, _)| !pinned.contains(path) && !gate.held(path))
             .map(|(path, value)| (value.used, path.clone(), value.bytes))
             .collect::<Vec<_>>();
         removable.sort();
@@ -438,12 +596,17 @@ impl Cache {
                 bytes: size,
                 used: self.clock,
                 track: track.clone(),
+                baseline: track.preparation.clone(),
             },
         );
-        Ok(Prepared {
-            root: self.directory.path().into(),
-            track,
-        })
+        let candidate = reserve.then(|| self.residency.candidate_locked(&mut gate, &track.path));
+        Ok((
+            Prepared {
+                root: self.directory.path().into(),
+                track,
+            },
+            candidate,
+        ))
     }
 }
 
@@ -455,6 +618,7 @@ mod tests {
         calls: Mutex<Vec<(String, bool)>>,
         wrong: bool,
         corrupt: bool,
+        preparation: Mutex<amp_core::Preparation>,
     }
     impl Fixture {
         fn new() -> Self {
@@ -462,6 +626,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 wrong: false,
                 corrupt: false,
+                preparation: Mutex::new(amp_core::Preparation::default()),
             }
         }
     }
@@ -473,7 +638,7 @@ mod tests {
             } else if path.starts_with("/api/player/playlist?") {
                 serde_json::json!({"library_id":"l","playlist_id":"normal_x","selection_mode":"ordered","tracks":[{"path":"song.mp3","title":"Song"},{"path":"song.mp3","title":"Song"}]})
             } else {
-                serde_json::json!({"server_id":"s","library_id":"l","path":if path.contains("other.mp3"){"other.mp3"}else{"song.mp3"},"bytes":5,"sha256":format!("{:x}",Sha256::digest(b"audio")),"preparation":amp_core::Preparation::default()})
+                serde_json::json!({"server_id":"s","library_id":"l","path":if path.contains("other.mp3"){"other.mp3"}else{"song.mp3"},"bytes":5,"sha256":format!("{:x}",Sha256::digest(b"audio")),"preparation":self.preparation.lock().unwrap().clone()})
             })
         }
         fn audio(
@@ -668,5 +833,110 @@ mod tests {
         );
         let _ = stop.send(());
         server.join().unwrap();
+    }
+    #[test]
+    fn cache_refresh_three_way_merges_local_cue_edits_deletions_and_server_additions() {
+        let source = Fixture::new();
+        let cue = |id: &str, seconds, number| amp_core::preparation::Cue {
+            id: id.into(),
+            label: id.into(),
+            seconds,
+            number: Some(number),
+            ..Default::default()
+        };
+        {
+            let mut prep = source.preparation.lock().unwrap();
+            prep.bpm = Some(120.);
+            prep.manual_cues = vec![cue("a", 1., 1), cue("deleted", 2., 2)];
+        }
+        let mut cache = Cache::new(10, 2).unwrap();
+        let ready = cache.prepare(&source, &authority(), &item(), &[]).unwrap();
+        let (local, revision) =
+            amp_core::preparation::load_with_revision(&ready.root.join(&ready.track.path)).unwrap();
+        let mut local = local;
+        local.manual_cues.retain(|cue| cue.id != "deleted");
+        local.manual_cues[0].seconds = 9.;
+        local.manual_cues[0].label = "Local edit".into();
+        local.manual_cues.push(cue("local", 7., 3));
+        amp_core::preparation::save_if_unchanged(
+            &ready.root,
+            &ready.track.path,
+            &local,
+            revision.as_deref(),
+        )
+        .unwrap();
+        {
+            let mut incoming = source.preparation.lock().unwrap();
+            incoming.bpm = Some(128.);
+            incoming.manual_cues[0].seconds = 3.;
+            incoming.manual_cues[0].label = "Server edit".into();
+            incoming.manual_cues[1].seconds = 8.;
+            incoming.manual_cues.push(cue("server", 5., 4));
+        }
+        let merged = cache.prepare(&source, &authority(), &item(), &[]).unwrap();
+        let prep = amp_core::preparation::load(&merged.root.join(&merged.track.path)).unwrap();
+        assert_eq!(prep.bpm, Some(128.));
+        let cues = &prep.manual_cues;
+        assert_eq!(cues.iter().find(|cue| cue.id == "a").unwrap().seconds, 9.);
+        assert_eq!(
+            cues.iter().find(|cue| cue.id == "a").unwrap().label,
+            "Local edit"
+        );
+        assert!(cues.iter().any(|cue| cue.id == "local"));
+        assert!(cues.iter().any(|cue| cue.id == "server"));
+        assert!(!cues.iter().any(|cue| cue.id == "deleted"));
+    }
+    #[test]
+    fn eviction_and_audio_admission_share_one_atomic_publication_gate() {
+        let residency = Residency::default();
+        let mut cache = Cache::with_residency(10, 1, residency.clone()).unwrap();
+        let first = cache
+            .prepare(&Fixture::new(), &authority(), &item(), &[])
+            .unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            cache.prepare_guarded(
+                &Fixture::new(),
+                &authority(),
+                &Item {
+                    path: "other.mp3".into(),
+                    title: "Other".into(),
+                },
+                || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Vec::new()
+                },
+            )
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        let (attempt_tx, attempt_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let candidate = first.clone();
+        let gate = residency.clone();
+        let ui = std::thread::spawn(move || {
+            attempt_tx.send(()).unwrap();
+            let allowed = gate
+                .admit(&candidate.root, &candidate.track.path, 0)
+                .is_ok();
+            done_tx.send(allowed).unwrap();
+        });
+        attempt_rx.recv().unwrap();
+        assert!(
+            done_rx.try_recv().is_err(),
+            "admission crossed an in-progress eviction commit"
+        );
+        release_tx.send(()).unwrap();
+        let _second = worker.join().unwrap().unwrap();
+        assert!(
+            !done_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            "an evicted path was admitted for playback"
+        );
+        ui.join().unwrap();
     }
 }

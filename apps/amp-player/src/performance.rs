@@ -612,7 +612,7 @@ impl Player {
         } else {
             self.requested_deck(deck, true)
         };
-        self.remote_loads[d]=None;
+        self.note_remote_intent(d);self.remote_loads[d]=None;
         let active = self.active_deck();
         let paired = self.pair().contains(&d);
         if !paired && execution == Execution::AutoFade {
@@ -627,7 +627,8 @@ impl Player {
         {
             return Err("Auto Fade requires the opposite deck".into());
         }
-        if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+        if !self.remote_asset_ready(index)?{return Err(crate::library_remote::BUFFERING.into());}
+        let admission=self.admit_remote_track(index,d)?;
         let playback_root=self.root_for_track(index);
         let mut track = self.fresh_track(index)?;
         let mut automatic_section = false;
@@ -759,6 +760,7 @@ impl Player {
         } else {
             engine.load(d, &playback_root, &track, execution == Execution::PlayNow)?;
         }
+        self.commit_remote_track(d,admission)?;
         self.run.regular_deck_replaced(d);
         self.audio.as_ref().unwrap().set_rate(d, rate);
         if execution != Execution::LoadOnly {
@@ -878,7 +880,7 @@ impl Player {
                     })
                 });
             if let Some(index) = index {
-                if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+                if !self.remote_asset_ready(index)?{return Err(crate::library_remote::BUFFERING.into());}
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                     Ok(()) => return Ok(()),
                     Err(e) => self.status = format!("Requested song unavailable: {e}"),
@@ -1004,7 +1006,7 @@ impl Player {
                     index = best;
                 }
             }
-            if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+            if !self.remote_asset_ready(index)?{return Err(crate::library_remote::BUFFERING.into());}
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
@@ -1193,7 +1195,7 @@ impl Player {
             )) {
                 continue;
             }
-            if !self.remote_asset_ready(index)?{return Err(library_remote::BUFFERING.into());}
+            if !self.remote_asset_ready(index)?{return Err(crate::library_remote::BUFFERING.into());}
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                 Ok(()) => {
                     let deck = self
@@ -2885,7 +2887,7 @@ impl Player {
                 && let Err(e) = self.preload_smart()
             {
                 self.status = e;
-                if self.status!=library_remote::BUFFERING{self.run.failure = Some(self.status.clone());self.run.auto = false;}
+                if self.status!=crate::library_remote::BUFFERING{self.run.failure = Some(self.status.clone());self.run.auto = false;}
             }
             let finished = self
                 .audio
