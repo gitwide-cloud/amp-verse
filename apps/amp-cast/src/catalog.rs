@@ -84,6 +84,10 @@ impl Catalog {
         library_id: &str,
     ) -> Result<usize, String> {
         let anchor = self.current();
+        let verify = anchor.clone();
+        tokio::task::spawn_blocking(move || super::playlist_sync::verify_library(&verify))
+            .await
+            .map_err(|_| "Library identity check failed".to_owned())??;
         let _operation = anchor.operation.lock().await;
         let previous = self.current();
         if !previous.catalog_ready
@@ -247,6 +251,12 @@ mod tests {
     #[tokio::test]
     async fn append_preserves_old_indices_runtime_and_inflight_snapshots() {
         let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("ampdj")).unwrap();
+        std::fs::write(
+            root.path().join("ampdj/library.json"),
+            r#"{"version":1,"id":"library"}"#,
+        )
+        .unwrap();
         let host = Catalog::loading(
             root.path().into(),
             None,

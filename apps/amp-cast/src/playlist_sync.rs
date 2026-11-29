@@ -177,7 +177,7 @@ fn canonical(c: &Cast, op: &Operation) -> Result<Value, String> {
         }
     }
 }
-fn verify_library(c: &Cast) -> Result<(), String> {
+pub(super) fn verify_library(c: &Cast) -> Result<(), String> {
     let path = c.root.join("ampdj/library.json");
     checked_path(c, &path)?;
     let identity = raw(&path)?.ok_or("Canonical library identity unavailable")?;

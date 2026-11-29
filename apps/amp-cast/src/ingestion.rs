@@ -150,6 +150,16 @@ async fn lookup(
     if !authorized(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let verify = cast.clone();
+    match tokio::task::spawn_blocking(move || super::playlist_sync::verify_library(&verify)).await {
+        Ok(Ok(())) => (),
+        _ => {
+            return error(
+                StatusCode::CONFLICT,
+                "Mounted library identity changed; previous music retained",
+            );
+        }
+    }
     let Ok(_permit) = host.ingestion.try_lock() else {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -228,6 +238,16 @@ async fn upload(
     let cast = host.current();
     if !authorized(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let verify = cast.clone();
+    match tokio::task::spawn_blocking(move || super::playlist_sync::verify_library(&verify)).await {
+        Ok(Ok(())) => (),
+        _ => {
+            return error(
+                StatusCode::CONFLICT,
+                "Mounted library identity changed; previous music retained",
+            );
+        }
     }
     let size = headers
         .get("x-amp-content-size")
@@ -354,11 +374,13 @@ async fn upload(
     let root = cast.root.clone();
     let work_root = root.clone();
     let content_hash = hash.clone();
+    let publication_cast = cast.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let metadata = work_root.join("ampdj");
         amp_core::coordination::directory(&metadata)?;
         let _shared =
             amp_core::coordination::Lock::acquire(&metadata.join("music-ingest-publication"))?;
+        super::playlist_sync::verify_library(&publication_cast)?;
         let mut library = amp_core::scan(&work_root).map_err(|e| e.to_string())?;
         if let Some(path) = existing(&work_root, &library, &content_hash, size)? {
             return Ok::<_, String>((library, path, true));
@@ -481,6 +503,14 @@ mod tests {
         bytes
     }
     async fn host(root: &Path) -> Arc<catalog::Catalog> {
+        std::fs::create_dir_all(root.join("ampdj")).unwrap();
+        if !root.join("ampdj/library.json").exists() {
+            std::fs::write(
+                root.join("ampdj/library.json"),
+                r#"{"version":1,"id":"library"}"#,
+            )
+            .unwrap();
+        }
         let host = catalog::Catalog::loading(
             root.into(),
             Some("secret".into()),
@@ -653,6 +683,42 @@ mod tests {
                 .count(),
             0
         );
+    }
+    #[tokio::test]
+    async fn replacement_root_identity_cannot_receive_or_publish_audio_under_the_old_id() {
+        let root = tempfile::tempdir().unwrap();
+        let host = host(root.path()).await;
+        let document = root.path().join("ampdj/library.json");
+        let replacement = br#"{"version":1,"id":"replacement-library"}"#;
+        if !amp_core::catalog_db::write(&document, replacement).unwrap() {
+            std::fs::write(&document, replacement).unwrap();
+        }
+        let bytes = wav(1);
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let response = host
+            .router()
+            .oneshot(upload_request(&hash, bytes.clone(), "wav"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let response = host
+            .router()
+            .oneshot(request(
+                "POST",
+                "/api/library/ingest/lookup",
+                Body::from(serde_json::json!({"sha256":hash,"size":bytes.len()}).to_string()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert!(host.current().tracks.is_empty());
+        assert!(!root.path().join("AMP Imports").exists());
+        assert!(
+            host.append(root.path(), amp_core::scan(root.path()).unwrap(), "library")
+                .await
+                .is_err()
+        );
+        assert!(!host.current().station.lock().await.running);
     }
     #[tokio::test]
     async fn oversized_lookup_is_rejected_without_catalog_or_audio_mutation() {
