@@ -4439,7 +4439,10 @@ mod window_tests {
             "A complete scan must not be dropped while saved queue initialization is pending"
         );
         assert_eq!(player.library.as_ref().unwrap().tracks.len(), 1);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // This exercises real queue storage and background threads alongside the full
+        // workspace suite. The limit is a hang guard, not a five-second performance
+        // requirement; slow shared Windows storage must not change the verdict.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline
             && (player.analysis_scan.is_some() || player.preparer.progress().1 != 2)
         {
@@ -4448,7 +4451,12 @@ mod window_tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         player.preparer.stop_queue();
-        assert!(player.analysis_scan.is_none());
+        assert!(
+            player.analysis_scan.is_none(),
+            "Complete discovery was not accepted: {} (progress {:?})",
+            player.preparer.status,
+            player.preparer.progress()
+        );
         assert_eq!(player.preparer.progress().1, 2);
         let old = player
             .library

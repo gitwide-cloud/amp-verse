@@ -15,8 +15,10 @@ final class PhoneLibraryPanel extends LinearLayout {
     private Button action(String text,Runnable run){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
     private void error(Exception error){Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}
     private final Runnable syncRefresh;
+    private final java.util.concurrent.atomic.AtomicLong playEpoch=new java.util.concurrent.atomic.AtomicLong();
+    private java.util.concurrent.ExecutorService playbackWorker;
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();PlaylistSync.listen(syncRefresh);PlaylistSync.start(activity);}
-    @Override protected void onDetachedFromWindow(){PlaylistSync.unlisten(syncRefresh);super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){playEpoch.incrementAndGet();if(playbackWorker!=null)playbackWorker.shutdownNow();PlaylistSync.unlisten(syncRefresh);super.onDetachedFromWindow();}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout card(){LinearLayout c=new LinearLayout(activity);c.setOrientation(VERTICAL);c.setPadding(dp(10),dp(10),dp(10),dp(10));c.setBackground(Chrome.panel(colors,false));LayoutParams p=new LayoutParams(-1,-2);p.setMargins(0,dp(8),0,0);addView(c,p);return c;}
     private void actionRow(LinearLayout parent,Button left,Button right){LinearLayout row=new LinearLayout(activity);LayoutParams a=new LayoutParams(0,-2,1);a.setMargins(0,dp(3),dp(3),dp(3));row.addView(left,a);LayoutParams b=new LayoutParams(0,-2,1);b.setMargins(dp(3),dp(3),0,dp(3));row.addView(right,b);parent.addView(row);}
@@ -48,7 +50,29 @@ final class PhoneLibraryPanel extends LinearLayout {
     private void createPrimary(boolean smart){try{if(PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,smart);else create(smart);}catch(Exception error){error(error);}}
     private void create(boolean smart){EditText name=new EditText(activity);name.setHint(smart?"Smart Playlist name":"Playlist name");new AlertDialog.Builder(activity).setTitle("New phone-only playlist").setView(name).setPositiveButton("Create",(d,w)->{try{String value=name.getText().toString().trim();if(value.isEmpty()){Toast.makeText(activity,"Enter a playlist name",Toast.LENGTH_SHORT).show();return;}JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",value).put("smart",smart).put("songs",new JSONArray()).put("source","");PhonePlaylists.save(activity,list);draw();edit(list);}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}
     private void menu(JSONObject list){if(list.has("_sync_envelope")){edit(list);return;}new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(new String[]{"Edit","Play / rebuild order","Publish reviewed copy to server…","Delete"},(d,n)->{if(n==0)edit(list);if(n==1)play(list);if(n==2)PlaylistSyncUi.publishLocal(activity,list);if(n==3)new AlertDialog.Builder(activity).setTitle("Delete playlist?").setMessage("Songs and original files are retained.").setPositiveButton("Delete",(a,b)->{try{PhonePlaylists.remove(activity,list.getString("id"));draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}).show();}
-    private void play(JSONObject list){Toast.makeText(activity,"Preparing playlist…",Toast.LENGTH_SHORT).show();java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{List<MediaItem> songs=PhonePlaylists.tracks(activity,list);if(songs.isEmpty())throw new IllegalArgumentException(list.has("_sync_envelope")?"Match server references to phone files first; missing references remain saved":"Choose a music source or add songs first");activity.runOnUiThread(()->{if(!activity.isFinishing())host.play(songs);});}catch(Exception error){activity.runOnUiThread(()->error(error));}finally{worker.shutdown();}});}
+    private void play(JSONObject list){
+        if(activity.isFinishing()||!isAttachedToWindow())return;
+        final long request=playEpoch.incrementAndGet();
+        Toast.makeText(activity,"Preparing playlist…",Toast.LENGTH_SHORT).show();
+        if(playbackWorker==null||playbackWorker.isShutdown())playbackWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        playbackWorker.execute(()->{
+            if(request!=playEpoch.get())return;
+            try{
+                if(list.has("_sync_envelope")&&PlaylistSync.enabled(activity)){
+                    PlaylistSync.StreamedPlaylist prepared=PlaylistSync.stream(activity,list,()->request==playEpoch.get());
+                    activity.runOnUiThread(()->{
+                        if(activity.isFinishing()||request!=playEpoch.get()){PrivateLibraryPlayback.discard(prepared.token);return;}
+                        try{PlaylistSync.playStream(activity,prepared,()->host.play(prepared.items));}
+                        catch(Exception failure){PrivateLibraryPlayback.discard(prepared.token);error(failure);}
+                    });
+                    return;
+                }
+                List<MediaItem> songs=PhonePlaylists.tracks(activity,list);
+                if(songs.isEmpty())throw new IllegalArgumentException(list.has("_sync_envelope")?"Connect to the playlist server or download its songs first":"Choose a music source or add songs first");
+                activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())host.play(songs);});
+            }catch(Exception failure){activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())error(failure);});}
+        });
+    }
     private void edit(JSONObject original){if(original.has("_sync_envelope")){PlaylistSyncUi.edit(activity,original,()->play(original));return;}try{
         JSONObject list=new JSONObject(original.toString());LinearLayout body=new LinearLayout(activity);body.setOrientation(VERTICAL);body.addView(label("Phone-only draft. Save changes before publishing a reviewed server copy."));body.addView(action("Publish saved version to server…",()->PlaylistSyncUi.publishLocal(activity,original)));body.setBackgroundColor(colors.surface);body.setPadding(18,12,18,18);ScrollView scroll=new ScrollView(activity);scroll.addView(body);EditText name=new EditText(activity);name.setTextColor(colors.text);name.setHintTextColor(colors.muted);name.setText(list.optString("name"));body.addView(name);
         if(list.optBoolean("smart")){

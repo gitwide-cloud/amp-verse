@@ -31,5 +31,6 @@ final class PrivateLibraryPlayback {
   synchronized(PrivateLibraryPlayback.class){if(bindings.size()>=16){String oldest=bindings.keySet().iterator().next();bindings.remove(oldest);prepared.remove(oldest);}bindings.put(token,new Binding(c.base,password,server,library,items));prepared.add(token);}
   return new JSONObject().put("token",token).put("count",items.size());
  }
+ static synchronized void discard(String token){bindings.remove(token);prepared.remove(token);}
  static synchronized List<MediaItem> take(String token){Binding b=bindings.get(token);if(b==null||!prepared.remove(token)||android.os.SystemClock.elapsedRealtime()-b.created>60000)throw new IllegalStateException("Reopen the selected server song before playing");return b.items;}
 }
