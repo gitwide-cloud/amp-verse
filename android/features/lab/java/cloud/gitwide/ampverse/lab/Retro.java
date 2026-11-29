@@ -11,9 +11,10 @@ import android.view.*;
 import android.widget.*;
 
 final class Retro {
+    static int CYAN=0xff00e5ed;
     static int LED=0xff72ff00, BLUE=0xff85c6ff, INK=0xff080d0a;
     static cloud.gitwide.ampverse.Appearance appearance;
-    static void configure(Context context){appearance=new cloud.gitwide.ampverse.Appearance(context);boolean light=appearance.background==0xfff1f3f9;LED=light?0xff1d6d30:0xff72ff00;BLUE=light?0xff315d96:0xff85c6ff;INK=light?appearance.surface:0xff080d0a;}
+    static void configure(Context context){appearance=new cloud.gitwide.ampverse.Appearance(context);boolean light=appearance.background==0xfff1f3f9;CYAN=light?0xff006a70:0xff00e5ed;LED=light?0xff1d6d30:0xff72ff00;BLUE=light?0xff315d96:0xff85c6ff;INK=light?appearance.surface:0xff080d0a;}
 
     static GradientDrawable plate(boolean silver){
         if(appearance!=null&&!appearance.classic){GradientDrawable modern=new GradientDrawable();modern.setColor(appearance.surface);modern.setCornerRadius(12);modern.setStroke(1,appearance.muted);return modern;}
@@ -31,10 +32,11 @@ final class Retro {
     static void text(TextView v){v.setTextColor(appearance.text);v.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));if(appearance.classic)v.setShadowLayer(1,1,1,Color.BLACK);}
     static void button(Button b){
         b.setBackground(plate(true));b.setTextColor(appearance.classic?0xff101216:appearance.text);b.setAllCaps(false);
-        b.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));b.setTextSize(16);b.setMinHeight(0);b.setMinimumHeight(0);
+        b.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));b.setTextSize(16);int target=(int)(48*b.getResources().getDisplayMetrics().density);b.setMinHeight(target);b.setMinimumHeight(target);b.setMinWidth(target);b.setMinimumWidth(target);
         b.setStateListAnimator(null);b.setPadding(6,4,6,4);
         b.setOnTouchListener((v,e)->{v.setAlpha(e.getAction()==MotionEvent.ACTION_DOWN?.7f:1);return false;});
     }
+    static void primary(Button b,int color){android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(color);background.setCornerRadius(10*b.getResources().getDisplayMetrics().density);b.setBackgroundTintList(null);b.setBackground(background);b.setTextColor(Color.BLACK);}
     static void seek(SeekBar b,int scale){
         b.setProgressTintList(ColorStateList.valueOf(0xff4578ff));
         b.setProgressBackgroundTintList(ColorStateList.valueOf(0xff080b10));

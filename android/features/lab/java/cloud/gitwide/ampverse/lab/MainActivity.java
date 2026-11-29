@@ -24,14 +24,34 @@ import com.arthenica.ffmpegkit.ReturnCode;
 public class MainActivity extends Activity {
     private String themeId;
     static final int PICK=10, SAVE=11;
-    Button moduleMenu(){
-        Button brand=new Button(this);brand.setText("ϟ AMP VERSE ▾ · AMP Lab");Retro.button(brand);brand.setContentDescription("AMP Verse module dropdown");
-        brand.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,brand);for(String name:new String[]{"AMP Player","AMP Library","AMP DJ","AMP Remote","AMP Lab","AMP Cast","Settings"})menu.getMenu().add(name);menu.setOnMenuItemClickListener(item->{String name=item.getTitle().toString();if(name.equals("AMP Lab"))return true;if(name.equals("Settings"))startActivity(new Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.SettingsActivity"));else{startActivity(new Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module",name));finish();}return true;});menu.show();});return brand;
+    void openModule(String name){
+        SessionStore.save(this);
+        String target=name.equals("Settings")?"cloud.gitwide.ampverse.SettingsActivity":"cloud.gitwide.ampverse.MainActivity";
+        Intent intent=new Intent().setClassName("cloud.gitwide.ampverse",target)
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(!name.equals("Settings"))intent.putExtra("module",name);
+        try{startActivity(intent);}catch(android.content.ActivityNotFoundException error){report("Install AMP Player to open "+name+". Your Lab edit is saved.");}
+    }
+    void showModules(View anchor){
+        PopupMenu menu=new PopupMenu(this,anchor);
+        for(String name:new String[]{"AMP Player","AMP Library","AMP DJ","AMP Lab","AMP Cast","AMP Remote","AMP Podcasts","Settings"})menu.getMenu().add(name);
+        menu.setOnMenuItemClickListener(item->{String name=item.getTitle().toString();if(!name.equals("AMP Lab"))openModule(name);return true;});menu.show();
+    }
+    View moduleMenu(){
+        LinearLayout header=new LinearLayout(this);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.setBackground(Retro.plate(false));
+        Button brand=new Button(this);brand.setText("ϟ AMP VERSE  |  AMP Lab ▾");Retro.button(brand);brand.setTag("lab-module-menu");brand.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);brand.setContentDescription("Switch AMP Verse app. Current app: AMP Lab");brand.setOnClickListener(v->showModules(brand));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        Button more=new Button(this);more.setText("⋮");Retro.button(more);more.setContentDescription("More apps and settings");more.setOnClickListener(v->showModules(more));header.addView(more,new LinearLayout.LayoutParams(dp(48),-2));return header;
+    }
+    View navigation(){
+        LinearLayout bar=new LinearLayout(this);bar.setTag("lab-navigation");
+        String[] labels={"Player","Library","DJ","Devices"};
+        for(String label:labels){Button tab=new Button(this);tab.setText(label);Retro.button(tab);tab.setTextSize(14);tab.setContentDescription("Open "+label);tab.setTag("lab-nav-"+label.toLowerCase(Locale.ROOT));tab.setOnClickListener(v->openModule(label.equals("Devices")?"AMP Cast":"AMP "+label));bar.addView(tab,new LinearLayout.LayoutParams(0,-2,1));}return bar;
     }
     static final int BG=0xff1d2027, PANEL=0xff303640, LED=0xff90f569;
     final Handler handler=new Handler(Looper.getMainLooper());
     LinearLayout root;
-    TextView status,filename,clock,gainLabel,fadeInLabel,fadeOutLabel;
+    TextView status,filename,clock,gainLabel,fadeInLabel,fadeOutLabel,selectionLabel;
+    Button trimIn,trimOut;
     SeekBar inBar,outBar,gainBar,fadeInBar,fadeOutBar;
     CheckBox normalize;
     File input;
@@ -65,23 +85,28 @@ public class MainActivity extends Activity {
         else load(uri);
     }
     void urlSection(){
-        LinearLayout form=column();EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a YouTube video URL");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("YouTube video URL");add(form,url);
-        LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect URL");Retro.button(paste);Retro.button(inspect);urlActions.addView(paste,new LinearLayout.LayoutParams(0,dp(48),1));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,dp(48),1));add(form,urlActions);
+        LinearLayout form=column(),linkForm=column(),localForm=column();
+        LinearLayout tabs=new LinearLayout(this);Button linkTab=new Button(this),localTab=new Button(this);linkTab.setText("YouTube link");localTab.setText("Local file");Retro.button(linkTab);Retro.button(localTab);linkTab.setSelected(true);linkTab.setTextColor(Retro.CYAN);tabs.addView(linkTab,new LinearLayout.LayoutParams(0,-2,1));tabs.addView(localTab,new LinearLayout.LayoutParams(0,-2,1));add(form,tabs);add(form,linkForm);add(form,localForm);localForm.setVisibility(View.GONE);
+        button(localForm,"Open local audio",v->pick());add(localForm,label("Choose audio from this phone or a connected drive. Your original stays unchanged.",14,Retro.appearance.muted));
+        linkTab.setOnClickListener(v->{linkForm.setVisibility(View.VISIBLE);localForm.setVisibility(View.GONE);linkTab.setSelected(true);localTab.setSelected(false);linkTab.setTextColor(Retro.CYAN);localTab.setTextColor(Retro.appearance.muted);});
+        localTab.setOnClickListener(v->{linkForm.setVisibility(View.GONE);localForm.setVisibility(View.VISIBLE);localTab.setSelected(true);linkTab.setSelected(false);localTab.setTextColor(Retro.CYAN);linkTab.setTextColor(Retro.appearance.muted);});
+        EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a YouTube video URL");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("YouTube video URL");add(linkForm,url);
+        LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect link");Retro.button(paste);Retro.button(inspect);urlActions.addView(paste,new LinearLayout.LayoutParams(0,dp(48),1));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,dp(48),1));add(linkForm,urlActions);
         paste.setOnClickListener(v->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)url.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));});
         inspect.setOnClickListener(v->{if(busy||urlDownload!=null)return;final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}inspectUrl(link);});
-        add(form,label("MP3 · 256 kbps. Conversion does not improve source quality.",12,Retro.appearance.muted));
-        downloadButton=button(form,"Download MP3",v->{
+        add(linkForm,label("MP3 · 256 kbps. Conversion does not improve source quality.",12,Retro.appearance.muted));
+        downloadButton=button(linkForm,"Download MP3",v->{
             if(busy||urlDownload!=null)return;
             final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}
             new android.app.AlertDialog.Builder(this).setTitle("Download into AMP Lab?")
                 .setMessage("Only download audio you own or have permission to use. One video will be downloaded, then opened for editing. The original MP3 is kept separately.")
                 .setPositiveButton("Download",(dialog,which)->beginDownload(link)).setNegativeButton("Cancel",null).show();
         });
-        urlStatus=label("Paste one video link. Playlist parameters are ignored.",13,Retro.appearance.muted);add(form,urlStatus);
-        cancelDownload=button(form,"Cancel download",v->{if(urlDownload!=null){urlStatus.setText("Cancelling…");urlDownload.cancel();}});cancelDownload.setVisibility(View.GONE);
-        openDownload=button(form,"Open downloaded MP3",v->{if(downloadedSource!=null)openSource(Uri.fromFile(downloadedSource));});openDownload.setVisibility(View.GONE);
-        button(form,"Downloaded audio",v->{File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));if(files==null||files.length==0){urlStatus.setText("No completed downloads yet.");return;}java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();new android.app.AlertDialog.Builder(this).setTitle("Original downloaded MP3s").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();});
-        addSection("YouTube URL",form);
+        urlStatus=label("Paste one video link. Playlist parameters are ignored.",13,Retro.appearance.muted);add(linkForm,urlStatus);
+        cancelDownload=button(linkForm,"Cancel download",v->{if(urlDownload!=null){urlStatus.setText("Cancelling…");urlDownload.cancel();}});cancelDownload.setVisibility(View.GONE);
+        openDownload=button(linkForm,"Open downloaded MP3",v->{if(downloadedSource!=null)openSource(Uri.fromFile(downloadedSource));});openDownload.setVisibility(View.GONE);
+        button(linkForm,"Downloaded audio",v->{File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));if(files==null||files.length==0){urlStatus.setText("No completed downloads yet.");return;}java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();new android.app.AlertDialog.Builder(this).setTitle("Original downloaded MP3s").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();});
+        Retro.primary(downloadButton,Retro.CYAN);addSection("IMPORT AUDIO",form);
     }
     void beginDownload(String link){
         downloadButton.setEnabled(false);cancelDownload.setVisibility(View.VISIBLE);openDownload.setVisibility(View.GONE);
@@ -121,7 +146,7 @@ public class MainActivity extends Activity {
     void add(LinearLayout l,View v){l.addView(v,new LinearLayout.LayoutParams(-1,-2));}
     void addSection(String heading,View body){
         LinearLayout block=column();block.setPadding(dp(10),dp(5),dp(10),dp(8));block.setBackground(Retro.plate(false));
-        add(block,label(heading,16,0xff7ab6e8));add(block,body);
+        TextView title=label(heading,18,Retro.CYAN);title.setTypeface(null,android.graphics.Typeface.BOLD);add(block,title);add(block,body);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(6);root.addView(block,p);
     }
     SeekBar seek(LinearLayout parent,int initial,java.util.function.IntConsumer callback){
@@ -135,7 +160,7 @@ public class MainActivity extends Activity {
     }
     Button button(LinearLayout l,String title,View.OnClickListener onClick){
         Button b=new Button(this);b.setText(title);Retro.button(b);b.setOnClickListener(onClick);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(45));p.setMargins(dp(3),dp(3),dp(3),dp(3));l.addView(b,p);return b;
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(3),dp(3),dp(3),dp(3));l.addView(b,p);return b;
     }
     @Override public void onCreate(Bundle state){super.onCreate(state);if(cloud.gitwide.ampverse.BuildConfig.DEBUG&&getIntent().getBooleanExtra("amp-test-keep-awake",false))getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);Retro.configure(this);themeId=getSharedPreferences("settings",MODE_PRIVATE).getString("theme","classic");RetroLayout.create(this);
         if(!SessionStore.restore(this,state==null?null:state.getString("editingSession"))&&state!=null)SessionStore.restore(this,null);
@@ -143,7 +168,7 @@ public class MainActivity extends Activity {
     void scheduleSessionSave(){handler.removeCallbacks(checkpoint);if(input!=null)handler.postDelayed(checkpoint,180);}
     void refreshZoom(){
         if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×   %s – %s",waveformView.zoom,time(waveformView.viewStart),time(waveformView.visibleEnd())));
-        if(inTarget!=null){inTarget.setText(waveformView.placing&&waveformView.targetStart?"IN *":"IN");outTarget.setText(waveformView.placing&&!waveformView.targetStart?"OUT *":"OUT");seekTarget.setText(waveformView.placing?"Seek":"Seek *");}
+        if(inTarget!=null){inTarget.setText("IN  "+time(start));outTarget.setText("OUT  "+time(end));seekTarget.setText(waveformView.placing?"Seek":"Seek *");}
     }
     String time(double s){
         int seconds=(int)Math.max(0,s);
@@ -161,6 +186,9 @@ public class MainActivity extends Activity {
         if(fadeInLabel!=null)fadeInLabel.setText(String.format(Locale.US,"Fade In  %.2f s",fadeIn));
         if(fadeOutLabel!=null)fadeOutLabel.setText(String.format(Locale.US,"Fade Out  %.2f s",fadeOut));
         if(gainLabel!=null)gainLabel.setText(String.format(Locale.US,"Gain: %+.1f dB",gainDb));
+        if(trimIn!=null)trimIn.setText("IN  "+time(start));
+        if(trimOut!=null)trimOut.setText("OUT  "+time(end));
+        if(selectionLabel!=null)selectionLabel.setText("Selected: "+time(len));
         if(clipLabel!=null)clipLabel.setText("Start    "+time(start)+"\nEnd      "+time(end)+"\nLength   "+time(len));
         if(waveformView!=null){waveformView.peaks=waveform;waveformView.duration=duration;waveformView.start=start;waveformView.end=end;waveformView.position=Math.max(0,Math.min(duration,waveformView.position));waveformView.invalidate();}
         if(meter!=null)meter.invalidate();
