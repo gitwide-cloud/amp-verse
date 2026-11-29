@@ -197,6 +197,7 @@ pub fn write_guarded(
     crate::catalog_shards::migrate(&root, false)?;
     if crate::catalog_shards::active(&root)? {
         crate::catalog_shards::write(&root, &key, &value.to_string(), verify)?;
+        drop(_guard);
         crate::library_commits::committed(document);
         return Ok(true);
     }
@@ -204,6 +205,7 @@ pub fn write_guarded(
     db.execute("INSERT INTO records(key,document) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET document=excluded.document", params![key,value.to_string()]).map_err(error)?;
     verify()?;
     publish(&root, dir, db)?;
+    drop(_guard);
     crate::library_commits::committed(document);
     Ok(true)
 }
