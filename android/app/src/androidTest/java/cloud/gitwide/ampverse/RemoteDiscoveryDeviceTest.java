@@ -45,9 +45,10 @@ public class RemoteDiscoveryDeviceTest {
             });responder.start();
             try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
                 assertTrue(device.wait(Until.hasObject(By.desc("Discover AMP Verse devices")),5000));
-                assertTrue(device.wait(Until.hasObject(By.textContains("Discovery test desktop · Player / DJ")),9000));
-                assertEquals(1,device.findObjects(By.textContains("Discovery test desktop · Player / DJ")).size());
-                device.findObject(By.textContains("Discovery test desktop · Player / DJ")).click();
+                assertTrue(device.wait(Until.hasObject(By.text("Discovery test desktop")),9000));
+                assertEquals(1,device.findObjects(By.text("Discovery test desktop")).size());
+                assertFalse("IP should remain in advanced connection settings",device.hasObject(By.text("http://127.0.0.1:8799")));
+                device.findObject(By.desc("Connect · Discovery test desktop · Player / DJ controls · Password required")).click();
                 assertTrue(device.wait(Until.hasObject(By.textContains("Enter its control password")),2000));
                 assertTrue(device.hasObject(By.text("http://127.0.0.1:8799")));
             }finally{responder.interrupt();socket.close();responder.join(1500);}

@@ -10,10 +10,13 @@ final class CastDiscovery {
     static final int PORT=18787;
     static final byte[] QUERY="AMPVERSE_CAST_DISCOVER_V1".getBytes(StandardCharsets.UTF_8);
     static final class Server {
-        final String name,url,id;
+        final String name,url,id,hostLabel;
         final List<String> paths;
         Server(String name,String url,String id){this(name,url,id,Collections.singletonList(url));}
-        Server(String name,String url,String id,List<String> paths){this.name=name;this.url=url;this.id=id;this.paths=paths;}
+        Server(String name,String url,String id,List<String> paths){this(name,url,id,paths,"");}
+        Server(String name,String url,String id,List<String> paths,String hostLabel){this.name=name;this.url=url;this.id=id;this.paths=paths;this.hostLabel=displayLabel(hostLabel,"Host name unavailable");}
+        Server atUrl(String reachable){return new Server(name,reachable,id,paths,hostLabel);}
+        Server mergedWith(Server incoming){List<String> merged=new ArrayList<>(paths);for(String path:incoming.paths)if(merged.size()<9&&!merged.contains(path))merged.add(path);return new Server(name,url,id,merged,incoming.hostLabel.equals("Host name unavailable")?hostLabel:incoming.hostLabel);}
     }
     static Server parse(byte[] data,int size,InetAddress peer)throws Exception {
         JSONObject json=new JSONObject(new String(data,0,size,StandardCharsets.UTF_8));
@@ -26,8 +29,9 @@ final class CastDiscovery {
             String candidate=advertised.optString(i);
             if(safePath(candidate,port,peer)&&!paths.contains(candidate))paths.add(candidate);
         }
-        return new Server(name,primary,id+"/"+station,paths);
+        return new Server(name,primary,id+"/"+station,paths,json.optString("host_label"));
     }
+ static String displayLabel(String value,String fallback){String clean=value.replaceAll("[\\p{Cntrl}\\p{Cf}]"," ").trim();if(clean.isEmpty()||clean.length()>100||clean.contains("://")||clean.matches(".*\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b.*")||clean.contains("@"))return fallback;return clean;}
     static boolean safePath(String candidate,int port,InetAddress peer){
         try{
             URI uri=new URI(candidate);
@@ -66,7 +70,7 @@ final class CastDiscovery {
                 byte[] data=new byte[2048];DatagramPacket packet=new DatagramPacket(data,data.length);
                 try{socket.receive(packet);Server server=parse(data,packet.getLength(),packet.getAddress());Server old=found.get(server.id);
                     if(old==null&&found.size()<16)found.put(server.id,server);
-                    else if(old!=null){List<String> merged=new ArrayList<>(old.paths);for(String path:server.paths)if(merged.size()<9&&!merged.contains(path))merged.add(path);found.put(server.id,new Server(old.name,old.url,old.id,merged));}}catch(SocketTimeoutException ignored){}catch(org.json.JSONException|IllegalArgumentException|java.io.IOException ignored){}
+                    else if(old!=null){found.put(server.id,old.mergedWith(server));}}catch(SocketTimeoutException ignored){}catch(org.json.JSONException|IllegalArgumentException|java.io.IOException ignored){}
             }
         }
         List<Server> reachable=new ArrayList<>();
@@ -82,7 +86,7 @@ final class CastDiscovery {
                     for(int i=0;i<pending.size();i++){
                         long remaining=until-System.nanoTime();if(remaining<=0)break;
                         Future<String> result=completed.poll(remaining,TimeUnit.NANOSECONDS);if(result==null)break;
-                        String url=result.get();if(url!=null){reachable.add(new Server(server.name,url,server.id,server.paths));break;}
+                        String url=result.get();if(url!=null){reachable.add(server.atUrl(url));break;}
                     }
                 }finally{for(Future<String> probe:pending)probe.cancel(true);}
             }

@@ -91,13 +91,13 @@ final class RemotePanel extends LinearLayout {
             try{List<ControlDiscovery.Server> hosts=ControlDiscovery.find();activity.runOnUiThread(()->{
                 if(closed||scan!=discoveryGeneration)return;
                 for(ControlDiscovery.Server host:hosts){
-                    nearbyDevices.addView(button(host.name+" · Player / DJ\n"+host.url.replace("http://",""),()->{
+                    addDiscoveredCard(CastDiscovery.displayLabel(host.name,"AMP Verse computer"),"Player / DJ controls"+(host.passwordRequired?" · Password required":""),"Connect",()->{
                         if(closed)return;
                         if(!address.getText().toString().equals(host.url))password.setText("");
                         address.setText(host.url);
                         if(host.passwordRequired){connectionOptions.setVisibility(VISIBLE);status.setText("Device selected. Enter its control password, then Connect.");password.requestFocus();}
                         else connect();
-                    }));discoveryFound++;
+                    });discoveryFound++;
                 }
                 discoveryFinished(scan,false);
             });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
@@ -106,15 +106,20 @@ final class RemotePanel extends LinearLayout {
             try{List<CastDiscovery.Server> hosts=CastDiscovery.find();activity.runOnUiThread(()->{
                 if(closed||scan!=discoveryGeneration)return;
                 for(CastDiscovery.Server host:hosts){
-                    nearbyDevices.addView(button(host.name+" · Cast station\n"+host.url.replace("http://",""),()->{
+                    addDiscoveredCard(host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Station host","Open station",()->{
                         if(closed)return;
                         activity.getSharedPreferences("settings",0).edit().putString("cast-server",host.url).apply();
                         activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").putExtra("module","AMP Cast").addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                    }));discoveryFound++;
+                    });discoveryFound++;
                 }
                 discoveryFinished(scan,false);
             });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
         });
+    }
+    private void addDiscoveredCard(String host,String capabilities,String action,Runnable select){
+        LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setPadding(12,8,12,8);card.setBackground(Chrome.panel(colors,false));
+        TextView title=label(host,17);title.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(title);card.addView(label(capabilities,13));
+        Button connect=button(action,select);connect.setContentDescription(action+" · "+host+" · "+capabilities);card.addView(connect);nearbyDevices.addView(card);
     }
     private void discoveryFinished(int scan,boolean failed){
         if(closed||scan!=discoveryGeneration)return;
@@ -122,7 +127,7 @@ final class RemotePanel extends LinearLayout {
         discoveryPending--;
         if(discoveryPending==0){discoverButton.setEnabled(true);discoverButton.setText("Discover devices");}
         discoveryStatus.setText(discoveryFound>0
-            ?discoveryFound+" nearby device"+(discoveryFound==1?"":"s")+" · tap to connect"+(discoveryPending>0?" · still searching…":discoveryErrors>0?" · some discovery unavailable":"")
+            ?discoveryFound+" nearby device"+(discoveryFound==1?"":"s")+" · choose its action"+(discoveryPending>0?" · still searching…":discoveryErrors>0?" · some discovery unavailable":"")
             :discoveryPending>0?"Still searching this Wi-Fi…"
             :discoveryErrors>0?"Discovery unavailable. Check Wi-Fi, or enter the host address below."
             :"No hosts found. Use the same Wi-Fi, open desktop AMP Verse and enable Remote control in Library > Sources. You can also enter an address below.");

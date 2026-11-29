@@ -382,7 +382,7 @@ class CastPanel extends LinearLayout {
         for(CastDiscovery.Server server:servers){
             String name=server.name.trim().isEmpty()?"AMP Verse Server":server.name;
             if(counts.get(server.name)>1)name+=" ("+shown.merge(server.name,1,Integer::sum)+")";
-            serverList.addView(action(name,()->{address.setText(server.url);password.setText("");connect(server.id);}));
+            serverList.addView(action(server.hostLabel+"\n"+name+" · Station host",()->{address.setText(server.url);password.setText("");connect(server.id);}));
             {
                 String key=server.id+"|"+server.url;CastBadgeView badge=new CastBadgeView(activity);serverList.addView(badge);discoveredHosts.put(key,server);discoveredBadges.put(key,badge);
             }
