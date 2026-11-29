@@ -23,14 +23,21 @@ public class LabNavigationDeviceTest {
   UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
   try(ActivityScenario<cloud.gitwide.ampverse.lab.MainActivity> screen=ActivityScenario.launch(new Intent(context,cloud.gitwide.ampverse.lab.MainActivity.class))){
    final Object[] original=new Object[1];
-   screen.onActivity(a->{try{original[0]=a;set(a,"duration",69.744);set(a,"start",46.769);set(a,"end",69.744);set(a,"gainDb",3.0);set(a,"name","Lab layout fixture.mp3");java.lang.reflect.Method refresh=a.getClass().getDeclaredMethod("refresh");refresh.setAccessible(true);refresh.invoke(a);View root=a.getWindow().getDecorView();assertNotNull(text(root,"IMPORT AUDIO"));assertNotNull(text(root,"PLAYER"));assertNotNull(text(root,"TRIM AUDIO"));assertNotNull(text(root,"Local file"));
+   screen.onActivity(a->{try{original[0]=a;set(a,"duration",69.744);set(a,"start",46.769);set(a,"end",69.744);set(a,"gainDb",3.0);set(a,"name","Lab layout fixture.mp3");((TextView)get(a,"filename")).setText("Lab layout fixture.mp3");float[] peaks=new float[2048];for(int i=0;i<peaks.length;i++)peaks[i]=(float)(.15+.7*Math.abs(Math.sin(i*.17)*Math.cos(i*.027)));set(a,"waveform",peaks);java.lang.reflect.Method refresh=a.getClass().getDeclaredMethod("refresh");refresh.setAccessible(true);refresh.invoke(a);View root=a.getWindow().getDecorView();assertNotNull(text(root,"IMPORT AUDIO"));assertNotNull(text(root,"PLAYER"));assertNotNull(text(root,"TRIM AUDIO"));assertNotNull(text(root,"Local file"));
      boolean edited=(boolean)get(a,"editedPreview");assertNotNull(text(root,edited?"A/B preview · Edited":"A/B preview · Original"));
      ((TextView)get(a,"urlStatus")).setText("Download progress fixture");text(root,"Local file").performClick();assertTrue(((View)get(a,"urlStatus")).isShown());text(root,"YouTube link").performClick();}catch(Exception e){throw new AssertionError(e);}});
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("lab-import-player.png");
    screen.onActivity(a->{try{((ScrollView)get(a,"editorScroll")).fullScroll(View.FOCUS_DOWN);}catch(Exception e){throw new AssertionError(e);}});
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    screen.onActivity(a->{View root=a.getWindow().getDecorView();visible(root.findViewWithTag("lab-module-menu"));visible(root.findViewWithTag("lab-nav-library"));visible(text(root,"Tools"));root.findViewWithTag("lab-nav-library").performClick();});
-   assertTrue("Library should open from Lab",device.wait(Until.hasObject(By.text("Search library")),10000));
+   InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+    java.util.Collection<android.app.Activity> resumed=androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED);
+    android.app.Activity library=null;for(android.app.Activity active:resumed)if(active instanceof MainActivity)library=active;
+    assertNotNull("Core Library Activity should be resumed",library);
+    try{assertEquals("AMP Library",get(library,"module"));assertTrue(library.getWindow().getDecorView().findViewWithTag("nav-library").isSelected());}catch(Exception error){throw new AssertionError(error);}
+   });
+   CardScreenshots.capture("lab-opened-library.png");
    context.startActivity(new Intent(context,cloud.gitwide.ampverse.lab.MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    screen.onActivity(a->{try{assertSame("Return to existing editor",original[0],a);assertEquals(46.769,(double)get(a,"start"),.0001);assertEquals(69.744,(double)get(a,"end"),.0001);assertEquals(3.0,(double)get(a,"gainDb"),.0001);visible(a.getWindow().getDecorView().findViewWithTag("lab-module-menu"));visible(a.getWindow().getDecorView().findViewWithTag("lab-nav-library"));}catch(Exception e){throw new AssertionError(e);}});

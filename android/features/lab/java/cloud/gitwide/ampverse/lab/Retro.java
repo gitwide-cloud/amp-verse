@@ -11,10 +11,11 @@ import android.view.*;
 import android.widget.*;
 
 final class Retro {
+    static float density=1;
     static int CYAN=0xff00e5ed;
     static int LED=0xff72ff00, BLUE=0xff85c6ff, INK=0xff080d0a;
     static cloud.gitwide.ampverse.Appearance appearance;
-    static void configure(Context context){appearance=new cloud.gitwide.ampverse.Appearance(context);boolean light=appearance.background==0xfff1f3f9;CYAN=light?0xff006a70:0xff00e5ed;LED=light?0xff1d6d30:0xff72ff00;BLUE=light?0xff315d96:0xff85c6ff;INK=light?appearance.surface:0xff080d0a;}
+    static void configure(Context context){density=context.getResources().getDisplayMetrics().density;appearance=new cloud.gitwide.ampverse.Appearance(context);boolean light=appearance.background==0xfff1f3f9;CYAN=light?0xff006a70:0xff00e5ed;LED=light?0xff1d6d30:0xff72ff00;BLUE=light?0xff315d96:0xff85c6ff;INK=light?appearance.surface:0xff080d0a;}
 
     static GradientDrawable plate(boolean silver){
         if(appearance!=null&&!appearance.classic){GradientDrawable modern=new GradientDrawable();modern.setColor(appearance.surface);modern.setCornerRadius(12);modern.setStroke(1,appearance.muted);return modern;}
@@ -27,7 +28,7 @@ final class Retro {
                     if(!silver){p.setColor(0x09333333);for(int y=b.top+5;y<b.bottom-4;y+=4)for(int x=b.left+5;x<b.right-4;x+=5)if((x*17+y*31)%7<2)canvas.drawPoint(x,y,p);}
                 }
             };
-        d.setCornerRadius(5);d.setStroke(2,silver?0xffd9dada:0xff727780);return d;
+        d.setCornerRadius(10*density);d.setStroke(Math.max(1,(int)density),silver?0xffd9dada:0xff727780);return d;
     }
     static void text(TextView v){v.setTextColor(appearance.text);v.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));if(appearance.classic)v.setShadowLayer(1,1,1,Color.BLACK);}
     static void button(Button b){
@@ -36,7 +37,7 @@ final class Retro {
         b.setStateListAnimator(null);b.setPadding(6,4,6,4);
         b.setOnTouchListener((v,e)->{v.setAlpha(e.getAction()==MotionEvent.ACTION_DOWN?.7f:1);return false;});
     }
-    static void primary(Button b,int color){android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(color);background.setCornerRadius(10*b.getResources().getDisplayMetrics().density);b.setBackgroundTintList(null);b.setBackground(background);b.setTextColor(Color.BLACK);}
+    static void primary(Button b,int color){android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(color);background.setCornerRadius(10*b.getResources().getDisplayMetrics().density);b.setBackgroundTintList(null);b.setBackground(background);b.setTextColor(Color.luminance(color)<.35?Color.WHITE:Color.BLACK);}
     static void seek(SeekBar b,int scale){
         b.setProgressTintList(ColorStateList.valueOf(0xff4578ff));
         b.setProgressBackgroundTintList(ColorStateList.valueOf(0xff080b10));
