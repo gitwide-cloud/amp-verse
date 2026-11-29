@@ -43,5 +43,14 @@ jobs:
         if: success() || failure()
         run: python tools/verify_library_contracts.py desktop
       - name: Strict integrated code checks
+        id: strict_lint
         if: success() || failure()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Prepare reviewable cleanup suggestions after failed lint
+        if: failure() && steps.strict_lint.conclusion == 'failure'
+        run: python tools/suggest_clippy_fixes.py
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.strict_lint.conclusion == 'failure'
+        with:
+          name: lint-suggestions-${{ runner.os }}-${{ github.sha }}
+          path: lint-suggestions.patch
