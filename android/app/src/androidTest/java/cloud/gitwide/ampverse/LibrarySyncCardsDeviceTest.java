@@ -26,6 +26,7 @@ public class LibrarySyncCardsDeviceTest {
         final String identity="library-cards-"+UUID.randomUUID(),library="library-"+UUID.randomUUID();
         final List<String> requests=Collections.synchronizedList(new ArrayList<>());
         final Map<String,JSONObject> published=new ConcurrentHashMap<>();
+        final CountDownLatch eventsClosed=new CountDownLatch(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{
@@ -38,7 +39,12 @@ public class LibrarySyncCardsDeviceTest {
         JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1"));}
         JSONArray documents()throws Exception{JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));for(JSONObject entry:published.values())docs.put(entry);return docs;}
         void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
-            if(path.equals("/api/status"))body=status();
+            if(path.equals("/api/library/events")){
+                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
+                JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",1).put("changes",new JSONObject().put("playlists",0).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));
+                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();eventsClosed.await();return;
+            }
+            else if(path.equals("/api/status"))body=status();
             else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",documents());
             else if(path.equals("/api/sync/v1/playlist-operations")){
                 assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
@@ -64,7 +70,7 @@ public class LibrarySyncCardsDeviceTest {
         }catch(Throwable error){if(!server.isClosed())failure.compareAndSet(null,error);}}
         void slow(){failSecond=false;slowSecond=true;blocked=new CountDownLatch(1);release=new CountDownLatch(1);}
         void normal(){slowSecond=false;failSecond=false;release.countDown();}
-        public void close()throws Exception{release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
+        public void close()throws Exception{eventsClosed.countDown();release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
     }
     private interface Check {boolean ready()throws Exception;}
     private static void await(Check check)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(System.nanoTime()<end){InstrumentationRegistry.getInstrumentation().waitForIdleSync();if(check.ready())return;Thread.sleep(25);}fail("Library operation did not finish");}

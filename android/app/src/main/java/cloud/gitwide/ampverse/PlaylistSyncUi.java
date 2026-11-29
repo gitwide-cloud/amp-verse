@@ -20,10 +20,7 @@ final class PlaylistSyncUi {
             .setNeutralButton("Choose server",(d,n)->chooseServer(a))
             .setNegativeButton("Close",null).show();
     }
-    static void libraryOpened(Activity a){
-        if(PlaylistSync.hasBinding(a)){PlaylistSync.wake(a);return;}if(!LIBRARY_DISCOVERY.compareAndSet(false,true))return;
-        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{List<LibraryDiscovery.Host> hosts=LibraryDiscovery.find();if(PlaylistSync.hasBinding(a))return;LibraryDiscovery.Host automatic=LibraryDiscovery.automatic(hosts);if(automatic!=null)PlaylistSync.enableInitial(a,automatic);else if(!hosts.isEmpty())a.runOnUiThread(()->{if(!a.isFinishing()&&!PlaylistSync.hasBinding(a))chooseServer(a);});}catch(Exception e){/* Local playlists remain usable; chooser offers explicit recovery. */}finally{LIBRARY_DISCOVERY.set(false);worker.shutdown();}});
-    }
+    static void libraryOpened(Activity a){PlaylistSync.onForeground(a);}
     static void chooseServer(Activity a){
         LinearLayout body=new LinearLayout(a);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(20,12,20,12);
         TextView note=new TextView(a);note.setText("Choose a Library server. Discovery does not join a station or change audio. Saved playlists remain available when a server is offline.");body.addView(note);
