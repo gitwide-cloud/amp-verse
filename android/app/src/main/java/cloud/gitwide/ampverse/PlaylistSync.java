@@ -111,17 +111,17 @@ final class PlaylistSync {
         final JSONObject captured; final List<MediaItem> items; final String token;
         StreamedPlaylist(JSONObject state,List<MediaItem> songs,String key){captured=state;items=songs;token=key;}
     }
-    static StreamedPlaylist stream(Context c,JSONObject list)throws Exception {
+    static StreamedPlaylist stream(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
         if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))
             throw new IOException("Finish syncing or review this playlist's changes before playing its saved server version");
         JSONObject captured=stateFor(c,list),access;
-        synchronized(LOCK){if(!searchCurrent(c,captured))throw new IOException("Reconnect to this playlist's server before playing");access=credential(c,active(c));}
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!searchCurrent(c,captured))throw new IOException("Reconnect to this playlist's server before playing");access=credential(c,active(c));}
         String base=access.getString("base"),password=access.getString("password"),server=captured.getString("server_id"),library=captured.getString("library_id");
         PlaylistSyncHttp http=new PlaylistSyncHttp(base,password,server,library);
-        CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return searchCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
+        CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&searchCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
         JSONObject prepared=PrivateLibraryPlayback.prepare(new JSONObject().put("base",base).put("password",password).put("server_id",server).put("library_id",library).put("tracks",snapshot.paths));
         String token=prepared.getString("token");
-        synchronized(LOCK){if(!searchCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}return new StreamedPlaylist(captured,PrivateLibraryPlayback.take(token),token);}
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!searchCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}return new StreamedPlaylist(captured,PrivateLibraryPlayback.take(token),token);}
     }
     static void playStream(Context c,StreamedPlaylist prepared,Runnable play)throws Exception {
         synchronized(LOCK){if(!searchCurrent(c,prepared.captured))throw new IOException("Selected server changed; current playback was kept");play.run();}
