@@ -156,7 +156,9 @@ impl Queue {
             if !missing {
                 continue;
             }
-            added+=self.access(true,|db|{let tx=db.transaction().map_err(err)?;let mut n=0;for(path,stamp,complete)in chunk{n+=tx.execute("INSERT OR IGNORE INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,?3)",params![path,stamp,if *complete{"done"}else{"pending"}]).map_err(err)?;}tx.commit().map_err(err)?;Ok(n)})?;
+            let committed=self.access(true,|db|{let tx=db.transaction().map_err(err)?;let mut n=0;for(path,stamp,complete)in chunk{n+=tx.execute("INSERT OR IGNORE INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,?3)",params![path,stamp,if *complete{"done"}else{"pending"}]).map_err(err)?;}tx.commit().map_err(err)?;Ok(n)})?;
+            added+=committed;
+            if committed>0&&self.shared{crate::library_commits::tasks_committed(&self.root);}
         }
         Ok(added)
     }
@@ -410,7 +412,7 @@ impl Queue {
             if !changed {
                 continue;
             }
-            added += self.access(true, |db| {
+            let committed = self.access(true, |db| {
                 let tx = db.transaction().map_err(err)?;
                 let mut added = 0;
                 for (key, stamp, complete) in chunk {
@@ -449,6 +451,8 @@ impl Queue {
                 tx.commit().map_err(err)?;
                 Ok(added)
             })?;
+            added+=committed;
+            if committed>0&&self.shared{crate::library_commits::tasks_committed(&self.root);}
         }
         if added > 0 && self.shared {
             let metadata = self.root.join("ampdj");

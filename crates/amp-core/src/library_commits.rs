@@ -12,6 +12,7 @@ pub enum Kind {
     Playlists,
     Catalog,
     Preparation,
+    Tasks,
     Library,
 }
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
             Self::Playlists => "playlists",
             Self::Catalog => "catalog",
             Self::Preparation => "preparation",
+            Self::Tasks => "tasks",
             Self::Library => "library",
         }
     }
@@ -39,6 +41,7 @@ impl Changes {
             Kind::Playlists => &mut self.playlists,
             Kind::Catalog => &mut self.catalog,
             Kind::Preparation => &mut self.preparation,
+            Kind::Tasks => &mut self.tasks,
             Kind::Library => &mut self.library,
         };
         *count = count.saturating_add(1);
@@ -79,11 +82,15 @@ impl Receiver {
             state = self.mailbox.changed.wait(state).unwrap();
         }
     }
-    pub fn close(&self) {
+    pub fn close_and_drain(&self) -> Vec<Commit> {
         let mut state = self.mailbox.state.lock().unwrap();
         state.closed = true;
-        state.pending.clear();
+        let pending = std::mem::take(&mut state.pending).into_values().collect();
         self.mailbox.changed.notify_all();
+        pending
+    }
+    pub fn close(&self) {
+        drop(self.close_and_drain());
     }
 }
 fn subscribers() -> &'static Mutex<Vec<Weak<Mailbox>>> {
@@ -128,6 +135,12 @@ pub(crate) fn committed(document: &Path) {
     let Some((root, kind)) = kind(document) else {
         return;
     };
+    emit(root, kind);
+}
+pub(crate) fn tasks_committed(root: &Path) {
+    emit(root.into(), Kind::Tasks);
+}
+fn emit(root: PathBuf, kind: Kind) {
     static EPOCH: OnceLock<String> = OnceLock::new();
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut subscribers = subscribers().lock().unwrap();
@@ -202,6 +215,40 @@ mod tests {
         assert!(event.kinds.contains(&Kind::Playlists));
         receiver.close();
         assert!(receiver.recv().is_none());
+    }
+    #[test]
+    fn shared_queue_commit_emits_tasks_even_without_native_marker_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        document(dir.path(), "smart-playlists.json");
+        std::fs::write(dir.path().join("song.wav"), b"fixture").unwrap();
+        let queue = crate::analysis_queue::Queue::for_library(
+            dir.path(),
+            &format!("commit-test-{}", crate::coordination::token()),
+        )
+        .unwrap();
+        let receiver = subscribe();
+        assert_eq!(
+            queue.enqueue([(PathBuf::from("song.wav"), false)]).unwrap(),
+            1
+        );
+        let event = loop {
+            let event = receiver.recv().unwrap();
+            if event.root == dir.path() {
+                break event;
+            }
+        };
+        assert!(event.kinds.contains(&Kind::Tasks));
+        assert!(event.changes.tasks > 0);
+        assert_eq!(
+            queue.enqueue([(PathBuf::from("song.wav"), false)]).unwrap(),
+            0
+        );
+        assert!(
+            !receiver
+                .close_and_drain()
+                .iter()
+                .any(|e| e.root == dir.path())
+        );
     }
     #[test]
     fn coalesces_real_kinds_and_excludes_internal_coordination_files() {
