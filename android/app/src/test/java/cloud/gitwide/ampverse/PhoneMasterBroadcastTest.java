@@ -346,4 +346,14 @@ public final class PhoneMasterBroadcastTest {
     }
     assertEquals(1, transport.stops);
   }
+  @Test public void remoteAvailabilityStartsOnlyAfterAcknowledgedAudioAndStopsWithBroadcast() throws Exception {
+    CountDownLatch uploaded=new CountDownLatch(1),acknowledge=new CountDownLatch(1);
+    java.util.List<Boolean> available=new java.util.concurrent.CopyOnWriteArrayList<>();
+    Transport transport=new Transport(){@Override public long upload(String token,long sequence,byte[] data){uploaded.countDown();try{if(!acknowledge.await(2,TimeUnit.SECONDS))throw new AssertionError("Audio fixture timed out");}catch(InterruptedException error){throw new AssertionError(error);}return super.upload(token,sequence,data);}};
+    PhoneMasterBroadcast broadcast=new PhoneMasterBroadcast(new OwnedPcmMixer(),()->new PhoneMasterBroadcast.Encoder(){
+      public void encode(MasterPcmQueue q,AtomicBoolean cancelled,PhoneMasterBroadcast.PacketSink sink)throws IOException{sink.packet(new byte[]{1},1);while(!cancelled.get())try{Thread.sleep(2);}catch(InterruptedException error){throw new IOException(error);}}
+      public void cancel(){}public void close(){}
+    },text->{},available::add);
+    try{broadcast.start(new PhoneLiveSession(ID,transport),()->true);assertTrue(uploaded.await(2,TimeUnit.SECONDS));assertTrue(available.isEmpty());acknowledge.countDown();await(()->available.contains(true));broadcast.stop();await(()->!broadcast.active());assertEquals(Boolean.FALSE,available.get(available.size()-1));}finally{acknowledge.countDown();broadcast.close();}
+  }
 }

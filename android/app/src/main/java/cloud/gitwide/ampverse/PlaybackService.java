@@ -18,14 +18,21 @@ public final class PlaybackService extends MediaSessionService {
     private volatile OwnedAudioOutput ownedOutput;
     private volatile PhoneMasterBroadcast phoneBroadcast;
     private PhoneRemoteServer phoneRemote;private long phoneRemoteVersion;
+    private final PhoneRemotePolicy phoneRemotePolicy=new PhoneRemotePolicy();
     static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
     static String phoneRemoteControl(boolean enabled,String password){
         PlaybackService service=instance;if(service==null)return "Open Player first; phone playback service is not ready.";
-        final long version=++service.phoneRemoteVersion;
-        if(service.phoneRemote!=null){service.phoneRemote.close();service.phoneRemote=null;}
-        if(!enabled)return "Remote controls on this phone are off; playback was kept.";
-        try{service.phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,password,new PhoneRemotePlayback(service,()->instance==service&&service.phoneRemoteVersion==version));return password.isEmpty()?"Phone remote controls are available on this LAN without a password. Playback was kept.":"Phone remote controls are available on this LAN with the local password. Playback was kept.";}catch(Exception unavailable){return "Phone remote controls could not start. Another service may be using the control port; playback was kept.";}
+        try{service.phoneRemotePolicy.configure(enabled,password);}catch(IllegalArgumentException invalid){return invalid.getMessage();}
+        String failure=service.reconcilePhoneRemote();if(failure!=null)return failure;
+        if(!enabled)return "Phone remote controls are disabled; broadcasting and local playback were kept.";
+        return service.phoneRemote==null?"Phone remote settings saved. Controls become available while this phone’s master is on air.":password.isEmpty()?"Live phone source controls are available on this LAN without a password.":"Live phone source controls are available on this LAN with the local password.";
     }
+    private String reconcilePhoneRemote(){
+        final long version=++phoneRemoteVersion;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
+        if(!phoneRemotePolicy.shouldRun())return null;
+        try{phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,phoneRemotePolicy.password(),new PhoneRemotePlayback(this,()->instance==this&&phoneRemoteVersion==version&&phoneRemotePolicy.shouldRun()));return null;}catch(Exception unavailable){return "Live source remote controls could not start. Another service may be using the control port; broadcasting was kept.";}
+    }
+    private void phoneBroadcastAvailability(boolean onAir){if(instance==this&&phoneRemotePolicy.onAir(onAir))reconcilePhoneRemote();}
     private volatile boolean phoneSourceAllowed;
     private volatile long phoneSourceVersion;
     private volatile String phoneTargetBase="";
@@ -154,7 +161,7 @@ public final class PlaybackService extends MediaSessionService {
         if(ownedOutput!=null)phoneBroadcast=new PhoneMasterBroadcast(ownedOutput.mixer,()->{
             try{return (PhoneMasterBroadcast.Encoder)Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder").getDeclaredConstructor(android.content.Context.class).newInstance(this);}
             catch(ReflectiveOperationException|LinkageError unavailable){throw new java.io.IOException("Full phone encoder unavailable",unavailable);}
-        },text->{});
+        },text->{},onAir->{if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())phoneBroadcastAvailability(onAir);else handler.post(()->phoneBroadcastAvailability(onAir));});
         notePhoneSource();handler.post(fades);handler.post(liveWatchdog);
     }
     private static boolean isRadio(androidx.media3.common.MediaItem item){return item!=null&&item.mediaId.equals("amp-radio");}

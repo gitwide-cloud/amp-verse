@@ -29,14 +29,17 @@ final class PhoneMasterBroadcast implements AutoCloseable {
   private final OwnedPcmMixer mixer;
   private final Encoders encoders;
   private final Consumer<String> events;
+  private final Consumer<Boolean> availability;
+  private volatile boolean onAir;
   private volatile Job current;
   private volatile String status = "Phone broadcast stopped";
   private boolean closed;
 
   PhoneMasterBroadcast(OwnedPcmMixer mixer, Encoders encoders, Consumer<String> events) {
-    this.mixer = mixer;
-    this.encoders = encoders;
-    this.events = events;
+    this(mixer,encoders,events,active->{});
+  }
+  PhoneMasterBroadcast(OwnedPcmMixer mixer,Encoders encoders,Consumer<String> events,Consumer<Boolean> availability){
+    this.mixer=mixer;this.encoders=encoders;this.events=events;this.availability=availability;
   }
 
   synchronized void start(PhoneLiveSession session, BooleanSupplier stillSelected)
@@ -67,13 +70,16 @@ final class PhoneMasterBroadcast implements AutoCloseable {
     return status;
   }
 
-  void stop() {
+  private synchronized void onAir(boolean active){if(onAir!=active){onAir=active;availability.accept(active);}}
+
+  synchronized void stop() {
     Job job = current;
     if (job != null && job.cancelled.compareAndSet(false, true)) {
       job.session.cancel();
       Encoder encoder = job.encoder;
       if (encoder != null) encoder.cancel();
     }
+    onAir(false);
   }
 
   private void update(String text) {
@@ -118,11 +124,13 @@ final class PhoneMasterBroadcast implements AutoCloseable {
                   job.session.resume();
                 }
                 job.session.send(packet, count);
+                synchronized(PhoneMasterBroadcast.this){if(current==job&&!job.cancelled.get())onAir(true); }
                 update("This phone’s master is broadcasting");
               });
           if (!job.cancelled.get()) throw new IOException("Phone encoder stopped unexpectedly");
           break;
         } catch (IOException error) {
+          onAir(false);
           if (job.cancelled.get()) break;
           if (error instanceof PhoneLiveSession.Rejected
               || attempt >= 2
@@ -146,6 +154,7 @@ final class PhoneMasterBroadcast implements AutoCloseable {
       if (!job.cancelled.get())
         update("Phone broadcast stopped. Playback continues locally; reconnect explicitly.");
     } finally {
+      onAir(false);
       job.session.finish();
       if (job.cancelled.get()) update("Phone broadcast stopped");
       synchronized (this) {
