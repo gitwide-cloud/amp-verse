@@ -47,7 +47,7 @@ async fn metadata(
         use sha2::{Digest, Sha256};
         use std::io::Read;
         let track = cast.tracks.get(index).ok_or("Song left the catalog")?;
-        let path = amp_core::resolve(&cast.root, &track.path)?;
+        let path = amp_core::resolve(&cast.root, &track.path).map_err(|e| e.to_string())?;
         let (preparation, revision) = amp_core::preparation::load_with_revision(&path)?;
         let before = std::fs::metadata(&path).map_err(|e| e.to_string())?;
         let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;

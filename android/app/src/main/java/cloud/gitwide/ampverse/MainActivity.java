@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
         if(state==null&&getIntent().hasExtra("module")){module=getIntent().getStringExtra("module");library=module.equals("AMP Library");}
+        if(getIntent().hasExtra("library_tab")){String requested=getIntent().getStringExtra("library_tab");if(Arrays.asList("Songs","Playlists","Offline").contains(requested))libraryTab=requested;}
         if(module.equals("AMP Cast")||module.equals("AMP Remote"))deviceMode=module;
         if(state!=null){Bundle positions=state.getBundle("scroll-positions");if(positions!=null)for(String key:positions.keySet())scrollPositions.put(key,positions.getInt(key));}
         boolean openLab=module.equals("AMP Lab")&&Modules.embedded("lab");if(openLab)module="AMP Player";
@@ -75,7 +76,7 @@ public final class MainActivity extends Activity {
         else pendingExternalAudio=state.getParcelable("external-audio");
         draw();if(openLab)handler.post(()->selectModule("AMP Lab"));
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module"))selectModule(intent.getStringExtra("module"));}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
     @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
     @Override public void onStart() {
         super.onStart();

@@ -138,7 +138,7 @@ public class CastPathsDeviceTest {
                     ((android.view.inputmethod.InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
                 });
                 waitForLibrary(scenario);
-                visible(scenario,root->find(type(root,CastLibraryView.class),"Server Library"),"Selected server Library");
+                visible(scenario,root->find(type(root,CastLibraryView.class),"Server playlists"),"Selected server Library");
                 scenario.onActivity(activity->{
                     View root=activity.getWindow().getDecorView();CastLibraryView library=type(root,CastLibraryView.class);
                     assertFalse("Address hides after selection",described(root,"AMP Cast server address").isShown());assertFalse("Connect hides after selection",find(root,"Connect").isShown());
