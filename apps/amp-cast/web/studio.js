@@ -6,17 +6,18 @@ let castIdentityTimer;
 function castIdentity(s){
  const c=s?.casting, outputs=c?.outputs;
  if(c?.version!==1||!s.server_id||!s.station_id||c.owner_server_id!==s.server_id||c.owner_station_id!==s.station_id)return null;
- const active=s.running&&Array.isArray(outputs)?outputs.filter(o=>o.protocol==='google_cast'&&o.confirmed_active===true&&o.controller_active===true&&o.state==='playing'):[];
+ const active=s.running&&Array.isArray(outputs)?outputs.filter(o=>['google_cast','dlna'].includes(o.protocol)&&o.confirmed_active===true&&o.controller_active===true&&o.state==='playing'):[];
  const source=[c.host_label,c.source_label].filter(Boolean).join(' · ')||'Server source';
- return {text:source+' → '+(active.length?active.map(o=>o.receiver_name||'Google speaker').join(', '):'No active cast'),active:active.length>0,target:c.control_target==='player'?'player':c.control_target==='station'?'cast':null};
+ return {text:source+' → '+(active.length?active.map(o=>o.receiver_name||'Google speaker').join(', '):'No active cast'),badges:active.map(o=>({protocol:o.protocol==='google_cast'?'Google':'DLNA',receiver:o.receiver_name||'Speaker'})),active:active.length>0,target:c.control_target==='player'?'player':c.control_target==='station'?'cast':null};
 }
 function renderCastIdentity(s){
  clearTimeout(castIdentityTimer);
  const info=castIdentity(s);
- if(info?.active)castIdentityTimer=setTimeout(()=>renderCastIdentity(null),15000);
+ if(info?.active)castIdentityTimer=setTimeout(()=>renderCastIdentity(null),10000);
  for(const prefix of CAST_IDENTITY_PANELS){
   const text=$(prefix+'-cast-route'),badge=$(prefix+'-cast-badge'),control=$(prefix+'-cast-control');
   text.textContent=info?.text||'Cast status unavailable';badge.hidden=!info?.active;
+  badge.replaceChildren(...(info?.badges||[]).map(output=>{const item=document.createElement('span');item.className='cast-active';item.textContent='● '+output.protocol+' · '+output.receiver+' · Playing';return item;}));
   control.hidden=!info?.target||!s?.running;
   if(info?.target){control.href='/#'+info.target;control.textContent=info.target==='cast'?'Control source · Station ↗':'Control source · Player ↗';}else control.removeAttribute('href');
  }
