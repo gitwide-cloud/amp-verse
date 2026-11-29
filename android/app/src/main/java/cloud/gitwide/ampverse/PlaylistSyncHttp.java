@@ -12,6 +12,10 @@ final class PlaylistSyncHttp {
     PlaylistSyncHttp(String base,String password,String server,String library){this.base=base;this.password=password;this.server=server;this.library=library;}
     Reply request(String path,JSONObject body)throws Exception {return request(path,body,null);}
     Reply request(String path,JSONObject body,PlaylistSyncSearch.Cancel cancel)throws Exception {
+        if(!password.isEmpty()){
+            LibraryDiscovery.Host verified=LibraryDiscovery.probe(base);
+            if(!verified.matches(server,library))throw new IOException("Selected library identity changed; saved password was not sent");
+        }
         HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(4000);c.setReadTimeout(8000);if(!password.isEmpty())c.setRequestProperty("x-amp-password",password);
         if(!server.isEmpty())c.setRequestProperty("x-amp-server",server);if(!library.isEmpty())c.setRequestProperty("x-amp-library",library);
