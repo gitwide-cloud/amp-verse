@@ -15,6 +15,7 @@ pub mod lab_processing;
 pub(crate) use library_engine::catalog_shards;
 pub mod content_advisory;
 pub mod coordination;
+pub mod library_commits;
 pub mod cue_policy;
 pub mod discovery;
 pub mod energy_profile;

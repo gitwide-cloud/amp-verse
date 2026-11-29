@@ -139,6 +139,7 @@ pub fn atomic_write(path: &Path, value: &impl Serialize) -> Result<(), String> {
         fs::File::open(path.parent().ok_or("Missing record parent")?)
             .and_then(|f| f.sync_all())
             .map_err(|e| e.to_string())?;
+        crate::library_commits::committed(path);
         Ok(())
     })();
     if result.is_err() {
