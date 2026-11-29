@@ -35,6 +35,7 @@ struct Peer {
 pub(super) struct Peers {
     peers: StdMutex<HashMap<String, Peer>>,
     nonces: StdMutex<VecDeque<(String, String, u64)>>,
+    commits: StdMutex<HashMap<(String, String), Cursor>>,
     stopped: std::sync::atomic::AtomicBool,
 }
 fn safe_id(id: &str) -> bool {
@@ -534,6 +535,7 @@ impl Drop for Inbound {
 pub(super) fn routes(host: Arc<catalog::Catalog>) -> Router {
     Router::new()
         .route("/api/library/peer-events", get(incoming))
+        .route("/api/library/peer-change", post(commit_change))
         .route("/api/library/peers/reconnect", post(reconnect))
         .with_state(host)
 }
@@ -553,6 +555,107 @@ async fn reconnect(State(host): State<Arc<catalog::Catalog>>, headers: HeaderMap
             .into_response(),
     }
 }
+/// Authenticated notification only: it contains no playlist content, media or commands.
+async fn commit_change(
+    State(host): State<Arc<catalog::Catalog>>,
+    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if !private(remote) || headers.contains_key("origin") || headers.contains_key("sec-fetch-site")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let target = header("x-amp-peer-target");
+    let sender = header("x-amp-peer-server");
+    let library = header("x-amp-peer-library");
+    let nonce = header("x-amp-peer-nonce");
+    let Ok(time) = header("x-amp-peer-time").parse::<u64>() else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let cast = host.current();
+    if !safe_id(sender)
+        || !safe_id(target)
+        || !safe_id(library)
+        || nonce.len() != 36
+        || !safe_id(nonce)
+        || target != cast.server_id
+        || Some(library) != cast.library_id.as_deref()
+        || amp_core::coordination::now().map_or(true, |now| now.abs_diff(time) > 60000)
+        || playlist_sync::verify_library(&cast).is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let root = cast.root.clone();
+    let wanted = library.to_owned();
+    let Ok(Ok(key)) =
+        tokio::task::spawn_blocking(move || library_events::read_event_key(&root, &wanted)).await
+    else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(bytes) = axum::body::to_bytes(body, 8192).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    use sha2::Digest;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let proof =
+        format!("AMP_LIBRARY_CHANGE_V1\n{target}\n{sender}\n{library}\n{nonce}\n{time}\n{digest}");
+    if !verify_signature(&key, &proof, header("x-amp-peer-signature"))
+        || !host.peers.remember_nonce(sender, nonce, time)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(epoch) = value["process_epoch"]
+        .as_str()
+        .filter(|s| s.len() == 36 && safe_id(s))
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(sequence) = value["sequence"].as_u64().filter(|v| *v > 0) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if value["version"] != 1 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let normalized = json!({"version":1,"server_id":sender,"library_id":library,"epoch":epoch,"revision":sequence,"watch_state":"ready","changes":value["changes"]});
+    let changed = {
+        let mut cursors = host.peers.commits.lock().unwrap();
+        let index = (sender.to_owned(), epoch.to_owned());
+        if !cursors.contains_key(&index) && cursors.len() >= 128 {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        let cursor = cursors.entry(index).or_default();
+        let event = if cursor.epoch.is_none() {
+            "ready"
+        } else {
+            "changed"
+        };
+        match cursor.accept(
+            event,
+            &format!("{epoch}:{sequence}"),
+            &normalized,
+            sender,
+            library,
+        ) {
+            Ok(kinds) => kinds,
+            Err(_) => return StatusCode::CONFLICT.into_response(),
+        }
+    };
+    for kind in changed {
+        host.events.publish(kind);
+    }
+    Json(json!({"accepted":true,"server_id":target,"library_id":library,"process_epoch":epoch,"sequence":sequence})).into_response()
+}
+
 async fn incoming(
     State(host): State<Arc<catalog::Catalog>>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,

@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use tower::ServiceExt;
 
 pub struct Catalog {
+    commits: amp_core::library_commits::Receiver,
     pub(super) peers: Arc<super::library_peers::Peers>,
     pub(super) events: Arc<super::library_events::Hub>,
     pub(super) ingestion: Mutex<()>,
@@ -42,7 +43,8 @@ impl Catalog {
         );
         Arc::get_mut(&mut cast).unwrap().catalog_ready = false;
         let events = cast.library_events.clone();
-        Arc::new(Self {
+        let host = Arc::new(Self {
+            commits: amp_core::library_commits::subscribe(),
             ingestion: Mutex::new(()),
             reload: tokio::sync::Notify::new(),
             events,
@@ -50,7 +52,24 @@ impl Catalog {
             current: RwLock::new((cast.clone(), super::router(cast))),
             failed: std::sync::atomic::AtomicBool::new(false),
             analysis_options: Default::default(),
-        })
+        });
+        let receiver = host.commits.clone();
+        let weak = Arc::downgrade(&host);
+        std::thread::spawn(move || {
+            while let Some(commit) = receiver.recv() {
+                let Some(host) = weak.upgrade() else { return };
+                let cast = host.current();
+                if cast.catalog_ready
+                    && cast.root.canonicalize().ok() == commit.root.canonicalize().ok()
+                    && cast.root.is_dir()
+                {
+                    for kind in commit.kinds {
+                        host.events.publish(kind.as_str());
+                    }
+                }
+            }
+        });
+        host
     }
     pub fn current(&self) -> Arc<Cast> {
         self.current.read().unwrap().0.clone()
@@ -173,6 +192,7 @@ impl Catalog {
 }
 impl Drop for Catalog {
     fn drop(&mut self) {
+        self.commits.close();
         self.peers.stop();
         // Wake the sleeping worker so dropping a server cannot leave a durable
         // local queue lock and its task alive until an unrelated event.
