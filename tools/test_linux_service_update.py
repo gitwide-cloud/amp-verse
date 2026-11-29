@@ -63,8 +63,8 @@ def scenario(helper, rollback, leftovers=False):
             assert ("failed" if rollback else "installed") in (root / "result").read_text().lower()
             if leftovers:
                 for name in ["child", "grandchild"]:
-                    pid = (root / name).read_text()
-                    assert not pathlib.Path("/proc", pid).exists(), f"old {name} {pid} survived helper exec"
+                    child_pid = (root / name).read_text()
+                    assert not pathlib.Path("/proc", child_pid).exists(), f"old {name} {child_pid} survived helper exec"
             print("PASS", "reaped child+grandchild" if leftovers else "no children", "rollback" if rollback else "install", "retained systemd MainPID", pid)
         finally:
             subprocess.run(["systemctl", "--user", "stop", unit], check=False, capture_output=True)
