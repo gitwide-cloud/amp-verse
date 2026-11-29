@@ -360,6 +360,7 @@ impl Publisher {
         self.forward = Some(std::thread::spawn(move || {
             while let Some(commit) = receiver.recv() {
                 if allowed.lock().unwrap().contains(&commit.root)
+                    && commit.root.join("ampdj/library-events.key").is_file()
                     && tx.send(Command::Commit(commit)).is_err()
                 {
                     return;

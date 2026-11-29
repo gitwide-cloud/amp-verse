@@ -971,6 +971,83 @@ mod tests {
         assert!(!host.current().station.lock().await.running);
         host.peers.stop();
     }
+    #[tokio::test]
+    async fn signed_desktop_commit_notifies_once_without_audio_or_document_mutation() {
+        use sha2::Digest;
+        let root = tempfile::tempdir().unwrap();
+        let host = fixture(root.path(), "target").await;
+        let key = library_events::read_event_key(root.path(), "library").unwrap();
+        let epoch = amp_core::coordination::token();
+        let time = amp_core::coordination::now().unwrap();
+        let payload=serde_json::to_vec(&json!({"version":1,"process_epoch":epoch,"sequence":1,"changes":{"playlists":1,"catalog":0,"preparation":0,"analysis":0,"tasks":0,"library":0}})).unwrap();
+        let request = |secret: &str, nonce: &str, origin: bool| {
+            let digest = format!("{:x}", Sha256::digest(&payload));
+            let proof = format!(
+                "AMP_LIBRARY_CHANGE_V1\ntarget\nsender\nlibrary\n{nonce}\n{time}\n{digest}"
+            );
+            let mut request = axum::http::Request::post("/api/library/peer-change")
+                .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+                .header("x-amp-peer-target", "target")
+                .header("x-amp-peer-server", "sender")
+                .header("x-amp-peer-library", "library")
+                .header("x-amp-peer-nonce", nonce)
+                .header("x-amp-peer-time", time.to_string())
+                .header("x-amp-peer-signature", signature(secret, &proof));
+            if origin {
+                request = request.header("origin", "http://evil.example");
+            }
+            request.body(Body::from(payload.clone())).unwrap()
+        };
+        for (secret, origin) in [("wrong", false), (key.as_str(), true)] {
+            assert_eq!(
+                host.router()
+                    .oneshot(request(secret, &amp_core::coordination::token(), origin))
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+        let before = host.events.state().changes.library;
+        let nonce = amp_core::coordination::token();
+        let response = host
+            .router()
+            .oneshot(request(&key, &nonce, false))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let answer: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(answer["accepted"], true);
+        assert_eq!(answer["process_epoch"], epoch);
+        assert_eq!(answer["sequence"], 1);
+        assert_eq!(host.events.state().changes.library, before + 1);
+        assert_eq!(
+            host.router()
+                .oneshot(request(&key, &amp_core::coordination::token(), false))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            host.events.state().changes.library,
+            before + 1,
+            "fresh transport nonce must not duplicate the same commit"
+        );
+        assert_eq!(
+            host.router()
+                .oneshot(request(&key, &nonce, false))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(!host.current().station.lock().await.running);
+        assert!(!root.path().join("ampdj/smart-playlists.json").exists());
+    }
     async fn wait_for(
         hub: &Arc<library_events::Hub>,
         predicate: impl Fn(&library_events::Revision) -> bool,
