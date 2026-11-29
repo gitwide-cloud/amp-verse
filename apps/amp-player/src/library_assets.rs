@@ -45,6 +45,11 @@ pub trait Source {
 pub struct Http {
     agent: ureq::Agent,
 }
+impl Http {
+    pub(crate) fn with_agent(agent: ureq::Agent) -> Self {
+        Self { agent }
+    }
+}
 impl Default for Http {
     fn default() -> Self {
         Self {

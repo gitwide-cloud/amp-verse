@@ -6,6 +6,36 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+/// A dedicated ureq pool per subscription. Shutdown interrupts active TCP/TLS body reads.
+/// Cancellation is latched before socket shutdown, including cancel-before-connect races.
+#[derive(Clone)]
+pub struct Cancellation {
+    cancelled: Arc<AtomicBool>,
+    agent: ureq::Agent,
+}
+impl Default for Cancellation {
+    fn default() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            agent: ureq::Agent::config_builder()
+                .max_redirects(0)
+                .proxy(None)
+                .timeout_resolve(Some(std::time::Duration::from_secs(5)))
+                .timeout_connect(Some(std::time::Duration::from_secs(5)))
+                .build()
+                .into(),
+        }
+    }
+}
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.agent.clone().shutdown();
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changes {
     pub playlists: u64,
@@ -70,15 +100,10 @@ pub enum Update {
 }
 pub fn subscribe(
     a: &Authority,
-    cancel: Arc<AtomicBool>,
+    cancel: Cancellation,
     mut receive: impl FnMut(Update),
 ) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .proxy(None)
-        .timeout_connect(Some(std::time::Duration::from_secs(5)))
-        .build()
-        .into();
+    let agent = cancel.agent.clone();
     let mut response = agent
         .get(format!(
             "{}/api/library/events",
@@ -104,7 +129,7 @@ pub fn subscribe(
     let mut line = String::new();
     let mut previous: Option<Notice> = None;
     loop {
-        if cancel.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             return Ok(());
         }
         line.clear();
@@ -125,7 +150,7 @@ pub fn subscribe(
             if matches!(event.as_str(), "ready" | "changed") {
                 let notice =
                     Notice::read(serde_json::from_str(&data).map_err(|e| e.to_string())?, a)?;
-                if cancel.load(Ordering::Acquire) {
+                if cancel.is_cancelled() {
                     return Ok(());
                 }
                 if previous
@@ -135,7 +160,8 @@ pub fn subscribe(
                     return Err("Library notification revision moved backwards".into());
                 }
                 if notice.definitions_changed(previous.as_ref()) {
-                    let snapshot = Http::default().json(a, "/api/sync/v1/playlists", true)?;
+                    let snapshot =
+                        Http::with_agent(agent.clone()).json(a, "/api/sync/v1/playlists", true)?;
                     if snapshot["server_id"] != a.server || snapshot["library_id"] != a.library {
                         return Err("Library playlist identity changed".into());
                     }
@@ -180,6 +206,68 @@ mod tests {
     }
     fn notice() -> Value {
         serde_json::json!({"version":1,"server_id":"s","library_id":"l","epoch":"e","revision":1,"watch_state":"ready","changes":{"playlists":1,"catalog":2,"preparation":3,"analysis":4,"library":5}})
+    }
+    #[test]
+    fn cancel_interrupts_idle_stream_socket_and_worker_without_server_event() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::mpsc,
+            time::Duration,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut authority = a();
+        authority.base = format!("http://{}", listener.local_addr().unwrap());
+        let (headers_tx, headers_rx) = mpsc::channel();
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                socket.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            socket.flush().unwrap();
+            headers_tx.send(()).unwrap();
+            // Deliberately never emit an SSE event, heartbeat, or response-body byte.
+            let closed = socket.read(&mut byte).map_or(true, |n| n == 0);
+            closed_tx.send(closed).unwrap();
+        });
+        let cancellation = Cancellation::default();
+        let worker_cancel = cancellation.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = subscribe(&authority, worker_cancel, |_| {
+                panic!("Idle server emitted no update")
+            });
+            done_tx.send(result).unwrap();
+        });
+        headers_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        cancellation.cancel();
+        done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("cancel must interrupt blocked body read")
+            .ok();
+        assert!(
+            closed_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            "transport must close, not just detach its worker"
+        );
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
+    #[test]
+    fn cancel_before_subscription_prevents_connection() {
+        let cancellation = Cancellation::default();
+        cancellation.cancel();
+        assert!(cancellation.is_cancelled());
+        assert!(
+            subscribe(&a(), cancellation, |_| panic!(
+                "Cancelled stream updated UI"
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn counters_survive_coalesced_analysis() {

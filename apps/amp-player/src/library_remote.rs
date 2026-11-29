@@ -53,7 +53,7 @@ pub struct Remote {
     busy: bool,
     epoch: u64,
     connection_epoch: u64,
-    stream_cancel: Arc<AtomicBool>,
+    stream_cancel: crate::library_events::Cancellation,
     online: Arc<AtomicBool>,
     entries: BTreeMap<PathBuf, (Authority, Item)>,
     ready: BTreeMap<PathBuf, ReadyAsset>,
@@ -88,7 +88,7 @@ impl Default for Remote {
             busy: false,
             epoch: 0,
             connection_epoch: 0,
-            stream_cancel: Arc::new(AtomicBool::new(false)),
+            stream_cancel: Default::default(),
             online: Arc::new(AtomicBool::new(false)),
             entries: BTreeMap::new(),
             ready: BTreeMap::new(),
@@ -230,8 +230,8 @@ impl Remote {
                 "This Library server requires its configured password; enter it below.".into();
             return;
         }
-        self.stream_cancel.store(true, Ordering::Release);
-        self.stream_cancel = Arc::new(AtomicBool::new(false));
+        self.stream_cancel.cancel();
+        self.stream_cancel = Default::default();
         self.online.store(false, Ordering::Release);
         self.online = Arc::new(AtomicBool::new(false));
         self.connection_epoch = self.connection_epoch.wrapping_add(1);
@@ -250,7 +250,7 @@ impl Remote {
             let result = (|| {
                 let verified = reconnect(&selected.authority)?;
                 crate::library_events::subscribe(&verified, cancel.clone(), |update| {
-                    if cancel.load(Ordering::Acquire) {
+                    if cancel.is_cancelled() {
                         return;
                     }
                     match update {
@@ -265,7 +265,7 @@ impl Remote {
                 })
             })();
             // An old cancelled subscription cannot disconnect its replacement.
-            if !cancel.load(Ordering::Acquire) {
+            if !cancel.is_cancelled() {
                 online.store(false, Ordering::Release);
                 let message = result.err().unwrap_or_else(|| {
                     "Library live connection ended; reconnect explicitly".into()
@@ -842,7 +842,7 @@ impl Remote {
 
 impl Drop for Remote {
     fn drop(&mut self) {
-        self.stream_cancel.store(true, Ordering::Release);
+        self.stream_cancel.cancel();
         self.online.store(false, Ordering::Release);
     }
 }
