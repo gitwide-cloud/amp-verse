@@ -51,7 +51,7 @@ The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.
 
 Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
 
-The website currently retains its owner sign-in requirement. The GitHub downloads above are public.
+The website and GitHub downloads above are public.
 
 ## Where the project stands
 
