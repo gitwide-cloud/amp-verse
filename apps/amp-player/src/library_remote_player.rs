@@ -206,7 +206,7 @@ impl Player {
         self.library
             .as_ref()
             .and_then(|lib| lib.tracks.get(index))
-            .and_then(|track| self.server_library.prepared(&track.path))
+            .and_then(|track| self.server_library.cached_descriptor(&track.path))
             .map_or_else(|| self.root.clone(), |prepared| prepared.root)
     }
     pub(super) fn install_server_preview(&mut self, preview: library_remote::Preview) {
@@ -482,7 +482,7 @@ mod tests {
         let path = preview.paths[0].clone();
         player.install_server_preview(preview);
         player.server_library.fixture_prepared(
-            path,
+            path.clone(),
             Prepared {
                 root: cache.path().into(),
                 track: amp_core::Track {
@@ -497,6 +497,13 @@ mod tests {
         let track = player.fresh_track(0).unwrap();
         assert_eq!(track.path, PathBuf::from("cached.mp3"));
         assert_eq!(track.preparation.manual_cues[0].seconds, 2.5);
+        player.server_library.fixture_disconnected();
+        assert!(player.server_library.prepared(&path).is_none());
+        assert!(!player.server_library.prepare(&path, Vec::new()));
+        assert!(player.server_library.admit(&path, 0).is_err());
+        // Retain metadata ownership for the already loaded track without admitting cached playback.
+        assert_eq!(player.root_for_track(0), cache.path());
+        assert!(player.fresh_track(0).is_err());
         assert!(player.audio.is_none());
     }
     #[test]

@@ -435,6 +435,7 @@ impl Player {
                 },
             );
         });
+        if std::mem::take(&mut self.show_editor.saved_changed) {self.playlist_sync.saved_locally();}
         if self.show_editor.seasonal_cancel {
             self.show_editor.seasonal_cancel = false;
             if let Some(lookup) = self.seasonal_lookup.get_mut() {
@@ -1242,6 +1243,7 @@ impl Player {
             .and_then(|()| Playlist::load(&path, &self.root))
         {
             Ok(saved) => {
+                self.playlist_sync.saved_locally();
                 self.playlist_snapshot = Some((path.clone(), saved.clone()));
                 self.dj_browser.upsert_playlist(path, saved);
                 self.status = "Playlist copy saved.".into();

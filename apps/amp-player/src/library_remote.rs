@@ -8,7 +8,11 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 pub const BUFFERING: &str = "Library song is buffering; existing playback is kept";
 #[derive(Clone)]
@@ -25,6 +29,7 @@ enum Event {
     Offline(Result<PathBuf, String>),
     Hosts(Result<Vec<Host>, String>),
     Connected(u64, Result<(Authority, Vec<Value>), String>),
+    Invalidated(u64),
     Preview(u64, String, Result<Vec<Item>, String>),
     Ready(PathBuf, Result<(Prepared, Candidate, Authority), String>),
 }
@@ -47,6 +52,9 @@ pub struct Remote {
     pub status: String,
     busy: bool,
     epoch: u64,
+    connection_epoch: u64,
+    stream_cancel: Arc<AtomicBool>,
+    online: Arc<AtomicBool>,
     entries: BTreeMap<PathBuf, (Authority, Item)>,
     ready: BTreeMap<PathBuf, ReadyAsset>,
     residency: Residency,
@@ -57,6 +65,7 @@ pub struct Remote {
     password_for: Option<(String, String)>,
     settings_open: bool,
     sought: bool,
+    definitions_changed: bool,
     prefetch_preview: bool,
     cache_directory: Option<PathBuf>,
     cache: Arc<Mutex<Option<Cache>>>,
@@ -78,6 +87,9 @@ impl Default for Remote {
             status: String::new(),
             busy: false,
             epoch: 0,
+            connection_epoch: 0,
+            stream_cancel: Arc::new(AtomicBool::new(false)),
+            online: Arc::new(AtomicBool::new(false)),
             entries: BTreeMap::new(),
             ready: BTreeMap::new(),
             residency: Residency::default(),
@@ -88,6 +100,7 @@ impl Default for Remote {
             password_for: None,
             settings_open: false,
             sought: false,
+            definitions_changed: false,
             prefetch_preview: false,
             cache_directory: None,
             cache: Arc::new(Mutex::new(None)),
@@ -158,33 +171,15 @@ fn probe(base: &str) -> Result<Host, String> {
     host(base, Http::default().json(&public, "/api/status", false)?)
 }
 fn reconnect(authority: &Authority) -> Result<Authority, String> {
-    let matches = |found: &Host| {
-        found.authority.server == authority.server && found.authority.library == authority.library
-    };
-    if let Ok(found) = probe(&authority.base)
-        && matches(&found)
-    {
-        return Ok(authority.clone());
+    let found = probe(&authority.base)?;
+    if found.authority.server != authority.server || found.authority.library != authority.library {
+        return Err("Library identity changed; password was not sent".into());
     }
-    for found in amp_core::discovery::discover()? {
-        if found.info.server_id != authority.server {
-            continue;
-        }
-        for address in std::iter::once(format!("http://{}", found.address)).chain(found.info.paths)
-        {
-            if let Ok(host) = probe(&address)
-                && matches(&host)
-            {
-                let mut restored = authority.clone();
-                restored.base = host.authority.base;
-                return Ok(restored);
-            }
-        }
-    }
-    Err("The paired Library is unavailable; existing playback and local music are kept".into())
+    Ok(authority.clone())
 }
 impl Remote {
     fn discover(&mut self) {
+        self.sought = true;
         if self.busy {
             return;
         }
@@ -234,8 +229,12 @@ impl Remote {
                 "This Library server requires its configured password; enter it below.".into();
             return;
         }
-        self.epoch += 1;
-        let epoch = self.epoch;
+        self.stream_cancel.store(true, Ordering::Release);
+        self.stream_cancel = Arc::new(AtomicBool::new(false));
+        self.online.store(false, Ordering::Release);
+        self.connection_epoch = self.connection_epoch.wrapping_add(1);
+        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.connection_epoch;
         self.busy = true;
         selected.authority.password = if selected.password_required {
             self.password.clone()
@@ -243,33 +242,41 @@ impl Remote {
             String::new()
         };
         let tx = self.tx.clone();
+        let cancel = self.stream_cancel.clone();
+        let online = self.online.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let verified = probe(&selected.authority.base)?;
-                if verified.authority.server != selected.authority.server
-                    || verified.authority.library != selected.authority.library
-                {
-                    return Err("Selected Library identity changed; password was not sent".into());
-                }
-                let snapshot =
-                    Http::default().json(&selected.authority, "/api/sync/v1/playlists", true)?;
-                if snapshot["server_id"] != selected.authority.server
-                    || snapshot["library_id"] != selected.authority.library
-                {
-                    return Err("Library pairing changed; existing local music kept".into());
-                }
-                Ok((
-                    selected.authority,
-                    snapshot["documents"]
-                        .as_array()
-                        .ok_or("Server playlists unavailable")?
-                        .clone(),
-                ))
+                let verified = reconnect(&selected.authority)?;
+                crate::library_events::subscribe(&verified, cancel.clone(), |update| {
+                    if cancel.load(Ordering::Acquire) {
+                        return;
+                    }
+                    match update {
+                        crate::library_events::Update::Documents(lists) => {
+                            online.store(true, Ordering::Release);
+                            let _ = tx.send(Event::Connected(epoch, Ok((verified.clone(), lists))));
+                        }
+                        crate::library_events::Update::Preparation => {
+                            let _ = tx.send(Event::Invalidated(epoch));
+                        }
+                    }
+                })
             })();
-            let _ = tx.send(Event::Connected(epoch, result));
+            // An old cancelled subscription cannot disconnect its replacement.
+            if !cancel.load(Ordering::Acquire) {
+                online.store(false, Ordering::Release);
+                let message = result.err().unwrap_or_else(|| {
+                    "Library live connection ended; reconnect explicitly".into()
+                });
+                let _ = tx.send(Event::Connected(epoch, Err(message)));
+            }
         });
     }
     fn request_preview(&mut self, id: String, name: String) {
+        if !self.online.load(Ordering::Acquire) {
+            self.status = "Library disconnected. Reconnect to browse online playlists.".into();
+            return;
+        }
         let Some(a) = self.authority.clone() else {
             return;
         };
@@ -285,12 +292,50 @@ impl Remote {
             let _ = tx.send(Event::Preview(epoch, name, result));
         });
     }
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
-        if !self.sought {
-            self.sought = true;
-            self.discover();
+    pub fn online_authority(&self) -> Option<Authority> {
+        self.online
+            .load(Ordering::Acquire)
+            .then(|| self.authority.clone())
+            .flatten()
+    }
+    pub fn cached_descriptor(&self, path: &Path) -> Option<Prepared> {
+        self.ready.get(path).map(|asset| asset.prepared.clone())
+    }
+    pub fn take_definition_change(&mut self) -> Option<Authority> {
+        if !std::mem::take(&mut self.definitions_changed) {
+            return None;
         }
+        self.authority.clone()
+    }
+    pub fn resume_binding(&mut self, a: Authority) {
+        if self.sought || self.authority.is_some() || self.busy {
+            return;
+        }
+        self.sought = true;
+        self.password = a.password.clone();
+        self.password_for = Some((a.server.clone(), a.library.clone()));
+        self.connect(Host {
+            password_required: !a.password.is_empty(),
+            authority: a,
+            name: String::new(),
+        });
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
         ui.heading("Server Library");
+        if self.authority.is_some()
+            && !self.online.load(Ordering::Acquire)
+            && !self.busy
+            && ui.button("Reconnect Library").clicked()
+        {
+            let authority = self.authority.clone().unwrap();
+            self.password = authority.password.clone();
+            self.password_for = Some((authority.server.clone(), authority.library.clone()));
+            self.connect(Host {
+                password_required: !authority.password.is_empty(),
+                authority,
+                name: String::new(),
+            });
+        }
         ui.weak("Saved playlists and original songs play or mix on this device. Browsing never starts a server station.");
         if ui
             .add_enabled(!self.busy, egui::Button::new("Find Library servers"))
@@ -453,17 +498,23 @@ impl Remote {
                         }
                     }
                 }
+                Event::Invalidated(epoch) => {
+                    if epoch == self.connection_epoch {
+                        self.refresh_needed.extend(self.entries.keys().cloned());
+                    }
+                }
                 Event::Connected(epoch, result) => {
-                    if epoch != self.epoch {
+                    if epoch != self.connection_epoch {
                         continue;
                     }
                     self.busy = false;
                     match result {
                         Ok((a, lists)) => {
+                            self.failures.clear();
+                            self.definitions_changed = true;
                             self.authority = Some(a);
                             self.lists = lists;
                             self.settings_open = false;
-                            self.preview = None;
                             self.status = "Library connected · saved playlists available".into();
                         }
                         Err(e) => {
@@ -608,7 +659,12 @@ impl Remote {
         self.poll().unwrap()
     }
     #[cfg(test)]
+    pub(super) fn fixture_disconnected(&mut self) {
+        self.online.store(false, Ordering::Release);
+    }
+    #[cfg(test)]
     pub(super) fn fixture_prepared(&mut self, path: PathBuf, prepared: Prepared) {
+        self.online.store(true, Ordering::Release);
         self.cache_directory = Some(prepared.root.clone());
         let candidate = self
             .residency
@@ -626,6 +682,9 @@ impl Remote {
         self.entries.contains_key(path)
     }
     pub fn prepared(&self, path: &Path) -> Option<Prepared> {
+        if !self.online.load(Ordering::Acquire) || self.failures.contains_key(path) {
+            return None;
+        }
         let prepared = &self.ready.get(path)?.prepared;
         prepared
             .root
@@ -674,6 +733,9 @@ impl Remote {
         }
     }
     pub fn sync_candidate(&self) -> Option<crate::playlist_sync::Candidate> {
+        if !self.online.load(Ordering::Acquire) {
+            return None;
+        }
         let authority = self.authority.as_ref()?;
         Some(crate::playlist_sync::Candidate {
             address: authority.base.clone(),
@@ -698,6 +760,13 @@ impl Remote {
         self.cache_directory.as_deref()
     }
     pub fn prepare(&mut self, path: &Path, pinned: Vec<PathBuf>) -> bool {
+        if self.owns(path) && !self.online.load(Ordering::Acquire) {
+            self.failures.insert(
+                path.to_owned(),
+                "Library disconnected. Reconnect or choose an offline playlist.".into(),
+            );
+            return false;
+        }
         let mut available = self.prepared(path).is_some();
         if available {
             if let Some(ready) = self.ready.get_mut(path)
@@ -755,5 +824,12 @@ impl Remote {
             let _ = tx.send(Event::Ready(path, result));
         });
         available
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stream_cancel.store(true, Ordering::Release);
+        self.online.store(false, Ordering::Release);
     }
 }

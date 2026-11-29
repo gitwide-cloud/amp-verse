@@ -65,6 +65,7 @@ mod playback_owner;
 mod player_sequence;
 pub mod library_assets;
 mod library_cache_admission;
+mod library_events;
 mod library_remote;
 mod library_remote_player;
 mod playlist_sync;
@@ -1426,6 +1427,7 @@ impl Player {
         };
         list.save_in_library(&path, &self.root)
             .map_err(|error| error.to_string())?;
+        self.playlist_sync.saved_locally();
         let saved = Playlist::load(&path, &self.root).map_err(|error| error.to_string())?;
         self.queue_selected = None;
         self.playlist_snapshot = Some((path.clone(), saved.clone()));
@@ -1498,6 +1500,7 @@ impl Player {
             Ok(saved) => {
                 self.playlist_snapshot = Some((path.clone(), saved.clone()));
                 self.dj_browser.upsert_playlist(path, saved);
+                self.playlist_sync.saved_locally();
                 self.status = "Playlist saved".into();
             }
             Err(error) => self.status = error.to_string(),
@@ -3721,6 +3724,13 @@ impl eframe::App for Player {
         }
 
         self.poll_server_library();
+        match self.playlist_sync.library_authority(&self.root) {
+            Ok(Some(authority))=>self.server_library.resume_binding(authority),
+            Err(error)=>self.playlist_sync.status=error,
+            _=>{}
+        }
+        self.playlist_sync.connection(self.server_library.online_authority().as_ref());
+        if let Some(authority)=self.server_library.take_definition_change() {self.playlist_sync.changed(&authority);}
         if let Some(saved) = self.playlist_sync.poll(&self.root) {
             self.dj_browser.refresh_sync_saved(
                 saved,

@@ -34,6 +34,7 @@ pub fn playlist_menu(response: &egui::Response) -> Option<PlaylistAction> {
 }
 #[derive(Default)]
 pub struct Editor {
+    pub saved_changed: bool,
     pub open: bool,
     pub seasonal_request: Option<(Vec<crate::seasonal_lookup::Category>, bool)>,
     pub seasonal_cancel: bool,
@@ -632,14 +633,14 @@ impl Editor {
             }
             if remove && self.selected<settings.playlists.len() { settings.playlists.remove(self.selected); self.selected=self.selected.min(settings.playlists.len().saturating_sub(1)); }
             if cancel_review {self.conflict_review=None;}
-            if approve_review && let Some((mut proposed,_))=self.conflict_review.take(){self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){*settings=proposed;self.baseline=Some(saved.clone());}}
+            if approve_review && let Some((mut proposed,_))=self.conflict_review.take(){self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){self.saved_changed=true;*settings=proposed;self.baseline=Some(saved.clone());}}
             if save {
                 self.conflict_review=None;
                 match Settings::load(root){
                     Ok(current)=>{
                         let baseline=self.baseline.as_ref().unwrap_or(saved);
                         match merge_rules(baseline,settings,&current,false){
-                            Ok(mut proposed)=>{self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){*settings=proposed;self.baseline=Some(saved.clone());}},
+                            Ok(mut proposed)=>{self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){self.saved_changed=true;*settings=proposed;self.baseline=Some(saved.clone());}},
                             Err(error)=>{self.status=error;if let Ok(proposed)=merge_rules(baseline,settings,&current,true){self.conflict_review=Some((proposed,current));self.review_scroll=true;}}
                         }
                     }

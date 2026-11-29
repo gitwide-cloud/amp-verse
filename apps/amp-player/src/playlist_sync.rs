@@ -3,12 +3,13 @@ use amp_core::playlist_sync_contract::{Action, Kind, Operation, TrackRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::time::{Duration, Instant};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
     path::{Path, PathBuf},
     sync::mpsc,
-    time::{Duration, Instant},
 };
 const MAX: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Serialize, Deserialize)]
@@ -72,7 +73,8 @@ pub struct Client {
     binding: Option<Binding>,
     initialized: bool,
     pending: Option<mpsc::Receiver<Result<Completed, String>>>,
-    next: Option<Instant>,
+    dirty: bool,
+    online: bool,
     pub status: String,
 }
 struct Completed {
@@ -786,6 +788,40 @@ impl Client {
             let _ = tx.send(work());
         });
     }
+    pub fn connection(&mut self, authority: Option<&crate::library_assets::Authority>) {
+        self.online = authority.is_some_and(|a| {
+            self.binding
+                .as_ref()
+                .is_some_and(|b| b.server_id == a.server && b.library_id == a.library)
+        });
+    }
+    pub fn library_authority(
+        &self,
+        root: &Path,
+    ) -> Result<Option<crate::library_assets::Authority>, String> {
+        let Some(binding) = self.binding.as_ref().filter(|b| matches_root(b, root)) else {
+            return Ok(None);
+        };
+        let transport = Transport::new(binding)?;
+        Ok(Some(crate::library_assets::Authority {
+            base: binding.base.clone(),
+            server: binding.server_id.clone(),
+            library: binding.library_id.clone(),
+            password: transport.password,
+        }))
+    }
+    pub fn changed(&mut self, authority: &crate::library_assets::Authority) {
+        if self
+            .binding
+            .as_ref()
+            .is_some_and(|b| b.server_id == authority.server && b.library_id == authority.library)
+        {
+            self.dirty = true;
+        }
+    }
+    pub fn saved_locally(&mut self) {
+        self.dirty = true;
+    }
     pub fn poll(&mut self, root: &Path) -> Option<SavedView> {
         if !self.initialized {
             self.initialized = true;
@@ -823,13 +859,14 @@ impl Client {
                 }
                 Err(error) => self.status = error,
             }
-            self.next = Some(Instant::now() + Duration::from_secs(15));
         }
         if self.pending.is_none()
-            && self.next.is_none_or(|t| Instant::now() >= t)
+            && self.online
+            && self.dirty
             && let Some(binding) = self.binding.clone()
         {
             if matches_root(&binding, root) {
+                self.dirty = false;
                 self.spawn(move || run_binding(binding, false));
             } else {
                 self.status = "Playlist sync paused: choose the paired music library".into();
@@ -839,7 +876,7 @@ impl Client {
     }
     pub fn show(&mut self, ui: &mut eframe::egui::Ui, candidate: Option<Candidate>, root: &Path) {
         ui.separator();
-        ui.strong("Automatic saved-playlist sync");
+        ui.strong("Live saved-playlist sync");
         ui.label("Uses the Library server selected in Sources. Keeps playback and unsaved edits unchanged. Deletions are not synchronized.");
         if self.binding.is_some() {
             if ui
@@ -878,7 +915,9 @@ impl Client {
                 });
             }
         } else {
-            ui.weak("Choose a Library server above. Only a configured server password is required.");
+            ui.weak(
+                "Choose a Library server above. Only a configured server password is required.",
+            );
         }
         if self.pending.is_some() {
             ui.spinner();
@@ -900,6 +939,18 @@ fn snapshot_failure(status: u16, body: &serde_json::Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_connection_never_schedules_network_work() {
+        let mut client = Client {
+            initialized: true,
+            online: true,
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            assert!(client.poll(Path::new("/music")).is_none());
+            assert!(client.pending.is_none());
+        }
+    }
     #[test]
     fn legacy_server_never_advertises_clean_rule_support() {
         let legacy = json!({"protocol":1,"server_id":"s","library_id":"l","documents":[],"smart_revision":null});

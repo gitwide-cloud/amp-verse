@@ -80,6 +80,7 @@ impl Player {
             saved
                 .save_in_library(&path, &self.root)
                 .map_err(|e| e.to_string())?;
+            self.playlist_sync.saved_locally();
             let saved = Playlist::load(&path, &self.root).map_err(|e| e.to_string())?;
             self.playlist_snapshot = Some((path.clone(), saved.clone()));
             if let Some((_, list)) = self
