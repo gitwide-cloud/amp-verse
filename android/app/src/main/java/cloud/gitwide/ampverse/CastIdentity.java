@@ -12,7 +12,7 @@ final class CastIdentity {
   if(outputs!=null)for(int i=0;i<outputs.length();i++){
    JSONObject output=outputs.optJSONObject(i);if(output==null)continue;
    String protocol=output.optString("protocol"),name=protocol.equals("google_cast")?"Google":protocol.equals("dlna")?"DLNA":"";if(name.isEmpty())continue;
-   String state=output.optString("state");boolean active=output.optBoolean("confirmed_active")&&output.optBoolean("controller_active")&&state.equals("playing");
+   String state=output.optString("state");boolean active=snapshot.optBoolean("running")&&output.optBoolean("confirmed_active")&&output.optBoolean("controller_active")&&state.equals("playing");
    if(receivers.length()>0)receivers.append("\n");
    receivers.append(host).append(" · ").append(source).append(" → ").append(label(output.optString("receiver_name"),name+" receiver")).append(" · ").append(active?"Casting":state.equals("connecting")?"Connecting":state.equals("stale")?"Status stale":state.equals("playing")?"Unverified":state.equals("paused")?"Paused":"Not casting");
    if(active){if(badges.length()>0)badges.append(" · ");badges.append(name).append(" CASTING");}
