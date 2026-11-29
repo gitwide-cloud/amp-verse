@@ -3,3 +3,5 @@
 @media(max-width:760px){#dj{display:flex;flex-direction:column}#dj>h1{order:0}#dj>.mixer{order:1;position:sticky;top:0;z-index:3;padding:10px;margin-bottom:12px}#dj>.mixer p{font-size:11px;margin:6px 0 0}#dj>.decks{order:2}#dj>details{order:3}}
 
 #saved-playlists .toolbar,#saved-playlists p,#saved-playlist-form label{min-width:0;max-width:100%;overflow-wrap:anywhere}#saved-playlist-form input,#saved-playlist-form select,#saved-playlist-form textarea{min-width:0;max-width:100%}#saved-playlist-form textarea{width:100%;resize:vertical}
+
+.cast-identity{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;font-size:14px}.cast-identity p{margin:0;overflow-wrap:anywhere}.cast-active{display:inline-flex;align-items:center;gap:5px;border:1px solid #60cf8b;background:#123723;color:#aff0c6;padding:3px 8px;border-radius:20px;font-weight:700;white-space:nowrap}.cast-active[hidden],.cast-identity [hidden]{display:none}.cast-control{color:var(--accent,#ffc36a);padding:8px 4px}.cast-control:focus-visible{outline:2px solid #ffc36a;outline-offset:3px}

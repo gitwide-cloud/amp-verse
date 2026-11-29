@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const clone=value=>JSON.parse(JSON.stringify(value));
 class Element {
  constructor(){this.children=[];this.dataset={};this.style={};this.value='';this.hidden=false;this.classList={toggle(){}};this.paused=true;this.duration=100;this.readyState=1;}
- append(...nodes){this.children.push(...nodes)}replaceChildren(...nodes){this.children=nodes}setAttribute(k,v){this[k]=v}focus(){}pause(){this.paused=true}querySelectorAll(){return []}get options(){return this.children}
+ append(...nodes){this.children.push(...nodes)}replaceChildren(...nodes){this.children=nodes}setAttribute(k,v){this[k]=v}removeAttribute(k){delete this[k]}focus(){}pause(){this.paused=true}querySelectorAll(){return []}get options(){return this.children}
 }
 function page(){
  const html=fs.readFileSync(__dirname+'/studio.html','utf8'),elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
