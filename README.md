@@ -10,17 +10,24 @@ It takes inspiration from the music players many of us grew up with: **a classic
 
 > **Play your music. Mix your music. Take it with you.**
 
-## 1.1.0 release candidate
+## Current beta downloads and updates
 
-This candidate aligns desktop, server, and Android at 1.1.0-rc.1. Test
-packages are installed manually into existing installations. The in-app
-updater offers stable releases. Android uses the existing app IDs and signing
-identity.
+Open [Releases](https://github.com/gitwide-cloud/amp-verse/releases) for the current
+beta downloads. GitHub's **Latest** badge can still point to an older stable
+release; open the newer beta's assets for its Windows desktop installer,
+Windows/Linux server packages, and Android APKs.
+
+Recent betas can update inside AMP Verse: **Add-ons** on desktop/server, or
+**Settings & updates** on Android. Android still asks you to approve installation.
+Updates preserve your existing app identity, playlists, and settings. Older
+stable-only updaters need the current base installer or APK once.
 
 Selecting a Smart Playlist for Auto Mix leaves current deck audio in place.
-Turn Auto Mix on to load and play from the selected source. Phone-to-server
-live audio sending and sustained stem tiers above two decks are still pending
-release acceptance.
+Turn Auto Mix on to load and play from the selected source. Live stems use
+memory while mixing; optional playlist preparation saves a compressed local
+cache. The two-, four-, or six-deck live-stem limit depends on qualification on
+that computer. Check each release's verification notes for device testing and
+remaining limitations.
 
 ## What can you do with it?
 

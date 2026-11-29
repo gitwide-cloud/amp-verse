@@ -1,5 +1,36 @@
 # AMP Verse Android preview
 
+## Current 1.1 release-candidate behavior
+
+This section describes the current source. The milestone sections below are a
+chronological development record; their earlier "not implemented" lists are not
+the current feature list. Check the matching GitHub release's verification notes
+for what has been tested on real devices.
+
+- **Player and DJ:** local phone playback, prepared metadata, hot cues, sampler,
+  and cue-aware mixing. Android does not run the desktop analysis or live stem
+  model. Normal Player playback is sequential with short fades, not the DJ's
+  continuous transition planner.
+- **Devices:** discover LAN hosts, listen to live stations, browse shared music,
+  explicitly save supported music offline, and control a selected host. Phone
+  listening must not change the server's current music or speaker output.
+- **Saved-playlist sync:** a selected server owns the shared playlist catalog.
+  Phone and desktop edits sync through it. Source identity and unsent edits are
+  checked before accepting another server's data.
+- **Library Play (RC14 source):** a synced normal or Smart Playlist can stream
+  its saved server selection without downloading songs to the phone first.
+  Normal list order and repeated entries are preserved. A Smart Playlist gives
+  a fixed eligible selection to Player; use Devices to hear an ongoing server
+  Auto DJ station. Local/unbound lists and paused sync retain local playback.
+  Empty, unavailable, changed-server or unsent-edit cases leave current playback
+  alone and report the problem. APK/device acceptance is recorded separately
+  from source tests.
+- **Updates:** recent candidates download and verify compatible GitHub APKs in
+  Settings & updates, then open Android's installer. Existing package/signing
+  identity and an increasing Android build number are required. Android's
+  installation approval and one-time source permission still apply.
+
+
 
 ## Desktop library and Android Remote ownership (current direction)
 
