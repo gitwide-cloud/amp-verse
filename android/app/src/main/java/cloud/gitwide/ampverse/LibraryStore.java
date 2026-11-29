@@ -27,7 +27,7 @@ final class LibraryStore {
                 if(entry.has("uri")) {
                     Uri uri=Uri.parse(entry.getString("uri"));
                     if(!"content".equals(uri.getScheme()))continue;
-                    MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(entry.optString("title")).setArtist(entry.optString("artist")).setAlbumTitle(entry.optString("album"));
+                    MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(savedTitle(entry,"Audio track")).setArtist(entry.optString("artist")).setAlbumTitle(entry.optString("album"));
                     if(entry.has("preparation"))metadata.setExtras(DjEngine.preparedExtras(entry.getString("preparation")));
                     items.add(new MediaItem.Builder().setMediaId(entry.getString("id")).setUri(uri).setMediaMetadata(metadata.build()).build());
                 } else {

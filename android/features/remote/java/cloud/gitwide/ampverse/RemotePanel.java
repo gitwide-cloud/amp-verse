@@ -165,7 +165,7 @@ final class RemotePanel extends LinearLayout {
     }
     private void addStationHost(CastDiscovery.Server host){
                     if(host.fullWebUi){addDiscoveredCard(stationDevices,host.hostLabel,"Server · Full web UI · Library on demand","Open server",()->openServer(host));return;}
-                    addDiscoveredCard(stationDevices,host.hostLabel,"Unsupported station · event-enabled server required","Update required",()->status.setText("Unsupported source: update this server for its event-driven web interface. No alternate control mode was selected."));
+                    addDiscoveredCard(stationDevices,host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Update required for remote control","Update required",()->status.setText("Unsupported source: update this server for its event-driven web interface. No alternate control mode was selected."));
     }
 
     private void openServer(CastDiscovery.Server host){

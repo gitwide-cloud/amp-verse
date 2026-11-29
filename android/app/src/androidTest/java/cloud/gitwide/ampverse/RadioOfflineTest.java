@@ -38,9 +38,9 @@ public class RadioOfflineTest {
    assertNotNull("Primary offline card must be visible and accessible",offline);assertFalse(offline.getVisibleBounds().isEmpty());
    CardScreenshots.capture("card-offline-action.png");
    offline.click();
-   assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("No offline playlists yet")),3000));
-   assertNotNull(device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("Find stations",java.util.regex.Pattern.CASE_INSENSITIVE))));
-   assertNotNull(device.findObject(androidx.test.uiautomator.By.textContains("does not download its songs")));
+   assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Offline playlists")),3000));
+   assertNotNull(device.findObject(androidx.test.uiautomator.By.text("Download a server playlist from Library to listen offline.")));
+   assertNotNull(device.findObject(androidx.test.uiautomator.By.desc("Library")));
    scenario.onActivity(activity->before.get().assertUnchanged());
    CardScreenshots.capture("card-offline-recovery.png");
    device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("Close",java.util.regex.Pattern.CASE_INSENSITIVE))).click();
