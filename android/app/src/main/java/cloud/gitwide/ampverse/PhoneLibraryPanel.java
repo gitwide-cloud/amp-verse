@@ -74,20 +74,26 @@ final class PhoneLibraryPanel extends LinearLayout {
     }
     private void startDownload(JSONObject list){try{LibraryOffline.start(activity,list);}catch(Exception e){error(e);}}
     private void cancelDownload(JSONObject list){try{LibraryOffline.cancel(list);}catch(Exception e){error(e);}}
-    private void manageOffline(JSONObject list){new AlertDialog.Builder(activity).setTitle(list.optString("name")+" · Offline copy").setItems(new String[]{"Play offline","Update downloaded songs","Remove download from phone"},(d,n)->{try{if(n==0)play(list);if(n==1)LibraryOffline.start(activity,list);if(n==2)new AlertDialog.Builder(activity).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(x,y)->{try{LibraryOffline.remove(activity,list);}catch(Exception e){error(e);}}).setNegativeButton("Keep",null).show();}catch(Exception e){error(e);}}).setNegativeButton("Close",null).show();}
+    private void manageOffline(JSONObject list){new AlertDialog.Builder(activity).setTitle(list.optString("name")+" · Offline copy").setItems(new String[]{"Play offline","Update downloaded songs","Remove download from phone"},(d,n)->{try{if(n==0)play(list,0,true);if(n==1)LibraryOffline.start(activity,list);if(n==2)new AlertDialog.Builder(activity).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(x,y)->{try{LibraryOffline.remove(activity,list);}catch(Exception e){error(e);}}).setNegativeButton("Keep",null).show();}catch(Exception e){error(e);}}).setNegativeButton("Close",null).show();}
     private void createPrimary(boolean smart){try{if(PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,smart);else create(smart);}catch(Exception error){error(error);}}
     private void create(boolean smart){EditText name=new EditText(activity);name.setHint(smart?"Smart Playlist name":"Playlist name");new AlertDialog.Builder(activity).setTitle("New playlist").setView(name).setPositiveButton("Create",(d,w)->{try{String value=name.getText().toString().trim();if(value.isEmpty()){Toast.makeText(activity,"Enter a playlist name",Toast.LENGTH_SHORT).show();return;}JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",value).put("smart",smart).put("songs",new JSONArray()).put("source","");PhonePlaylists.save(activity,list);draw();edit(list);}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}
     private void menu(JSONObject list){
-        boolean server=list.has("_sync_envelope");String[] choices=server?(list.has("_phone_local_draft")?new String[]{"Preview","Send to Player","Send to DJ","Edit synchronized playlist","Edit retained phone draft"}:new String[]{"Preview","Send to Player","Send to DJ","Edit"}):new String[]{"Preview","Send to Player","Send to DJ","Edit","Publish a separate server copy…","Delete"};
-        new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(choices,(d,n)->{
-            if(n==0)play(list,2);else if(n==1)play(list);else if(n==2)play(list,1);else if(n==3)edit(list);else if(n==4){if(list.has("_phone_local_draft"))try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}else PlaylistSyncUi.publishLocal(activity,list);}
+        boolean server=list.has("_sync_envelope"),draft=list.has("_phone_local_draft");
+        List<String> labels=new ArrayList<>(Arrays.asList(server?(draft?new String[]{"Preview server playlist","Stream to Player","Stream to DJ","Edit synchronized playlist","Edit retained phone draft"}:new String[]{"Preview server playlist","Stream to Player","Stream to DJ","Edit"}):new String[]{"Preview phone playlist","Send to Player","Send to DJ","Edit","Publish a separate server copy…","Delete"}));
+        boolean saved=false;try{saved=server&&LibraryOffline.saved(activity,list)!=null;}catch(Exception error){error(error);}
+        final int offlineChoice=saved?labels.size():-1;if(saved)labels.add("Play downloaded copy");final int phoneChoice=draft?labels.size():-1;if(draft)labels.add("Play phone files");
+        new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(labels.toArray(new String[0]),(d,n)->{
+            if(n==offlineChoice){play(list,0,true);return;}if(n==phoneChoice){try{play(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}return;}
+            if(n==0)play(list,2);else if(n==1)play(list);else if(n==2)play(list,1);else if(n==3)edit(list);
+            else if(n==4){if(draft)try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}else PlaylistSyncUi.publishLocal(activity,list);}
             else if(n==5)new AlertDialog.Builder(activity).setTitle("Delete playlist?").setMessage("Songs and original files are retained.").setPositiveButton("Delete",(a,b)->{try{PhonePlaylists.remove(activity,list.getString("id"));draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();
         }).setNegativeButton("Close",null).show();
     }
 
     private void play(JSONObject list){play(list,0);}
     private void deliver(JSONObject list,List<MediaItem> items,int destination){if(destination==2){PlaylistPreview.show(activity,items,()->host.play(items),()->host.dj(items,list));}else if(destination==1)host.dj(items,list);else host.play(items);}
-    private void play(JSONObject list,int destination){
+    private void play(JSONObject list,int destination){play(list,destination,false);}
+    private void play(JSONObject list,int destination,boolean useOffline){
         if(activity.isFinishing()||!isAttachedToWindow())return;
         final long request=playEpoch.incrementAndGet();
         Toast.makeText(activity,"Preparing playlist…",Toast.LENGTH_SHORT).show();
@@ -95,7 +101,8 @@ final class PhoneLibraryPanel extends LinearLayout {
         playbackWorker.execute(()->{
             if(request!=playEpoch.get())return;
             try{
-                if(list.has("_sync_envelope")&&LibraryOffline.saved(activity,list)!=null){
+                if(useOffline){
+                    if(!list.has("_sync_envelope")||LibraryOffline.saved(activity,list)==null)throw new IllegalStateException("This playlist has no completed downloaded copy.");
                     List<MediaItem> offline=LibraryOffline.items(activity,list);
                     activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,offline);deliver(list,offline,destination);}catch(Exception error){error(error);}});return;
                 }
@@ -108,6 +115,7 @@ final class PhoneLibraryPanel extends LinearLayout {
                     });
                     return;
                 }
+                if(list.has("_sync_envelope"))throw new IllegalStateException("Library server is not connected. Reconnect it or explicitly choose Play downloaded copy.");
                 List<MediaItem> songs=PhonePlaylists.tracks(activity,list);
                 if(songs.isEmpty())throw new IllegalArgumentException(list.has("_sync_envelope")?"Connect to the playlist server or download its songs first":"Choose a music source or add songs first");
                 activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,songs);deliver(list,songs,destination);}catch(Exception error){error(error);}});
