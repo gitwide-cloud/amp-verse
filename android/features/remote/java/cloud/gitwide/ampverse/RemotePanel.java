@@ -22,7 +22,7 @@ final class RemotePanel extends LinearLayout {
     private final EditText address,password,search;private final TextView status,now;
     private final LinearLayout songs,controls;
     private LinearLayout connectionOptions,transport,libraryCard;
-    private TextView connectedHost,outputRoute,deckStatus,diagnosticDetails;
+    private TextView connectedHost,outputRoute,deckStatus,diagnosticDetails,passwordPrompt;
     private Button shuffle,repeat;
     private String connectedName="Connected computer";
     private final Map<String,String> hostNames=new HashMap<>(),hostSessions=new HashMap<>();
@@ -43,7 +43,7 @@ final class RemotePanel extends LinearLayout {
         discoveryStatus=label("Find Player, DJ and Cast hosts on your Wi-Fi.",14);addView(discoveryStatus);
         nearbyDevices=new LinearLayout(a);nearbyDevices.setOrientation(VERTICAL);addView(nearbyDevices);
         int connectionStart=getChildCount();
-        address=field("http://192.168.1.50:8790",false);address.setText(a.getSharedPreferences("settings",0).getString("remote-server",""));address.setContentDescription("Desktop server address");password=field("Optional control password",true);password.setContentDescription("Desktop control password");
+        address=field("http://192.168.1.50:8790",false);address.setText(a.getSharedPreferences("settings",0).getString("remote-server",""));address.setContentDescription("Desktop server address");passwordPrompt=label("",14);passwordPrompt.setVisibility(GONE);addView(passwordPrompt);password=field("Optional control password",true);password.setContentDescription("Desktop control password");
         if(address.getText().toString().equals(rememberedBase))password.setText(rememberedSecret);
         addView(button("Connect / Refresh",this::connect));
         addView(button("Disconnect remote",this::disconnect));connectionOptions=UiSections.fold(this,colors,"Connection settings",connectionStart);status=label("Choose a nearby computer or open Connection settings. Listen & Cast plays station audio on this phone.",14);addView(status);now=label("Not connected",18);addView(now);
@@ -98,7 +98,14 @@ final class RemotePanel extends LinearLayout {
     }
     private LinearLayout card(String title,String tag){LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setTag(tag);card.setPadding(dp(8),dp(6),dp(8),dp(6));card.setBackground(Chrome.panel(colors,false));LayoutParams params=new LayoutParams(-1,-2);params.setMargins(0,0,0,dp(8));addView(card,params);TextView heading=label(title,17);heading.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(heading);return card;}
     private void openConnectionSettings(){
-        connectionOptions.setVisibility(VISIBLE);connectionOptions.post(()->connectionOptions.requestRectangleOnScreen(new android.graphics.Rect(0,0,connectionOptions.getWidth(),Math.min(dp(220),connectionOptions.getHeight())),false));
+        connectionOptions.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){
+            public void onGlobalLayout(){
+                connectionOptions.getViewTreeObserver().removeOnGlobalLayoutListener(this);if(closed)return;
+                // Reveal address, guidance and password together using their laid-out bounds.
+                connectionOptions.requestRectangleOnScreen(new android.graphics.Rect(0,address.getTop(),connectionOptions.getWidth(),password.getBottom()),false);
+            }
+        });
+        connectionOptions.setVisibility(VISIBLE);connectionOptions.requestLayout();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void problem(String action,Throwable error){if(!connected&&connectedCard!=null)pendingConnection("Not connected");if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the host password in Host settings.":" Check the host connection in Host settings."));}
@@ -146,7 +153,8 @@ final class RemotePanel extends LinearLayout {
                         if(closed)return;
                         hostNames.put(host.url,CastDiscovery.displayLabel(host.name,"Connected computer"));hostSessions.put(host.url,host.id);if(!address.getText().toString().equals(host.url))password.setText("");
                         address.setText(host.url);
-                        if(host.passwordRequired){openConnectionSettings();status.setText("Device selected. Enter its control password, then Connect.");password.requestFocus();}
+                        passwordPrompt.setVisibility(host.passwordRequired?VISIBLE:GONE);
+                        if(host.passwordRequired){passwordPrompt.setText("Enter its control password for "+CastDiscovery.displayLabel(host.name,"this computer")+", then Connect.");openConnectionSettings();status.setText("Host selected · password required");password.requestFocus();}
                         else connect();
                     });
     }
