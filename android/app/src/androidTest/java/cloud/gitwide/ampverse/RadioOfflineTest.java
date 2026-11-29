@@ -43,7 +43,7 @@ public class RadioOfflineTest {
    assertNotNull(device.findObject(androidx.test.uiautomator.By.desc("Open Library")));
    scenario.onActivity(activity->before.get().assertUnchanged());
    CardScreenshots.capture("card-offline-recovery.png");
-   device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("Close",java.util.regex.Pattern.CASE_INSENSITIVE))).click();
+   device.findObject(androidx.test.uiautomator.By.desc("Open Devices")).click();
    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    scenario.onActivity(activity->before.get().assertUnchanged());
   }
