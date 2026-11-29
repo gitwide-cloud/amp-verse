@@ -73,6 +73,7 @@ impl Player {
         }
     }
     pub(super) fn remote_library_ui(&mut self, ui: &mut egui::Ui) {
+        self.library_commit_publisher.show(ui);
         let action = self.server_library.show(ui);
         if let Some(destination) = action {
             let Some(preview) = self.server_library.preview() else {

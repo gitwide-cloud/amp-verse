@@ -136,6 +136,7 @@ dependencies = [
  "eframe",
  "fs2",
  "futures-util",
+ "hmac",
  "image",
  "libloading 0.8.9",
  "mdns-sd",

@@ -29,6 +29,7 @@ axum = {version="0.8",features=["ws"]}
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 
 sha2 = "0.10"
+hmac = "0.12"
 libloading = "0.8"
 tempfile = "3"
 fs2 = "0.4"

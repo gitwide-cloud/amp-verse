@@ -66,6 +66,7 @@ mod player_sequence;
 pub mod library_assets;
 mod library_cache_admission;
 mod library_events;
+mod library_commit_publisher;
 mod library_remote;
 mod library_remote_player;
 mod playlist_sync;
@@ -217,6 +218,7 @@ struct Player {
     show_editor: show_editor::Editor,
     playlist_sync: playlist_sync::Client,
     server_library: library_remote::Remote,
+    library_commit_publisher: library_commit_publisher::Publisher,
     server_library_window:bool,
     remote_loads: [Option<library_remote_player::RemoteLoad>;6],
     remote_intent:[u64;6],
@@ -342,6 +344,7 @@ impl Default for Player {
             show_editor: Default::default(),
             playlist_sync: Default::default(),
             server_library: Default::default(),
+            library_commit_publisher: Default::default(),
             server_library_window:false,
             remote_loads: Default::default(),
             remote_intent:[0;6],
@@ -3728,6 +3731,8 @@ impl eframe::App for Player {
             return;
         }
 
+        self.library_commit_publisher.roots(std::iter::once(self.root.clone()).chain(self.source_roots.iter().map(|source|source.root.clone())));
+        self.library_commit_publisher.target(self.server_library.online_authority());
         self.poll_server_library();
         match self.playlist_sync.library_authority(&self.root) {
             Ok(Some(authority))=>self.server_library.resume_binding(authority),
