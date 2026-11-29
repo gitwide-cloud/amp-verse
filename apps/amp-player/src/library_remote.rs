@@ -232,6 +232,7 @@ impl Remote {
         self.stream_cancel.store(true, Ordering::Release);
         self.stream_cancel = Arc::new(AtomicBool::new(false));
         self.online.store(false, Ordering::Release);
+        self.online = Arc::new(AtomicBool::new(false));
         self.connection_epoch = self.connection_epoch.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
         let epoch = self.connection_epoch;
@@ -297,6 +298,14 @@ impl Remote {
             .load(Ordering::Acquire)
             .then(|| self.authority.clone())
             .flatten()
+    }
+    fn connected_path(&self, path: &Path) -> bool {
+        self.online.load(Ordering::Acquire)
+            && self.entries.get(path).is_some_and(|(a, _)| {
+                self.authority.as_ref().is_some_and(|current| {
+                    a.server == current.server && a.library == current.library
+                })
+            })
     }
     pub fn cached_descriptor(&self, path: &Path) -> Option<Prepared> {
         self.ready.get(path).map(|asset| asset.prepared.clone())
@@ -599,6 +608,7 @@ impl Remote {
                                     .join(&value.prepared.track.path)
                                     .is_file()
                             });
+                            let connected = self.connected_path(&path);
                             self.ready.insert(
                                 path,
                                 ReadyAsset {
@@ -606,7 +616,9 @@ impl Remote {
                                     candidate: Some(candidate),
                                 },
                             );
-                            self.status = "Library song ready for local playback".into();
+                            if connected {
+                                self.status = "Library song ready for local playback".into();
+                            }
                         }
                         Err(e) => {
                             self.failures.insert(path, e.clone());
@@ -682,7 +694,7 @@ impl Remote {
         self.entries.contains_key(path)
     }
     pub fn prepared(&self, path: &Path) -> Option<Prepared> {
-        if !self.online.load(Ordering::Acquire) || self.failures.contains_key(path) {
+        if !self.connected_path(path) || self.failures.contains_key(path) {
             return None;
         }
         let prepared = &self.ready.get(path)?.prepared;
@@ -760,7 +772,7 @@ impl Remote {
         self.cache_directory.as_deref()
     }
     pub fn prepare(&mut self, path: &Path, pinned: Vec<PathBuf>) -> bool {
-        if self.owns(path) && !self.online.load(Ordering::Acquire) {
+        if self.owns(path) && !self.connected_path(path) {
             self.failures.insert(
                 path.to_owned(),
                 "Library disconnected. Reconnect or choose an offline playlist.".into(),
