@@ -196,10 +196,10 @@ class CastPanel extends LinearLayout {
         stationControls.setVisibility(VISIBLE);search.setVisibility(connected&&!sharingVisible?VISIBLE:GONE);queue.setVisibility(connected&&!sharingVisible?VISIBLE:GONE);
         boolean ready=connected&&verified&&!busy;
         if(controlSource!=null)controlSource.setEnabled(ready&&casting!=null);
-        if(castPath!=null)castPath.setText(!connected?"Connect to a host to see its source and receiver.":casting==null?"Source and receiver details unavailable on this host.":!verified?casting.source+" · Status stale; reconnecting":casting.receivers.isEmpty()?casting.source+" → No confirmed receiver":casting.receivers);
+        if(castPath!=null)castPath.setText(!connected?"Connect to a host to see its source and receiver.":casting==null?"Source and receiver details unavailable on this host.":!verified?casting.source+" · Status unavailable; reconnect":casting.receivers.isEmpty()?casting.source+" → No confirmed receiver":casting.receivers);
         if(castBadge!=null){boolean active=connected&&verified&&casting!=null&&!casting.badge.isEmpty();castBadge.showCasting(active?casting:null);}
-        if(serverSummary!=null)serverSummary.setText(connected?(verified?"Server · connected\n":"Server · reconnecting\n")+stationName:"Server\nNot connected");
-        if(stationSummary!=null)stationSummary.setText(stationName+" · "+(!connected?"Not connected":!verified?"Checking connection":preparing?"Preparing":running?"ON AIR":"Stopped"));
+        if(serverSummary!=null)serverSummary.setText(connected?(verified?"Server · connected\n":"Server · disconnected\n")+stationName:"Server\nNot connected");
+        if(stationSummary!=null)stationSummary.setText(stationName+" · "+(!connected?"Not connected":!verified?"Disconnected":preparing?"Preparing":running?"ON AIR":"Stopped"));
         if(!connected)capabilityNote.setText("Connect to an AMP host to enable station, listening, speaker and desktop controls. Connecting does not start playback.");
         else if(!verified)capabilityNote.setText("Host status is unverified. Refresh or reconnect before using host controls. Stop phone playback remains available.");
         boolean control=ready&&(!passwordRequired||client.hasPassword())&&!authRejected;

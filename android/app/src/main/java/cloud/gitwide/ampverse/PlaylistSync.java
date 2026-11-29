@@ -79,7 +79,7 @@ final class PlaylistSync {
         if(!verified.matches(state.getString("server_id"),state.getString("library_id")))throw new IOException("Selected Library identity changed. No saved password was sent.");
         final LibraryEventStream[] source=new LibraryEventStream[1];
         source[0]=new LibraryEventStream(verified.base,access.getString("password"),verified.server,verified.library,new LibraryEventStream.Listener(){
-            public void ready(JSONObject event){WORK.execute(()->{if(push!=source[0])return;phase=Phase.CHECKING;status="Library push connected. Checking saved changes.";cycle(c);});}
+            public void ready(JSONObject event){WORK.execute(()->{if(push!=source[0])return;phase=Phase.CHECKING;status="Connected. Syncing saved playlists.";cycle(c);});}
             public void changed(JSONObject event,boolean definitions){if(push!=source[0])return;if(definitions)wake(c);else PlaylistSync.changed();}
             public void disconnected(String message,boolean unsupported){WORK.execute(()->{if(push!=source[0])return;phase=unsupported?Phase.UNSUPPORTED:Phase.DISCONNECTED;status=message;PlaylistSyncMusic.cancel();PlaylistSync.changed();});}
         });
@@ -99,7 +99,7 @@ final class PlaylistSync {
         String server=verified.server,library=verified.library;
         PlaylistSyncHttp http=new PlaylistSyncHttp(normalized,password,server,library);JSONObject snapshot=http.snapshot();String key=hash(server+"\n"+library);
         boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,UUID.randomUUID().toString());PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("server_name",verified.name).put("enabled",true);selectionGeneration++;bindingGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));if(!c.getSharedPreferences("playlist-sync-selection",0).edit().putString("active",key).putString("name",verified.name).commit())throw new IOException("Could not select saved server");}return true;});
-        if(!committed)return;closePush();phase=Phase.CONNECTING;status="Library sync enabled; connecting to push updates.";requestConnection(c,false);changed();
+        if(!committed)return;closePush();phase=Phase.CONNECTING;status="Library sync enabled. Connecting…";requestConnection(c,false);changed();
     }
     static boolean reconnectPaired(Context context,LibraryDiscovery.Host host)throws Exception {
         Context c=context.getApplicationContext();String password;
@@ -109,7 +109,7 @@ final class PlaylistSync {
     static String selectedName(Context c){android.content.SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);return CastDiscovery.displayLabel(selection.getString("active","").isEmpty()?"":selection.getString("name",""),"Library server");}
     static void musicChanged(){changed();}
     static void pause(Context c)throws Exception {closePush();PlaylistSyncMusic.cancel();synchronized(LOCK){String key=active(c);JSONObject state=read(c,key);state.put("enabled",false);selectionGeneration++;write(c,key,state);}phase=Phase.PAUSED;status="Playlist sync paused; phone drafts retained.";changed();}
-    static void resume(Context c)throws Exception {synchronized(LOCK){String key=active(c);if(key.isEmpty())throw new IOException("Choose a server first");JSONObject state=read(c,key);credential(c,key);state.put("enabled",true);selectionGeneration++;write(c,key,state);}phase=Phase.CONNECTING;status="Connecting to Library push updates…";requestConnection(c,false);changed();}
+    static void resume(Context c)throws Exception {synchronized(LOCK){String key=active(c);if(key.isEmpty())throw new IOException("Choose a server first");JSONObject state=read(c,key);credential(c,key);state.put("enabled",true);selectionGeneration++;write(c,key,state);}phase=Phase.CONNECTING;status="Connecting to your Library…";requestConnection(c,false);changed();}
     private static boolean selected(Context c,String key,JSONObject state) {
         return PlaylistSyncBoundary.selected(active(c),key,state.optBoolean("enabled"));
     }

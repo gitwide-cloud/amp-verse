@@ -28,7 +28,7 @@ final class LibraryEventStream implements AutoCloseable {
             if(incoming.isEmpty()||incoming.length()>100||next<0)throw new IOException("Invalid Library event revision");
             for(String kind:new String[]{"playlists","catalog","preparation","analysis","library"})if(counters.getLong(kind)<0)throw new IOException("Invalid Library event counter");
             if(epoch==null){if(!event.equals("ready"))throw new IOException("Library push did not send its initial state");epoch=incoming;revision=next;changes=new JSONObject(counters.toString());return 2;}
-            if(!epoch.equals(incoming)||next<revision)throw new IOException("Library push session changed; reconnect explicitly");
+            if(!epoch.equals(incoming)||next<revision)throw new IOException("This server restarted. Reconnect your Library.");
             if(next==revision)return 0;
             boolean definitions=false,any=false;
             for(String kind:new String[]{"playlists","catalog","preparation","analysis","library"}){
@@ -61,7 +61,7 @@ final class LibraryEventStream implements AutoCloseable {
                 if(!password.isEmpty())request.header("x-amp-password",password);
                 Call pending=HTTP.newCall(request.build());call=pending;if(closed.get()){pending.cancel();return;}
                 try(Response response=pending.execute()){
-                    if(response.code()!=200||response.body()==null){boolean unsupported=response.code()==404||response.code()==426||response.code()==501;fail(unsupported?"Update this server to use push-based Library sync.":"Library event connection failed (HTTP "+response.code()+").",unsupported);return;}
+                    if(response.code()!=200||response.body()==null){boolean unsupported=response.code()==404||response.code()==426||response.code()==501;fail(unsupported?"Update this server to sync your Library.":"Library connection failed (HTTP "+response.code()+").",unsupported);return;}
                     if(!response.header("Content-Type","").toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream"))throw new IOException("Server did not provide the required Library push protocol");
                     Cursor cursor=new Cursor(server,library);String event="",data="";
                     try(BufferedReader input=new BufferedReader(new InputStreamReader(response.body().byteStream(),StandardCharsets.UTF_8))){
@@ -80,7 +80,7 @@ final class LibraryEventStream implements AutoCloseable {
                         }
                     }
                 }
-                if(!closed.get())fail("Library event connection closed. Reconnect Library to continue sync.",false);
+                if(!closed.get())fail("Library disconnected. Reconnect to continue syncing.",false);
             }catch(Exception error){if(!closed.get())fail(error.getMessage()==null?"Library event connection failed.":error.getMessage(),false);}
         },"AMP Library events");reader.setDaemon(true);reader.start();
     }
