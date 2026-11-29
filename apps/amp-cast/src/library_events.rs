@@ -173,6 +173,16 @@ fn verify_event_root(root: &std::path::Path, library_id: &str) -> Result<(), Str
     if !root.is_dir() || !root.join("ampdj").is_dir() {
         return Err("Shared Library source unavailable".into());
     }
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "Shared Library source unavailable")?;
+    let canonical_metadata = root
+        .join("ampdj")
+        .canonicalize()
+        .map_err(|_| "Shared Library metadata unavailable")?;
+    if !canonical_metadata.starts_with(&canonical_root) {
+        return Err("Library metadata left its root".into());
+    }
     let path = root.join("ampdj/library.json");
     let metadata =
         std::fs::symlink_metadata(&path).map_err(|_| "Canonical Library identity unavailable")?;
@@ -190,6 +200,10 @@ fn verify_event_root(root: &std::path::Path, library_id: &str) -> Result<(), Str
 pub(super) fn read_event_key(root: &std::path::Path, library_id: &str) -> Result<String, String> {
     verify_event_root(root, library_id)?;
     let path = root.join("ampdj/library-events.key");
+    let metadata = std::fs::symlink_metadata(&path).map_err(|_| "Library event key unavailable")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("Library event key is not a regular owned record".into());
+    }
     let file = std::fs::File::open(&path).map_err(|_| "Library event key unavailable")?;
     if file.metadata().map_err(|e| e.to_string())?.len() > 1024 {
         return Err("Event key record exceeds bound".into());
@@ -210,6 +224,7 @@ pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<Stri
     amp_core::coordination::directory(&metadata)?;
     let _guard =
         amp_core::coordination::Lock::acquire(&metadata.join("library-event-key-publication"))?;
+    verify_event_root(root, library_id)?;
     let path = metadata.join("library-events.key");
     if path.exists() {
         return read_event_key(root, library_id);
@@ -520,5 +535,42 @@ mod tests {
         .unwrap();
         assert!(event_key(&missing, "expected").is_err());
         assert!(!missing.join("ampdj/library-events.key").exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn event_key_rejects_metadata_and_key_symlink_escape_without_outside_writes() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            outside.path().join("library.json"),
+            r#"{"version":1,"id":"library"}"#,
+        )
+        .unwrap();
+        symlink(outside.path(), root.path().join("ampdj")).unwrap();
+        assert!(event_key(root.path(), "library").is_err());
+        assert!(!outside.path().join("library-events.key").exists());
+        assert!(
+            !outside
+                .path()
+                .join("library-event-key-publication.lock")
+                .exists()
+        );
+        std::fs::remove_file(root.path().join("ampdj")).unwrap();
+        std::fs::create_dir(root.path().join("ampdj")).unwrap();
+        std::fs::write(
+            root.path().join("ampdj/library.json"),
+            r#"{"version":1,"id":"library"}"#,
+        )
+        .unwrap();
+        let target = outside.path().join("external.key");
+        std::fs::write(
+            &target,
+            serde_json::to_vec(&json!({"library_id":"library","key":"a".repeat(72)})).unwrap(),
+        )
+        .unwrap();
+        symlink(&target, root.path().join("ampdj/library-events.key")).unwrap();
+        assert!(read_event_key(root.path(), "library").is_err());
+        assert!(event_key(root.path(), "library").is_err());
     }
 }
