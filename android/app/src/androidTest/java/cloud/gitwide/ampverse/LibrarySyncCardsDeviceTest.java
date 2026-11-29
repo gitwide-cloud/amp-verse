@@ -27,6 +27,7 @@ public class LibrarySyncCardsDeviceTest {
         final List<String> requests=Collections.synchronizedList(new ArrayList<>());
         final Map<String,JSONObject> published=new ConcurrentHashMap<>();
         final CountDownLatch eventsClosed=new CountDownLatch(1);
+        final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{
@@ -42,7 +43,7 @@ public class LibrarySyncCardsDeviceTest {
             if(path.equals("/api/library/events")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
                 JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",1).put("changes",new JSONObject().put("playlists",0).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));
-                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();eventsClosed.await();return;
+                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>();subscribers.add(queue);try{while(true){JSONObject update=queue.take();if(!update.has("version"))break;out.write(("event: changed\ndata: "+update+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();}}finally{subscribers.remove(queue);}return;
             }
             else if(path.equals("/api/status"))body=status();
             else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",documents());
@@ -68,9 +69,10 @@ public class LibrarySyncCardsDeviceTest {
             }else{failure.compareAndSet(null,new AssertionError("Unexpected request "+first));code=404;body=new JSONObject();}
             byte[] payload=audio!=null?audio:body.toString().getBytes(StandardCharsets.UTF_8);OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 "+code+" OK\r\nContent-Type: "+(audio==null?"application/json":"audio/wav")+"\r\nContent-Length: "+payload.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(payload);out.flush();
         }catch(Throwable error){if(!server.isClosed())failure.compareAndSet(null,error);}}
+        void changed()throws Exception{long next=revision.incrementAndGet();JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",next).put("changes",new JSONObject().put("playlists",next-1).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));for(BlockingQueue<JSONObject> queue:subscribers)queue.add(event);}
         void slow(){failSecond=false;slowSecond=true;blocked=new CountDownLatch(1);release=new CountDownLatch(1);}
         void normal(){slowSecond=false;failSecond=false;release.countDown();}
-        public void close()throws Exception{eventsClosed.countDown();release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
+        public void close()throws Exception{for(BlockingQueue<JSONObject> queue:subscribers)queue.add(new JSONObject());eventsClosed.countDown();release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
     }
     private interface Check {boolean ready()throws Exception;}
     private static void await(Check check)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(System.nanoTime()<end){InstrumentationRegistry.getInstrumentation().waitForIdleSync();if(check.ready())return;Thread.sleep(25);}fail("Library operation did not finish");}
@@ -121,6 +123,23 @@ public class LibrarySyncCardsDeviceTest {
                 assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }
+    }
+    @Test public void idleLibraryDoesNotPollAndReceivesActualPlaylistPush()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selected=c.getSharedPreferences("playlist-sync-selection",0),local=c.getSharedPreferences("phone-playlists",0);String old=selected.getString("active",""),drafts=local.getString("lists",null);local.edit().putString("lists","[]").commit();
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                await(()->PlaylistSync.connectionLabel(c).equals("Connected")&&!fixture.subscribers.isEmpty());
+                Thread.sleep(1000); // Allow the initial lifecycle snapshot to finish.
+                long before=fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count();
+                Thread.sleep(31500); // Exceeds the removed thirty-second polling interval.
+                assertEquals("Idle Library must not fetch another snapshot",before,fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count());
+                fixture.published.put("normal_push",fixture.envelope("normal_push",false,"Pushed playlist"));fixture.changed();
+                await(()->{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(lists.getJSONObject(n).optString("name").equals("Pushed playlist"))return true;return false;});
+                assertEquals("A real definition push fetches one snapshot",before+1,fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count());
+                assertNull(fixture.failure.get());
+            }finally{PlaylistSync.pause(c);}
+        }finally{selected.edit().putString("active",old).commit();if(drafts==null)local.edit().remove("lists").commit();else local.edit().putString("lists",drafts).commit();}
     }
     @Test public void narrowCardsKeepTouchTargetsWithLargerText()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selected=c.getSharedPreferences("playlist-sync-selection",0);String previous=selected.getString("active","");
