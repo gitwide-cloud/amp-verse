@@ -73,10 +73,10 @@ impl Residency {
         })
     }
     pub fn local_replacement(&self, deck: usize) {
-        if let Ok(mut state) = self.lock() {
-            if let Some(old) = state.active.remove(&deck) {
-                state.retiring.entry(deck).or_default().insert(old);
-            }
+        if let Ok(mut state) = self.lock()
+            && let Some(old) = state.active.remove(&deck)
+        {
+            state.retiring.entry(deck).or_default().insert(old);
         }
     }
     pub fn confirmed(&self, deck: usize) {
@@ -117,12 +117,12 @@ impl Drop for Admission {
 }
 impl Drop for Candidate {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.residency.lock() {
-            if let Some(count) = state.candidates.get_mut(&self.path) {
-                *count -= 1;
-                if *count == 0 {
-                    state.candidates.remove(&self.path);
-                }
+        if let Ok(mut state) = self.residency.lock()
+            && let Some(count) = state.candidates.get_mut(&self.path)
+        {
+            *count -= 1;
+            if *count == 0 {
+                state.candidates.remove(&self.path);
             }
         }
     }

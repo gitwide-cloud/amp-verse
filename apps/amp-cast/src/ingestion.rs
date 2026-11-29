@@ -74,17 +74,16 @@ fn existing(
     size: u64,
 ) -> Result<Option<PathBuf>, String> {
     let record = identity_record(root, hash);
-    if record.metadata().is_ok_and(|m| m.len() <= 4096) {
-        if let Ok(bytes) = std::fs::read(record)
-            && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
-            && let Some(path) = value["relative_path"].as_str()
-            && let path = path.replace(char::from(92), "/")
-            && let Ok(file) = amp_core::resolve(root, Path::new(&path))
-            && file.metadata().is_ok_and(|m| m.len() == size)
-            && amp_core::preparation::fingerprint(&file)? == hash
-        {
-            return Ok(Some(path.into()));
-        }
+    if record.metadata().is_ok_and(|m| m.len() <= 4096)
+        && let Ok(bytes) = std::fs::read(record)
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(path) = value["relative_path"].as_str()
+        && let path = path.replace(char::from(92), "/")
+        && let Ok(file) = amp_core::resolve(root, Path::new(&path))
+        && file.metadata().is_ok_and(|m| m.len() == size)
+        && amp_core::preparation::fingerprint(&file)? == hash
+    {
+        return Ok(Some(path.into()));
     }
     // Prepared positives avoid an O(library) stat walk for music already shared.
     let candidates = library
@@ -364,7 +363,6 @@ async fn upload(
         .arg(staged.path());
     match tokio::time::timeout(Duration::from_secs(15), probe.output()).await {
         Ok(Ok(v)) if v.status.success() && String::from_utf8_lossy(&v.stdout).trim() == "audio" => {
-            ()
         }
         _ => {
             return error(
@@ -394,8 +392,10 @@ async fn upload(
         staged
             .persist_noclobber(&destination)
             .map_err(|e| e.to_string())?;
-        let mut preparation = amp_core::Preparation::default();
-        preparation.source_sha256 = Some(content_hash.clone());
+        let preparation = amp_core::Preparation {
+            source_sha256: Some(content_hash.clone()),
+            ..Default::default()
+        };
         amp_core::preparation::save(&work_root, &relative, &preparation)?;
         remember(&work_root, &content_hash, &relative)?;
         publish_generation(&work_root)?;

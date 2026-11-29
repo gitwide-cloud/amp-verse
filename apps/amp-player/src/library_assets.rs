@@ -716,7 +716,7 @@ mod tests {
                     &source,
                     &authority(),
                     &other,
-                    &[prepared.track.path.clone()]
+                    std::slice::from_ref(&prepared.track.path)
                 )
                 .err()
                 .unwrap()

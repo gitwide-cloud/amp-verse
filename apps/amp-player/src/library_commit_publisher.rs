@@ -144,7 +144,7 @@ fn verify_ack(key: &str, text: &str, encoded: &str) -> bool {
         return false;
     }
     let mut bytes = [0u8; 32];
-    for (index, part) in encoded.as_bytes().chunks_exact(2).enumerate() {
+    for (index, part) in encoded.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         let Some(high) = (part[0] as char).to_digit(16) else {
             return false;
         };
@@ -379,12 +379,10 @@ impl Publisher {
         ui.label(status);
         if ui.button("Send pending Library updates").clicked()
             && let Some(tx) = &self.tx
+            && tx.send(Command::Retry).is_err()
         {
-            if tx.send(Command::Retry).is_err() {
-                *self.status.lock().unwrap() =
-                    "Library update service stopped. Restart AMP Verse to send saved updates."
-                        .into();
-            }
+            *self.status.lock().unwrap() =
+                "Library update service stopped. Restart AMP Verse to send saved updates.".into();
         }
     }
     fn start(&mut self) {
@@ -453,10 +451,10 @@ impl Publisher {
                                 // One source/startup edge also repairs a crash before the
                                 // asynchronous commit notification reached its local journal.
                                 for root in allowed.lock().unwrap().iter() {
-                                    if root.join("ampdj/library-events.key").is_file() {
-                                        if let Err(error) = outbox.invalidate(root) {
-                                            failure = Some(error);
-                                        }
+                                    if root.join("ampdj/library-events.key").is_file()
+                                        && let Err(error) = outbox.invalidate(root)
+                                    {
+                                        failure = Some(error);
                                     }
                                 }
                             }

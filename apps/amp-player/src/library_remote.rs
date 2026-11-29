@@ -31,7 +31,10 @@ enum Event {
     Connected(u64, Result<(Authority, Vec<Value>), String>),
     Invalidated(u64),
     Preview(u64, String, Result<Vec<Item>, String>),
-    Ready(PathBuf, Result<(Prepared, Candidate, Authority), String>),
+    Ready(
+        PathBuf,
+        Box<Result<(Prepared, Candidate, Authority), String>>,
+    ),
 }
 #[derive(Clone, Copy)]
 pub enum Destination {
@@ -584,6 +587,7 @@ impl Remote {
                     }
                 }
                 Event::Ready(path, result) => {
+                    let result = *result;
                     self.pending.remove(&path);
                     match result {
                         Ok((prepared, candidate, restored)) => {
@@ -831,7 +835,7 @@ impl Remote {
                 )?;
                 Ok((prepared, candidate, restored))
             })();
-            let _ = tx.send(Event::Ready(path, result));
+            let _ = tx.send(Event::Ready(path, Box::new(result)));
         });
         available
     }

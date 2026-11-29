@@ -539,19 +539,18 @@ fn semantic_snapshot(value: &Value) -> Value {
         }
     }
     let mut value = value.clone();
-    if value["amp"]["fade_state"] == "running" {
-        if let Some(amp) = value["amp"].as_object_mut() {
-            amp.remove("crossfader");
-        }
+    if value["amp"]["fade_state"] == "running"
+        && let Some(amp) = value["amp"].as_object_mut()
+    {
+        amp.remove("crossfader");
     }
     clean(&mut value);
     if value["clock"]
         .as_object()
         .is_some_and(|clock| clock.is_empty())
+        && let Some(root) = value.as_object_mut()
     {
-        if let Some(root) = value.as_object_mut() {
-            root.remove("clock");
-        }
+        root.remove("clock");
     }
     value
 }

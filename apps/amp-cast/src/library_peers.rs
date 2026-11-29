@@ -72,7 +72,7 @@ fn verify_signature(key: &str, message: &str, encoded: &str) -> bool {
         return false;
     }
     let mut bytes = [0u8; 32];
-    for (index, chunk) in encoded.as_bytes().chunks_exact(2).enumerate() {
+    for (index, chunk) in encoded.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         let Some(high) = (chunk[0] as char).to_digit(16) else {
             return false;
         };
@@ -522,11 +522,11 @@ struct Inbound {
 impl Drop for Inbound {
     fn drop(&mut self) {
         if let (Some(manager), Some(host)) = (self.manager.upgrade(), self.host.upgrade()) {
-            if let Some(peer) = manager.peers.lock().unwrap().get_mut(&self.id) {
-                if peer.inbound_generation == self.generation {
-                    peer.inbound = 0;
-                    peer.inbound_cancel.take();
-                }
+            if let Some(peer) = manager.peers.lock().unwrap().get_mut(&self.id)
+                && peer.inbound_generation == self.generation
+            {
+                peer.inbound = 0;
+                peer.inbound_cancel.take();
             }
             manager.status(&host);
         }

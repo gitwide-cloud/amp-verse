@@ -741,10 +741,8 @@ fn session_with_limits(
             wire.send(HEARTBEAT, "receiver-0", json!({"type":"PING"}))?;
             ping = Instant::now();
         }
-        if stopping.is_none() {
-            if buffering.is_some_and(|t| t.elapsed() > limits.buffering) {
-                return Err("Google speaker buffered for too long. Check its LAN access and restart this Cast output.".into());
-            }
+        if stopping.is_none() && buffering.is_some_and(|t| t.elapsed() > limits.buffering) {
+            return Err("Google speaker buffered for too long. Check its LAN access and restart this Cast output.".into());
         }
         let Some((namespace, value)) = wire.receive()? else {
             continue;
