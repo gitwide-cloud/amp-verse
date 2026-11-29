@@ -3,7 +3,7 @@ use eframe::egui;
 use serde::Deserialize;
 #[path = "cast_identity.rs"]
 mod identity;
-use identity::{ReceiverReport, RouteProbe, render_cast_route};
+use identity::{RouteProbe, render_cast_route};
 use std::{sync::mpsc, time::Duration};
 
 #[derive(Default, Deserialize)]
@@ -194,7 +194,6 @@ enum Command {
     Refresh,
     Play(String),
     Share,
-    ReceiverState(ReceiverReport),
 }
 struct Update {
     generation: u64,
@@ -227,8 +226,8 @@ pub struct Dashboard {
     station_routes_rx: Option<mpsc::Receiver<RouteProbe>>,
     last_route_poll: Option<std::time::Instant>,
     receiver_sender_id: String,
-    last_receiver_report: Option<std::time::Instant>,
-    reported_receiver: Option<String>,
+    receiver_publisher: Option<identity::ReceiverPublisher>,
+    source_contexts: Vec<identity::SourceContext>,
     busy: bool,
     message: String,
     last_poll_error: Option<String>,
@@ -292,8 +291,8 @@ impl Default for Dashboard {
                     .unwrap_or_default()
                     .as_nanos()
             ),
-            last_receiver_report: None,
-            reported_receiver: None,
+            receiver_publisher: None,
+            source_contexts: Vec::new(),
             busy: false,
             last_poll_error: None,
             message:
@@ -543,13 +542,6 @@ impl Dashboard {
                                 .collect::<String>();
                             client.control(&format!("smart/playlists/{id}/play"))
                         }
-                        Command::ReceiverState(ref report) => {
-                            // Optional status publication never changes station playback,
-                            // never shares credentials with another discovered endpoint,
-                            // and does not make a receiver monitor error a player error.
-                            let _ = client.report_receiver(report);
-                            continue;
-                        }
                         Command::Share => client.control("smart/enable"),
                         _ => Ok(()),
                     };
@@ -651,6 +643,12 @@ impl Dashboard {
                         self.listen_after_play = false;
                         self.message = error;
                     }
+                    identity::remember_source(
+                        &mut self.source_contexts,
+                        &self.connected_address,
+                        &self.connected_password,
+                        &snapshot.status,
+                    );
                     self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
@@ -962,6 +960,17 @@ impl Dashboard {
                         }
                         if let Some((source, receiver)) = self.dlna.active_route()
                             && source == server.address
+                            && !self.station_routes.iter().any(|route| {
+                                route.address == source
+                                    && route.checked_at.elapsed() <= Duration::from_secs(12)
+                                    && route.casting.as_ref().is_some_and(|casting| {
+                                        casting.outputs.iter().any(|output| {
+                                            output.protocol == "dlna"
+                                                && output.receiver_name == receiver
+                                                && output.active()
+                                        })
+                                    })
+                            })
                         {
                             ui.colored_label(
                                 egui::Color32::LIGHT_GREEN,
@@ -1146,6 +1155,13 @@ impl Dashboard {
                 }
                 if let Some((source, receiver)) = self.dlna.active_route()
                     && source == self.connected_address
+                    && !snapshot.status.casting.as_ref().is_some_and(|casting| {
+                        casting.outputs.iter().any(|output| {
+                            output.protocol == "dlna"
+                                && output.receiver_name == receiver
+                                && output.active()
+                        })
+                    })
                 {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(egui::Color32::LIGHT_GREEN, "● DLNA");

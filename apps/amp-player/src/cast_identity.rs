@@ -302,6 +302,9 @@ impl Client {
         if identity.as_ref() != Some(&(report.server_id.clone(), report.station_id.clone())) {
             return Ok(());
         }
+        if !self.report_identity_matches(report) {
+            return Ok(());
+        }
         self.agent.post(format!("{}/api/casting/receiver-state",self.base))
             .header("x-amp-password", &self.password)
             .header("x-amp-server", &report.server_id)
@@ -313,54 +316,148 @@ impl Client {
         Ok(())
     }
 }
+
+#[derive(Clone, PartialEq)]
+pub(super) struct SourceContext {
+    address: String,
+    password: String,
+    server_id: String,
+    station_id: String,
+}
+pub(super) fn remember_source(
+    contexts: &mut Vec<SourceContext>,
+    address: &str,
+    password: &str,
+    status: &Status,
+) {
+    if !status
+        .casting
+        .as_ref()
+        .is_some_and(|casting| casting.bound_to(&status.server_id, &status.station_id))
+    {
+        return;
+    }
+    contexts.retain(|old| old.address != address);
+    if contexts.len() == 16 {
+        contexts.remove(0);
+    }
+    contexts.push(SourceContext {
+        address: address.into(),
+        password: password.into(),
+        server_id: status.server_id.clone(),
+        station_id: status.station_id.clone(),
+    });
+}
+pub(super) struct ReceiverPublisher {
+    observer: crate::dlna::RouteObserver,
+    context: SourceContext,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl Drop for ReceiverPublisher {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+impl ReceiverPublisher {
+    fn matches(&self, observer: &crate::dlna::RouteObserver, context: &SourceContext) -> bool {
+        self.observer.same_route(observer) && self.context == *context
+    }
+    fn start(
+        observer: crate::dlna::RouteObserver,
+        context: SourceContext,
+        sender_id: String,
+    ) -> Self {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result = Self {
+            observer: observer.clone(),
+            context: context.clone(),
+            cancel: cancel.clone(),
+        };
+        std::thread::spawn(move || {
+            let Ok(client) = Client::new(&context.address, context.password.clone()) else {
+                return;
+            };
+            *client.identity.lock().unwrap() =
+                Some((context.server_id.clone(), context.station_id.clone()));
+            loop {
+                let ending = cancel.load(std::sync::atomic::Ordering::Relaxed);
+                let report = ReceiverReport {
+                    address: context.address.clone(),
+                    server_id: context.server_id.clone(),
+                    station_id: context.station_id.clone(),
+                    sender_id: sender_id.clone(),
+                    receiver_name: observer.receiver().into(),
+                    playing: !ending && observer.confirmed(),
+                };
+                let _ = client.report_receiver(&report);
+                if ending {
+                    break;
+                }
+                for _ in 0..30 {
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+        result
+    }
+}
+impl Client {
+    fn report_identity_matches(&self, report: &ReceiverReport) -> bool {
+        use std::io::Read;
+        let Ok(mut response) = self.agent.get(format!("{}/api/status", self.base)).call() else {
+            return false;
+        };
+        let mut bytes = Vec::new();
+        if response
+            .body_mut()
+            .as_reader()
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > 65536
+        {
+            return false;
+        }
+        serde_json::from_slice::<Status>(&bytes).is_ok_and(|status| {
+            status.server_id == report.server_id
+                && status.station_id == report.station_id
+                && status
+                    .casting
+                    .as_ref()
+                    .is_some_and(|c| c.bound_to(&report.server_id, &report.station_id))
+        })
+    }
+}
 impl Dashboard {
     pub(super) fn report_verified_receiver(&mut self) {
-        if self
-            .last_receiver_report
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
-        {
-            return;
-        }
-        let Some(snapshot) = &self.snapshot else {
+        self.dlna.poll();
+        let Some(observer) = self.dlna.observer() else {
+            self.receiver_publisher = None;
             return;
         };
-        if !self
-            .last_snapshot_at
-            .is_some_and(|at| at.elapsed() <= Duration::from_secs(12))
-        {
-            return;
-        }
-        let Some(casting) = &snapshot.status.casting else {
-            return;
-        };
-        if !casting.bound_to(&snapshot.status.server_id, &snapshot.status.station_id) {
-            return;
-        }
-        let current = self
-            .dlna
-            .active_route()
-            .filter(|(address, _)| *address == self.connected_address)
-            .map(|(_, receiver)| receiver.to_owned());
-        let Some(receiver_name) = current
-            .as_ref()
-            .or(self.reported_receiver.as_ref())
+        let Some(context) = self
+            .source_contexts
+            .iter()
+            .find(|context| context.address == observer.authority())
             .cloned()
         else {
             return;
         };
-        let report = ReceiverReport {
-            address: self.connected_address.clone(),
-            server_id: snapshot.status.server_id.clone(),
-            station_id: snapshot.status.station_id.clone(),
-            sender_id: self.receiver_sender_id.clone(),
-            receiver_name,
-            playing: current.is_some(),
-        };
-        if let Some(tx) = &self.tx
-            && tx.send(Command::ReceiverState(report)).is_ok()
+        if self
+            .receiver_publisher
+            .as_ref()
+            .is_some_and(|current| current.matches(&observer, &context))
         {
-            self.last_receiver_report = Some(std::time::Instant::now());
-            self.reported_receiver = current;
+            return;
         }
+        self.receiver_publisher = Some(ReceiverPublisher::start(
+            observer,
+            context,
+            self.receiver_sender_id.clone(),
+        ));
     }
 }
