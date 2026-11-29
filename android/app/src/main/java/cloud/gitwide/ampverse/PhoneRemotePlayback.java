@@ -35,7 +35,7 @@ final class PhoneRemotePlayback implements PhoneRemoteServer.Backend {
  }
 
  public JSONObject state()throws Exception{return onMain(()->{boolean ownedDj=dj();Player p=ownedDj?engine().decks[current(engine())]:player();MediaItem item=p.getCurrentMediaItem();boolean active=p.getPlayWhenReady()&&p.getPlaybackState()!=Player.STATE_ENDED||ownedDj&&engine().samplesActive();return new JSONObject().put("amp",new JSONObject().put("current_song",item==null?(ownedDj&&engine().samplesActive()?"Phone DJ pads":JSONObject.NULL):String.valueOf(item.mediaMetadata.title)).put("playback_state",active?"playing":item==null?"stopped":"paused").put("auto_dj_enabled",ownedDj&&engine().auto).put("master_level",ownedDj?engine().master:p.getVolume()).put("playlist",playlist.isEmpty()?JSONObject.NULL:playlist)).put("decks",new JSONArray());});}
- public JSONArray playlists()throws Exception{JSONArray saved=PhonePlaylists.read(context),result=new JSONArray();for(int i=0;i<Math.min(saved.length(),256);i++){JSONObject list=saved.getJSONObject(i);result.put(new JSONObject().put("id",list.getString("id")).put("name",list.optString("name","Playlist")).put("kind",list.optBoolean("smart")?"smart":"regular"));}return result;}
+ public JSONArray playlists()throws Exception{JSONArray saved=PhonePlaylists.read(context),result=new JSONArray();for(int i=0;i<Math.min(saved.length(),256);i++){JSONObject list=saved.getJSONObject(i);result.put(new JSONObject().put("id",list.getString("id")).put("name",list.optString("name","Playlist")+(list.has("_sync_envelope")?" · Server":"")).put("source_mode",list.has("_sync_envelope")?"server":"phone").put("kind",list.optBoolean("smart")?"smart":"regular"));}return result;}
 
  public void command(JSONObject c)throws Exception{command(c,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(3500));}
  public void command(JSONObject c,long deadline)throws Exception{
@@ -54,7 +54,7 @@ final class PhoneRemotePlayback implements PhoneRemoteServer.Backend {
  private Resolved resolvePlaylist(String id,java.util.function.BooleanSupplier wanted)throws Exception{
   JSONArray lists=PhonePlaylists.read(context);JSONObject chosen=null;for(int i=0;i<lists.length();i++)if(id.equals(lists.getJSONObject(i).optString("id"))){chosen=lists.getJSONObject(i);break;}
   if(chosen==null)throw new java.io.IOException("Playlist is unavailable");PlaylistSync.StreamedPlaylist prepared=null;
-  try{List<MediaItem> items;if(chosen.has("_sync_envelope")&&LibraryOffline.saved(context,chosen)==null){prepared=PlaylistSync.stream(context,chosen,wanted);items=prepared.items;}else items=PhonePlaylists.tracks(context,chosen);
+  try{List<MediaItem> items;if(chosen.has("_sync_envelope")){prepared=PlaylistSync.stream(context,chosen,wanted);items=prepared.items;}else items=PhonePlaylists.tracks(context,chosen);
    if(items.isEmpty()||items.size()>2000)throw new java.io.IOException("Choose an available playlist with at most 2000 songs");
    return new Resolved(chosen,items,prepared);
   }catch(Exception failure){if(prepared!=null)PrivateLibraryPlayback.discard(prepared.token);throw failure;}
