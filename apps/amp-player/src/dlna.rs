@@ -3,7 +3,11 @@ use eframe::egui;
 use std::io::Read;
 use std::{
     net::UdpSocket,
-    sync::mpsc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 #[derive(Clone, Debug)]
@@ -106,12 +110,17 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
-fn soap(device: &Renderer, action: &str, arguments: &str) -> Result<(), String> {
+fn soap(device: &Renderer, action: &str, arguments: &str) -> Result<String, String> {
     let body = format!(
         r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{}"><InstanceID>0</InstanceID>{arguments}</u:{action}></s:Body></s:Envelope>"#,
         escape(&device.service)
     );
-    let mut response = crate::media_lookup::agent()
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(3)))
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut response = agent
         .post(&device.control)
         .header("Content-Type", "text/xml; charset=\"utf-8\"")
         .header("SOAPACTION", format!("\"{}#{action}\"", device.service))
@@ -136,9 +145,9 @@ fn soap(device: &Renderer, action: &str, arguments: &str) -> Result<(), String> 
             .unwrap_or("Unsupported action or audio format");
         return Err(format!("{} rejected {action}: {reason}", device.name));
     }
-    Ok(())
+    Ok(xml)
 }
-fn play(device: &Renderer, address: &str) -> Result<(), String> {
+fn play(device: &Renderer, address: &str) -> Result<String, String> {
     let url = crate::google_cast::stream_url(address, &device.host)?;
     let metadata = format!(
         r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="amp-live" parentID="0" restricted="1"><dc:title>AMP Verse live audio</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*">{}</res></item></DIDL-Lite>"#,
@@ -153,21 +162,101 @@ fn play(device: &Renderer, address: &str) -> Result<(), String> {
             escape(&metadata)
         ),
     )?;
-    soap(device, "Play", "<Speed>1</Speed>")
+    soap(device, "Play", "<Speed>1</Speed>")?;
+    Ok(url)
+}
+// A route is bound to the authority and stream actually sent, never the current UI selection.
+struct Route {
+    device: Renderer,
+    authority: String,
+    observation: Arc<Mutex<Option<Instant>>>,
+    cancel: Arc<AtomicBool>,
+}
+impl Drop for Route {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+fn transport_playing(device: &Renderer, expected_uri: &str) -> Result<bool, String> {
+    let xml = soap(device, "GetTransportInfo", "")?;
+    let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
+    let state = doc
+        .descendants()
+        .find(|n| n.tag_name().name() == "CurrentTransportState")
+        .and_then(|n| n.text())
+        .ok_or("Renderer omitted transport state")?;
+    if state != "PLAYING" {
+        return Ok(false);
+    }
+    let xml = soap(device, "GetMediaInfo", "")?;
+    let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
+    Ok(doc
+        .descendants()
+        .find(|n| n.tag_name().name() == "CurrentURI")
+        .and_then(|n| n.text())
+        == Some(expected_uri))
+}
+impl Route {
+    fn monitor(device: Renderer, authority: String, uri: String) -> Self {
+        let route = Self {
+            device,
+            authority,
+            observation: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let device = route.device.clone();
+        let observation = route.observation.clone();
+        let cancel = route.cancel.clone();
+        std::thread::spawn(move || {
+            while !cancel.load(Ordering::Relaxed) {
+                let confirmed = transport_playing(&device, &uri).unwrap_or(false);
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                *observation.lock().unwrap() = confirmed.then(Instant::now);
+                for _ in 0..20 {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+        route
+    }
+    fn confirmed(&self) -> bool {
+        !self.cancel.load(Ordering::Relaxed)
+            && self
+                .observation
+                .lock()
+                .unwrap()
+                .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(10))
+    }
+    fn invalidate(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        *self.observation.lock().unwrap() = None;
+    }
 }
 enum Update {
     Devices(Result<Vec<Renderer>, String>),
-    Played(Result<Renderer, String>),
+    Played(Result<Route, String>),
     Stopped(Result<(), String>),
 }
 #[derive(Default)]
 pub struct Output {
     devices: Vec<Renderer>,
     job: Option<mpsc::Receiver<Update>>,
-    active: Option<Renderer>,
+    active: Option<Route>,
     message: String,
 }
 impl Output {
+    pub fn active_route(&self) -> Option<(&str, &str)> {
+        self.active
+            .as_ref()
+            .filter(|route| route.confirmed())
+            .map(|route| (route.authority.as_str(), route.device.name.as_str()))
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, address: &str, running: bool) {
         if let Some(rx) = &self.job
             && let Ok(update) = rx.try_recv()
@@ -177,9 +266,9 @@ impl Output {
                     self.message = format!("{} DLNA renderers found", devices.len());
                     self.devices = devices;
                 }
-                Update::Played(Ok(device)) => {
-                    self.message = format!("Playing on {}", device.name);
-                    self.active = Some(device);
+                Update::Played(Ok(route)) => {
+                    self.message = format!("Checking playback on {}", route.device.name);
+                    self.active = Some(route);
                 }
                 Update::Stopped(Ok(())) => {
                     self.message = "DLNA output stopped".into();
@@ -220,11 +309,13 @@ impl Output {
             });
         }
         if let Some(device) = selected {
+            self.active = None;
             let address = address.to_owned();
             let (tx, rx) = mpsc::channel();
             self.job = Some(rx);
             std::thread::spawn(move || {
-                let result = play(&device, &address).map(|()| device);
+                let result =
+                    play(&device, &address).map(|uri| Route::monitor(device, address, uri));
                 let _ = tx.send(Update::Played(result));
             });
         }
@@ -233,14 +324,29 @@ impl Output {
                 .add_enabled(self.job.is_none(), egui::Button::new("Stop DLNA output"))
                 .clicked()
         {
-            let device = device.clone();
+            device.invalidate();
+            let device = device.device.clone();
             let (tx, rx) = mpsc::channel();
             self.job = Some(rx);
             std::thread::spawn(move || {
-                let _ = tx.send(Update::Stopped(soap(&device, "Stop", "")));
+                let _ = tx.send(Update::Stopped(soap(&device, "Stop", "").map(|_| ())));
             });
         }
         ui.label(&self.message);
+        if let Some(route) = &self.active {
+            if route.confirmed() {
+                ui.colored_label(
+                    egui::Color32::GREEN,
+                    format!("DLNA · {}", route.device.name),
+                );
+            } else {
+                ui.weak(format!(
+                    "DLNA · {} · playback not confirmed",
+                    route.device.name
+                ));
+            }
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
         if self.job.is_some() {
             ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -253,6 +359,117 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture(responses: Vec<String>) -> (Renderer, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for body in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':')
+                        && key.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).unwrap();
+                requests.push(String::from_utf8(bytes).unwrap());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+            requests
+        });
+        (
+            Renderer {
+                name: "Fixture speaker".into(),
+                control: format!("http://{address}/control"),
+                service: "urn:schemas-upnp-org:service:AVTransport:1".into(),
+                host: "127.0.0.1".into(),
+            },
+            worker,
+        )
+    }
+    fn state_xml(state: &str) -> String {
+        format!("<root><CurrentTransportState>{state}</CurrentTransportState></root>")
+    }
+    #[test]
+    fn receiver_state_and_exact_media_uri_are_required_for_playing() {
+        for state in [
+            "STOPPED",
+            "PAUSED_PLAYBACK",
+            "TRANSITIONING",
+            "NO_MEDIA_PRESENT",
+        ] {
+            let (device, worker) = fixture(vec![state_xml(state)]);
+            assert!(!transport_playing(&device, "http://station:8787/listen.mp3").unwrap());
+            assert!(worker.join().unwrap()[0].contains("GetTransportInfo"));
+        }
+        for (uri, expected) in [
+            ("http://station:8787/listen.mp3", true),
+            ("http://other:8787/listen.mp3", false),
+        ] {
+            let (device, worker) = fixture(vec![
+                state_xml("PLAYING"),
+                format!("<root><CurrentURI>{uri}</CurrentURI></root>"),
+            ]);
+            assert_eq!(
+                transport_playing(&device, "http://station:8787/listen.mp3").unwrap(),
+                expected
+            );
+            assert!(worker.join().unwrap()[1].contains("GetMediaInfo"));
+        }
+        let (device, worker) = fixture(vec!["<root/>".into()]);
+        assert!(transport_playing(&device, "http://station:8787/listen.mp3").is_err());
+        worker.join().unwrap();
+        let (device, worker) = fixture(vec![
+            "<root><Fault><faultstring>Unavailable</faultstring></Fault></root>".into(),
+        ]);
+        assert!(transport_playing(&device, "http://station:8787/listen.mp3").is_err());
+        worker.join().unwrap();
+    }
+    #[test]
+    fn confirmed_route_preserves_sent_authority_and_expires_without_ui_polling() {
+        let (device, worker) = fixture(vec![
+            state_xml("PLAYING"),
+            "<root><CurrentURI>http://original:8787/listen.mp3</CurrentURI></root>".into(),
+        ]);
+        let confirmed = transport_playing(&device, "http://original:8787/listen.mp3").unwrap();
+        worker.join().unwrap();
+        let route = Route {
+            device,
+            authority: "original:8787".into(),
+            observation: Arc::new(Mutex::new(confirmed.then(Instant::now))),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let output = Output {
+            active: Some(route),
+            ..Output::default()
+        };
+        assert_eq!(
+            output.active_route(),
+            Some(("original:8787", "Fixture speaker"))
+        );
+        // A newly selected station must compare against this authority, not relabel this route.
+        assert_ne!(output.active_route().unwrap().0, "new-selection:8787");
+        let route = output.active.as_ref().unwrap();
+        *route.observation.lock().unwrap() = Some(Instant::now() - Duration::from_secs(11));
+        assert!(output.active_route().is_none());
+        *route.observation.lock().unwrap() = Some(Instant::now());
+        route.invalidate();
+        assert!(output.active_route().is_none());
+    }
     #[test]
     fn sends_standard_transport_requests_to_real_http_endpoint() {
         use std::io::{BufRead, BufReader, Write};
