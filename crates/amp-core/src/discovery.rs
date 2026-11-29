@@ -13,6 +13,8 @@ pub struct Advertisement {
     pub server_id: String,
     pub station_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_label: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
@@ -25,6 +27,18 @@ impl Advertisement {
             && !self.station_id.is_empty()
             && self.port > 0
             && self.name.len() <= 256
+            && self.host_label.len() <= 256
+            && !self.host_label.chars().any(char::is_control)
+            && !self.host_label.contains("://")
+            && !self.host_label.contains('/')
+            && !self.host_label.contains(char::from(92))
+            && !self.host_label.contains('@')
+            && !self.host_label.contains('?')
+            && !self.host_label.contains('=')
+            && !self.host_label.split_whitespace().any(|part| {
+                part.trim_matches(['[', ']', '(', ')', ',', ';']).parse::<std::net::IpAddr>().is_ok()
+                    || part.trim_matches(['(', ')', ',', ';']).parse::<SocketAddr>().is_ok()
+            })
             && self.paths.len() <= 8
             && self.paths.iter().all(|path| {
                 path.strip_prefix("http://")
@@ -95,6 +109,14 @@ mod tests {
         let bytes=br#"{"protocol":1,"service":"amp-cast","server_id":"s","station_id":"t","name":"Home","port":8787}"#;
         let legacy = parse_reply(bytes, "192.168.1.227:18787".parse().unwrap()).unwrap();
         assert!(legacy.info.paths.is_empty());
+        assert!(legacy.info.host_label.is_empty());
+        assert!(
+            !serde_json::to_value(&legacy.info)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("host_label")
+        );
         let mut info = legacy.info;
         info.paths = vec!["http://192.168.1.93:8787".into()];
         let parsed = parse_reply(
@@ -117,6 +139,39 @@ mod tests {
         }
     }
     #[test]
+    fn host_identity_is_additive_bounded_and_display_only() {
+        let peer = "192.168.1.50:18787".parse().unwrap();
+        let legacy = br#"{"protocol":1,"service":"amp-cast","server_id":"s","station_id":"t","name":"AMP Radio","port":8787}"#;
+        let mut info = parse_reply(legacy, peer).unwrap().info;
+        for host in ["OFFICECOMP", "Sager", &"x".repeat(256)] {
+            info.host_label = host.into();
+            let found = parse_reply(&serde_json::to_vec(&info).unwrap(), peer).unwrap();
+            assert_eq!(found.info.host_label, host);
+            assert_eq!(found.info.name, "AMP Radio");
+            assert_eq!(found.address, "192.168.1.50:8787");
+        }
+        for host in [
+            "http://other/private",
+            "192.168.1.2",
+            "Office (192.168.1.2)",
+            "192.168.1.2:8787",
+            "[::1]",
+            "user@example.com",
+            "bad\nname",
+            &"x".repeat(257),
+        ] {
+            info.host_label = host.into();
+            assert!(
+                parse_reply(&serde_json::to_vec(&info).unwrap(), peer).is_none(),
+                "{host}"
+            );
+        }
+        info.host_label = "OFFICECOMP".into();
+        let mut with_unknown = serde_json::to_value(info).unwrap();
+        with_unknown["future_optional_field"] = serde_json::json!(true);
+        assert!(parse_reply(&serde_json::to_vec(&with_unknown).unwrap(), peer).is_some());
+    }
+    #[test]
     fn discovery_uses_reply_peer_not_an_advertised_url() {
         let reply = Advertisement {
             protocol: 1,
@@ -124,6 +179,7 @@ mod tests {
             server_id: "server-a".into(),
             station_id: "station-a".into(),
             name: "Home radio".into(),
+            host_label: "OFFICECOMP".into(),
             port: 8787,
             paths: vec!["http://192.168.1.93:8787".into()],
         };

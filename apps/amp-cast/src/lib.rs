@@ -214,6 +214,10 @@ impl Cast {
         })
     }
 }
+/// Human computer identity shared by public status and LAN discovery.
+pub fn host_label() -> String {
+    casting::host_label()
+}
 pub fn router(cast: Arc<Cast>) -> Router {
     Router::new()
         .merge(updater::routes())

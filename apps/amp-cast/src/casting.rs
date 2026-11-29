@@ -40,7 +40,7 @@ pub(super) fn safe_label(value: &str, fallback: &str) -> String {
         value.into()
     }
 }
-fn host_label() -> String {
+pub(super) fn host_label() -> String {
     let host = std::env::var("COMPUTERNAME")
         .ok()
         .or_else(|| std::env::var("HOSTNAME").ok())

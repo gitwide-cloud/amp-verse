@@ -93,6 +93,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     server_id: config.server_id.clone(),
                     station_id: config.station_id.clone(),
                     name: config.station_name.chars().take(64).collect(),
+                    host_label: amp_cast::host_label(),
                     port: advertised_port,
                     paths,
                 })?;
