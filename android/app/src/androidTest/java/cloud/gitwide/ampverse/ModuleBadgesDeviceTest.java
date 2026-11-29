@@ -1,0 +1,38 @@
+package cloud.gitwide.ampverse;
+
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.core.graphics.ColorUtils;
+import org.json.JSONObject;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class ModuleBadgesDeviceTest {
+ private static JSONObject entry()throws Exception{return new JSONObject().put("api",1).put("min_core",34).put("min_sdk",28).put("version_code",BuildConfig.VERSION_CODE).put("version",BuildConfig.VERSION_NAME);}
+ private static void fixture(ModuleManager manager)throws Exception{
+  manager.rows.removeAllViews();JSONObject entry=entry();PackageInfo older=new PackageInfo();older.setLongVersionCode(BuildConfig.VERSION_CODE-1);older.versionName="Previous version";
+  manager.addCard("dj",entry,null,true);manager.addCard("lab",entry,older,true);manager.addCard("podcasts",entry,null,false);
+ }
+ private static void verify(ModuleManager manager){
+  assertTrue("Manager must be attached to the visible dialog",manager.isAttachedToWindow());
+  String[] ids={"dj","lab","podcasts"},labels={"Installed","Update available","Available"};
+  for(int i=0;i<ids.length;i++){TextView badge=manager.findViewWithTag("addon-status-"+ids[i]);assertNotNull(badge);assertEquals(labels[i],badge.getText().toString());assertNotNull(badge.getCompoundDrawables()[0]);int fill=((GradientDrawable)badge.getBackground()).getColor().getDefaultColor();assertTrue("Badge text contrast",ColorUtils.calculateContrast(badge.getCurrentTextColor(),fill)>=4.5);assertFalse("Informational badge is not a misleading button",badge.isClickable());if(badge.getLayout()!=null)assertTrue("Badge text not clipped",badge.getHeight()>=badge.getLayout().getHeight()+badge.getCompoundPaddingTop()+badge.getCompoundPaddingBottom());}
+  for(Button tab:manager.tabs)assertNotEquals("Installed",tab.getText().toString());
+ }
+ @Test public void allStatusesAreVisibleWithoutAnInstalledTabAndSurviveLargerText()throws Exception{
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();final Configuration[] original=new Configuration[1];final ModuleManager[] manager=new ModuleManager[1];final android.app.AlertDialog[] dialog=new android.app.AlertDialog[1];
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
+   try{
+    screen.onActivity(a->{original[0]=new Configuration(a.getResources().getConfiguration());ModuleManager view=new ModuleManager(a,false);manager[0]=view;ScrollView scroll=new ScrollView(a);scroll.addView(view);dialog[0]=new android.app.AlertDialog.Builder(a).setTitle("AMP Add-ons").setView(scroll).setPositiveButton("Done",null).show();});
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();screen.onActivity(a->{try{fixture(manager[0]);}catch(Exception error){throw new AssertionError(error);}});InstrumentationRegistry.getInstrumentation().waitForIdleSync();screen.onActivity(a->verify(manager[0]));CardScreenshots.capture("addon-status-badges.png");
+    screen.onActivity(a->{try{Configuration large=new Configuration(original[0]);large.fontScale=1.3f;a.getResources().updateConfiguration(large,a.getResources().getDisplayMetrics());fixture(manager[0]);int width=Math.round(340*a.getResources().getDisplayMetrics().density);manager[0].measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));manager[0].layout(0,0,width,manager[0].getMeasuredHeight());verify(manager[0]);}catch(Exception error){throw new AssertionError(error);}});CardScreenshots.capture("addon-status-large-text.png");
+   }finally{screen.onActivity(a->{if(dialog[0]!=null)dialog[0].dismiss();if(original[0]!=null)a.getResources().updateConfiguration(original[0],a.getResources().getDisplayMetrics());});}
+  }
+ }
+}
