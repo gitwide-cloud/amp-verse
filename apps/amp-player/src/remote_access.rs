@@ -227,9 +227,10 @@ mod tests {
                         modifiers: Default::default(),
                     });
                 }
-                let _ = ctx.run_ui(input, |ui| {
+                let mut output = ctx.run_ui(input, |ui| {
                     point = remote_access_launcher(ui).rect.center();
                 });
+                output.textures_delta.clear();
             }
             let owner = ctx.viewport_id();
             let opened = ctx.data(|data| {
