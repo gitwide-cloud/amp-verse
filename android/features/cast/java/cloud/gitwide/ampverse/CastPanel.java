@@ -63,7 +63,16 @@ class CastPanel extends LinearLayout {
     private final java.util.List<TextView> feedbackViews=new java.util.ArrayList<>();
     private String stationName="AMP Cast";
     private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable poll=new Runnable(){public void run(){if(closed)return;refreshDiscoveredBadges();if(!busy&&!polling){if(client!=null&&verified)refresh(false);else resumeConnection();}handler.postDelayed(this,3000);}};
+    private StatusEventStream statusEvents;
+    private boolean restoredOnce;
+    private void closeStatusEvents(){StatusEventStream old=statusEvents;statusEvents=null;if(old!=null)old.close();}
+    private void startStatusEvents(CastClient selected,JSONObject initial){
+        closeStatusEvents();final StatusEventStream[] source=new StatusEventStream[1];
+        source[0]=new StatusEventStream(selected.base,initial.optString("server_id"),initial.optString("station_id"),new StatusEventStream.Listener(){
+            public void state(JSONObject snapshot){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;try{render(snapshot,new JSONObject().put("tracks",tracks));enabled(true);}catch(Exception error){report(error.getMessage());}});}
+            public void disconnected(String message){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;verified=false;pollFailed=true;enabled(true);status.setText(message);});}
+        });statusEvents=source[0];source[0].start();
+    }
     CastPanel(Activity activity,Appearance colors,Listener listener) {
         super(activity);this.activity=activity;this.colors=colors;this.listener=listener;this.hostSession=CastHostSession.get(activity);
         setOrientation(VERTICAL);setPadding(dp(10),dp(10),dp(10),dp(10));setBackground(Chrome.panel(colors,false));
@@ -129,7 +138,6 @@ class CastPanel extends LinearLayout {
         if(saved!=null){address.setText(saved.base);status.setText("Reconnecting to selected host…");now.setText("Your selected server");}
         watchNetwork();
         handler.post(this::resumeConnection);
-        handler.postDelayed(poll,3000);
     }
     /** Cards expose the common listening path; existing administrative tools stay intact below. */
     private void buildDeviceCards(){
@@ -241,34 +249,20 @@ class CastPanel extends LinearLayout {
     private void connect(){connect(null);}
     private void connect(String expectedIdentity){
         if(busy||closed)return;
-        final long selectionGeneration=hostSession.selection.generation();final String url=address.getText().toString(),secret=password.getText().toString();client=null;casting=null;verified=false;running=false;preparing=false;passwordRequired=false;authRejected=false;sharingVisible=false;pollFailed=false;recoveryFeedback=null;sharedFeedback.setText("");hostError="";sharedFingerprint="";serverOutputRunning=false;stationName="AMP Cast";tracks=new JSONArray();sharedLists.removeAllViews();now.setText("No station selected");for(TextView feedback:feedbackViews)feedback.setText("");hostLaunchSupported=false;serverOutputSupported=false;playlistSupported=false;enabled(false);
+        closeStatusEvents();restoredOnce=true;final long selectionGeneration=hostSession.selection.generation();final String url=address.getText().toString(),secret=password.getText().toString();client=null;casting=null;verified=false;running=false;preparing=false;passwordRequired=false;authRejected=false;sharingVisible=false;pollFailed=false;recoveryFeedback=null;sharedFeedback.setText("");hostError="";sharedFingerprint="";serverOutputRunning=false;stationName="AMP Cast";tracks=new JSONArray();sharedLists.removeAllViews();now.setText("No station selected");for(TextView feedback:feedbackViews)feedback.setText("");hostLaunchSupported=false;serverOutputSupported=false;playlistSupported=false;enabled(false);
         work(()->{CastClient initial=new CastClient(url,secret);JSONObject first=initial.connect();verifyIdentity(first,expectedIdentity);String restored=secret;
             if(restored.isEmpty())try{restored=ModuleRpc.call(activity,"playlist_sync_access",new JSONObject().put("base",initial.base).put("server_id",first.getString("server_id")).put("library_id",first.getString("library_id"))).getString("password");}catch(Exception unavailable){}
             final CastClient candidate=restored.equals(secret)?initial:new CastClient(url,restored);final JSONObject snapshot=candidate==initial?first:candidate.connect();verifyIdentity(snapshot,expectedIdentity);JSONObject list=candidate.playlist(),manifest=sharedManifest(candidate,snapshot);
-            activity.runOnUiThread(()->{if(closed||!hostSession.selection.current(selectionGeneration))return;client=candidate;connectionFields.setVisibility(GONE);hostSession.remember(candidate,snapshot.optString("server_id"),snapshot.optString("station_id"));renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));render(snapshot,list);renderShared(manifest);libraryView.bind(candidate,snapshot);});return "Host connected. Public listening is independent of admin access; no playback was started.";});
+            activity.runOnUiThread(()->{if(closed||!hostSession.selection.current(selectionGeneration))return;client=candidate;connectionFields.setVisibility(GONE);hostSession.remember(candidate,snapshot.optString("server_id"),snapshot.optString("station_id"));renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));render(snapshot,list);renderShared(manifest);libraryView.bind(candidate,snapshot);startStatusEvents(candidate,snapshot);});return "Host connected. Public listening is independent of admin access; no playback was started.";});
     }
     private void readStatus(CastClient selected)throws Exception {
         JSONObject snapshot=selected.status(),list=selected.playlist(),manifest=sharedManifest(selected,snapshot);
-        activity.runOnUiThread(()->{if(!closed&&client==selected){render(snapshot,list);renderShared(manifest);}});
+        activity.runOnUiThread(()->{if(!closed&&client==selected){render(snapshot,list);renderShared(manifest);startStatusEvents(selected,snapshot);}});
     }
-    private void postAndRefresh(CastClient selected,String path,JSONObject body)throws Exception {selected.post(path,body);readStatus(selected);}
+    private void postAndRefresh(CastClient selected,String path,JSONObject body)throws Exception {selected.post(path,body);}
     void refresh(){refresh(true);}
-    private void refresh(boolean foreground){
-        final CastClient selected=client;if(selected==null)return;
-        if(foreground){work(()->{readStatus(selected);return "Host status refreshed.";});return;}
-        if(polling||busy||closed)return;polling=true;final long version=operationVersion;
-        worker.execute(()->{
-            JSONObject snapshot=null,list=null,manifest=null;Exception failure=null;
-            try{snapshot=selected.status();list=selected.playlist();manifest=sharedManifest(selected,snapshot);}catch(Exception e){failure=e;}
-            final JSONObject state=snapshot,tracks=list,shared=manifest;final Exception error=failure;
-            activity.runOnUiThread(()->{polling=false;if(closed||client!=selected||version!=operationVersion)return;
-                if(error!=null){verified=false;pollFailed=true;hostSession.selection.failed(android.os.SystemClock.elapsedRealtime());reportTo("Host status unavailable: "+error.getMessage(),null);}
-                else {boolean recovered=!verified||pollFailed;pollFailed=false;render(state,tracks);renderShared(shared);if(recovered){reportTo("Host connection recovered. Status is current; no command was repeated."+(hostError.isEmpty()?"":"\nHost program: "+hostError),recoveryFeedback);recoveryFeedback=null;}}
-                enabled(client!=null);
-            });
-        });
-    }
-    private void command(boolean launch){final CastClient selected=client;if(selected==null||!verified||(launch&&!playlistSupported))return;work(()->{selected.command(launch);JSONObject snapshot=selected.status(),list=selected.playlist();activity.runOnUiThread(()->{if(!closed&&client==selected)render(snapshot,list);});return launch?"Start requested; see current host state.":"Stop requested; see current host state.";});}
+    private void refresh(boolean foreground){final CastClient selected=client;if(selected==null){restoredOnce=false;resumeConnection();return;}work(()->{readStatus(selected);return "Host reconnected to live updates.";});}
+    private void command(boolean launch){final CastClient selected=client;if(selected==null||!verified||(launch&&!playlistSupported))return;work(()->{selected.command(launch);return launch?"Start requested; awaiting host event.":"Stop requested; awaiting host event.";});}
     private void render(JSONObject snapshot,JSONObject list){
         verified=true;pollFailed=false;hostSession.selection.recovered();
         casting=CastIdentity.read(snapshot);
@@ -319,10 +313,10 @@ class CastPanel extends LinearLayout {
     }
     /** A screen can be replaced at any time. Reverify, never replay a command or auto-listen. */
     void resumeConnection(){
-        if(closed||busy||polling)return;
-        final CastHostSelection.Host saved=hostSession.selection.selected();
-        if(saved==null||!hostSession.selection.retryDue(android.os.SystemClock.elapsedRealtime()))return;
-        if(client!=null&&verified){refresh(false);return;}
+        if(closed||busy||polling||restoredOnce)return;
+        restoredOnce=true;final CastHostSelection.Host saved=hostSession.selection.selected();
+        if(saved==null)return;
+        if(client!=null&&verified)return;
         polling=true;verified=false;enabled(client!=null);
         final long generation=hostSession.selection.generation(),version=operationVersion;
         worker.execute(()->{
@@ -345,12 +339,12 @@ class CastPanel extends LinearLayout {
                 if(closed||version!=operationVersion||!hostSession.selection.current(generation))return;
                 if(error!=null){
                     verified=false;pollFailed=true;hostSession.selection.failed(android.os.SystemClock.elapsedRealtime());
-                    status.setText("Selected host retained · reconnecting automatically. "+error.getMessage());
+                    status.setText("Selected host retained · reconnect explicitly. "+error.getMessage());
                     now.setText("Your selected server is temporarily unavailable");
                 }else{
                     client=restored;address.setText(restored.base);
                     hostSession.remember(restored,state.optString("server_id"),state.optString("station_id"));
-                    render(state,items);renderShared(shared);libraryView.bind(restored,state);
+                    render(state,items);renderShared(shared);libraryView.bind(restored,state);startStatusEvents(restored,state);
                     status.setText("Selected host reconnected. No playback was started or repeated.");
                 }
                 enabled(client!=null);
@@ -358,7 +352,7 @@ class CastPanel extends LinearLayout {
         });
     }
     private void disconnectHost(){
-        operationVersion++;hostSession.disconnect();client=null;casting=null;verified=false;running=false;preparing=false;
+        closeStatusEvents();restoredOnce=true;operationVersion++;hostSession.disconnect();client=null;casting=null;verified=false;running=false;preparing=false;
         password.setText("");address.setText("");sharedLists.removeAllViews();sharedFingerprint="";sharingVisible=false;
         tracks=new JSONArray();renderQueue();libraryView.setVisibility(GONE);renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));now.setText("No station selected");enabled(false);
         status.setText("Host selection cleared. Existing phone playback and server playback were not changed.");
@@ -371,7 +365,7 @@ class CastPanel extends LinearLayout {
                     if(closed)return;
                     android.net.Network active=connectivity.getActiveNetwork();
                     String signature=active==null?"offline":active.toString();
-                    if(hostSession.selection.networkChanged(signature)){verified=false;resumeConnection();}
+                    if(hostSession.selection.networkChanged(signature)){closeStatusEvents();verified=false;restoredOnce=false;if(active!=null)resumeConnection();else{status.setText("Network disconnected. Current audio was kept.");enabled(client!=null);}}
                 });}
                 @Override public void onAvailable(android.net.Network network){changed();}
                 @Override public void onLost(android.net.Network network){changed();}
@@ -438,5 +432,5 @@ class CastPanel extends LinearLayout {
         try{activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP Library").putExtra("library_tab",offline?"Offline":"Playlists"));}
         catch(android.content.ActivityNotFoundException missing){Toast.makeText(activity,"Open AMP Player to manage Library playlists and downloads.",Toast.LENGTH_LONG).show();}
     }
-    void close(){invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
+    void close(){closeStatusEvents();invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
 }
