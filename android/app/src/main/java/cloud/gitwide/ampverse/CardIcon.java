@@ -12,6 +12,7 @@ final class CardIcon extends Drawable {
     @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/32f,getBounds().height()/32f);paint.setColor(color);paint.setStrokeWidth(1.7f);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStyle(Paint.Style.STROKE);
         if(kind.equals("spectrum")){paint.setStyle(Paint.Style.FILL);int[] heights={1,2,4,6,4,8,12,16,13,10,7,5,3,2};for(int i=0;i<heights.length;i++)for(int j=0;j<heights[i];j+=2)c.drawRect(i*2.2f,25-j,i*2.2f+1.6f,26-j,paint);}
         else if(kind.equals("folder")){c.drawRoundRect(3,9,29,27,3,3,paint);c.drawLine(4,9,4,5,paint);c.drawLine(4,5,13,5,paint);c.drawLine(13,5,17,9,paint);c.drawCircle(14,22,2,paint);c.drawLine(16,22,16,14,paint);c.drawLine(16,14,23,12,paint);}
+        else if(kind.equals("computer")){c.drawRoundRect(3,4,29,22,2,2,paint);c.drawLine(16,22,16,28,paint);c.drawLine(10,28,22,28,paint);}
         else if(kind.equals("server")){for(int y=4;y<27;y+=9){c.drawRoundRect(3,y,29,y+6,2,2,paint);c.drawCircle(7,y+3,.7f,paint);c.drawLine(13,y+3,24,y+3,paint);}}
         else if(kind.equals("playlist")){for(int y=7;y<29;y+=9){c.drawCircle(4,y,1,paint);c.drawLine(10,y,28,y,paint);}}
         else if(kind.equals("download")){c.drawLine(16,3,16,23,paint);c.drawLine(9,16,16,23,paint);c.drawLine(16,23,23,16,paint);c.drawLine(4,23,4,29,paint);c.drawLine(4,29,28,29,paint);c.drawLine(28,29,28,23,paint);}

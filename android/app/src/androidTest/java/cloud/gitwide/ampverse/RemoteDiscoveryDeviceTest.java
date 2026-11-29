@@ -48,7 +48,7 @@ public class RemoteDiscoveryDeviceTest {
                 assertTrue(device.wait(Until.hasObject(By.text("Discovery test desktop")),9000));
                 assertEquals(1,device.findObjects(By.text("Discovery test desktop")).size());
                 assertFalse("IP should remain in advanced connection settings",device.hasObject(By.text("http://127.0.0.1:8799")));
-                device.findObject(By.desc("Connect · Discovery test desktop · Player / DJ controls · Password required")).click();
+                device.findObject(By.desc("Control · Discovery test desktop · Player / DJ controls · Password required")).click();
                 assertTrue(device.wait(Until.hasObject(By.textContains("Enter its control password")),2000));
                 assertTrue(device.hasObject(By.text("http://127.0.0.1:8799")));
             }finally{responder.interrupt();socket.close();responder.join(1500);}

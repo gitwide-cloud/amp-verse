@@ -17,10 +17,15 @@ final class RemotePanel extends LinearLayout {
     private final Button discoverButton;
     private final TextView discoveryStatus;
     private final LinearLayout nearbyDevices;
+    private LinearLayout stationDevices,connectedCard;
     private int discoveryGeneration,discoveryPending,discoveryFound,discoveryErrors;
     private final EditText address,password,search;private final TextView status,now;
     private final LinearLayout songs,controls;
-    private LinearLayout connectionOptions;
+    private LinearLayout connectionOptions,transport,libraryCard;
+    private TextView connectedHost,outputRoute,deckStatus,diagnosticDetails;
+    private Button shuffle,repeat;
+    private String connectedName="Connected computer";
+    private final Map<String,String> hostNames=new HashMap<>(),hostSessions=new HashMap<>();
     private Switch autoMix; private boolean updatingAutoMix;
     private JSONObject latestState=new JSONObject();
     private JSONArray catalog=new JSONArray(),playlists=new JSONArray();
@@ -31,7 +36,8 @@ final class RemotePanel extends LinearLayout {
     private volatile int generation;private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final okhttp3.OkHttpClient socketClient=new okhttp3.OkHttpClient.Builder().pingInterval(10,TimeUnit.SECONDS).build();
     private okhttp3.WebSocket socket;
-    RemotePanel(Activity a,Appearance c){super(a);activity=a;colors=c;setOrientation(VERTICAL);setPadding(12,12,12,12);
+    RemotePanel(Activity a,Appearance c){this(a,c,true);}
+    RemotePanel(Activity a,Appearance c,boolean background){super(a);activity=a;colors=c;setOrientation(VERTICAL);setPadding(12,12,12,12);
         setBackground(Chrome.panel(colors,false));addView(label("Remote · your desktop",22));addView(label("Control its Player and DJ decks. Audio stays on the selected computer.",14));
         discoverButton=button("Discover devices",this::discover);discoverButton.setContentDescription("Discover AMP Verse devices");addView(discoverButton);
         discoveryStatus=label("Find Player, DJ and Cast hosts on your Wi-Fi.",14);addView(discoveryStatus);
@@ -44,60 +50,80 @@ final class RemotePanel extends LinearLayout {
         controls=new LinearLayout(a);controls.setOrientation(VERTICAL);addView(controls);controls.setVisibility(GONE);
         row(controls,button("A",()->{deck="a";status.setText("Selected deck A");}),button("B",()->{deck="b";status.setText("Selected deck B");}));
         controls.addView(button("Choose desktop deck · A1–A3 / B1–B3",()->{String[] names={"Live A","Live B","A1","A2","A3","B1","B2","B3"},values={"a","b","a1","a2","a3","b1","b2","b3"};new AlertDialog.Builder(activity).setTitle("Desktop deck").setItems(names,(d,n)->{deck=values[n];status.setText("Selected "+names[n]+" · cue, seek and track loading target this deck");}).setNegativeButton("Close",null).show();}));
-        row(controls,button("Play",()->command("play","deck","auto")),button("Pause",()->command("pause","deck","auto")),button("Stop",()->command("stop","deck","auto")));
+        transport=new LinearLayout(a);transport.setOrientation(VERTICAL);transport.setTag("remote-transport");
+        row(transport,button("Play",()->command("play","deck","auto")),button("Pause",()->command("pause","deck","auto")),button("Stop",()->command("stop","deck","auto")));
+        row(transport,button("Previous",()->command("previous")),button("Next",()->command("player_next")));
+        shuffle=button("Shuffle",()->{JSONObject amp=latestState.optJSONObject("amp");if(amp!=null&&amp.has("shuffle"))command("player_options","shuffle",!amp.optBoolean("shuffle"));else status.setText("Shuffle state is unavailable. Refresh the host connection.");});
+        repeat=button("Repeat",()->{JSONObject amp=latestState.optJSONObject("amp");if(amp!=null&&amp.has("repeat"))command("player_options","repeat",!amp.optBoolean("repeat"));else status.setText("Repeat state is unavailable. Refresh the host connection.");});row(transport,shuffle,repeat);
         row(controls,button("Restart cue",()->command("restart_cue","deck",deck)),button("Preload next",()->command("preload_next")),button("Mix next",()->command("mix_next","immediate",true)));
-        autoMix=new Switch(a);autoMix.setText("Auto Mix");autoMix.setTextColor(colors.text);Chrome.toggle(autoMix,colors);autoMix.setContentDescription("Auto Mix on uses the engine; off is manual");autoMix.setOnCheckedChangeListener((view,enabled)->{if(!updatingAutoMix)command("auto_dj","enabled",enabled);});controls.addView(autoMix);
-        controls.addView(button("Change playlist",this::choosePlaylist));
-        controls.addView(label("Crossfader · A ↔ B",15));SeekBar fader=new SeekBar(a);Chrome.slider(fader,colors.accent);fader.setMax(100);fader.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){command("set_crossfader","value",b.getProgress()/100.);}public void onProgressChanged(SeekBar b,int value,boolean user){}});controls.addView(fader);
+        autoMix=new Switch(a);autoMix.setMinHeight(dp(48));autoMix.setText("Auto Mix");autoMix.setTextColor(colors.text);Chrome.toggle(autoMix,colors);autoMix.setContentDescription("Auto Mix on uses the engine; off is manual");autoMix.setOnCheckedChangeListener((view,enabled)->{if(!updatingAutoMix)command("auto_dj","enabled",enabled);});controls.addView(autoMix);
+        transport.addView(button("Change playlist",this::choosePlaylist));
+        controls.addView(label("Crossfader · A ↔ B",15));SeekBar fader=new SeekBar(a);Chrome.slider(fader,colors.accent);fader.setMax(100);fader.setMinimumHeight(dp(48));fader.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){command("set_crossfader","value",b.getProgress()/100.);}public void onProgressChanged(SeekBar b,int value,boolean user){}});controls.addView(fader);
         int advancedStart=controls.getChildCount();
         row(controls,button("Hype",()->command("set_style","style","hype")),button("Steady",()->command("set_style","style","steady")),button("Chill",()->command("set_style","style","chill")));
-        controls.addView(label("Target energy",15));SeekBar energy=new SeekBar(a);Chrome.slider(energy,colors.accent);energy.setMax(100);energy.setProgress(50);energy.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){command("set_energy","target",1.+9.*b.getProgress()/100.);}public void onProgressChanged(SeekBar b,int value,boolean user){}});controls.addView(energy);
+        controls.addView(label("Target energy",15));SeekBar energy=new SeekBar(a);Chrome.slider(energy,colors.accent);energy.setMax(100);energy.setMinimumHeight(dp(48));energy.setProgress(50);energy.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){command("set_energy","target",1.+9.*b.getProgress()/100.);}public void onProgressChanged(SeekBar b,int value,boolean user){}});controls.addView(energy);
 
         controls.addView(button("Deck tools · sync, stems and loops",this::deckTools));
         controls.addView(button("Google speakers on desktop",this::googleSpeakers));
         row(controls,button("Master −",()->command("adjust_volume","delta",-0.05)),button("Master +",()->command("adjust_volume","delta",0.05)));
         row(controls,button("Seek −10s",()->command("seek_relative","deck",deck,"seconds",-10)),button("Seek +10s",()->command("seek_relative","deck",deck,"seconds",10)));
-        row(controls,button("Previous",()->command("previous")),button("Next",()->command("player_next")));
-        row(controls,button("Shuffle ON",()->command("player_options","shuffle",true)),button("Shuffle OFF",()->command("player_options","shuffle",false)));
-        row(controls,button("Repeat ON",()->command("player_options","repeat",true)),button("Repeat OFF",()->command("player_options","repeat",false)));
+
+
+
         controls.addView(button("Progressive energy…",()->{final EditText value=new EditText(activity);value.setHint("Target energy 1–10");value.setInputType(8194);new AlertDialog.Builder(activity).setTitle("Reach target over 4 transitions").setView(value).setPositiveButton("Apply",(d,n)->{try{command("progression","target",Double.parseDouble(value.getText().toString()),"transitions",4,"hold",true);}catch(Exception e){status.setText("Enter energy from 1 to 10");}}).setNegativeButton("Cancel",null).show();}));
         controls.addView(button("Desktop transition techniques",()->{boolean[] enabled={true,true,true,true,true,true};new AlertDialog.Builder(activity).setTitle("Occasional Auto DJ techniques").setMultiChoiceItems(new String[]{"Scratch","Stutter","Tape brake","Filter sweep","Bass swap","Beatmatch"},enabled,(dialog,n,value)->enabled[n]=value).setPositiveButton("Apply",(dialog,n)->{JSONArray flags=new JSONArray();for(boolean value:enabled)flags.put(value);command("transition_settings","enabled",true,"techniques",flags,"every",4);}).setNeutralButton("All effects off",(dialog,n)->command("transition_settings","enabled",false,"techniques",new JSONArray().put(false).put(false).put(false).put(false).put(false).put(false),"every",4)).setNegativeButton("Cancel",null).show();}));
         for(int side=0;side<2;side++){final int s=side;controls.addView(label((s==0?"Left":"Right")+" desktop Cue Deck",17));row(controls,button("Play cue",()->cue(s,"play")),button("Pause cue",()->cue(s,"pause")),button("Stop cue",()->cue(s,"stop")));row(controls,button("Send → A",()->cue(s,"send","deck","a")),button("Send → B",()->cue(s,"send","deck","b")));controls.addView(label((s==0?"Left":"Right")+" desktop sampler",15));for(int r=0;r<3;r++){Button[] pads=new Button[3];for(int col=0;col<3;col++){final int pad=r*3+col+1;pads[col]=button("Pad "+pad,()->command("side_sampler","side",s,"pad",pad));}row(controls,pads);}}
         UiSections.fold(controls,colors,"More DJ controls",advancedStart);
         search=field("Search desktop songs",false);search.setContentDescription("Search desktop music");songs=new LinearLayout(a);songs.setOrientation(VERTICAL);addView(songs);search.setVisibility(GONE);songs.setVisibility(GONE);
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int s,int count,int after){}public void onTextChanged(CharSequence t,int s,int before,int count){searchSongs();}public void afterTextChanged(android.text.Editable e){}});
-        if(address.getText().toString().equals(rememberedBase)&&!rememberedBase.isEmpty())handler.post(this::connect);
-        handler.post(this::discover);
-        addView(label("Control desktop playback here. Open Cast to listen on this phone.",13));
+        if(background){if(address.getText().toString().equals(rememberedBase)&&!rememberedBase.isEmpty())handler.post(this::connect);handler.post(this::discover);}
+        buildCards();
     }
+    private void buildCards(){
+        removeAllViews();setBackgroundColor(android.graphics.Color.TRANSPARENT);setPadding(dp(6),dp(6),dp(6),dp(6));
+        addView(label("Remote control",22));addView(label("Choose a computer to control. Audio stays there.",14));
+        LinearLayout discovery=card("Available to control","remote-discovery-card");discoverButton.setText("Refresh");TextView discoveryHeading=(TextView)discovery.getChildAt(0);discovery.removeView(discoveryHeading);LinearLayout header=new LinearLayout(activity);boolean stackHeader=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;header.setOrientation(stackHeader?VERTICAL:HORIZONTAL);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.addView(discoveryHeading,stackHeader?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));header.addView(discoverButton,new LayoutParams(stackHeader?-1:-2,-2));discovery.addView(header);discovery.addView(discoveryStatus);discovery.addView(nearbyDevices);
+        LinearLayout stations=card("Stations","remote-stations-card");stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stations.addView(stationDevices);stations.addView(label("Station controls and listening open in Listen & Cast. Choosing a station does not start audio.",13));
+        LinearLayout host=card("Connected host","remote-host-card");connectedCard=host;host.setVisibility(GONE);connectedHost=label("No host connected",18);connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);host.addView(connectedHost);
+        outputRoute=label("Choose a computer above. Audio stays on that computer.",14);host.addView(outputRoute);host.addView(now);host.addView(button("Host settings",this::openConnectionSettings));
+        java.util.List<android.view.View> dj=new ArrayList<>();while(controls.getChildCount()>0){android.view.View child=controls.getChildAt(0);controls.removeViewAt(0);dj.add(child);}
+        controls.setPadding(dp(8),dp(8),dp(8),dp(8));controls.setBackground(Chrome.panel(colors,false));controls.setTag("remote-controls-card");controls.addView(label("Remote controls",18));controls.addView(transport);
+        int first=controls.getChildCount();deckStatus=label("",14);controls.addView(deckStatus);for(android.view.View child:dj)controls.addView(child);UiSections.fold(controls,colors,"DJ decks & performance tools",first);addView(controls,new LayoutParams(-1,-2));
+        android.view.ViewGroup searchParent=(android.view.ViewGroup)search.getParent();if(searchParent!=null)searchParent.removeView(search);
+        libraryCard=card("Host music","remote-library-card");libraryCard.addView(search);libraryCard.addView(songs);libraryCard.setVisibility(GONE);
+        diagnosticDetails=label("No connection problems reported.",14);connectionOptions.addView(diagnosticDetails);connectionOptions.setVisibility(GONE);
+        LinearLayout connection=new LinearLayout(activity);connection.setOrientation(VERTICAL);connection.setBackground(Chrome.panel(colors,false));connection.setTag("remote-address-card");addView(connection,new LayoutParams(-1,-2));connection.addView(button("Connect by address ▾",()->{if(connectionOptions.getVisibility()==VISIBLE)connectionOptions.setVisibility(GONE);else openConnectionSettings();}));connection.addView(connectionOptions);
+        LinearLayout selection=card("Selection","remote-selection-card");selection.addView(status);
+        status.setText("Choose a nearby host to connect.");status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    }
+    private LinearLayout card(String title,String tag){LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setTag(tag);card.setPadding(dp(8),dp(6),dp(8),dp(6));card.setBackground(Chrome.panel(colors,false));LayoutParams params=new LayoutParams(-1,-2);params.setMargins(0,0,0,dp(8));addView(card,params);TextView heading=label(title,17);heading.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(heading);return card;}
+    private void openConnectionSettings(){
+        connectionOptions.setVisibility(VISIBLE);connectionOptions.post(()->connectionOptions.requestRectangleOnScreen(new android.graphics.Rect(0,0,connectionOptions.getWidth(),Math.min(dp(220),connectionOptions.getHeight())),false));
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private void problem(String action,Throwable error){if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the host password in Host settings.":" Check the host connection in Host settings."));}
     private TextView label(String text,int size){TextView v=new TextView(activity);v.setText(text);v.setTextSize(size);v.setTextColor(colors.text);v.setPadding(6,10,6,10);return v;}
-    private EditText field(String hint,boolean secret){EditText v=new EditText(activity);v.setSingleLine(true);v.setHint(hint);v.setTextColor(colors.text);v.setHintTextColor(colors.muted);v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_VARIATION_URI));addView(v);return v;}
-    private Button button(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);b.setTextSize(13);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setPadding(4,8,4,8);b.setTextColor(text.equals("A")||text.endsWith("→ A")?0xffffbf24:text.equals("B")||text.endsWith("→ B")?0xff22d4ed:Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->action.run());return b;}
-    private void row(LinearLayout target,Button...buttons){LinearLayout row=new LinearLayout(activity);for(Button b:buttons)row.addView(b,new LayoutParams(0,(int)(50*getResources().getDisplayMetrics().density),1));target.addView(row);}
+    private EditText field(String hint,boolean secret){EditText v=new EditText(activity);v.setSingleLine(true);v.setMinHeight(dp(48));v.setHint(hint);v.setTextColor(colors.text);v.setHintTextColor(colors.muted);v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_VARIATION_URI));addView(v);return v;}
+    private Button button(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);b.setTextSize(14);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setPadding(4,8,4,8);b.setTextColor(text.equals("A")||text.endsWith("→ A")?0xffffbf24:text.equals("B")||text.endsWith("→ B")?0xff22d4ed:Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->action.run());return b;}
+    private void row(LinearLayout target,Button...buttons){boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;LinearLayout row=new LinearLayout(activity);row.setOrientation(stack?VERTICAL:HORIZONTAL);for(Button b:buttons)row.addView(b,stack?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));target.addView(row);}
     private interface Work {JSONObject run()throws Exception;}
-    private void submit(Work work,java.util.function.Consumer<JSONObject> done){submit(work,done,error->status.setText("Desktop: "+describe(error)));}
+    private void submit(Work work,java.util.function.Consumer<JSONObject> done){submit(work,done,error->problem("Could not update playback.",error));}
     private void submit(Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){submitOn(worker,work,done,failed);}
     private void submitBrowse(Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){submitOn(browsingWorker,work,done,failed);}
     private void submitOn(ExecutorService executor,Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){if(closed)return;final int expected=generation;executor.execute(()->{if(closed||expected!=generation)return;try{JSONObject value=work.run();activity.runOnUiThread(()->{if(!closed&&expected==generation)done.accept(value);});}catch(Exception error){activity.runOnUiThread(()->{if(!closed&&expected==generation)failed.accept(error);});}});}
 
-    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);now.setText("Disconnected · host playback continues");}
+    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
     private void discover(){
         if(closed||discoveryPending>0)return;
         final int scan=++discoveryGeneration;
         discoveryPending=2;discoveryFound=0;discoveryErrors=0;
-        nearbyDevices.removeAllViews();discoverButton.setEnabled(false);discoverButton.setText("Discovering…");
+        nearbyDevices.removeAllViews();stationDevices.removeAllViews();discoverButton.setEnabled(false);discoverButton.setText("Discovering…");
         discoveryStatus.setText("Searching this Wi-Fi for Player, DJ and Cast hosts…");
         discoveryWorkers.execute(()->{
             try{List<ControlDiscovery.Server> hosts=ControlDiscovery.find();activity.runOnUiThread(()->{
                 if(closed||scan!=discoveryGeneration)return;
                 for(ControlDiscovery.Server host:hosts){
-                    addDiscoveredCard(CastDiscovery.displayLabel(host.name,"AMP Verse computer"),"Player / DJ controls"+(host.passwordRequired?" · Password required":""),"Connect",()->{
-                        if(closed)return;
-                        if(!address.getText().toString().equals(host.url))password.setText("");
-                        address.setText(host.url);
-                        if(host.passwordRequired){connectionOptions.setVisibility(VISIBLE);status.setText("Device selected. Enter its control password, then Connect.");password.requestFocus();}
-                        else connect();
-                    });discoveryFound++;
+                    addControlHost(host);discoveryFound++;
                 }
                 discoveryFinished(scan,false);
             });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
@@ -106,26 +132,40 @@ final class RemotePanel extends LinearLayout {
             try{List<CastDiscovery.Server> hosts=CastDiscovery.find();activity.runOnUiThread(()->{
                 if(closed||scan!=discoveryGeneration)return;
                 for(CastDiscovery.Server host:hosts){
-                    addDiscoveredCard(host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Station host","Open station",()->{
-                        if(closed)return;
-                        activity.getSharedPreferences("settings",0).edit().putString("cast-server",host.url).apply();
-                        activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").putExtra("module","AMP Cast").addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                    });discoveryFound++;
+                    addStationHost(host);discoveryFound++;
                 }
                 discoveryFinished(scan,false);
             });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
         });
     }
-    private void addDiscoveredCard(String host,String capabilities,String action,Runnable select){
-        LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setPadding(12,8,12,8);card.setBackground(Chrome.panel(colors,false));
-        TextView title=label(host,17);title.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(title);card.addView(label(capabilities,13));
-        Button connect=button(action,select);connect.setContentDescription(action+" · "+host+" · "+capabilities);card.addView(connect);nearbyDevices.addView(card);
+    private void addControlHost(ControlDiscovery.Server host){
+                    addDiscoveredCard(nearbyDevices,CastDiscovery.displayLabel(host.name,"AMP Verse computer"),"Player / DJ controls"+(host.passwordRequired?" · Password required":""),"Control",()->{
+                        if(closed)return;
+                        hostNames.put(host.url,CastDiscovery.displayLabel(host.name,"Connected computer"));hostSessions.put(host.url,host.id);if(!address.getText().toString().equals(host.url))password.setText("");
+                        address.setText(host.url);
+                        if(host.passwordRequired){openConnectionSettings();status.setText("Device selected. Enter its control password, then Connect.");password.requestFocus();}
+                        else connect();
+                    });
+    }
+    private void addStationHost(CastDiscovery.Server host){
+                    addDiscoveredCard(stationDevices,host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Station controls & listening","Open station",()->{
+                        if(closed)return;
+                        activity.getSharedPreferences("settings",0).edit().putString("cast-server",host.url).apply();
+                        activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").putExtra("module","AMP Cast").addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    });
+    }
+    private void addDiscoveredCard(LinearLayout target,String host,String capabilities,String action,Runnable select){
+        boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;
+        LinearLayout card=new LinearLayout(activity);card.setOrientation(stack?VERTICAL:HORIZONTAL);card.setGravity(android.view.Gravity.CENTER_VERTICAL);card.setPadding(dp(8),dp(6),dp(8),dp(6));card.setBackground(Chrome.panel(colors,false));
+        android.widget.ImageView available=new android.widget.ImageView(activity);android.graphics.drawable.GradientDrawable dot=new android.graphics.drawable.GradientDrawable();dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);dot.setColor(0xff63d783);available.setImageDrawable(dot);available.setContentDescription("Discovered nearby");LayoutParams dotSize=new LayoutParams(dp(8),dp(8));dotSize.setMargins(0,0,dp(6),0);card.addView(available,dotSize);
+        LinearLayout identity=new LinearLayout(activity);identity.setOrientation(VERTICAL);TextView title=label(host,17);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"computer",colors.text),null,null,null);title.setCompoundDrawablePadding(dp(6));identity.addView(title);identity.addView(label(capabilities,14));card.addView(identity,stack?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));
+        Button connect=button(action,select);if(action.equals("Control")){connect.setBackground(Chrome.button(colors,true));connect.setTextColor(Chrome.ink(colors,true));}connect.setContentDescription(action+" · "+host+" · "+capabilities);card.addView(connect,stack?new LayoutParams(-1,-2):new LayoutParams(-2,-2));target.addView(card,new LayoutParams(-1,-2));
     }
     private void discoveryFinished(int scan,boolean failed){
         if(closed||scan!=discoveryGeneration)return;
         if(failed)discoveryErrors++;
         discoveryPending--;
-        if(discoveryPending==0){discoverButton.setEnabled(true);discoverButton.setText("Discover devices");}
+        if(discoveryPending==0){discoverButton.setEnabled(true);discoverButton.setText("Refresh");}
         discoveryStatus.setText(discoveryFound>0
             ?discoveryFound+" nearby device"+(discoveryFound==1?"":"s")+" · choose its action"+(discoveryPending>0?" · still searching…":discoveryErrors>0?" · some discovery unavailable":"")
             :discoveryPending>0?"Still searching this Wi-Fi…"
@@ -138,32 +178,34 @@ final class RemotePanel extends LinearLayout {
         if(!automatic)reconnectAttempts=0;
         generation++;connected=false;if(socket!=null){socket.cancel();socket=null;}
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
-        String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Checking AMP API and password…");
+        String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
         submit(()->handshake(endpoint,credential),value->{
-            session=value.optJSONObject("control").optString("session");connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
+            session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
             catalog=new JSONArray();playlists=new JSONArray();
-            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(VISIBLE);search.setVisibility(VISIBLE);songs.setVisibility(VISIBLE);status.setText("Connected · playback controls ready");showState(value.optJSONObject("state"));renderSongs();openEvents(generation,endpoint,credential,session);
-        },error->{if(automatic&&retryable(error))lost(generation,error);else status.setText("Desktop: "+describe(error));});
-    }catch(Exception error){status.setText(describe(error));}}
+            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(VISIBLE);search.setVisibility(VISIBLE);songs.setVisibility(VISIBLE);libraryCard.setVisibility(VISIBLE);status.setText("Connected to "+connectedName);showState(value.optJSONObject("state"));renderSongs();openEvents(generation,endpoint,credential,session);
+        },error->{if(automatic&&retryable(error))lost(generation,error);else problem("Could not connect.",error);});
+    }catch(Exception error){problem("Could not connect.",error);}}
     private void openEvents(final int expected,String endpoint,String credential,String identity){
         okhttp3.Request request=new okhttp3.Request.Builder().url(endpoint.replaceFirst("^http","ws")+"/api/v1/events").header("x-amp-password",credential).header("x-amp-session",identity).build();
         socket=socketClient.newWebSocket(request,new okhttp3.WebSocketListener(){
-            @Override public void onMessage(okhttp3.WebSocket ws,String text){if(text.length()>1024*1024){ws.cancel();return;}try{JSONObject state=new JSONObject(text);if(!identity.equals(state.optJSONObject("control").optString("session")))throw new IOException("Host session changed");activity.runOnUiThread(()->{if(!closed&&expected==generation){showState(state);status.setText("Connected · live state updates");}});}catch(Exception e){ws.cancel();}}
+            @Override public void onMessage(okhttp3.WebSocket ws,String text){if(text.length()>1024*1024){ws.cancel();return;}try{JSONObject state=new JSONObject(text);if(!identity.equals(state.optJSONObject("control").optString("session")))throw new IOException("Host session changed");activity.runOnUiThread(()->{if(!closed&&expected==generation){showState(state);status.setText("Connected to "+connectedName);}});}catch(Exception e){ws.cancel();}}
             @Override public void onFailure(okhttp3.WebSocket ws,Throwable error,okhttp3.Response response){activity.runOnUiThread(()->lost(expected,error));}
             @Override public void onClosed(okhttp3.WebSocket ws,int code,String reason){activity.runOnUiThread(()->lost(expected,new IOException("Connection lost")));}
         });
     }
     private static boolean retryable(Throwable error){return error instanceof java.net.ConnectException||error instanceof java.net.UnknownHostException||error instanceof java.net.SocketTimeoutException||error instanceof java.net.SocketException||error.getMessage()!=null&&(error.getMessage().startsWith("HTTP 503")||error.getMessage().startsWith("HTTP 502")||error.getMessage().startsWith("HTTP 504")||error.getMessage().startsWith("Host restarted"));}
-    private void lost(int expected,Throwable error){if(closed||expected!=generation)return;final int retryGeneration=++generation;connected=false;session="";controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);long delay=Math.min(30000L,3000L<<Math.min(4,reconnectAttempts++));status.setText("Connection lost · "+describe(error)+" · reconnecting in "+delay/1000+"s (commands are not replayed)");handler.postDelayed(()->{if(!closed&&retryGeneration==generation)connect(true);},delay);}
+    private void lost(int expected,Throwable error){if(closed||expected!=generation)return;final int retryGeneration=++generation;connected=false;session="";controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);long delay=Math.min(30000L,3000L<<Math.min(4,reconnectAttempts++));libraryCard.setVisibility(GONE);diagnosticDetails.setText(describe(error));status.setText("Connection lost · reconnecting in "+delay/1000+"s");handler.postDelayed(()->{if(!closed&&retryGeneration==generation)connect(true);},delay);}
     private void showState(JSONObject state){
         if(state!=null)latestState=state;
-        JSONObject amp=state==null?null:state.optJSONObject("amp");if(amp==null){now.setText("Status unavailable");return;}
+        JSONObject amp=state==null?null:state.optJSONObject("amp");if(amp==null){now.setText("Playback status unavailable");shuffle.setEnabled(false);repeat.setEnabled(false);shuffle.setText("Shuffle unavailable");repeat.setText("Repeat unavailable");return;}
         updatingAutoMix=true;autoMix.setChecked(amp.optBoolean("auto_dj_enabled"));updatingAutoMix=false;
         StringBuilder text=new StringBuilder(amp.isNull("current_song")?"No track":amp.optString("current_song"));
         text.append(" · ").append(amp.optString("playback_state","stopped")).append(" · ").append(amp.optBoolean("auto_dj_enabled")?"Auto Mix ON":"Auto Mix OFF");
         text.append("\nPlaylist: ").append(amp.isNull("playlist")?"None":amp.optString("playlist")).append(" · Master ").append(Math.round(amp.optDouble("master_level",0)*100)).append('%');
         JSONArray decks=state.optJSONArray("decks");if(decks!=null)for(int i=0;i<decks.length();i++){JSONObject d=decks.optJSONObject(i);if(d==null)continue;text.append("\n").append(d.optString("deck")).append(": ").append(d.optBoolean("loaded")?d.optString("title"):"Empty").append(" · ").append(d.optString("state"));}
-        now.setText(text);
+        deckStatus.setText(text);
+        now.setText((amp.isNull("current_song")?"No track selected":amp.optString("current_song"))+" · "+amp.optString("playback_state","stopped")+"\nPlaylist: "+(amp.isNull("playlist")?"None":amp.optString("playlist")));
+        shuffle.setEnabled(amp.has("shuffle"));repeat.setEnabled(amp.has("repeat"));shuffle.setText(amp.has("shuffle")?"Shuffle · "+(amp.optBoolean("shuffle")?"On":"Off"):"Shuffle unavailable");repeat.setText(amp.has("repeat")?"Repeat · "+(amp.optBoolean("repeat")?"On":"Off"):"Repeat unavailable");shuffle.setSelected(amp.optBoolean("shuffle"));repeat.setSelected(amp.optBoolean("repeat"));
     }
     private void deckTools(){
         LinearLayout panel=new LinearLayout(activity);panel.setOrientation(VERTICAL);panel.setPadding(20,12,20,12);
@@ -183,7 +225,7 @@ final class RemotePanel extends LinearLayout {
         ArrayList<String> names=new ArrayList<>();names.add("Search for speakers");names.add("Stop casting");names.add("Refresh this list");if(receivers!=null)for(int i=0;i<receivers.length();i++)names.add(receivers.optJSONObject(i).optString("name"));final JSONArray choices=receivers;
         new AlertDialog.Builder(activity).setTitle("Desktop Google Cast output").setItems(names.toArray(new String[0]),(dialog,n)->{if(n==0)googleCommand("discover",null,null);else if(n==1)googleCommand("stop",null,null);else if(n==2)googleSpeakers();else if(choices!=null){String server=activity.getSharedPreferences("settings",0).getString("cast-server","");if(server.isEmpty()){status.setText("Choose an AMP Cast server on the Cast screen first");return;}try{URI uri=new URI(new CastClient(server,"").base);String host=uri.getHost();if(host==null)host=server;googleCommand("start",choices.optJSONObject(n-3).optString("id"),host+":"+(uri.getPort()>0?uri.getPort():8787));}catch(Exception e){status.setText("Choose a valid Cast server address");}}}).setNegativeButton("Close",null).show();
     }
-    private void command(String action,Object...fields){try{JSONObject body=new JSONObject().put("id","android-"+UUID.randomUUID()).put("action",action);for(int i=0;i<fields.length;i+=2)body.put(fields[i].toString(),fields[i+1]);String endpoint=base,credential=secret,identity=session;if(endpoint.isEmpty()||!connected)throw new IllegalArgumentException("Connect first");submit(()->{JSONObject reply=request(endpoint,credential,"/api/v1/command",body,identity);if(!reply.optBoolean("ok"))throw new IOException(reply.optString("error","Command rejected"));return request(endpoint,credential,"/api/v1/state",null,identity);},state->{status.setText("Accepted · "+action);showState(state);});}catch(Exception error){status.setText(error.getMessage());}}
+    private void command(String action,Object...fields){try{JSONObject body=new JSONObject().put("id","android-"+UUID.randomUUID()).put("action",action);for(int i=0;i<fields.length;i+=2)body.put(fields[i].toString(),fields[i+1]);String endpoint=base,credential=secret,identity=session;if(endpoint.isEmpty()||!connected)throw new IllegalArgumentException("Connect first");submit(()->{JSONObject reply=request(endpoint,credential,"/api/v1/command",body,identity);if(!reply.optBoolean("ok"))throw new IOException(reply.optString("error","Command rejected"));return request(endpoint,credential,"/api/v1/state",null,identity);},state->{status.setText("Playback updated on "+connectedName);showState(state);});}catch(Exception error){status.setText(error.getMessage());}}
     private void cue(int side,String operation,Object...fields){try{JSONObject value=new JSONObject().put("operation",operation);for(int i=0;i<fields.length;i+=2)value.put(fields[i].toString(),fields[i+1]);command("cue_deck","side",side,"operation",value);}catch(Exception error){status.setText(error.getMessage());}}
     private void loadPlaylist(JSONObject p){if(p.optString("id").startsWith("regular_"))command("load_playlist","playlist",p.optString("id"));else command("load_smart_playlist","playlist",p.optString("id"),"execution","load_only");}
     static JSONObject handshake(String endpoint,String credential)throws Exception {
@@ -203,7 +245,7 @@ final class RemotePanel extends LinearLayout {
             String[] names=new String[playlists.length()];for(int i=0;i<names.length;i++)names[i]=playlists.optJSONObject(i).optString("name");
             status.setText("Connected · choose a playlist");
             new AlertDialog.Builder(activity).setTitle("Change desktop playlist").setItems(names,(d,i)->loadPlaylist(playlists.optJSONObject(i))).setNegativeButton("Cancel",null).show();
-        },error->status.setText("Playback controls remain connected. Could not load playlists: "+describe(error)+". Update the desktop host if needed."));
+        },error->problem("Could not load playlists. Playback stays connected.",error));
     }
     private void searchSongs(){
         final int queryGeneration=++searchGeneration;
@@ -216,7 +258,7 @@ final class RemotePanel extends LinearLayout {
             if(!identity.equals(value.optString("session"))){status.setText("Host changed. Connect again.");return;}
             catalog=value.optJSONArray("songs");if(catalog==null)catalog=new JSONArray();renderSongs();
             if(value.optInt("total")>catalog.length())songs.addView(label("Showing first 25 matches · refine your search",13));
-        },error->{if(queryGeneration==searchGeneration)status.setText("Playback controls remain connected. Song search unavailable: "+describe(error));});
+        },error->{if(queryGeneration==searchGeneration)problem("Song search unavailable. Playback stays connected.",error);});
         handler.postDelayed(pendingSearch,350);
     }
     private void renderSongs(){songs.removeAllViews();String query=search.getText().toString().toLowerCase(Locale.ROOT);int count=0;for(int i=0;i<catalog.length();i++){JSONObject song=catalog.optJSONObject(i);if(song==null||!song.optString("title").toLowerCase(Locale.ROOT).contains(query))continue;if(count++>=100)break;songs.addView(button(song.optString("title"),()->new AlertDialog.Builder(activity).setTitle(song.optString("title")).setItems(new String[]{"Load → A","Load → B","Load left Cue Deck","Load right Cue Deck","Saved cues","Request in next 1–5 songs"},(d,n)->{if(n<2)command("call_song","song",song.optString("id"),"deck",n==0?"a":"b","execution","load_only");else if(n<4)cue(n-2,"load","song",song.optString("id"));else if(n==5){new AlertDialog.Builder(activity).setTitle("Play within how many songs?").setItems(new String[]{"1","2","3","4","5"},(a,j)->command("request_song","song",song.optString("id"),"within",j+1)).show();}else{JSONArray cues=song.optJSONArray("cues");if(cues==null)cues=new JSONArray();final JSONArray saved=cues;String[] names=new String[cues.length()];for(int j=0;j<names.length;j++)names[j]=cues.optJSONObject(j).optString("name")+" · "+cues.optJSONObject(j).optDouble("seconds");new AlertDialog.Builder(activity).setTitle("Load saved cue → "+deck.toUpperCase(Locale.ROOT)).setItems(names,(a,j)->command("call_song","song",song.optString("id"),"cue",saved.optJSONObject(j).optString("id"),"deck",deck,"execution","load_only")).show();}}).show()));}if(count>100)songs.addView(label("First 100 matches · refine search",13));}

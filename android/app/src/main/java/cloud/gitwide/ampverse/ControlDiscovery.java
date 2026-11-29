@@ -18,6 +18,11 @@ final class ControlDiscovery {
         if(json.optInt("protocol")!=1||!json.optString("service").equals("amp-control")||id.isEmpty()||session.isEmpty()||port<1||port>65535||name.length()>256)throw new java.io.IOException("Unsupported server reply");
         return new Server(name,"http://"+peer.getHostAddress()+":"+port,id,json.optBoolean("password_required"));
     }
+    static String verifiedHostName(JSONObject info,String discoverySession,String discoveryName){
+        String label=info.optString("name");
+        if(label.isEmpty()&&info.optString("session").equals(discoverySession)&&discoveryName!=null)label=discoveryName;
+        return CastDiscovery.displayLabel(label,"Connected computer");
+    }
     static List<Server> find()throws Exception {
         Map<String,Server> found=new LinkedHashMap<>();Set<InetAddress> destinations=new HashSet<>();
         destinations.add(InetAddress.getByName("255.255.255.255"));
