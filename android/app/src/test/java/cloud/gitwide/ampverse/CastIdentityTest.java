@@ -18,6 +18,9 @@ public class CastIdentityTest {
   JSONObject value=snapshot("playing",true,true);assertNotNull(CastIdentity.discovered(value,"host/station",100,15099));assertNull(CastIdentity.discovered(value,"host/station",100,15100));assertNull(CastIdentity.discovered(value,"other/station",100,101));assertNull(CastIdentity.discovered(value,"host/other",100,101));assertNull(CastIdentity.discovered(value,"host/station",100,99));
   value.getJSONObject("casting").put("owner_server_id","other");assertNull(CastIdentity.discovered(value,"host/station",100,101));
  }
+ @Test public void sourceControlsSelectServerControlWithoutCredentialsOrPlaybackCommand(){
+  assertEquals("http://selected-host:8787/?control=source#player",CastIdentity.playerControls("http://selected-host:8787"));
+ }
  @Test public void labelsDoNotExposeUrlsOrAddresses()throws Exception {
   assertEquals("Receiver",CastIdentity.label("192.168.1.2","Receiver"));assertEquals("Receiver",CastIdentity.label("http://host/?password=secret","Receiver"));assertEquals("Receiver",CastIdentity.label("user@host","Receiver"));
  }

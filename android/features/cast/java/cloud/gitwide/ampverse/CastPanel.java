@@ -148,7 +148,7 @@ class CastPanel extends LinearLayout {
         final CastClient selected=client;if(!selected(selected)||casting==null)return;
         if(!casting.player){reveal(stationControls);report("Station controls for "+casting.source+". An external DJ master must be controlled on its sending device. Host playback is unchanged.");return;}
         // Use the currently verified selection, never a URL from status or a guessed control port.
-        try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(selected.base+"/#player")));}
+        try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(CastIdentity.playerControls(selected.base))));}
         catch(android.content.ActivityNotFoundException missing){report("Install or enable a browser to open this host's Player controls.");}
     }
     private void icon(Button button,android.graphics.drawable.Drawable drawable){button.setCompoundDrawablesWithIntrinsicBounds(drawable,null,null,null);button.setCompoundDrawablePadding(dp(4));}

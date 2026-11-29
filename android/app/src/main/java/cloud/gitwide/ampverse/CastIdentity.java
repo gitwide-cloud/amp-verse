@@ -23,5 +23,6 @@ final class CastIdentity {
   if(now<received||now-received>=15000||!identity.equals(snapshot.optString("server_id")+"/"+snapshot.optString("station_id")))return null;
   return read(snapshot);
  }
+ static String playerControls(String selectedBase){return selectedBase+"/?control=source#player";}
  static String label(String value,String fallback){String clean=value.replaceAll("[\\p{Cntrl}\\p{Cf}]"," ").trim();if(clean.isEmpty()||clean.length()>100||clean.contains("://")||clean.matches(".*\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b.*")||clean.contains("@"))return fallback;return clean;}
 }
