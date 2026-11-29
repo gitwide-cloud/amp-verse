@@ -304,6 +304,7 @@ pub struct Publisher {
     roots: Arc<Mutex<BTreeSet<PathBuf>>>,
     tx: Option<mpsc::Sender<Command>>,
     forward: Option<std::thread::JoinHandle<()>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     agent: ureq::Agent,
     status: Arc<Mutex<String>>,
     target: Option<(String, String, String)>,
@@ -315,6 +316,7 @@ impl Default for Publisher {
             roots: Default::default(),
             tx: None,
             forward: None,
+            worker: None,
             agent: ureq::Agent::config_builder()
                 .max_redirects(0)
                 .proxy(None)
@@ -403,7 +405,7 @@ impl Publisher {
         let allowed = self.roots.clone();
         let status = self.status.clone();
         let agent = self.agent.clone();
-        std::thread::spawn(move || {
+        self.worker = Some(std::thread::spawn(move || {
             let result = (|| -> Result<(), String> {
                 let path =
                     amp_core::coordination::device_config_dir()?.join("library-change-outbox.json");
@@ -439,12 +441,25 @@ impl Publisher {
                             }
                             Command::Retry => {
                                 for root in allowed.lock().unwrap().iter() {
+                                    if !root.join("ampdj/library-events.key").is_file() {
+                                        continue;
+                                    }
                                     if let Err(e) = outbox.invalidate(root) {
                                         failure = Some(e);
                                     }
                                 }
                             }
-                            Command::Roots => {}
+                            Command::Roots => {
+                                // One source/startup edge also repairs a crash before the
+                                // asynchronous commit notification reached its local journal.
+                                for root in allowed.lock().unwrap().iter() {
+                                    if root.join("ampdj/library-events.key").is_file() {
+                                        if let Err(error) = outbox.invalidate(root) {
+                                            failure = Some(error);
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     // One durable latest counter set covers all coalesced actual commits before any POST.
@@ -515,7 +530,7 @@ impl Publisher {
                 *status.lock().unwrap() =
                     format!("Library update publication stopped: {e}. Saved music was kept.");
             }
-        });
+        }));
     }
 }
 impl Drop for Publisher {
@@ -536,6 +551,11 @@ impl Drop for Publisher {
         }
         if let Some(tx) = &self.tx {
             let _ = tx.send(Command::Stop);
+        }
+        // Shutdown cancels the dedicated HTTP pool first, so this waits only for
+        // local outbox publication rather than a remote server or a timer.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
 }
