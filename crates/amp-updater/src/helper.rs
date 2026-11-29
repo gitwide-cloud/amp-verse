@@ -42,11 +42,105 @@ fn wait(pid: u32) -> Result<(), String> {
     }
     Ok(())
 }
+/// Replace the Linux service main process only after its listeners have drained.
+#[cfg(target_os = "linux")]
+pub fn in_place_command(
+    command: std::process::Command,
+    job: &std::path::Path,
+) -> std::process::Command {
+    let mut handoff = std::process::Command::new(command.get_program());
+    handoff.arg("--in-place").arg(job);
+    handoff
+}
+// Exec has discarded the server's threads and Rust child guards. Reap their
+// remaining OS children before installing: otherwise engines/FFmpeg would run
+// beside the new server. Subreaping adopts grandchildren when their parents die.
+#[cfg(target_os = "linux")]
+fn reap_inherited_children() -> Result<(), String> {
+    let mut previous: libc::c_int = 0;
+    unsafe {
+        if libc::prctl(
+            libc::PR_GET_CHILD_SUBREAPER,
+            &mut previous as *mut libc::c_int,
+        ) != 0
+            || libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) != 0
+        {
+            return Err(format!(
+                "Cannot supervise old server children: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    let outcome = (|| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            // No other threads or SIGCHLD handlers exist after exec. An
+            // unreaped direct child's PID cannot be reused between read/kill.
+            loop {
+                let pid = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
+                if pid > 0 {
+                    continue;
+                }
+                if pid < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() == Some(libc::ECHILD) {
+                        return Ok(());
+                    }
+                    if error.raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    return Err(format!("Cannot reap old server children: {error}"));
+                }
+                break;
+            }
+            let children =
+                std::fs::read_to_string(format!("/proc/self/task/{}/children", std::process::id()))
+                    .map_err(|e| format!("Cannot inspect old server children: {e}"))?;
+            for child in children.split_whitespace() {
+                let pid: libc::pid_t = child.parse().map_err(|_| "Invalid child PID")?;
+                if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() != Some(libc::ESRCH) {
+                        return Err(format!("Cannot stop old server child: {error}"));
+                    }
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Old server children did not stop; no files were changed".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    })();
+    let restored = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, previous) };
+    if restored != 0 {
+        return Err(format!(
+            "Cannot restore child supervision: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    outcome
+}
 fn run() -> Result<(), String> {
-    let path = PathBuf::from(std::env::args_os().nth(1).ok_or("Missing update job")?);
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next().ok_or("Missing update job")?;
+    let in_place = cfg!(target_os = "linux") && first == "--in-place";
+    let path = PathBuf::from(if in_place {
+        args.next().ok_or("Missing update job")?
+    } else {
+        first
+    });
     let job: Job = serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    wait(job.parent)?;
+    if in_place && !job.server {
+        return Err("In-place update requires a server job".into());
+    }
+    if !in_place {
+        wait(job.parent)?;
+    }
+    #[cfg(target_os = "linux")]
+    if in_place {
+        reap_inherited_children()?;
+    }
     let outcome = crate::package::install(&job.stage, &job.destination, &job.files);
     if outcome.is_ok() && !job.server {
         // Older local launchers copy this staged file on every launch. A stale
@@ -75,7 +169,11 @@ fn run() -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         restart.creation_flags(0x08000000); // Keep a headless server headless.
     }
-    restart.spawn().map_err(|e| e.to_string())?;
+    // The handoff keeps systemd's main PID, cgroup and supervision intact.
+    // Failed transactions also exec the restored server, after recording failure.
+    if !in_place {
+        restart.spawn().map_err(|e| e.to_string())?;
+    }
     // Reclaim the owned download/staging directory after applying the transaction.
     // On Windows the running helper itself remains locked until it exits; large
     // archives and extracted payloads must not accumulate between updates.
@@ -97,6 +195,11 @@ fn run() -> Result<(), String> {
             }
         }
         let _ = std::fs::remove_dir(job_root);
+    }
+    #[cfg(target_os = "linux")]
+    if in_place {
+        use std::os::unix::process::CommandExt;
+        return Err(format!("Could not restart server: {}", restart.exec()));
     }
     outcome
 }
