@@ -17,9 +17,58 @@ struct Play {
 pub(super) fn routes() -> Router<Arc<Cast>> {
     Router::new()
         .route("/api/player/audio", get(audio))
+        .route("/api/player/metadata", get(metadata))
         .route("/api/player/playlist", get(playlist))
         .route("/api/player/play", post(play))
         .route("/api/player/queue", post(queue))
+}
+// Library downloads use stable paths and private authorization, never a live station.
+async fn metadata(
+    State(cast): State<Arc<Cast>>,
+    headers: HeaderMap,
+    axum::extract::Query(reference): axum::extract::Query<AudioRef>,
+) -> Response {
+    if !allowed(&cast, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if cast.library_id.as_deref() != Some(reference.library_id.as_str()) {
+        return error(
+            StatusCode::CONFLICT,
+            "Library changed. Refresh before downloading.",
+        );
+    }
+    if reference.path.len() > 4096 {
+        return error(StatusCode::BAD_REQUEST, "Song path is too long.");
+    }
+    let Some(index) = track_index(&cast, &reference.path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let work = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let track = cast.tracks.get(index).ok_or("Song left the catalog")?;
+        let path = amp_core::resolve(&cast.root, &track.path)?;
+        let (preparation, revision) = amp_core::preparation::load_with_revision(&path)?;
+        let before = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new(); let mut size = 0u64; let mut buffer = [0u8;65536];
+        loop { let n=file.read(&mut buffer).map_err(|e|e.to_string())?; if n==0 {break;} size+=n as u64;hash.update(&buffer[..n]); }
+        let after = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if before.len()!=size || before.len()!=after.len() || before.modified().ok()!=after.modified().ok()
+            || amp_core::preparation::revision(&path)!=revision { return Err("Song or analysis changed during download; retry".into()); }
+        let checksum=format!("{:x}",hash.finalize());
+        let current=preparation.source_sha256.as_deref().is_none_or(|v|v==checksum);
+        let value=serde_json::to_value(&preparation).map_err(|e|e.to_string())?;
+        Ok(json!({"version":1,"server_id":cast.server_id,"library_id":cast.library_id,
+            "path":portable_path(&track.path),"track_key":amp_core::show::song_id(track),"title":track.title,
+            "bytes":size,"sha256":checksum,"preparation_available":revision.is_some(),
+            "preparation_current":current,"revision":amp_core::coordination::revision(&value),"preparation":value}))
+    }).await;
+    match work {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 #[derive(Deserialize)]
 struct AudioRef {
@@ -1141,5 +1190,54 @@ mod tests {
             );
         }
         cast.shutdown().await;
+    }
+    #[tokio::test]
+    async fn library_analysis_is_private_path_stable_and_does_not_start_audio() {
+        let root = tempfile::tempdir().unwrap();
+        wave(&root.path().join("a.wav"), 440.);
+        let mut prep = amp_core::preparation::Preparation::default();
+        prep.bpm = Some(128.);
+        amp_core::preparation::save(root.path(), std::path::Path::new("a.wav"), &prep).unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            Some("secret".into()),
+        );
+        let app = super::routes().with_state(cast.clone());
+        let url = format!(
+            "/api/player/metadata?library_id={}&path=a.wav",
+            cast.library_id.as_ref().unwrap()
+        );
+        let denied = app
+            .clone()
+            .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let reply = app
+            .oneshot(
+                Request::builder()
+                    .uri(&url)
+                    .header("x-amp-password", "secret")
+                    .header("x-amp-server", &cast.server_id)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let value: Value = serde_json::from_slice(
+            &axum::body::to_bytes(reply.into_body(), 4 * 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["preparation"]["bpm"], 128.);
+        assert_eq!(value["path"], "a.wav");
+        assert_eq!(value["server_id"], cast.server_id);
+        assert_eq!(value["preparation_available"], true);
+        assert_eq!(value["sha256"].as_str().unwrap().len(), 64);
+        assert!(!cast.station.lock().await.running);
+        assert!(!cast.sharing.load(std::sync::atomic::Ordering::Relaxed));
     }
 }

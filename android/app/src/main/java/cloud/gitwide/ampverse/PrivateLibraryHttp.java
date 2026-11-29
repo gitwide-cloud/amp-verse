@@ -12,7 +12,7 @@ final class PrivateLibraryHttp {
    .addInterceptor(chain->{
     if(server.isEmpty()||library.isEmpty()||!base.scheme().equals(target.scheme())
      ||!base.host().equals(target.host())||base.port()!=target.port()||!target.username().isEmpty()||!target.password().isEmpty()
-     ||!target.encodedPath().equals("/api/player/audio")||!library.equals(target.queryParameter("library_id"))
+     ||!(target.encodedPath().equals("/api/player/audio")||target.encodedPath().equals("/api/player/metadata"))||!library.equals(target.queryParameter("library_id"))
      ||!target.equals(chain.request().url()))throw new IOException("Private library source left its selected authority");
     return chain.proceed(chain.request().newBuilder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library).build());
    }).build();

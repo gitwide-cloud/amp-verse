@@ -72,7 +72,7 @@ final class LibraryOffline {
             recover(c,key);PlaylistSync.DownloadPlan plan=PlaylistSync.downloadPlan(c,list,()->!job.cancel.get());check(c,plan,job);
             JSONObject old=saved(c,list),oldItems=new JSONObject();previous=old;if(old!=null){JSONArray items=RadioOffline.album(folder(c,old)).getJSONArray("items");for(int n=0;n<items.length();n++){JSONObject item=items.getJSONObject(n);oldItems.put(item.optString("track_key"),item);}}
             stage=new File(base,".library-pending-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("Cannot stage playlist download");
-            job.total=plan.snapshot.paths.length();changed(key);JSONArray entries=new JSONArray();Map<String,JSONObject> copied=new HashMap<>();long bytes=0;
+            job.total=plan.snapshot.paths.length();changed(key);JSONArray entries=new JSONArray(),conflicts=new JSONArray();Map<String,JSONObject> copied=new HashMap<>();List<Runnable> cueMigrations=new ArrayList<>();long bytes=0;int analyzed=0;
             String server=plan.captured.getString("server_id"),library=plan.captured.getString("library_id"),address=plan.access.getString("base"),password=plan.access.getString("password");
             for(int n=0;n<job.total;n++){
                 check(c,plan,job);String path=plan.snapshot.paths.getString(n),trackKey=PlaylistSyncModel.trackKey(path);JSONObject item=copied.get(path);
@@ -80,6 +80,7 @@ final class LibraryOffline {
                 if(item==null){
                     String extension=path.substring(path.lastIndexOf('.')+1);if(!extension.matches("[A-Za-z0-9]{1,8}"))extension="audio";
                     String filename="track-"+copied.size()+"."+extension;File audio=new File(stage,filename);
+                    JSONObject metadata=metadata(address,password,server,library,path,job);
                     String url=android.net.Uri.parse(address).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).appendQueryParameter("download","true").build().toString();
                     okhttp3.Call call=PrivateLibraryHttp.create(address,password,server,library,url).newCall(new okhttp3.Request.Builder().url(url).build());job.call=call;if(job.cancel.get())call.cancel();PrivateFileTransfer.Result transfer;
                     try(okhttp3.Response response=call.execute()){
@@ -88,21 +89,24 @@ final class LibraryOffline {
                     }finally{job.call=null;}
                     android.media.MediaMetadataRetriever verify=new android.media.MediaMetadataRetriever();String title,artist,album;
                     try{verify.setDataSource(audio.toString());String duration=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);if(duration==null||Long.parseLong(duration)<=0)throw new IOException("A downloaded song is not playable");title=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE);artist=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST);album=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM);}finally{verify.release();}
+                    if(!transfer.sha256.equalsIgnoreCase(metadata.getString("sha256"))||transfer.bytes!=metadata.getLong("bytes"))throw new IOException("Song changed while downloading; previous copy kept. Retry.");
                     JSONObject prior=oldItems.optJSONObject(trackKey);boolean unchanged=prior!=null&&transfer.sha256.equals(OfflineSongMetadata.checksum(prior));String mediaId=unchanged?prior.getString("media_id"):"library-"+key+"-"+trackKey+"-"+transfer.sha256.substring(0,12);
                     item=new JSONObject().put("file",filename).put("title",title==null?plan.snapshot.titles.optString(path,path.substring(path.lastIndexOf('/')+1)):title).put("track_key",trackKey).put("media_id",mediaId).put("bytes",transfer.bytes).put("tags",new JSONObject().put("artist",artist==null?"":artist).put("album",album==null?"":album)).put("preparation",unchanged?prior.optJSONObject("preparation"):new JSONObject().put("source_sha256",transfer.sha256));
-                    if(unchanged&&prior.has("remote_preparation"))item.put("remote_preparation",prior.getJSONObject("remote_preparation"));
+                    OfflineSongMetadata.mergePreparation(item,unchanged?prior:null,metadata,transfer.sha256,trackKey,conflicts);
+                    item.put("analysis_available",metadata.optBoolean("preparation_available")&&metadata.optBoolean("preparation_current"));
+                    if(unchanged)cueMigrations.add(PhoneCues.migration(c,mediaId,prior.optJSONObject("preparation")==null?new JSONObject():prior.getJSONObject("preparation"),item.getJSONObject("remote_preparation"),conflicts));
                     copied.put(path,item);bytes+=transfer.bytes;
                 }
-                entries.put(item);job.completed=n+1;changed(key);
+                if(item.optBoolean("analysis_available"))analyzed++;entries.put(item);job.completed=n+1;changed(key);
             }
             check(c,plan,job);
             JSONObject envelope=list.getJSONObject("_sync_envelope"),source=new JSONObject().put("server_id",server).put("library_id",library);
-            JSONObject album=new JSONObject().put("version",2).put("name",list.getString("name")).put("source",source).put("playlist",new JSONObject().put("id",envelope.getString("document_id")).put("name",list.getString("name")).put("tracks",plan.snapshot.paths)).put("items",entries).put("conflicts",new JSONArray()).put("offline_changes","local_only");
+            JSONObject album=new JSONObject().put("version",2).put("name",list.getString("name")).put("source",source).put("playlist",new JSONObject().put("id",envelope.getString("document_id")).put("name",list.getString("name")).put("tracks",plan.snapshot.paths)).put("items",entries).put("conflicts",conflicts).put("offline_changes","local_only");
             CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());
             publishedFolder=new File(base,"library-"+key+"-"+UUID.randomUUID());write(pending(c,key),new JSONObject().put("stage",stage.getName()).put("next",new JSONObject().put("folder",publishedFolder.getName())).put("previous",old==null?JSONObject.NULL:old));journalOwned=true;Files.move(stage.toPath(),publishedFolder.toPath(),StandardCopyOption.ATOMIC_MOVE);
-            JSONObject record=new JSONObject().put("folder",publishedFolder.getName()).put("count",job.total).put("bytes",bytes).put("revision",envelope.opt("revision"));
+            JSONObject record=new JSONObject().put("folder",publishedFolder.getName()).put("count",job.total).put("bytes",bytes).put("analysis_count",analyzed).put("revision",envelope.opt("revision"));
             onMain(()->{check(c,plan,job);if(old!=null&&inUse(c,folder(c,old)))throw new IOException("Offline copy is loaded in Player or DJ. Clear it before updating; previous copy kept.");PlaylistSync.commitDownload(c,plan,()->write(index(c,key),record));return null;});
-            committed=true;job.message="Available offline";
+            committed=true;for(Runnable migration:cueMigrations)migration.run();job.message="Available offline";
         }catch(Exception error){job.error=job.cancel.get()?"Download cancelled. Previous offline copy kept.":friendly(error);job.message="Download stopped";}
         finally{boolean clean=true;if(stage!=null&&stage.exists())clean=removeTree(stage);try{if(!committed&&publishedFolder!=null)clean=removeTree(publishedFolder)&&clean;if(committed&&previous!=null)clean=removeTree(folder(c,previous))&&clean;if(clean&&journalOwned)delete(pending(c,key));else if(!clean&&job.error.isEmpty())job.error="Some old download files could not be removed. Cleanup will retry next time.";}catch(Exception cleanup){if(job.error.isEmpty())job.error="Download cleanup will retry next time.";}job.done=true;REVISION.incrementAndGet();changed(key);}
     }
@@ -112,6 +116,18 @@ final class LibraryOffline {
         File discard=current!=null&&current.getString("folder").equals(nextFolder.getName())?(old==null?null:folder(c,old)):nextFolder;
         if(discard!=null){if(!discard.getName().startsWith("library-"+key+"-"))throw new IOException("Offline recovery folder changed");if(onMain(()->inUse(c,discard)))throw new IOException("Clear the previous offline copy from Player and DJ before updating it");if(!removeTree(discard))throw new IOException("Could not clean up an interrupted download");}
         String stage=journal.optString("stage");if(!stage.isEmpty()){if(!stage.matches("\\.library-pending-[0-9a-f-]{36}"))throw new IOException("Invalid download recovery folder");if(!removeTree(new File(root(c),stage)))throw new IOException("Could not clean up an interrupted download");}delete(pending(c,key));
+    }
+    private static JSONObject metadata(String address,String password,String server,String library,String path,Job job)throws Exception{
+        String url=android.net.Uri.parse(address).buildUpon().path("/api/player/metadata").appendQueryParameter("library_id",library).appendQueryParameter("path",path).build().toString();
+        okhttp3.Call call=PrivateLibraryHttp.create(address,password,server,library,url).newCall(new okhttp3.Request.Builder().url(url).build());job.call=call;if(job.cancel.get())call.cancel();
+        try(okhttp3.Response response=call.execute()){
+            if(response.code()!=200||response.body()==null)throw new IOException(response.code()==404?"Update this server to download songs with analysis.":"Server could not send song analysis. Previous offline copy kept.");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(job.cancel.get())throw new IOException("Download cancelled");if(bytes.size()+n>4*1024*1024)throw new IOException("Song analysis exceeds download limit");bytes.write(buffer,0,n);}}
+            JSONObject value=new JSONObject(bytes.toString("UTF-8"));
+            if(!server.equals(value.optString("server_id"))||!library.equals(value.optString("library_id"))||!path.equals(value.optString("path"))||!PlaylistSyncModel.trackKey(path).equals(value.optString("track_key")))throw new IOException("Server song identity changed; previous copy kept.");
+            if(!value.optString("sha256").matches("[A-Fa-f0-9]{64}")||value.optLong("bytes",-1)<1||value.optJSONObject("preparation")==null)throw new IOException("Server returned incomplete song analysis");
+            return value;
+        }finally{job.call=null;}
     }
     private static String friendly(Exception e){Throwable cause=e instanceof ExecutionException?e.getCause():e;return cause.getMessage()==null?"Download failed. Previous offline copy kept.":cause.getMessage();}
     static void remove(Context context,JSONObject list)throws Exception{
