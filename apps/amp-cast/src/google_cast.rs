@@ -15,7 +15,7 @@ use std::{
     net::{IpAddr, SocketAddr, TcpStream, UdpSocket},
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::{Duration, Instant},
 };
@@ -31,6 +31,11 @@ struct Device {
     address: SocketAddr,
 }
 #[derive(Clone, Serialize)]
+struct ReceiverTransition {
+    state: String,
+    elapsed_ms: u64,
+}
+#[derive(Clone, Serialize)]
 struct View {
     state: String,
     device: Option<String>,
@@ -39,6 +44,11 @@ struct View {
     confirmed_stopped: bool,
     controller_active: bool,
     message: String,
+    receiver_history: Vec<ReceiverTransition>,
+    stream_requests: u64,
+    stream_chunks: u64,
+    stream_lagged_chunks: u64,
+    last_stream_chunk_age_ms: Option<u64>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -50,6 +60,11 @@ impl Default for View {
             confirmed_stopped: false,
             controller_active: false,
             message: "No Google speaker selected.".into(),
+            receiver_history: Vec::new(),
+            stream_requests: 0,
+            stream_chunks: 0,
+            stream_lagged_chunks: 0,
+            last_stream_chunk_age_ms: None,
         }
     }
 }
@@ -59,6 +74,55 @@ struct Shared {
     valid: AtomicBool,
     done: AtomicBool,
     socket: StdMutex<Option<TcpStream>>,
+    diagnostics: Diagnostics,
+}
+struct Diagnostics {
+    started: Instant,
+    requests: AtomicU64,
+    chunks: AtomicU64,
+    lagged: AtomicU64,
+    last_chunk: AtomicU64,
+}
+impl Default for Diagnostics {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            requests: AtomicU64::new(0),
+            chunks: AtomicU64::new(0),
+            lagged: AtomicU64::new(0),
+            last_chunk: AtomicU64::new(0),
+        }
+    }
+}
+impl Shared {
+    fn snapshot(&self) -> View {
+        let mut v = self.view.lock().unwrap().clone();
+        v.stream_requests = self.diagnostics.requests.load(Relaxed);
+        v.stream_chunks = self.diagnostics.chunks.load(Relaxed);
+        v.stream_lagged_chunks = self.diagnostics.lagged.load(Relaxed);
+        let last = self.diagnostics.last_chunk.load(Relaxed);
+        v.last_stream_chunk_age_ms = (last != 0).then(|| {
+            (self.diagnostics.started.elapsed().as_millis() as u64 + 1).saturating_sub(last)
+        });
+        v
+    }
+    fn observe_receiver(&self, state: &str) {
+        // Only bounded protocol states, never media URLs, tokens or session IDs.
+        let mut v = self.view.lock().unwrap();
+        if v.receiver_history
+            .last()
+            .is_some_and(|old| old.state == state)
+        {
+            return;
+        }
+        if v.receiver_history.len() == 32 {
+            v.receiver_history.remove(0);
+        }
+        v.receiver_history.push(ReceiverTransition {
+            state: state.into(),
+            elapsed_ms: self.diagnostics.started.elapsed().as_millis() as u64,
+        });
+    }
 }
 struct Controller {
     shared: Arc<Shared>,
@@ -86,7 +150,7 @@ impl Service {
             .lock()
             .unwrap()
             .as_ref()
-            .map_or_else(View::default, |c| c.shared.view.lock().unwrap().clone())
+            .map_or_else(View::default, |c| c.shared.snapshot())
     }
     fn valid(&self, token: &str) -> bool {
         self.controller
@@ -339,6 +403,7 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         valid: AtomicBool::new(true),
         done: AtomicBool::new(false),
         socket: StdMutex::new(None),
+        diagnostics: Diagnostics::default(),
     });
     *controller = Some(Controller {
         shared: shared.clone(),
@@ -365,13 +430,25 @@ async fn stream(State(c): State<Arc<Cast>>, Path(token): Path<String>) -> Respon
     if !c.google_cast.valid(&token) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let Some(shared) = c
+        .google_cast
+        .controller
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|controller| controller.token == token)
+        .map(|controller| controller.shared.clone())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let mut rx = c.audio.subscribe();
     if !c.station.lock().await.running {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    shared.diagnostics.requests.fetch_add(1, Relaxed);
     let body = async_stream::stream! {loop{
      if !c.google_cast.valid(&token){break}
-     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>yield Ok::<Bytes,std::io::Error>(bytes),Err(broadcast::error::RecvError::Lagged(_))=>continue,Err(broadcast::error::RecvError::Closed)=>break},_=tokio::time::sleep(Duration::from_millis(250))=>{if !c.station.lock().await.running{break}}}
+     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},_=tokio::time::sleep(Duration::from_millis(250))=>{if !c.station.lock().await.running{break}}}
     }};
     (
         [
@@ -704,7 +781,8 @@ fn session_with_limits(
    (MEDIA,"MEDIA_STATUS")=>if stopping.is_none()&&app.is_some()&&let Some(entry)=value["status"].as_array().and_then(|a|a.first()){
     last_media=Some(Instant::now());media_session=entry["mediaSessionId"].as_i64().or(media_session);
     if let Some(content)=entry["media"]["contentId"].as_str()&&content!=url{return Err("Another controller changed this speaker media.".into())}
-    let state=entry["playerState"].as_str().unwrap_or("UNKNOWN");
+    let state=match entry["playerState"].as_str(){Some("PLAYING")=>"PLAYING",Some("PAUSED")=>"PAUSED",Some("BUFFERING")=>"BUFFERING",Some("IDLE")=>"IDLE",_=>"UNKNOWN"};
+    shared.observe_receiver(state);
     if state=="BUFFERING"{if buffering.is_none(){buffering=Some(Instant::now());}}else{buffering=None;}
 played|=state=="PLAYING";let mut v=shared.view.lock().unwrap();v.player_state=Some(state.into());v.confirmed_playing=state=="PLAYING";v.state=state.to_ascii_lowercase();v.message=match state{"PLAYING"=>"Speaker reports PLAYING. Physical audibility has not been verified.","BUFFERING"=>"Google speaker is buffering the server stream.","PAUSED"=>"Google speaker reports paused.",_=>"Google speaker is idle."}.into();
     if state=="IDLE"{
@@ -730,7 +808,42 @@ mod tests {
             valid: AtomicBool::new(true),
             done: AtomicBool::new(false),
             socket: StdMutex::new(None),
+            diagnostics: Diagnostics::default(),
         })
+    }
+    #[test]
+    fn receiver_pause_history_is_bounded_and_does_not_resume_the_speaker() {
+        let state = shared();
+        state.observe_receiver("PLAYING");
+        state.observe_receiver("PAUSED");
+        state.observe_receiver("PAUSED");
+        state.observe_receiver("PLAYING");
+        let view = state.snapshot();
+        assert_eq!(
+            view.receiver_history
+                .iter()
+                .map(|v| v.state.as_str())
+                .collect::<Vec<_>>(),
+            ["PLAYING", "PAUSED", "PLAYING"]
+        );
+        assert!(!state.cancel.load(Relaxed));
+        assert_eq!(view.last_stream_chunk_age_ms, None);
+        for index in 0..100 {
+            state.observe_receiver(if index % 2 == 0 {
+                "BUFFERING"
+            } else {
+                "PLAYING"
+            });
+        }
+        assert_eq!(state.snapshot().receiver_history.len(), 32);
+        state.diagnostics.chunks.fetch_add(7, Relaxed);
+        state.diagnostics.lagged.fetch_add(3, Relaxed);
+        state.diagnostics.last_chunk.store(1, Relaxed);
+        let view = state.snapshot();
+        assert_eq!(view.stream_chunks, 7);
+        assert_eq!(view.stream_lagged_chunks, 3);
+        assert!(view.last_stream_chunk_age_ms.is_some());
+        assert_eq!(view.stream_requests, 0);
     }
     #[test]
     fn numeric_private_listener_route_never_advertises_loopback_wildcard_or_hostnames() {
@@ -981,6 +1094,17 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(bytes.ends_with(b"generated-mp3-fixture"));
+        let diagnostics = active.snapshot();
+        assert_eq!(diagnostics.stream_requests, 2);
+        assert!(diagnostics.stream_lagged_chunks > 0);
+        assert_eq!(
+            diagnostics.stream_chunks as usize,
+            bytes.len() - b"generated-mp3-fixture".len() + 1
+        );
+        assert!(diagnostics.last_stream_chunk_age_ms.is_some());
+        let public = serde_json::to_string(&diagnostics).unwrap();
+        assert!(!public.contains("fixture-capability"));
+        assert!(!public.contains("secret"));
         assert!(
             bytes.len() > b"generated-mp3-fixture".len(),
             "Minor lag must skip old MP3 chunks rather than close the stream"
@@ -1069,6 +1193,10 @@ mod tests {
         }
         impl Wire for Closing {
             fn send(&mut self, ns: &str, _: &str, v: Value) -> Result<(), String> {
+                assert!(
+                    v["type"] != "PLAY" && v["type"] != "PAUSE",
+                    "Observing receiver status must not override the speaker's pause"
+                );
                 if ns == RECEIVER && v["type"] == "STOP" {
                     self.events
                         .push_back((CONNECTION.into(), json!({"type":"CLOSE"})))
@@ -1100,6 +1228,14 @@ mod tests {
                     MEDIA.into(),
                     json!({"type":"MEDIA_STATUS","status":[{"playerState":"PLAYING"}]}),
                 ),
+                (
+                    MEDIA.into(),
+                    json!({"type":"MEDIA_STATUS","status":[{"playerState":"PAUSED"}]}),
+                ),
+                (
+                    MEDIA.into(),
+                    json!({"type":"MEDIA_STATUS","status":[{"playerState":"PLAYING"}]}),
+                ),
             ]),
         };
         session(
@@ -1114,6 +1250,13 @@ mod tests {
         assert_eq!(view.state, "stopped");
         assert!(!view.confirmed_stopped);
         assert!(!view.confirmed_playing);
+        assert_eq!(
+            view.receiver_history
+                .iter()
+                .map(|v| v.state.as_str())
+                .collect::<Vec<_>>(),
+            ["PLAYING", "PAUSED", "PLAYING"]
+        );
     }
     #[test]
     fn periodic_media_poll_expires_cached_playing_and_bounds_prolonged_buffering() {
