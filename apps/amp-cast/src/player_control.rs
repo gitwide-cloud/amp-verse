@@ -153,9 +153,19 @@ async fn playlist(
         .into_iter()
         .flatten()
         .filter_map(|v| cast.tracks.get(v.as_u64()? as usize))
-        .map(|t| json!({"path":portable_path(&t.path),"title":t.title}))
+        .map(|t| json!({"path":portable_path(&t.path),"title":t.title,"preparation":{
+            "cue_in":t.preparation.cue_in,"cue_out":t.preparation.cue_out,"bpm":t.preparation.bpm,
+            "beat_offset":t.preparation.beat_offset,"key":t.preparation.key,"harmonic_key":t.preparation.harmonic_key
+        }}))
         .collect();
-    Json(json!({"library_id":cast.library_id,"playlist_id":reference.playlist_id,"kind":selected["kind"],"selection_mode":if selected["kind"]=="smart" {"eligible_snapshot"} else {"ordered"},"unavailable":selected["unavailable"].as_u64().unwrap_or(0),"tracks":tracks})).into_response()
+    let value = json!({"library_id":cast.library_id,"playlist_id":reference.playlist_id,"kind":selected["kind"],"selection_mode":if selected["kind"]=="smart" {"eligible_snapshot"} else {"ordered"},"unavailable":selected["unavailable"].as_u64().unwrap_or(0),"tracks":tracks});
+    if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > 16 * 1024 * 1024) {
+        return error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Playlist exceeds streaming metadata limit. Choose a smaller playlist.",
+        );
+    }
+    Json(value).into_response()
 }
 pub(super) fn portable_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")

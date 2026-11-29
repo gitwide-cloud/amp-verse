@@ -157,7 +157,7 @@ final class PlaylistSync {
         String base=access.getString("base"),password=access.getString("password"),server=captured.getString("server_id"),library=captured.getString("library_id");
         PlaylistSyncHttp http=new PlaylistSyncHttp(base,password,server,library);
         CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&searchCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
-        JSONObject prepared=PrivateLibraryPlayback.prepare(new JSONObject().put("base",base).put("password",password).put("server_id",server).put("library_id",library).put("tracks",snapshot.paths));
+        JSONObject prepared=PrivateLibraryPlayback.prepare(new JSONObject().put("base",base).put("password",password).put("server_id",server).put("library_id",library).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations));
         String token=prepared.getString("token");
         synchronized(LOCK){if(!wanted.getAsBoolean()||!searchCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}return new StreamedPlaylist(captured,PrivateLibraryPlayback.take(token),token);}
     }

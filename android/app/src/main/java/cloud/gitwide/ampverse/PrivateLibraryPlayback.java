@@ -23,13 +23,18 @@ final class PrivateLibraryPlayback {
   JSONObject capabilities=status.optJSONObject("capabilities");if(capabilities==null||!"library_path_v1".equals(capabilities.optString("private_audio")))throw new IllegalStateException("Update the selected server for private library streaming");
   JSONArray paths=args.getJSONArray("tracks");CastLibraryModel.play(library,paths,false);
   String token=UUID.randomUUID().toString();List<MediaItem> items=new ArrayList<>();
-  for(int i=0;i<paths.length();i++){String path=paths.getString(i);Uri uri=Uri.parse(c.base).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).build();items.add(new MediaItem.Builder().setMediaId("amp-private:"+token+":"+PlaylistSyncModel.trackKey(path)).setUri(uri).setMediaMetadata(new MediaMetadata.Builder().setTitle(path.substring(path.lastIndexOf('/')+1)).build()).build());}
+  for(int i=0;i<paths.length();i++){String path=paths.getString(i);Uri uri=Uri.parse(c.base).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).build();items.add(new MediaItem.Builder().setMediaId("amp-private:"+token+":"+PlaylistSyncModel.trackKey(path)).setUri(uri).setMediaMetadata(metadata(args,path)).build());}
   String first=items.get(0).localConfiguration.uri.toString();
   try(okhttp3.Response check=PrivateLibraryHttp.create(c.base,password,server,library,first).newCall(new okhttp3.Request.Builder().url(first).head().build()).execute()){
    if(check.code()!=200&&check.code()!=206)throw new java.io.IOException("First saved reference is unavailable; phone playback was kept");
   }
   synchronized(PrivateLibraryPlayback.class){if(bindings.size()>=16){String oldest=bindings.keySet().iterator().next();bindings.remove(oldest);prepared.remove(oldest);}bindings.put(token,new Binding(c.base,password,server,library,items));prepared.add(token);}
   return new JSONObject().put("token",token).put("count",items.size());
+ }
+ static MediaMetadata metadata(JSONObject args,String path){
+  JSONObject titles=args.optJSONObject("titles"),preparations=args.optJSONObject("preparations");
+  MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(titles==null?path.substring(path.lastIndexOf('/')+1):titles.optString(path,path));
+  JSONObject prep=preparations==null?null:preparations.optJSONObject(path);if(prep!=null){android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-preparation",prep.toString());metadata.setExtras(extras);}return metadata.build();
  }
  static synchronized void discard(String token){bindings.remove(token);prepared.remove(token);}
  static synchronized List<MediaItem> take(String token){Binding b=bindings.get(token);if(b==null||!prepared.remove(token)||android.os.SystemClock.elapsedRealtime()-b.created>60000)throw new IllegalStateException("Reopen the selected server song before playing");return b.items;}
