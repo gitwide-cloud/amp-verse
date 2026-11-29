@@ -78,6 +78,7 @@ mod preparer;
 mod remote_access;
 mod remote_catalog;
 mod remote_devices;
+mod remote_subscription;
 mod resources;
 mod sample_editor;
 mod sample_library;
@@ -233,7 +234,6 @@ struct Player {
     remote_devices: remote_devices::Dashboard,
     cast_remote: bool,
     remote_lease: remote_devices::Lease,
-    control_published: std::time::Instant,
     last_master: u8,
     waveforms: [waveform::Lane; 6],
     wave_span: f64,
@@ -360,7 +360,6 @@ impl Default for Player {
             remote_devices: Default::default(),
             cast_remote: false,
             remote_lease: Default::default(),
-            control_published: std::time::Instant::now() - Duration::from_secs(1),
             last_master: 75,
             waveforms: Default::default(),
             wave_span: 16.,
@@ -2453,6 +2452,11 @@ impl Player {
             );
         }
     }
+    fn source_event_snapshot(&self) -> serde_json::Value {
+        let mut state=self.control_snapshot();
+        state["source_intents"]=serde_json::json!({"ui":self.remote_intent,"engine":std::array::from_fn::<_,6,_>(|deck|self.audio.as_ref().map_or(0,|audio|audio.intent_generation(deck)))});
+        state
+    }
     fn start_control(&mut self, ctx: &egui::Context) {
         if self.control.take().is_some() {
             self.control_restart = Some(std::time::Instant::now() + Duration::from_millis(200));
@@ -2509,6 +2513,7 @@ impl Player {
                 self.remote_catalog.ready(startup.key);
                 self.control_status = format!("Companion HTTP / WebSocket - {}", c.address);
                 self.catalog_updated = std::time::Instant::now() - Duration::from_secs(3);
+                c.publish(self.source_event_snapshot());
                 self.control = Some(c);
             }
             Err(error) => self.control_status = format!("Remote unavailable: {error}"),
@@ -3762,10 +3767,7 @@ impl eframe::App for Player {
             self.library_preview_blocked() || self.live_mix.as_ref().is_some_and(|b| b.running()),
         );
         if let Some(c) = &self.control {
-            if self.control_published.elapsed() >= Duration::from_millis(100) {
-                c.publish(self.control_snapshot());
-                self.control_published = std::time::Instant::now();
-            }
+            c.publish(self.source_event_snapshot());
             self.remote_catalog.poll();
             if self.catalog_updated.elapsed() > Duration::from_secs(2) {
                 let key = self.control_catalog_key();
@@ -3961,6 +3963,7 @@ impl eframe::App for Player {
             cast.poll();
         }
         self.update_live_broadcast();
+        if !self.cast_open || !self.cast_remote { self.remote_devices.deactivate(); }
         let on_air = std::env::var_os("AMP_CONTROL_DISABLE").is_none()
             && self.live_mix.as_ref().is_some_and(|b| b.confirmed_on_air());
         let occupied = self.control.is_some() || self.control_start.is_some() || self.control_restart.is_some();

@@ -1,48 +1,14 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let session=null,busy=false,refreshing=false,current=null,generation=0;
+let session=null,busy=false,current=null,generation=0,socket=null;
 const buttons=['play','pause','next','auto','crossfader','quieter','louder'];
 function controls(){for(const id of buttons)$(id).disabled=busy||!session||!current;$('connect').disabled=busy;$('password').disabled=busy;}
-async function read(path,body){
- const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{'content-type':'application/json','x-amp-password':$('password').value,...(session?{'x-amp-session':session}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000)});
- if(!response.ok)throw Error(response.status===401?'Password or session changed. Reconnect to this PC.':(await response.text())||'PC unavailable');
- return response.json();
-}
-function render(state){
- const amp=state.amp||{};current=amp;
- $('connection').textContent='Connected to '+location.host+' · '+(amp.playback_owner==='dj'?'DJ':'Player');
- $('song').textContent=amp.current_song||'No track loaded';$('playing').textContent=amp.playback_state||'Stopped';
- $('auto').textContent=amp.auto_dj_enabled?'Auto DJ: ON':'Auto DJ: OFF';$('auto').setAttribute('aria-pressed',String(!!amp.auto_dj_enabled));
- if(document.activeElement!==$('crossfader'))$('crossfader').value=Number.isFinite(amp.crossfader)?amp.crossfader:0.5;
- controls();
-}
-async function connect(){
- const attempt=++generation;busy=true;session=null;current=null;controls();$('status').textContent='Connecting…';
- try{const info=await read('/api/v1/info');if(attempt!==generation)return;session=info.session;const state=await read('/api/v1/state');if(attempt!==generation)return;
-  render(state);$('connection').textContent='Connected to '+location.host;$('status').textContent='Ready.';
- }catch(error){session=null;current=null;$('connection').textContent='Not connected';$('status').textContent=error.message||String(error);}
- finally{busy=false;controls();}
-}
-async function refresh(){
- if(!session||busy||refreshing)return;refreshing=true;const attempt=generation;
- try{const state=await read('/api/v1/state');if(attempt===generation&&!busy)render(state);}
- catch(error){if(attempt===generation&&!busy){session=null;current=null;$('connection').textContent='Disconnected';$('status').textContent=error.message||String(error);controls();}}
- finally{refreshing=false;}
-}
-async function send(action){
- if(!session||busy||!current)return;busy=true;controls();$('status').textContent='Sending…';
- const id=Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
- try{const reply=await read('/api/v1/command',{id,...action});if(!reply.ok)throw Error(reply.error||'Command could not be applied.');$('status').textContent=reply.status||'Applied.';render(await read('/api/v1/state'));}
- catch(error){$('status').textContent=(error.message||String(error))+' Refresh before trying again.';}
- finally{busy=false;controls();}
-}
-$('connect').onclick=connect;
-$('play').onclick=()=>send({action:'play',deck:'auto'});
-$('pause').onclick=()=>send({action:'pause',deck:'auto'});
-$('next').onclick=()=>send(current?.playback_owner==='dj'||current?.auto_dj_enabled?{action:'mix_next'}:{action:'player_next'});
-$('auto').onclick=()=>send({action:'auto_dj',enabled:!current?.auto_dj_enabled});
-$('crossfader').onchange=()=>send({action:'set_crossfader',value:Number($('crossfader').value)});
-$('quieter').onclick=()=>send({action:'adjust_volume',delta:-0.05});
-$('louder').onclick=()=>send({action:'adjust_volume',delta:0.05});
-setInterval(refresh,1500);
+async function read(path,body){const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{'content-type':'application/json','x-amp-password':$('password').value,...(session?{'x-amp-session':session}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000)});if(!response.ok)throw Error(response.status===401?'Password or source session changed. Connect again.':(await response.text())||'Source unavailable');return response.json();}
+function disconnect(message,attempt=generation){if(attempt!==generation)return;generation++;const previous=socket;socket=null;if(previous){previous.onclose=null;previous.onerror=null;previous.onmessage=null;previous.close();}session=null;current=null;busy=false;$('connection').textContent='Disconnected';$('status').textContent=message;controls();}
+function render(state){const amp=state.amp;current=amp;$('connection').textContent='Connected to '+location.host+' · '+(amp.playback_owner==='dj'?'DJ':'Player')+' · source events';$('song').textContent=amp.current_song||'No track loaded';$('playing').textContent=amp.playback_state||'Stopped';$('auto').textContent=amp.auto_dj_enabled?'Auto DJ: ON':'Auto DJ: OFF';$('auto').setAttribute('aria-pressed',String(!!amp.auto_dj_enabled));if(document.activeElement!==$('crossfader'))$('crossfader').value=Number.isFinite(amp.crossfader)?amp.crossfader:0.5;controls();}
+const token=value=>Array.from(new TextEncoder().encode(value),byte=>byte.toString(16).padStart(2,'0')).join('');
+async function connect(){disconnect('Connecting…');const attempt=generation;busy=true;controls();try{const info=await read('/api/v1/info');if(attempt!==generation)return;if(info.protocol!==1||info.service!=='amp-control'||!info.session||!Array.isArray(info.capabilities)||!info.capabilities.includes('websocket')||!info.capabilities.includes('state_events_v1')||typeof WebSocket!=='function')throw Error('Unsupported source: change-driven subscriptions are required. Update this source.');session=info.session;socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/v1/events',['amp-control-v1','amp-session-'+token(session),'amp-password-'+token($('password').value)]);socket.onmessage=event=>{if(attempt!==generation)return;try{const state=JSON.parse(event.data);if(state.control?.session!==session||!state.amp)throw Error('Source event identity changed');render(state);$('status').textContent='Ready.';}catch(error){disconnect('Disconnected · '+error.message,attempt);}};socket.onclose=()=>disconnect('Disconnected · source subscription closed. Choose Connect to resume.',attempt);socket.onerror=()=>disconnect('Disconnected · source events unavailable. Choose Connect to resume.',attempt);$('status').textContent='Waiting for the initial source snapshot…';}catch(error){disconnect(error.message||String(error),attempt);}finally{if(attempt===generation){busy=false;controls();}}}
+async function send(action){if(!session||busy||!current)return;const attempt=generation;busy=true;controls();$('status').textContent='Sending…';const id=Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');try{const reply=await read('/api/v1/command',{id,...action});if(attempt!==generation)return;if(reply.id!==id||!reply.ok)throw Error(reply.error||'Source rejected this action');$('status').textContent=reply.status||'Source action accepted.';}catch(error){disconnect('Disconnected · '+(error.message||String(error)),attempt);}finally{if(attempt===generation){busy=false;controls();}}}
+$('connect').onclick=connect;$('play').onclick=()=>send({action:'play',deck:'auto'});$('pause').onclick=()=>send({action:'pause',deck:'auto'});$('next').onclick=()=>send(current?.playback_owner==='dj'||current?.auto_dj_enabled?{action:'mix_next'}:{action:'player_next'});$('auto').onclick=()=>send({action:'auto_dj',enabled:!current?.auto_dj_enabled});$('crossfader').onchange=()=>send({action:'set_crossfader',value:Number($('crossfader').value)});$('quieter').onclick=()=>send({action:'adjust_volume',delta:-0.05});$('louder').onclick=()=>send({action:'adjust_volume',delta:0.05});
+globalThis.addEventListener?.('pagehide',()=>disconnect('View closed. Source playback continues.'));
 connect();
