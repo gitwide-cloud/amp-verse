@@ -38,9 +38,11 @@ public class LabNavigationDeviceTest {
     try{assertEquals("AMP Library",get(library,"module"));assertTrue(library.getWindow().getDecorView().findViewWithTag("nav-library").isSelected());}catch(Exception error){throw new AssertionError(error);}
    });
    CardScreenshots.capture("lab-opened-library.png");
-   context.startActivity(new Intent(context,cloud.gitwide.ampverse.lab.MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+   UiObject2 apps=device.wait(Until.findObject(By.desc("More apps and settings")),5000);assertNotNull("Library app switcher",apps);apps.click();
+   UiObject2 lab=device.wait(Until.findObject(By.text("AMP Lab")),5000);assertNotNull("Lab destination in actual module menu",lab);lab.click();
+   assertTrue("Lab must actually be in front",device.wait(Until.hasObject(By.desc("Switch AMP Verse app. Current app: AMP Lab")),5000));
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-   screen.onActivity(a->{try{assertSame("Return to existing editor",original[0],a);assertEquals(46.769,(double)get(a,"start"),.0001);assertEquals(69.744,(double)get(a,"end"),.0001);assertEquals(3.0,(double)get(a,"gainDb"),.0001);visible(a.getWindow().getDecorView().findViewWithTag("lab-module-menu"));visible(a.getWindow().getDecorView().findViewWithTag("lab-nav-library"));}catch(Exception e){throw new AssertionError(e);}});
+   screen.onActivity(a->{try{assertTrue("Lab Activity must be resumed",androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).contains(a));assertSame("Return to existing editor",original[0],a);assertEquals(46.769,(double)get(a,"start"),.0001);assertEquals(69.744,(double)get(a,"end"),.0001);assertEquals(3.0,(double)get(a,"gainDb"),.0001);visible(a.getWindow().getDecorView().findViewWithTag("lab-module-menu"));visible(a.getWindow().getDecorView().findViewWithTag("lab-nav-library"));}catch(Exception e){throw new AssertionError(e);}});
    CardScreenshots.capture("lab-trim-navigation.png");
   }
  }
