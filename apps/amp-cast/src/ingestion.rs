@@ -55,7 +55,7 @@ fn remember(root: &Path, hash: &str, path: &Path) -> Result<(), String> {
     let mut record = tempfile::NamedTempFile::new_in(&directory).map_err(|e| e.to_string())?;
     std::io::Write::write_all(
         &mut record,
-        serde_json::json!({"relative_path":path})
+        serde_json::json!({"relative_path":player_control::portable_path(path)})
             .to_string()
             .as_bytes(),
     )
@@ -78,7 +78,8 @@ fn existing(
         if let Ok(bytes) = std::fs::read(record)
             && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
             && let Some(path) = value["relative_path"].as_str()
-            && let Ok(file) = amp_core::resolve(root, Path::new(path))
+            && let path = path.replace(char::from(92), "/")
+            && let Ok(file) = amp_core::resolve(root, Path::new(&path))
             && file.metadata().is_ok_and(|m| m.len() == size)
             && amp_core::preparation::fingerprint(&file)? == hash
         {
@@ -670,6 +671,37 @@ mod tests {
         assert!(host.current().tracks.is_empty());
         assert!(!host.current().station.lock().await.running);
         assert!(!root.path().join("AMP Imports").exists());
+    }
+    #[test]
+    fn shared_content_index_uses_portable_paths_and_reads_legacy_windows_records() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Album")).unwrap();
+        let bytes = wav(1);
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        std::fs::write(root.path().join("Album/song.wav"), &bytes).unwrap();
+        let windows = format!("Album{}song.wav", char::from(92));
+        remember(root.path(), &hash, Path::new(&windows)).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(identity_record(root.path(), &hash)).unwrap())
+                .unwrap();
+        assert_eq!(record["relative_path"], "Album/song.wav");
+        std::fs::write(
+            identity_record(root.path(), &hash),
+            serde_json::json!({"relative_path":windows}).to_string(),
+        )
+        .unwrap();
+        let empty = Library {
+            tracks: vec![],
+            tree: amp_core::Folder {
+                name: String::new(),
+                tracks: vec![],
+                folders: vec![],
+            },
+        };
+        assert_eq!(
+            existing(root.path(), &empty, &hash, bytes.len() as u64).unwrap(),
+            Some(PathBuf::from("Album/song.wav"))
+        );
     }
     #[test]
     fn content_index_rechecks_actual_bytes_and_reuses_existing_original_paths() {
