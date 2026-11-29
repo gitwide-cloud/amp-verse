@@ -10,6 +10,20 @@ struct Connected {host:Host, password:String, session:String}
 enum Work {Discover, Connect(Host,String), Read(Connected), Command(Connected,Value), Open(Host)}
 enum Reply {Hosts(Vec<Host>), Connected(Connected,Value,Vec<Value>), State(Value), Open(String)}
 struct Event {generation:u64, result:Result<Reply,String>}
+#[derive(Default)]
+pub struct Lease {owned:bool,attempted:bool,disabled:bool}
+#[derive(Debug,PartialEq)]
+pub enum LeaseAction {None,Start,Stop}
+impl Lease {
+ pub fn update(&mut self,on_air:bool,occupied:bool)->LeaseAction{
+  if !on_air {self.attempted=false;if self.owned{self.owned=false;return LeaseAction::Stop;}return LeaseAction::None;}
+  if !self.disabled&&!self.owned&&!self.attempted&&!occupied {self.owned=true;self.attempted=true;LeaseAction::Start}else{LeaseAction::None}
+ }
+ pub fn allowed(&self)->bool{!self.disabled}
+ pub fn allow(&mut self,enabled:bool)->LeaseAction{self.disabled=!enabled;if enabled{self.attempted=false;}if !enabled&&self.owned{self.owned=false;LeaseAction::Stop}else{LeaseAction::None}}
+ pub fn manual_start(&mut self){self.owned=false;self.attempted=true;self.disabled=false;}
+ pub fn manual_stop(&mut self){self.owned=false;self.attempted=true;self.disabled=true;}
+}
 pub struct Dashboard {
  hosts:Vec<Host>, address:String, password:String, selected:Option<Connected>, state:Value, playlists:Vec<Value>,
  status:String, busy:bool, generation:u64, revision:Arc<AtomicU64>, last_read:Instant,
@@ -45,3 +59,9 @@ impl Dashboard {
  if self.selected.is_some(){let amp=&self.state["amp"];ui.separator();ui.strong(amp["current_song"].as_str().unwrap_or("No song selected"));ui.label(format!("{} · Playlist: {} · Volume {}%",amp["playback_state"].as_str().unwrap_or("Unavailable"),amp["playlist"].as_str().unwrap_or("None"),(amp["master_level"].as_f64().unwrap_or(0.)*100.).round()));let mut automatic=amp["auto_dj_enabled"].as_bool().unwrap_or(false);ui.add_enabled_ui(!self.busy,|ui|{ui.horizontal_wrapped(|ui|{for(text,action)in[("Play","play"),("Pause","pause"),("Next","player_next")]{if ui.button(text).clicked(){self.command(if action=="player_next"{json!({"action":action})}else{json!({"action":action,"deck":"auto"})},ui.ctx());}}if ui.button("Mix now").clicked(){self.command(json!({"action":"mix_next","immediate":true}),ui.ctx());}if ui.button("Volume −").clicked(){self.command(json!({"action":"adjust_volume","delta":-0.05}),ui.ctx());}if ui.button("Volume +").clicked(){self.command(json!({"action":"adjust_volume","delta":0.05}),ui.ctx());}});if ui.checkbox(&mut automatic,"Auto Mix").changed(){self.command(json!({"action":"auto_dj","enabled":automatic}),ui.ctx());}egui::ComboBox::from_id_salt("remote-playlist-selection").selected_text("Change playlist…").show_ui(ui,|ui|{for list in self.playlists.clone(){let id=list["id"].as_str().unwrap_or_default();if !id.is_empty()&&ui.button(list["name"].as_str().unwrap_or("Playlist")).clicked(){self.command(if id.starts_with("regular_")||list["kind"]=="regular"{json!({"action":"load_playlist","playlist":id})}else{json!({"action":"load_smart_playlist","playlist":id,"execution":"load_only"})},ui.ctx());ui.close();}}});});}}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn origins_reject_credentials_and_untrusted_control_paths(){assert_eq!(origin("192.168.1.20:8790").unwrap(),"http://192.168.1.20:8790");for value in["http://user:secret@host:8790","http://host:8790/api/v1/command","http://host:8790/?password=x","javascript:alert(1)"]{assert!(origin(value).is_err());}}#[test]fn discovered_control_origin_is_derived_from_reply_peer(){let value=json!({"protocol":1,"service":"amp-control","session":"phone-session","port":8790,"name":"Phone","url":"http://evil.example"});let host=control_reply(&serde_json::to_vec(&value).unwrap(),"192.168.1.30:18790".parse().unwrap()).unwrap();assert_eq!(host.base,"http://192.168.1.30:8790");assert!(control_reply(&serde_json::to_vec(&value).unwrap(),"8.8.8.8:18790".parse().unwrap()).is_none());}#[test]fn advertised_identity_must_match_http_info_before_commands(){let value=json!({"protocol":1,"service":"amp-control","session":"replacement"});assert!(control_info(&value,"original").is_err());assert_eq!(control_info(&value,"replacement").unwrap(),"replacement");}}
+
+#[cfg(test)]mod lease_tests{use super::*;
+ #[test]fn broadcast_lease_starts_only_on_air_and_stops_its_own_listener(){let mut l=Lease::default();assert_eq!(l.update(false,false),LeaseAction::None);assert_eq!(l.update(true,false),LeaseAction::Start);assert_eq!(l.update(true,true),LeaseAction::None);assert_eq!(l.update(false,true),LeaseAction::Stop);}
+ #[test]fn manually_started_remote_is_kept_after_broadcast_ends(){let mut l=Lease::default();assert_eq!(l.update(true,true),LeaseAction::None);assert_eq!(l.update(false,true),LeaseAction::None);assert_eq!(l.update(true,false),LeaseAction::Start);l.manual_start();assert_eq!(l.update(false,true),LeaseAction::None);}
+ #[test]fn explicit_stop_is_respected_until_locally_allowed(){let mut l=Lease::default();l.manual_stop();assert_eq!(l.update(true,false),LeaseAction::None);l.update(false,false);assert_eq!(l.update(true,false),LeaseAction::None);l.allow(true);assert_eq!(l.update(true,false),LeaseAction::Start);assert_eq!(l.allow(false),LeaseAction::Stop);}
+}

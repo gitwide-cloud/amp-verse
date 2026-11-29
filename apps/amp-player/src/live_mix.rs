@@ -13,6 +13,7 @@ pub struct Broadcast {
     level: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    confirmed_audio: Arc<Mutex<Option<std::time::Instant>>>,
     child: Arc<Mutex<Child>>,
     pub status: Arc<Mutex<String>>,
 }
@@ -25,6 +26,10 @@ impl Drop for Broadcast {
     }
 }
 impl Broadcast {
+    pub fn confirmed_on_air(&self) -> bool {
+        !self.stop.load(Relaxed) && self.confirmed_audio.lock().unwrap().as_ref()
+            .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(5))
+    }
     pub fn levels(&self) -> (f32, bool) {
         (
             f32::from_bits(self.level.load(Relaxed)),
@@ -63,6 +68,7 @@ impl Broadcast {
         let level = Arc::new(AtomicU32::new(1f32.to_bits()));
         let muted = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
+        let confirmed_audio = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new("Connecting live output…".into()));
         let sender = Sender {
             main: Some(main),
@@ -75,6 +81,7 @@ impl Broadcast {
             level: level.clone(),
             muted: muted.clone(),
             stop: stop.clone(),
+            confirmed_audio: confirmed_audio.clone(),
             child: child.clone(),
             status: status.clone(),
             session: None,
@@ -86,6 +93,7 @@ impl Broadcast {
             level,
             muted,
             stop,
+            confirmed_audio,
             child,
             status,
         })
@@ -184,6 +192,7 @@ struct Sender {
     level: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    confirmed_audio: Arc<Mutex<Option<std::time::Instant>>>,
     child: Arc<Mutex<Child>>,
     status: Arc<Mutex<String>>,
     session: Option<String>,
@@ -191,6 +200,7 @@ struct Sender {
 impl Sender {
     fn run(mut self) {
         let result = self.run_loop();
+        *self.confirmed_audio.lock().unwrap() = None;
         *self.status.lock().unwrap() = match result {
             Ok(()) => "Live broadcast stopped".into(),
             Err(error) => format!("Live broadcast stopped: {error}"),
@@ -353,12 +363,14 @@ impl Sender {
                         &self.stop,
                     )?;
                     last_audio = std::time::Instant::now();
+                    *self.confirmed_audio.lock().unwrap() = Some(last_audio);
                     sequence = sequence
                         .checked_add(1)
                         .ok_or("Live upload sequence exhausted")?;
                 }
                 Ok(())
             })();
+            *self.confirmed_audio.lock().unwrap() = None;
             attempt_stop.store(true, Relaxed);
             {
                 let mut child = self.child.lock().unwrap();
@@ -546,6 +558,7 @@ mod tests {
             level: Arc::new(AtomicU32::new(1f32.to_bits())),
             muted: Arc::new(AtomicBool::new(false)),
             stop: stop.clone(),
+            confirmed_audio: Arc::new(Mutex::new(None)),
             child: child.clone(),
             status: status.clone(),
             session: None,

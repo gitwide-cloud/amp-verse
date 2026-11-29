@@ -222,6 +222,7 @@ struct Player {
     remote_catalog: remote_catalog::Cache,
     remote_devices: remote_devices::Dashboard,
     cast_remote: bool,
+    remote_lease: remote_devices::Lease,
     control_published: std::time::Instant,
     last_master: u8,
     waveforms: [waveform::Lane; 6],
@@ -343,6 +344,7 @@ impl Default for Player {
             remote_catalog: Default::default(),
             remote_devices: Default::default(),
             cast_remote: false,
+            remote_lease: Default::default(),
             control_published: std::time::Instant::now() - Duration::from_secs(1),
             last_master: 75,
             waveforms: Default::default(),
@@ -3911,6 +3913,17 @@ impl eframe::App for Player {
             cast.poll();
         }
         self.update_live_broadcast();
+        let on_air = std::env::var_os("AMP_CONTROL_DISABLE").is_none()
+            && self.live_mix.as_ref().is_some_and(|b| b.confirmed_on_air());
+        let occupied = self.control.is_some() || self.control_start.is_some() || self.control_restart.is_some();
+        match self.remote_lease.update(on_air, occupied) {
+            remote_devices::LeaseAction::Start => self.start_control(ui.ctx()),
+            remote_devices::LeaseAction::Stop => {
+                self.control = None; self.control_start = None; self.control_restart = None;
+                self.control_status = "Broadcast Remote lease ended; playback and manually enabled Remote were kept.".into();
+            }
+            remote_devices::LeaseAction::None => ()
+        }
         self.dj_effects(ui.ctx());
         let ctx = ui.ctx().clone();
         let mut active = vec![egui::ViewportId::ROOT];
