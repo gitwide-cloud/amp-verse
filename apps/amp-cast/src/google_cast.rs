@@ -476,9 +476,10 @@ async fn stream(State(c): State<Arc<Cast>>, Path(token): Path<String>) -> Respon
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     shared.diagnostics.requests.fetch_add(1, Relaxed);
+    let mut source_changes = c.status_events.subscribe();
     let body = async_stream::stream! {loop{
      if !c.google_cast.valid(&token){break}
-     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},_=tokio::time::sleep(Duration::from_millis(250))=>{if !c.station.lock().await.running{break}}}
+     tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},change=source_changes.changed()=>{if change.is_err()||!c.station.lock().await.running{break}}}
     }};
     (
         [
@@ -625,8 +626,7 @@ fn phase(shared: &Shared, state: &str, message: &str) {
 struct Limits {
     opening: Duration,
     silence: Duration,
-    poll: Duration,
-    stale: Duration,
+    heartbeat_interval: Duration,
     buffering: Duration,
     stop: Duration,
 }
@@ -644,8 +644,7 @@ fn session(
         Limits {
             opening,
             silence,
-            poll: Duration::from_secs(5),
-            stale: Duration::from_secs(15),
+            heartbeat_interval: Duration::from_secs(5),
             buffering: Duration::from_secs(30),
             stop: Duration::from_secs(2),
         },
@@ -684,10 +683,7 @@ fn session_with_limits(
     let mut stopping: Option<Instant> = None;
     let mut loaded_at: Option<Instant> = None;
     let mut played = false;
-    let mut media_session = None;
-    let mut last_media: Option<Instant> = None;
     let mut buffering: Option<Instant> = None;
-    let mut request_id = 10u64;
     loop {
         if shared.cancel.load(Relaxed) && stopping.is_none() {
             shared.valid.store(false, Relaxed);
@@ -734,45 +730,27 @@ fn session_with_limits(
         if seen.elapsed() > limits.silence {
             return Err("Speaker heartbeat timed out. Check the private LAN connection.".into());
         }
-        if ping.elapsed() > limits.poll {
+        if ping.elapsed() > limits.heartbeat_interval {
             wire.send(HEARTBEAT, "receiver-0", json!({"type":"PING"}))?;
-            if stopping.is_none()
-                && let Some((transport, _)) = &app
-            {
-                let mut request = json!({"type":"GET_STATUS","requestId":request_id});
-                request_id += 1;
-                if let Some(id) = media_session {
-                    request["mediaSessionId"] = json!(id);
-                }
-                wire.send(MEDIA, transport, request)?;
-                wire.send(
-                    RECEIVER,
-                    "receiver-0",
-                    json!({"type":"GET_STATUS","requestId":request_id}),
-                )?;
-                request_id += 1;
-            }
             ping = Instant::now();
         }
         if stopping.is_none() {
             if buffering.is_some_and(|t| t.elapsed() > limits.buffering) {
                 return Err("Google speaker buffered for too long. Check its LAN access and restart this Cast output.".into());
             }
-            if last_media.is_some_and(|t| t.elapsed() > limits.stale) {
-                phase(
-                    shared,
-                    "unconfirmed",
-                    "Speaker media status is stale; playback is not confirmed.",
-                );
-                if last_media.is_some_and(|t| t.elapsed() > limits.buffering) {
-                    return Err("Google speaker stopped confirming media status. Check the LAN and restart Cast.".into());
-                }
-            }
         }
         let Some((namespace, value)) = wire.receive()? else {
             continue;
         };
         seen = Instant::now();
+        // The receiver sends state changes unsolicited. Heartbeats maintain the
+        // connection lease; they never trigger a media/status request.
+        {
+            let mut view = shared.view.lock().unwrap();
+            if view.player_state.is_some() {
+                view.media_seen = Some(Instant::now());
+            }
+        }
         match (namespace.as_str(),value["type"].as_str().unwrap_or("")){
    (HEARTBEAT,"PING")=>wire.send(HEARTBEAT,"receiver-0",json!({"type":"PONG"}))?,
    (RECEIVER,"LAUNCH_ERROR")|(MEDIA,"LOAD_FAILED")|(MEDIA,"LOAD_CANCELLED")|(MEDIA,"INVALID_REQUEST")=>return Err("Google speaker rejected this stream. Check that it can reach the server on this private LAN.".into()),
@@ -809,7 +787,6 @@ fn session_with_limits(
     }else if let Some((_,id))=&app && applications.is_some() && !applications.is_some_and(|a|a.iter().any(|a|a["sessionId"]==*id)){return Err("Another controller replaced this speaker session.".into())}
    },
    (MEDIA,"MEDIA_STATUS")=>if stopping.is_none()&&app.is_some()&&let Some(entry)=value["status"].as_array().and_then(|a|a.first()){
-    last_media=Some(Instant::now());media_session=entry["mediaSessionId"].as_i64().or(media_session);
     if let Some(content)=entry["media"]["contentId"].as_str()&&content!=url{return Err("Another controller changed this speaker media.".into())}
     let state=match entry["playerState"].as_str(){Some("PLAYING")=>"PLAYING",Some("PAUSED")=>"PAUSED",Some("BUFFERING")=>"BUFFERING",Some("IDLE")=>"IDLE",_=>"UNKNOWN"};
     shared.observe_receiver(state);
@@ -1328,58 +1305,55 @@ mod tests {
         );
     }
     #[test]
-    fn periodic_media_poll_expires_cached_playing_and_bounds_prolonged_buffering() {
-        struct Polling {
+    fn receiver_events_keep_idle_playing_and_bound_real_buffering_without_status_polling() {
+        struct Push {
             events: std::collections::VecDeque<(String, Value)>,
             buffer: bool,
-            polls: usize,
-            seen_id: bool,
+            pings: usize,
+            snapshots: usize,
         }
-        impl Wire for Polling {
+        impl Wire for Push {
             fn send(&mut self, namespace: &str, _: &str, value: Value) -> Result<(), String> {
-                match (namespace,value["type"].as_str().unwrap_or("")){
-                    (RECEIVER,"GET_STATUS") if self.polls==0=>self.events.push_back((RECEIVER.into(),json!({"type":"RECEIVER_STATUS","status":{"applications":[]}}))),
+                match(namespace,value["type"].as_str().unwrap_or("")){
+                    (RECEIVER,"GET_STATUS")=>{self.snapshots+=1;assert_eq!(self.snapshots,1,"only the initial snapshot is allowed");self.events.push_back((RECEIVER.into(),json!({"type":"RECEIVER_STATUS","status":{"applications":[]}})));},
                     (RECEIVER,"LAUNCH")=>self.events.push_back((RECEIVER.into(),json!({"type":"RECEIVER_STATUS","status":{"applications":[{"appId":APP,"transportId":"transport","sessionId":"fresh"}]}}))),
                     (MEDIA,"LOAD")=>self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"PLAYING"}]}))),
-                    (MEDIA,"GET_STATUS")=>{self.polls+=1;if !value["mediaSessionId"].is_null(){assert_eq!(value["mediaSessionId"],77);self.seen_id=true;}
-                        if self.buffer{self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"BUFFERING"}]})));}},
-                    (HEARTBEAT,"PING")=>self.events.push_back((HEARTBEAT.into(),json!({"type":"PONG"}))),
+                    (MEDIA,"GET_STATUS")=>panic!("media state must arrive through receiver events"),
+                    (HEARTBEAT,"PING")=>{self.pings+=1;self.events.push_back((HEARTBEAT.into(),json!({"type":"PONG"})));if self.buffer&&self.pings==1{self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"BUFFERING"}]})));}},
                     _=>{}
                 }
                 Ok(())
             }
             fn receive(&mut self) -> Result<Option<(String, Value)>, String> {
                 std::thread::sleep(Duration::from_millis(1));
+                if !self.buffer && self.pings >= 4 && self.events.is_empty() {
+                    return Err("fixture finished after healthy idle heartbeats".into());
+                }
                 Ok(self.events.pop_front())
             }
         }
         for buffer in [false, true] {
             let state = shared();
-            let mut wire = Polling {
+            let mut wire = Push {
                 events: Default::default(),
                 buffer,
-                polls: 0,
-                seen_id: false,
+                pings: 0,
+                snapshots: 0,
             };
             let limits = Limits {
                 opening: Duration::from_millis(100),
                 silence: Duration::from_millis(100),
-                poll: Duration::from_millis(2),
-                stale: Duration::from_millis(5),
+                heartbeat_interval: Duration::from_millis(2),
                 buffering: Duration::from_millis(15),
                 stop: Duration::from_millis(5),
             };
             let error = session_with_limits(&mut wire, "http://192.168.1.9/stream", &state, limits)
                 .unwrap_err();
-            assert!(wire.polls >= 2);
-            assert!(wire.seen_id);
-            assert!(!state.view.lock().unwrap().confirmed_playing);
+            assert_eq!(wire.snapshots, 1);
+            assert!(wire.pings >= 2);
+            assert_eq!(state.view.lock().unwrap().confirmed_playing, !buffer);
             assert!(
-                error.contains(if buffer {
-                    "buffered"
-                } else {
-                    "confirming media"
-                }),
+                error.contains(if buffer { "buffered" } else { "healthy idle" }),
                 "{error}"
             );
         }

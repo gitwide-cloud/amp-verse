@@ -20,7 +20,7 @@ pub(crate) struct Changes {
     update: u64,
 }
 #[derive(Clone, Serialize)]
-struct Revision {
+pub(crate) struct Revision {
     version: u8,
     epoch: String,
     revision: u64,
@@ -56,6 +56,9 @@ impl Hub {
             };
             *count = count.saturating_add(1);
         });
+    }
+    pub(crate) fn subscribe(&self) -> watch::Receiver<Revision> {
+        self.tx.subscribe()
     }
     fn current(&self) -> Option<Arc<Cast>> {
         self.current.lock().unwrap().upgrade()
