@@ -112,7 +112,10 @@ final class RemotePanel extends LinearLayout {
     private void submitBrowse(Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){submitOn(browsingWorker,work,done,failed);}
     private void submitOn(ExecutorService executor,Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){if(closed)return;final int expected=generation;executor.execute(()->{if(closed||expected!=generation)return;try{JSONObject value=work.run();activity.runOnUiThread(()->{if(!closed&&expected==generation)done.accept(value);});}catch(Exception error){activity.runOnUiThread(()->{if(!closed&&expected==generation)failed.accept(error);});}});}
 
-    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
+    private void pendingConnection(String label){
+        connectedCard.setVisibility(VISIBLE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
+    }
+    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
     private void discover(){
         if(closed||discoveryPending>0)return;
         final int scan=++discoveryGeneration;
@@ -176,7 +179,7 @@ final class RemotePanel extends LinearLayout {
     private void connect(){connect(false);}
     private void connect(boolean automatic){try{
         if(!automatic)reconnectAttempts=0;
-        generation++;connected=false;if(socket!=null){socket.cancel();socket=null;}
+        generation++;connected=false;pendingConnection("Connecting to host…");if(socket!=null){socket.cancel();socket=null;}
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
         String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
         submit(()->handshake(endpoint,credential),value->{
@@ -194,7 +197,7 @@ final class RemotePanel extends LinearLayout {
         });
     }
     private static boolean retryable(Throwable error){return error instanceof java.net.ConnectException||error instanceof java.net.UnknownHostException||error instanceof java.net.SocketTimeoutException||error instanceof java.net.SocketException||error.getMessage()!=null&&(error.getMessage().startsWith("HTTP 503")||error.getMessage().startsWith("HTTP 502")||error.getMessage().startsWith("HTTP 504")||error.getMessage().startsWith("Host restarted"));}
-    private void lost(int expected,Throwable error){if(closed||expected!=generation)return;final int retryGeneration=++generation;connected=false;session="";controls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);long delay=Math.min(30000L,3000L<<Math.min(4,reconnectAttempts++));libraryCard.setVisibility(GONE);diagnosticDetails.setText(describe(error));status.setText("Connection lost · reconnecting in "+delay/1000+"s");handler.postDelayed(()->{if(!closed&&retryGeneration==generation)connect(true);},delay);}
+    private void lost(int expected,Throwable error){if(closed||expected!=generation)return;final int retryGeneration=++generation;connected=false;session="";pendingConnection("Connection lost · "+connectedName);long delay=Math.min(30000L,3000L<<Math.min(4,reconnectAttempts++));libraryCard.setVisibility(GONE);diagnosticDetails.setText(describe(error));status.setText("Connection lost · reconnecting in "+delay/1000+"s");handler.postDelayed(()->{if(!closed&&retryGeneration==generation)connect(true);},delay);}
     private void showState(JSONObject state){
         if(state!=null)latestState=state;
         JSONObject amp=state==null?null:state.optJSONObject("amp");if(amp==null){now.setText("Playback status unavailable");shuffle.setEnabled(false);repeat.setEnabled(false);shuffle.setText("Shuffle unavailable");repeat.setText("Repeat unavailable");return;}
