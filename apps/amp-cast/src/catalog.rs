@@ -149,6 +149,16 @@ impl Catalog {
         }))
     }
 }
+impl Drop for Catalog {
+    fn drop(&mut self) {
+        // Wake the sleeping worker so dropping a server cannot leave a durable
+        // local queue lock and its task alive until an unrelated event.
+        if let Ok(current) = self.current.get_mut() {
+            current.0.ingest_analysis.stop();
+        }
+    }
+}
+
 fn appended_tracks(
     previous: &[Track],
     discovered: Vec<Track>,

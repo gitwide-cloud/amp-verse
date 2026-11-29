@@ -43,7 +43,7 @@ public class MusicBackupDeviceTest {
     String hash;
     if(line.startsWith("POST /api/library/ingest/lookup ")){JSONObject query=new JSONObject(new String(raw));hash=query.getString("sha256");}
     else{assertTrue("Only immutable ingestion endpoint may receive audio",line.startsWith("PUT /api/library/ingest/"));byte[] bytes=new String(raw).getBytes(StandardCharsets.ISO_8859_1);hash=String.format(Locale.ROOT,"%064x",new java.math.BigInteger(1,MessageDigest.getInstance("SHA-256").digest(bytes)));assertTrue(line.contains(hash));assertEquals(bytes.length,Long.parseLong(headers.get("x-amp-content-size")));assertEquals("wav",headers.get("x-amp-extension"));stored.add(hash);uploads.incrementAndGet();}
-    requests.incrementAndGet();byte[] body=new JSONObject().put("present",stored.contains(hash)).put("sha256",hash).put("server_id",serverId).put("library_id","shared-library").put("relative_path","AMP Imports/"+hash+".wav").toString().getBytes(StandardCharsets.UTF_8);
+    requests.incrementAndGet();byte[] body=new JSONObject().put("present",stored.contains(hash)).put("sha256",hash).put("server_id",serverId).put("library_id","shared-library").put("relative_path","AMP Imports/"+hash+".wav").put("analysis_queued",false).put("analysis_state",serverId.equals("first-server")?"done":"failed").toString().getBytes(StandardCharsets.UTF_8);
     socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));socket.getOutputStream().write(body);
    }}catch(Throwable error){failure.set(error);}});service.start();
    try{
