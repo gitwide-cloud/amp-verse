@@ -172,6 +172,7 @@ version = "1.0.22"
 name = "amp-updater"
 version = "1.1.0-rc.14"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",

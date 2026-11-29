@@ -12,3 +12,6 @@ zip = { version = "4", default-features = false, features = ["deflate"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_System_Threading", "Win32_Foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

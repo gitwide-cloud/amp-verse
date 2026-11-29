@@ -273,6 +273,30 @@ pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::i
 mod tests {
     use super::*;
     use tower::ServiceExt;
+    // Invoked as an isolated service main process by the process lifecycle
+    // harness. This uses the real serve/drain/exec path, with no production hooks.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "process fixture for tools/test_linux_service_update.py"]
+    async fn linux_service_handoff_fixture() {
+        let Ok(helper) = std::env::var("AMP_UPDATER_TEST_HELPER") else {
+            return;
+        };
+        let job = PathBuf::from(std::env::var_os("AMP_UPDATER_TEST_JOB").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            None,
+        );
+        let command =
+            amp_updater::helper::in_place_command(std::process::Command::new(helper), &job);
+        *cast.updater.handoff.lock().unwrap() = Some(command);
+        cast.updater.exit.notify_one();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        serve(listener, cast).await.unwrap();
+        panic!("service handoff returned without replacing its process");
+    }
     #[tokio::test]
     async fn cross_site_and_wrong_password_cannot_start_an_update() {
         for (name, value) in [
