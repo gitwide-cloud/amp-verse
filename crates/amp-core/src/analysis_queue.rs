@@ -160,6 +160,41 @@ impl Queue {
         }
         Ok(added)
     }
+    /// A persistent local queue that never upgrades into the global shared scanner.
+    /// The namespace and canonical library identity fence independent server roots.
+    pub fn isolated_for_library(
+        root: &Path,
+        namespace: &str,
+        library_id: &str,
+    ) -> Result<Self, String> {
+        use sha2::Digest;
+        if library_id.is_empty() || namespace.is_empty() {
+            return Err("Scoped queue identity missing".into());
+        }
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+            .ok_or("Local queue storage unavailable")?;
+        let id =
+            sha2::Sha256::digest(format!("{namespace}:{library_id}:{}", root.display()).as_bytes());
+        Self::open(
+            &base
+                .join("AMPVerse/work")
+                .join(format!("scoped-analysis-{id:x}.ampdb")),
+            root,
+        )
+    }
+    /// Yield a scoped job until a real dependency/peer/unpause event wakes its owner.
+    /// Unlike a timed lease defer this requires no periodic queue probing.
+    pub fn release_pending(&self, job: &Job) -> Result<(), String> {
+        self.access(true, |db| {
+            let n = db.execute("UPDATE analysis_jobs SET state='pending',token=NULL,expires=0 WHERE path=?1 AND token=?2 AND state='running'",
+                params![job.path.to_str(), job.token]).map_err(err)?;
+            if n != 1 { return Err("Queue claim no longer owned".into()); }
+            Ok(())
+        })
+    }
     pub fn for_library(root: &Path, role: &str) -> Result<Self, String> {
         use sha2::Digest;
         let base = std::env::var_os("LOCALAPPDATA")
@@ -440,6 +475,22 @@ impl Queue {
         })
     }
 
+    /// Read-only scoped/publication status; never claims a job or exposes its path/error.
+    pub fn job_state(&self, path: &Path) -> Result<Option<String>, String> {
+        let key = path
+            .to_str()
+            .ok_or("Invalid queue path")?
+            .replace('\\', "/");
+        self.access(false, |db| {
+            db.query_row(
+                "SELECT state FROM analysis_jobs WHERE path=?1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)
+        })
+    }
     pub fn next(&self) -> Result<Option<Job>, String> {
         let waiting=self.access(false,|db|db.query_row("SELECT EXISTS(SELECT 1 FROM analysis_jobs WHERE state='pending' OR (state='running' AND expires<?1))",[crate::coordination::now()? as i64],|r|r.get::<_,bool>(0)).map_err(err))?;
         if !waiting {
@@ -1027,5 +1078,30 @@ mod saved_status_tests {
             .unwrap(),
             "owned"
         );
+    }
+}
+
+#[cfg(test)]
+mod isolated_tests {
+    use super::*;
+    #[test]
+    fn isolated_queue_stays_local_even_when_shared_catalog_exists() {
+        let root = tempfile::tempdir().unwrap();
+        crate::coordination::library_id(root.path()).unwrap();
+        crate::catalog_db::compact(root.path()).unwrap();
+        let identity = crate::coordination::token();
+        let queue =
+            Queue::isolated_for_library(root.path(), "cast-ingest:test", &identity).unwrap();
+        assert!(!queue.shared);
+        assert_ne!(queue.file, crate::catalog_db::path(root.path()));
+        let file = queue.file.clone();
+        drop(queue);
+        let other =
+            Queue::isolated_for_library(root.path(), "cast-ingest:test", "replacement").unwrap();
+        assert_ne!(file, other.file);
+        let other_file = other.file.clone();
+        drop(other);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(other_file).unwrap();
     }
 }

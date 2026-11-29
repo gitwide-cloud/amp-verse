@@ -54,7 +54,12 @@ impl Catalog {
     pub fn configure_analysis(&self, workers: usize, interval: u64, pause_for_radio: bool) {
         *self.analysis_options.lock().unwrap() = Some((workers, interval, pause_for_radio));
     }
-    pub async fn publish_initial(&self, root: PathBuf, library: Library, library_id: String) {
+    pub async fn publish_initial(
+        self: &Arc<Self>,
+        root: PathBuf,
+        library: Library,
+        library_id: String,
+    ) {
         let anchor = self.current();
         let _operation = anchor.operation.lock().await;
         let previous = self.current();
@@ -73,6 +78,7 @@ impl Catalog {
         *self.current.write().unwrap() = (next.clone(), app);
         self.events.start_external(&next.root);
         self.events.ready();
+        next.ingest_analysis.start(self);
         if let Some((workers, interval, pause_for_radio)) = *self.analysis_options.lock().unwrap() {
             next.analysis
                 .start(&next, workers, interval, pause_for_radio);
@@ -112,7 +118,8 @@ impl Catalog {
         let app = super::router(next.clone());
         next.analysis.follow(&next);
         *self.current.write().unwrap() = (next, app);
-        self.events.publish("catalog");
+        self.events
+            .publish(if added > 0 { "catalog" } else { "preparation" });
         Ok(added)
     }
     pub fn router(self: &Arc<Self>) -> Router {

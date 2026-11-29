@@ -127,17 +127,19 @@ async fn publish(
     if let Err(e) = host.append(root, library, identity).await {
         return error(StatusCode::CONFLICT, e);
     }
-    let root = root.to_path_buf();
+    let cast = host.current();
     let queue_path = path.clone();
-    let queued = tokio::task::spawn_blocking(move || {
-        amp_core::analysis_queue::Queue::for_library(&root, "cast")?.enqueue([(queue_path, false)])
-    })
-    .await;
-    let analysis_queued = matches!(queued, Ok(Ok(_)));
+    let queued =
+        tokio::task::spawn_blocking(move || cast.ingest_analysis.enqueue(&cast, queue_path)).await;
+    let analysis_state = match queued {
+        Ok(Ok(state)) => state,
+        _ => "unavailable".into(),
+    };
+    let analysis_queued = matches!(analysis_state.as_str(), "pending" | "running");
     Json(
         serde_json::json!({"present":true,"sha256":hash,"server_id":host.current().server_id,"library_id":identity,
         "relative_path":player_control::portable_path(&path),"reused":reused,
-        "analysis_queued":analysis_queued}),
+        "analysis_queued":analysis_queued,"analysis_state":analysis_state}),
     )
     .into_response()
 }
