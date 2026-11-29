@@ -81,6 +81,8 @@ const LEASE_TTL: Duration = Duration::from_secs(10);
 #[serde(deny_unknown_fields)]
 struct Report {
     protocol: String,
+    #[serde(default)]
+    generation: u64,
     sender_id: String,
     receiver_name: String,
     state: String,
@@ -114,6 +116,13 @@ impl Leases {
             return Err(StatusCode::BAD_REQUEST);
         }
         self.prune(now);
+        if self
+            .senders
+            .get(&report.sender_id)
+            .is_some_and(|lease| report.generation < lease.report.generation)
+        {
+            return Err(StatusCode::CONFLICT);
+        }
         if !self.senders.contains_key(&report.sender_id) && self.senders.len() >= 16 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
@@ -168,11 +177,51 @@ mod tests {
     fn report(sender: &str, state: &str, active: bool) -> Report {
         Report {
             protocol: "dlna".into(),
+            generation: 0,
             sender_id: sender.into(),
             receiver_name: "Kitchen".into(),
             state: state.into(),
             confirmed_active: active,
         }
+    }
+    #[test]
+    fn old_generation_cannot_replace_or_extend_new_route_lease() {
+        let now = Instant::now();
+        let mut leases = Leases::default();
+        let mut current = report("desktop", "playing", true);
+        current.generation = 2;
+        current.receiver_name = "New speaker".into();
+        leases.report(current, now).unwrap();
+        for state in ["playing", "unconfirmed"] {
+            let mut old = report("desktop", state, state == "playing");
+            old.generation = 1;
+            assert_eq!(
+                leases.report(old, now + Duration::from_secs(9)),
+                Err(StatusCode::CONFLICT)
+            );
+            let output = leases.outputs(now + Duration::from_secs(9));
+            assert_eq!(output[0]["receiver_name"], "New speaker");
+            assert_eq!(output[0]["confirmed_active"], true);
+        }
+        assert!(leases.outputs(now + LEASE_TTL).is_empty());
+
+        let mut equal = report("desktop", "playing", true);
+        equal.generation = 2;
+        leases.report(equal, now).unwrap();
+        let mut heartbeat = report("desktop", "paused", false);
+        heartbeat.generation = 2;
+        leases
+            .report(heartbeat, now + Duration::from_secs(9))
+            .unwrap();
+        assert_eq!(leases.outputs(now + LEASE_TTL)[0]["state"], "paused");
+        let mut newer = report("desktop", "playing", true);
+        newer.generation = 3;
+        newer.receiver_name = "Newest speaker".into();
+        leases.report(newer, now + LEASE_TTL).unwrap();
+        let output = leases.outputs(now + LEASE_TTL);
+        assert_eq!(output[0]["receiver_name"], "Newest speaker");
+        assert_eq!(output[0]["confirmed_active"], true);
+        assert!(!output[0].to_string().contains("generation"));
     }
     #[test]
     fn sender_leases_are_bounded_expire_and_clear_on_nonplaying_states() {
