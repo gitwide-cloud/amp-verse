@@ -139,6 +139,25 @@ fn proof(
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+fn verify_ack(key: &str, text: &str, encoded: &str) -> bool {
+    if encoded.len() != 64 {
+        return false;
+    }
+    let mut bytes = [0u8; 32];
+    for (index, part) in encoded.as_bytes().chunks_exact(2).enumerate() {
+        let Some(high) = (part[0] as char).to_digit(16) else {
+            return false;
+        };
+        let Some(low) = (part[1] as char).to_digit(16) else {
+            return false;
+        };
+        bytes[index] = ((high << 4) | low) as u8;
+    }
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC accepts arbitrary key size");
+    mac.update(text.as_bytes());
+    mac.verify_slice(&bytes).is_ok()
+}
 fn publish(
     agent: &ureq::Agent,
     http: &Http,
@@ -186,6 +205,20 @@ fn publish(
         .limit(4096)
         .read_json()
         .map_err(error)?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let ack_text = format!(
+        "AMP_LIBRARY_CHANGE_ACK_V1\n{}\n{sender}\n{}\n{nonce}\n{time}\n{digest}\n{}\n{}",
+        target.server, pending.library, pending.epoch, pending.sequence
+    );
+    if !verify_ack(
+        &secret,
+        &ack_text,
+        reply["ack_signature"].as_str().unwrap_or(""),
+    ) {
+        return Err(
+            "Library update acknowledgment was not authenticated; pending update retained".into(),
+        );
+    }
     if reply["accepted"] != true
         || reply["server_id"] != target.server
         || reply["library_id"] != pending.library
@@ -620,6 +653,23 @@ mod tests {
         assert_eq!(outbox.pending[0].sequence, 8);
         assert_eq!(outbox.pending[0].changes.playlists, 3);
         assert_eq!(outbox.pending[0].changes.preparation, 4);
+    }
+    #[test]
+    fn acknowledgment_rejects_forged_or_wrong_context_receipt() {
+        let key = "shared-key";
+        let text = "bound-acknowledgment";
+        let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
+        mac.update(text.as_bytes());
+        let encoded = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert!(verify_ack(key, text, &encoded));
+        assert!(!verify_ack(key, "other receipt", &encoded));
+        assert!(!verify_ack("wrong", text, &encoded));
+        assert!(!verify_ack(key, text, ""));
     }
     #[test]
     fn proof_binds_destination_identity_and_exact_body() {

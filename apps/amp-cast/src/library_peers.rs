@@ -653,7 +653,13 @@ async fn commit_change(
     for kind in changed {
         host.events.publish(kind);
     }
-    Json(json!({"accepted":true,"server_id":target,"library_id":library,"process_epoch":epoch,"sequence":sequence})).into_response()
+    let acknowledgment = signature(
+        &key,
+        &format!(
+            "AMP_LIBRARY_CHANGE_ACK_V1\n{target}\n{sender}\n{library}\n{nonce}\n{time}\n{digest}\n{epoch}\n{sequence}"
+        ),
+    );
+    Json(json!({"accepted":true,"server_id":target,"library_id":library,"process_epoch":epoch,"sequence":sequence,"ack_signature":acknowledgment})).into_response()
 }
 
 async fn incoming(
