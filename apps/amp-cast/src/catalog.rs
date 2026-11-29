@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use tower::ServiceExt;
 
 pub struct Catalog {
+    pub(super) events: Arc<super::library_events::Hub>,
     pub(super) ingestion: Mutex<()>,
     current: RwLock<(Arc<Cast>, Router)>,
     failed: std::sync::atomic::AtomicBool,
@@ -38,8 +39,10 @@ impl Catalog {
             None,
         );
         Arc::get_mut(&mut cast).unwrap().catalog_ready = false;
+        let events = cast.library_events.clone();
         Arc::new(Self {
             ingestion: Mutex::new(()),
+            events,
             current: RwLock::new((cast.clone(), super::router(cast))),
             failed: std::sync::atomic::AtomicBool::new(false),
             analysis_options: Default::default(),
@@ -68,6 +71,8 @@ impl Catalog {
         let next = Arc::new(next);
         let app = super::router(next.clone());
         *self.current.write().unwrap() = (next.clone(), app);
+        self.events.start_external(&next.root);
+        self.events.ready();
         if let Some((workers, interval, pause_for_radio)) = *self.analysis_options.lock().unwrap() {
             next.analysis
                 .start(&next, workers, interval, pause_for_radio);
@@ -107,11 +112,12 @@ impl Catalog {
         let app = super::router(next.clone());
         next.analysis.follow(&next);
         *self.current.write().unwrap() = (next, app);
+        self.events.publish("catalog");
         Ok(added)
     }
     pub fn router(self: &Arc<Self>) -> Router {
         let host = self.clone();
-        Router::new().merge(super::ingestion::routes(self.clone())).fallback_service(tower::service_fn(move |request: axum::extract::Request| {
+        Router::new().merge(super::ingestion::routes(self.clone())).merge(super::library_events::routes(self.clone())).fallback_service(tower::service_fn(move |request: axum::extract::Request| {
             let host = host.clone();
             async move {
                 let (cast, app) = host.current.read().unwrap().clone();

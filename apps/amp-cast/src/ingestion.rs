@@ -437,13 +437,14 @@ pub(super) fn publish_generation(root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     Ok(())
 }
-/// Other servers sharing this root only scan when an ingestion publication changes.
+/// Refresh only on a real local/peer/native change event. No marker polling.
 pub(super) fn watch(host: &Arc<catalog::Catalog>) -> tokio::task::JoinHandle<()> {
     let weak = Arc::downgrade(host);
+    let mut changes = host.events.subscribe();
     tokio::spawn(async move {
         let mut seen = String::new();
-        loop {
-            tokio::time::sleep(Duration::from_secs(3)).await;
+        while changes.changed().await.is_ok() {
+            changes.borrow_and_update();
             let Some(host) = weak.upgrade() else { return };
             let cast = host.current();
             if !cast.catalog_ready {

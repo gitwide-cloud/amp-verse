@@ -20,7 +20,7 @@ pub fn routes() -> Router<Arc<Cast>> {
 fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(json!({"error":message.to_string()}))).into_response()
 }
-fn authority_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+pub(super) fn authority_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
     // Authenticate first: never reveal binding diagnostics to a rejected caller.
     let mut credentials = h.clone();
     credentials.remove("x-amp-server");

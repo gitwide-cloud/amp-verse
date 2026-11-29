@@ -7,6 +7,7 @@ mod google_cast;
 mod hls;
 mod ingestion;
 mod knowledge;
+mod library_events;
 mod live;
 mod player_control;
 mod playlist_sync;
@@ -66,6 +67,7 @@ struct Station {
 }
 #[derive(Clone)]
 pub struct Cast {
+    pub(super) library_events: Arc<library_events::Hub>,
     pub updater: Arc<updater::Updater>,
     operation: Arc<Mutex<()>>,
     google_cast: Arc<google_cast::Service>,
@@ -135,6 +137,7 @@ impl Cast {
         let (audio, _) = broadcast::channel(256);
         Arc::new(Self {
             updater: Arc::new(Default::default()),
+            library_events: Arc::new(library_events::Hub::new()),
             operation: Arc::new(Mutex::new(())),
             google_cast: Arc::new(Default::default()),
             casting_leases: Arc::new(Default::default()),
