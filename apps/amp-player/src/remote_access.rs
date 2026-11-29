@@ -86,14 +86,29 @@ impl Player {
     pub(super) fn remote_access_controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Control this Player / DJ");
         let mut enabled = autostart();
-        if ui.checkbox(&mut enabled, "Start Remote when AMP Verse opens").changed() {
-            if enabled {self.remote_lease.manual_start();}
-            if let Err(error) = save_autostart(enabled) {self.control_status = error;}
+        if ui
+            .checkbox(&mut enabled, "Start Remote when AMP Verse opens")
+            .changed()
+        {
+            if enabled {
+                self.remote_lease.manual_start();
+            }
+            if let Err(error) = save_autostart(enabled) {
+                self.control_status = error;
+            }
         }
         let mut live_allowed = self.remote_lease.allowed();
-        if ui.checkbox(&mut live_allowed, "Automatically allow Remote while broadcasting").changed()
-            && self.remote_lease.allow(live_allowed) == remote_devices::LeaseAction::Stop {
-            self.control = None; self.control_start = None; self.control_restart = None;
+        if ui
+            .checkbox(
+                &mut live_allowed,
+                "Automatically allow Remote while broadcasting",
+            )
+            .changed()
+            && self.remote_lease.allow(live_allowed) == remote_devices::LeaseAction::Stop
+        {
+            self.control = None;
+            self.control_start = None;
+            self.control_restart = None;
             self.control_status = "Automatic broadcast Remote disabled; audio was kept.".into();
         }
         ui.weak("Confirmed live broadcasts expose basic source controls with the optional password below. A manually started Remote service stays enabled independently.");

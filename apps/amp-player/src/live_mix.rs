@@ -27,8 +27,13 @@ impl Drop for Broadcast {
 }
 impl Broadcast {
     pub fn confirmed_on_air(&self) -> bool {
-        !self.stop.load(Relaxed) && self.confirmed_audio.lock().unwrap().as_ref()
-            .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(5))
+        !self.stop.load(Relaxed)
+            && self
+                .confirmed_audio
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(5))
     }
     pub fn levels(&self) -> (f32, bool) {
         (

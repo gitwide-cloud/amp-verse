@@ -85,7 +85,17 @@ impl Player {
     }
 
     pub(super) fn library_ui(&mut self, ui: &mut egui::Ui) {
-        let mut server_window=self.server_library_window;egui::Window::new("Server Library").open(&mut server_window).default_size(egui::vec2(560.,520.)).show(ui.ctx(),|ui|{egui::ScrollArea::vertical().id_salt("server-library-window").max_height(520.).show(ui,|ui|self.remote_library_ui(ui));});self.server_library_window=server_window;
+        let mut server_window = self.server_library_window;
+        egui::Window::new("Server Library")
+            .open(&mut server_window)
+            .default_size(egui::vec2(560., 520.))
+            .show(ui.ctx(), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("server-library-window")
+                    .max_height(520.)
+                    .show(ui, |ui| self.remote_library_ui(ui));
+            });
+        self.server_library_window = server_window;
         let blocked = self.live_mix.as_ref().is_some_and(|b| b.running())
             || self.run.auto
             || self.auto
@@ -435,7 +445,9 @@ impl Player {
                 },
             );
         });
-        if std::mem::take(&mut self.show_editor.saved_changed) {self.playlist_sync.saved_locally();}
+        if std::mem::take(&mut self.show_editor.saved_changed) {
+            self.playlist_sync.saved_locally();
+        }
         if self.show_editor.seasonal_cancel {
             self.show_editor.seasonal_cancel = false;
             if let Some(lookup) = self.seasonal_lookup.get_mut() {
@@ -1197,7 +1209,10 @@ impl Player {
         }
     }
     fn save_playlist_copy(&mut self) {
-        if self.queue_has_remote_assets(){self.status="Use Download offline in Server Library to save the original songs and analysis; temporary playback paths are not saved into local playlists.".into();return;}
+        if self.queue_has_remote_assets() {
+            self.status="Use Download offline in Server Library to save the original songs and analysis; temporary playback paths are not saved into local playlists.".into();
+            return;
+        }
         let suggested = self
             .playlist_snapshot
             .as_ref()

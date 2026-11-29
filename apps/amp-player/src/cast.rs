@@ -1178,7 +1178,10 @@ impl Dashboard {
                 if snapshot.status.running && ui.button("Listen to live station").clicked() {
                     listen_url = Some(format!("http://{}/listen.mp3", self.connected_address));
                 }
-                if ui.button("Open Library for saved playlists and offline music").clicked() {
+                if ui
+                    .button("Open Library for saved playlists and offline music")
+                    .clicked()
+                {
                     self.open_library = true;
                 }
                 if let Some(manifest) = &snapshot.manifest {
@@ -1194,7 +1197,6 @@ impl Dashboard {
                                 if ui.button("Broadcast station playlist").clicked() {
                                     play_remote = playlist["id"].as_str().map(str::to_owned);
                                 }
-
                             });
                         }
                     }
@@ -1252,10 +1254,7 @@ impl Dashboard {
                 receiver.stop();
             }
         }
-        if self.busy
-            || self.discovery.is_some()
-            || self.radio_job.is_some()
-        {
+        if self.busy || self.discovery.is_some() || self.radio_job.is_some() {
             ui.spinner();
         }
         if !self.message.is_empty() {

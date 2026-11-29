@@ -114,7 +114,13 @@ impl Player {
             .excluded
             .extend(self.player_sequence.failed.iter().cloned());
         let library = self.library.as_ref()?;
-        profile.excluded.extend(library.tracks.iter().filter(|track|self.server_library.owns(&track.path)).map(amp_core::show::song_id));
+        profile.excluded.extend(
+            library
+                .tracks
+                .iter()
+                .filter(|track| self.server_library.owns(&track.path))
+                .map(amp_core::show::song_id),
+        );
         amp_core::show::choose(
             &profile,
             &library.tracks,

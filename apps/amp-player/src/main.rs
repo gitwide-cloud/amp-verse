@@ -61,14 +61,14 @@ mod monitor;
 mod music_scenes;
 mod organized_library;
 use dj_logic as performance;
-mod playback_owner;
-mod player_sequence;
 pub mod library_assets;
 mod library_cache_admission;
-mod library_events;
 mod library_commit_publisher;
+mod library_events;
 mod library_remote;
 mod library_remote_player;
+mod playback_owner;
+mod player_sequence;
 mod playlist_sync;
 mod playlist_sync_secret;
 mod podcast_cache;
@@ -219,10 +219,10 @@ struct Player {
     playlist_sync: playlist_sync::Client,
     server_library: library_remote::Remote,
     library_commit_publisher: library_commit_publisher::Publisher,
-    server_library_window:bool,
-    remote_loads: [Option<library_remote_player::RemoteLoad>;6],
-    remote_intent:[u64;6],
-    remote_dj_load:Option<library_remote_player::RemoteDjLoad>,
+    server_library_window: bool,
+    remote_loads: [Option<library_remote_player::RemoteLoad>; 6],
+    remote_intent: [u64; 6],
+    remote_dj_load: Option<library_remote_player::RemoteDjLoad>,
     smart_preview: smart_preview::Preview,
     control: Option<control::Control>,
     control_attempted: bool,
@@ -345,10 +345,10 @@ impl Default for Player {
             playlist_sync: Default::default(),
             server_library: Default::default(),
             library_commit_publisher: Default::default(),
-            server_library_window:false,
+            server_library_window: false,
             remote_loads: Default::default(),
-            remote_intent:[0;6],
-            remote_dj_load:None,
+            remote_intent: [0; 6],
+            remote_dj_load: None,
             smart_preview: Default::default(),
             control: None,
             control_attempted: false,
@@ -724,7 +724,15 @@ impl Player {
     }
     fn accept_library_scan(&mut self, mut lib: Library) {
         // Runtime-only remote entries never enter the persisted local scan snapshot.
-        if let Some(current)=&self.library{for track in &current.tracks{if self.server_library.owns(&track.path)&&!lib.tracks.iter().any(|found|found.path==track.path){lib.tracks.push(track.clone());}}}
+        if let Some(current) = &self.library {
+            for track in &current.tracks {
+                if self.server_library.owns(&track.path)
+                    && !lib.tracks.iter().any(|found| found.path == track.path)
+                {
+                    lib.tracks.push(track.clone());
+                }
+            }
+        }
         if let Some(current) = &self.library {
             let known: std::collections::HashMap<_, _> = current
                 .tracks
@@ -1030,9 +1038,19 @@ impl Player {
             return;
         }
         self.note_remote_intent(deck);
-        if self.defer_remote_load(deck,index,play,owner){return;}
-        let admission=match self.admit_remote_track(index,deck){Ok(value)=>value,Err(error)=>{if !self.defer_remote_load(deck,index,play,owner){self.status=error;}return;}};
-        let playback_root=self.root_for_track(index);
+        if self.defer_remote_load(deck, index, play, owner) {
+            return;
+        }
+        let admission = match self.admit_remote_track(index, deck) {
+            Ok(value) => value,
+            Err(error) => {
+                if !self.defer_remote_load(deck, index, play, owner) {
+                    self.status = error;
+                }
+                return;
+            }
+        };
+        let playback_root = self.root_for_track(index);
         if let Some(_track) = self
             .library
             .as_ref()
@@ -1059,7 +1077,7 @@ impl Player {
                     audio.load(deck, &playback_root, &runtime, play)
                 }
             });
-            let result=result.and_then(|_|self.commit_remote_track(deck,admission));
+            let result = result.and_then(|_| self.commit_remote_track(deck, admission));
             if result.is_ok() {
                 self.loaded_origin[deck] = Some(playback_root.clone());
             }
@@ -1124,10 +1142,26 @@ impl Player {
             return;
         }
         self.note_remote_intent(deck);
-        self.remote_loads[deck]=None;
-        match self.remote_asset_ready(index){Ok(true)=>{},Ok(false)=>{self.status=library_remote::BUFFERING.into();return;},Err(error)=>{self.status=error;return;}}
-        let admission=match self.admit_remote_track(index,deck){Ok(value)=>value,Err(error)=>{self.status=error;return;}};
-        let playback_root=self.root_for_track(index);
+        self.remote_loads[deck] = None;
+        match self.remote_asset_ready(index) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.status = library_remote::BUFFERING.into();
+                return;
+            }
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        }
+        let admission = match self.admit_remote_track(index, deck) {
+            Ok(value) => value,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let playback_root = self.root_for_track(index);
         if let Some(_track) = self
             .library
             .as_ref()
@@ -1152,7 +1186,7 @@ impl Player {
                     .unwrap()
                     .load_original(deck, &playback_root, &runtime, true)
             });
-            let result=result.and_then(|_|self.commit_remote_track(deck,admission));
+            let result = result.and_then(|_| self.commit_remote_track(deck, admission));
             match result {
                 Ok(()) => {
                     self.cancel_deck_automation(deck);
@@ -1168,7 +1202,10 @@ impl Player {
     }
     fn cancel_deck_automation(&mut self, deck: usize) {
         self.note_remote_intent(deck);
-        if deck<6{self.remote_loads[deck]=None;}self.remote_dj_load=None;
+        if deck < 6 {
+            self.remote_loads[deck] = None;
+        }
+        self.remote_dj_load = None;
         if self.pair().contains(&deck) {
             self.run.cancel_automation();
         }
@@ -1310,7 +1347,15 @@ impl Player {
             .and_then(|l| l.tracks.get(index))
             .cloned()
             .ok_or("Song unavailable")?;
-        if self.server_library.owns(&track.path){let prepared=self.server_library.prepared(&track.path).ok_or(library_remote::BUFFERING)?;let mut track=prepared.track;track.preparation=amp_core::preparation::load(&prepared.root.join(&track.path))?;return Ok(track);}
+        if self.server_library.owns(&track.path) {
+            let prepared = self
+                .server_library
+                .prepared(&track.path)
+                .ok_or(library_remote::BUFFERING)?;
+            let mut track = prepared.track;
+            track.preparation = amp_core::preparation::load(&prepared.root.join(&track.path))?;
+            return Ok(track);
+        }
         let audio = amp_core::resolve(&self.root, &track.path).map_err(|e| e.to_string())?;
         track.preparation = amp_core::preparation::load(&audio)?;
         if let Some(title) = track
@@ -1343,7 +1388,8 @@ impl Player {
             self.status = "That music folder is unavailable. Existing library and playback were kept. Choose a connected folder.".into();
             return;
         }
-        self.remote_loads=Default::default();self.remote_dj_load=None;
+        self.remote_loads = Default::default();
+        self.remote_dj_load = None;
         self.checkpoint(true);
         let recover = self.recovery.enabled();
         if let Some(audio) = &mut self.audio {
@@ -1442,7 +1488,10 @@ impl Player {
         Ok(())
     }
     fn save_playlist(&mut self) {
-        if self.queue_has_remote_assets(){self.status="Download this server playlist in Library before saving a local copy; temporary playback files are not local library sources.".into();return;}
+        if self.queue_has_remote_assets() {
+            self.status="Download this server playlist in Library before saving a local copy; temporary playback files are not local library sources.".into();
+            return;
+        }
         let path = self
             .playlist_snapshot
             .as_ref()
@@ -2456,8 +2505,8 @@ impl Player {
         }
     }
     fn source_event_snapshot(&self) -> serde_json::Value {
-        let mut state=self.control_snapshot();
-        state["source_intents"]=serde_json::json!({"ui":self.remote_intent,"engine":std::array::from_fn::<_,6,_>(|deck|self.audio.as_ref().map_or(0,|audio|audio.intent_generation(deck)))});
+        let mut state = self.control_snapshot();
+        state["source_intents"] = serde_json::json!({"ui":self.remote_intent,"engine":std::array::from_fn::<_,6,_>(|deck|self.audio.as_ref().map_or(0,|audio|audio.intent_generation(deck)))});
         state
     }
     fn start_control(&mut self, ctx: &egui::Context) {
@@ -3595,7 +3644,15 @@ impl Player {
         }
         skin::panel(ui, true, |ui| {
             ui.set_min_size(ui.available_size());
-            self.header(ui, if self.cast_remote { "AMP Remote" } else { "AMP Cast" }, true);
+            self.header(
+                ui,
+                if self.cast_remote {
+                    "AMP Remote"
+                } else {
+                    "AMP Cast"
+                },
+                true,
+            );
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.cast_remote, false, "Cast");
                 ui.selectable_value(&mut self.cast_remote, true, "Remote");
@@ -3731,16 +3788,23 @@ impl eframe::App for Player {
             return;
         }
 
-        self.library_commit_publisher.roots(std::iter::once(self.root.clone()).chain(self.source_roots.iter().map(|source|source.root.clone())));
-        self.library_commit_publisher.target(self.server_library.online_authority());
+        self.library_commit_publisher.roots(
+            std::iter::once(self.root.clone())
+                .chain(self.source_roots.iter().map(|source| source.root.clone())),
+        );
+        self.library_commit_publisher
+            .target(self.server_library.online_authority());
         self.poll_server_library();
         match self.playlist_sync.library_authority(&self.root) {
-            Ok(Some(authority))=>self.server_library.resume_binding(authority),
-            Err(error)=>self.playlist_sync.status=error,
-            _=>{}
+            Ok(Some(authority)) => self.server_library.resume_binding(authority),
+            Err(error) => self.playlist_sync.status = error,
+            _ => {}
         }
-        self.playlist_sync.connection(self.server_library.online_authority().as_ref());
-        if let Some(authority)=self.server_library.take_definition_change() {self.playlist_sync.changed(&authority);}
+        self.playlist_sync
+            .connection(self.server_library.online_authority().as_ref());
+        if let Some(authority) = self.server_library.take_definition_change() {
+            self.playlist_sync.changed(&authority);
+        }
         if let Some(saved) = self.playlist_sync.poll(&self.root) {
             self.dj_browser.refresh_sync_saved(
                 saved,
@@ -3968,17 +4032,25 @@ impl eframe::App for Player {
             cast.poll();
         }
         self.update_live_broadcast();
-        if !self.cast_open || !self.cast_remote { self.remote_devices.deactivate(); }
+        if !self.cast_open || !self.cast_remote {
+            self.remote_devices.deactivate();
+        }
         let on_air = std::env::var_os("AMP_CONTROL_DISABLE").is_none()
             && self.live_mix.as_ref().is_some_and(|b| b.confirmed_on_air());
-        let occupied = self.control.is_some() || self.control_start.is_some() || self.control_restart.is_some();
+        let occupied = self.control.is_some()
+            || self.control_start.is_some()
+            || self.control_restart.is_some();
         match self.remote_lease.update(on_air, occupied) {
             remote_devices::LeaseAction::Start => self.start_control(ui.ctx()),
             remote_devices::LeaseAction::Stop => {
-                self.control = None; self.control_start = None; self.control_restart = None;
-                self.control_status = "Broadcast Remote lease ended; playback and manually enabled Remote were kept.".into();
+                self.control = None;
+                self.control_start = None;
+                self.control_restart = None;
+                self.control_status =
+                    "Broadcast Remote lease ended; playback and manually enabled Remote were kept."
+                        .into();
             }
-            remote_devices::LeaseAction::None => ()
+            remote_devices::LeaseAction::None => (),
         }
         self.dj_effects(ui.ctx());
         let ctx = ui.ctx().clone();

@@ -457,7 +457,10 @@ impl Control {
                 if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async move {
-                            let shutting_down=*stopped.borrow();if !shutting_down {let _ = stopped.changed().await;}
+                            let shutting_down = *stopped.borrow();
+                            if !shutting_down {
+                                let _ = stopped.changed().await;
+                            }
                         })
                         .await;
                 }
@@ -472,9 +475,17 @@ impl Control {
     }
     pub fn publish(&self, mut value: Value) -> bool {
         self.shared.snapshot.send_if_modified(|current| {
-            if semantic_snapshot(current) == semantic_snapshot(&value) {return false;}
-            value["clock"]["anchor_unix_ms"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
-            *current = value;true
+            if semantic_snapshot(current) == semantic_snapshot(&value) {
+                return false;
+            }
+            value["clock"]["anchor_unix_ms"] = json!(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            );
+            *current = value;
+            true
         })
     }
     pub fn catalog_sink(&self) -> impl FnOnce(Value) + Send + 'static {
@@ -501,16 +512,48 @@ fn semantic_snapshot(value: &Value) -> Value {
     fn clean(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                for key in ["position", "remaining", "remaining_time", "position_ms", "anchor_monotonic_ms", "anchor_unix_ms", "sample_frames", "beat", "fade_progress", "current_energy"] {fields.remove(key);}
-                for value in fields.values_mut() {clean(value);}
+                for key in [
+                    "position",
+                    "remaining",
+                    "remaining_time",
+                    "position_ms",
+                    "anchor_monotonic_ms",
+                    "anchor_unix_ms",
+                    "sample_frames",
+                    "beat",
+                    "fade_progress",
+                    "current_energy",
+                ] {
+                    fields.remove(key);
+                }
+                for value in fields.values_mut() {
+                    clean(value);
+                }
             }
-            Value::Array(values) => {for value in values {clean(value);}}
-            _ => ()
+            Value::Array(values) => {
+                for value in values {
+                    clean(value);
+                }
+            }
+            _ => (),
         }
     }
-    let mut value=value.clone();
-    if value["amp"]["fade_state"]=="running" {if let Some(amp)=value["amp"].as_object_mut(){amp.remove("crossfader");}}
-    clean(&mut value);if value["clock"].as_object().is_some_and(|clock|clock.is_empty()){if let Some(root)=value.as_object_mut(){root.remove("clock");}}value
+    let mut value = value.clone();
+    if value["amp"]["fade_state"] == "running" {
+        if let Some(amp) = value["amp"].as_object_mut() {
+            amp.remove("crossfader");
+        }
+    }
+    clean(&mut value);
+    if value["clock"]
+        .as_object()
+        .is_some_and(|clock| clock.is_empty())
+    {
+        if let Some(root) = value.as_object_mut() {
+            root.remove("clock");
+        }
+    }
+    value
 }
 fn snapshot(s: &Shared) -> Value {
     let mut value = s.snapshot.borrow().clone();
@@ -690,12 +733,21 @@ async fn resource_playlists(
         .collect();
     Json(json!({"playlists":lists,"session":s.session})).into_response()
 }
-fn event_token(value:&str)->Option<String> {
-    if value.len()>1024||!value.len().is_multiple_of(2){return None;}
-    let bytes=(0..value.len()).step_by(2).map(|at|u8::from_str_radix(value.get(at..at+2)?,16).ok()).collect::<Option<Vec<_>>>()?;
+fn event_token(value: &str) -> Option<String> {
+    if value.len() > 1024 || !value.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..value.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(value.get(at..at + 2)?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
     String::from_utf8(bytes).ok()
 }
-async fn send_source_event(socket:&mut axum::extract::ws::WebSocket,message:Message,stopped:&mut watch::Receiver<bool>)->bool {
+async fn send_source_event(
+    socket: &mut axum::extract::ws::WebSocket,
+    message: Message,
+    stopped: &mut watch::Receiver<bool>,
+) -> bool {
     tokio::select! {_=stopped.changed()=>false,result=socket.send(message)=>result.is_ok()}
 }
 async fn events(
@@ -703,20 +755,41 @@ async fn events(
     mut h: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
-    if let Some(protocols)=h.get("sec-websocket-protocol").and_then(|value|value.to_str().ok()) {
-        let tokens=protocols.split(',').map(str::trim).collect::<Vec<_>>();
-        if tokens.len()!=3||tokens[0]!="amp-control-v1" {return StatusCode::BAD_REQUEST.into_response();}
-        let Some(session)=tokens[1].strip_prefix("amp-session-").and_then(event_token) else{return StatusCode::BAD_REQUEST.into_response();};
-        let Some(password)=tokens[2].strip_prefix("amp-password-").and_then(event_token) else{return StatusCode::BAD_REQUEST.into_response();};
-        let Ok(session)=axum::http::HeaderValue::from_str(&session) else{return StatusCode::BAD_REQUEST.into_response();};
-        let Ok(password)=axum::http::HeaderValue::from_str(&password) else{return StatusCode::BAD_REQUEST.into_response();};
-        h.insert("x-amp-session",session);h.insert("x-amp-password",password);
+    if let Some(protocols) = h
+        .get("sec-websocket-protocol")
+        .and_then(|value| value.to_str().ok())
+    {
+        let tokens = protocols.split(',').map(str::trim).collect::<Vec<_>>();
+        if tokens.len() != 3 || tokens[0] != "amp-control-v1" {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let Some(session) = tokens[1].strip_prefix("amp-session-").and_then(event_token) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let Some(password) = tokens[2]
+            .strip_prefix("amp-password-")
+            .and_then(event_token)
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let Ok(session) = axum::http::HeaderValue::from_str(&session) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let Ok(password) = axum::http::HeaderValue::from_str(&password) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        h.insert("x-amp-session", session);
+        h.insert("x-amp-password", password);
     }
-    if h.get("x-amp-session").and_then(|value|value.to_str().ok())!=Some(s.session.as_str()) {return StatusCode::UNAUTHORIZED.into_response();}
+    if h.get("x-amp-session").and_then(|value| value.to_str().ok()) != Some(s.session.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     if !authorized(&s, &h) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if s.shutdown.load(Ordering::Relaxed) {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+    if s.shutdown.load(Ordering::Relaxed) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     ws.protocols(["amp-control-v1"]).on_upgrade(move|mut socket|async move{
         let mut states=s.snapshot.subscribe();let mut stopped=s.shutdown_events.subscribe();
         if *stopped.borrow() {return;}
@@ -838,28 +911,56 @@ mod tests {
     use super::*;
     #[test]
     fn source_events_are_idle_until_one_semantic_intent_changes_and_close_without_retry() {
-        let control=Control::start(&eframe::egui::Context::default(),"127.0.0.1:0",None).unwrap();
-        let snapshot=|intent,position|json!({"amp":{"playback_state":"playing","position":position},"source_intents":[intent],"clock":{"sample_frames":position}});
-        assert!(control.publish(snapshot(0,0)));
-        let (tx,rx)=std::sync::mpsc::channel();
-        let subscription=crate::remote_subscription::Subscription::start(&format!("http://{}",control.address),"",&control.shared.session,move|value|{let _=tx.send(value);}).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap()["source_intents"][0],0);
-        assert!(matches!(rx.recv_timeout(Duration::from_millis(100)),Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
-        assert!(!control.publish(snapshot(0,10)));
-        assert!(matches!(rx.recv_timeout(Duration::from_millis(100)),Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
-        assert!(control.publish(snapshot(1,10)));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap()["source_intents"][0],1);
-        assert!(matches!(rx.recv_timeout(Duration::from_millis(100)),Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+        let control =
+            Control::start(&eframe::egui::Context::default(), "127.0.0.1:0", None).unwrap();
+        let snapshot = |intent, position| json!({"amp":{"playback_state":"playing","position":position},"source_intents":[intent],"clock":{"sample_frames":position}});
+        assert!(control.publish(snapshot(0, 0)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let subscription = crate::remote_subscription::Subscription::start(
+            &format!("http://{}", control.address),
+            "",
+            &control.shared.session,
+            move |value| {
+                let _ = tx.send(value);
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap()["source_intents"][0],
+            0
+        );
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(!control.publish(snapshot(0, 10)));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(control.publish(snapshot(1, 10)));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap()["source_intents"][0],
+            1
+        );
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
         drop(control);
         assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap().is_err());
-        assert!(matches!(rx.recv_timeout(Duration::from_millis(100)),Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
         drop(subscription);
     }
     #[test]
     fn browser_subscription_tokens_are_bounded_header_credentials_not_urls() {
-        assert_eq!(event_token("73657373696f6e").as_deref(),Some("session"));
-        assert_eq!(event_token("").as_deref(),Some(""));
-        assert!(event_token("bad").is_none());assert!(event_token("zz").is_none());
+        assert_eq!(event_token("73657373696f6e").as_deref(), Some("session"));
+        assert_eq!(event_token("").as_deref(), Some(""));
+        assert!(event_token("bad").is_none());
+        assert!(event_token("zz").is_none());
     }
     #[test]
     fn six_deck_and_cast_commands_have_round_trip_contracts() {
