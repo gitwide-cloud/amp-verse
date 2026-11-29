@@ -242,15 +242,15 @@ public final class MainActivity extends Activity {
         LinearLayout tabs=new LinearLayout(this);for(String section:new String[]{"Songs","Playlists","Offline"}){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));}top.addView(tabs);
         LinearLayout counts=new LinearLayout(this);int songs=0,lists=0,offline=RadioOffline.albums(this).size();boolean sync=false;
         try{songs=LibraryStore.read(this).size();lists=PhonePlaylists.read(this).length();sync=PlaylistSync.enabled(this);}catch(Exception ignored){}
-        String[] values={songs+"\nSongs",lists+"\nPlaylists",offline+"\nOffline lists","Sync\n"+(sync?"Enabled":"Paused")};
-        for(int i=0;i<values.length;i++){final int section=i;Button stat=button(values[i],()->{if(section==3)PlaylistSyncUi.settings(this);else{libraryTab=section==0?"Songs":section==1?"Playlists":"Offline";draw();}});stat.setTextSize(12);if(i==3)stat.setTextColor(0xff38d6df);stat.setMinHeight(dp(64));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1);slot.setMargins(dp(2),dp(6),dp(2),0);counts.addView(stat,slot);}top.addView(counts);
+        Button[] stats=new Button[4];String[] values={songs+"\nSongs",lists+"\nPlaylists",offline+"\nOffline lists","Sync\n"+(sync?"Enabled":"Paused")};
+        for(int i=0;i<values.length;i++){final int section=i;Button stat=button(values[i],()->{if(section==3)PlaylistSyncUi.settings(this);else{libraryTab=section==0?"Songs":section==1?"Playlists":"Offline";draw();}});stats[i]=stat;stat.setTextSize(12);if(i==3)stat.setTextColor(0xff38d6df);stat.setMinHeight(dp(64));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1);slot.setMargins(dp(2),dp(6),dp(2),0);counts.addView(stat,slot);}top.addView(counts);
         if(libraryTab.equals("Songs"))drawQueue(true);
         else if(libraryTab.equals("Offline")){
-            LinearLayout downloads=card();downloads.addView(label("Music/AMP Library · synced playlists",16,accent));
+            LinearLayout downloads=card();downloads.addView(label("Offline playlists",16,accent));
             List<File> albums=RadioOffline.albums(this);if(albums.isEmpty())downloads.addView(label("Download a server playlist from Library to listen offline.",14,muted));
             for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->{try{List<MediaItem> items=RadioOffline.items(folder);LibraryOffline.requireCurrent(this,items);if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();}}catch(Exception e){message=e.getMessage();refresh();}});offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton);}catch(Exception ignored){}
         }
-        else page.addView(new PhoneLibraryPanel(this,appearance,items->{if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();message="Playlist playing";}}));
+        else page.addView(new PhoneLibraryPanel(this,appearance,new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();message="Playlist playing";}}public void summary(int playlists,int offline,boolean synced){stats[1].setText(playlists+"\nPlaylists");stats[2].setText(offline+"\nOffline lists");stats[3].setText("Sync\n"+(synced?"Enabled":"Paused"));}}));
     }
     private void drawQueue(boolean editable){
         LinearLayout queue=card();queue.addView(label(editable?"Songs":"Now Playing",16,accent));

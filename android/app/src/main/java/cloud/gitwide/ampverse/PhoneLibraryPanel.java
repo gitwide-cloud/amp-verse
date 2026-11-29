@@ -8,14 +8,15 @@ import java.util.*;
 import org.json.*;
 
 final class PhoneLibraryPanel extends LinearLayout {
-    interface Host {void play(List<MediaItem> items);}
+    interface Host {void play(List<MediaItem> items);default void summary(int playlists,int offline,boolean synced){}}
     private final Activity activity;private final Appearance colors;private final Host host;
     PhoneLibraryPanel(Activity a,Appearance c,Host h){super(a);activity=a;colors=c;host=h;syncRefresh=()->{if(!activity.isFinishing())draw();};setOrientation(VERTICAL);draw();}
     private TextView label(String text){TextView v=new TextView(activity);v.setText(text);v.setTextColor(colors.text);v.setTextSize(16);v.setPadding(8,12,8,12);return v;}
     private Button action(String text,Runnable run){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
     private void error(Exception error){Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}
     private final Runnable syncRefresh;
-    private final Runnable downloadRefresh=this::refreshDownloads;
+    private int playlistCount;private boolean syncEnabled;private long offlineRevision=-1;
+    private final Runnable downloadRefresh=()->{refreshDownloads(LibraryOffline.changedKeys());if(offlineRevision!=LibraryOffline.revision())updateSummary();};
     private final Map<String,LinearLayout> downloadCards=new LinkedHashMap<>();
     private final Map<String,JSONObject> downloadLists=new LinkedHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong playEpoch=new java.util.concurrent.atomic.AtomicLong();
@@ -29,22 +30,24 @@ final class PhoneLibraryPanel extends LinearLayout {
         removeAllViews();downloadCards.clear();downloadLists.clear();
         try{
             JSONArray lists=PhonePlaylists.read(activity);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
-            boolean enabled=PlaylistSync.enabled(activity);
+            boolean enabled=PlaylistSync.enabled(activity);playlistCount=lists.length();syncEnabled=enabled;
             LinearLayout sync=card();sync.setBackground(Chrome.highlighted(colors,enabled?colors.accent:colors.muted));
             TextView syncHeading=label("Server playlist sync");syncHeading.setTypeface(null,android.graphics.Typeface.BOLD);syncHeading.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"server",colors.accent),null,null,null);syncHeading.setCompoundDrawablePadding(dp(10));sync.addView(syncHeading);
-            TextView state=label((enabled?"Enabled · ":"Paused · ")+PlaylistSync.status);state.setTextSize(13);state.setTextColor(colors.muted);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);sync.addView(state);
-            actionRow(sync,action("Sync now",()->{PlaylistSync.wake(activity);Toast.makeText(activity,"Sync check requested",Toast.LENGTH_SHORT).show();}),action("Sync settings",()->PlaylistSyncUi.settings(activity)));
+            TextView state=label(PlaylistSync.summary(activity));state.setTextSize(13);state.setTextColor(colors.muted);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);sync.addView(state);
+            actionRow(sync,action("Sync now",()->{try{if(!PlaylistSync.enabled(activity)){PlaylistSyncUi.settings(activity);return;}PlaylistSync.checkNow(activity);Toast.makeText(activity,"Checking playlists…",Toast.LENGTH_SHORT).show();}catch(Exception error){error(error);}}),action("Sync settings",()->PlaylistSyncUi.settings(activity)));
             LinearLayout create=card();
             Button server=action("+ Server playlist",()->PlaylistSyncUi.create(activity,false)),smartServer=action("+ Server Smart",()->PlaylistSyncUi.create(activity,true));server.setEnabled(enabled);smartServer.setEnabled(enabled);actionRow(create,server,smartServer);
-            if(!enabled){TextView hint=label("Enable server sync from Devices before creating server playlists.");hint.setTextSize(12);hint.setTextColor(colors.muted);create.addView(hint);}
+            if(!enabled){TextView hint=label("Resume in Sync settings, or choose a server there.");hint.setTextSize(12);hint.setTextColor(colors.muted);create.addView(hint);}
             actionRow(create,action("+ Playlist",()->create(false)),action("+ Smart Playlist",()->create(true)));
             if(lists.length()==0){LinearLayout empty=card();empty.addView(label("Your playlists will appear here"));TextView note=label("Create a phone playlist or enable sync with your server. Original songs stay in place.");note.setTextColor(colors.muted);note.setTextSize(14);empty.addView(note);}
             for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope"))playlistCard(list,artworkSongs);}
             boolean serverHeading=false;
             for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope"))continue;if(!serverHeading){TextView divider=label("Server playlists");divider.setTypeface(null,android.graphics.Typeface.BOLD);divider.setTextColor(colors.muted);divider.setTag("library-server-playlists");addView(divider);serverHeading=true;}playlistCard(list,artworkSongs);}
 
+            updateSummary();
         }catch(Exception problem){error(problem);addView(label("Playlists could not be loaded. Your saved data is retained."));addView(action("Retry",this::draw));}
     }
+    private void updateSummary(){offlineRevision=LibraryOffline.revision();host.summary(playlistCount,RadioOffline.albums(activity).size(),syncEnabled);}
     private void playlistCard(JSONObject list,Map<String,MediaItem> artworkSongs)throws Exception{
         boolean server=list.has("_sync_envelope");LinearLayout c=card();c.setTag("library-playlist-"+list.getString("id"));LinearLayout row=new LinearLayout(activity);row.setGravity(android.view.Gravity.CENTER_VERTICAL);c.addView(row);
         ImageView cover=new ImageView(activity);MediaItem first=null;JSONArray ids=list.optJSONArray("songs");if(ids!=null)for(int n=0;n<ids.length()&&first==null;n++)first=artworkSongs.get(ids.optString(n));Chrome.artwork(cover,first,server?0xff38d6df:colors.accent);cover.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);LayoutParams art=new LayoutParams(dp(52),dp(52));art.setMargins(0,0,dp(8),0);row.addView(cover,art);
@@ -55,14 +58,16 @@ final class PhoneLibraryPanel extends LinearLayout {
         Button more=action("⋮",()->menu(list));more.setContentDescription("Playlist options for "+list.optString("name"));row.addView(more,new LayoutParams(dp(48),dp(52)));
         if(server){LinearLayout footer=new LinearLayout(activity);footer.setOrientation(VERTICAL);footer.setPadding(dp(60),dp(3),0,0);c.addView(footer);String key=LibraryOffline.key(list);downloadCards.put(key,footer);downloadLists.put(key,list);downloadState(footer,list);}
     }
-    private void refreshDownloads(){for(String key:downloadCards.keySet())try{downloadState(downloadCards.get(key),downloadLists.get(key));}catch(Exception e){error(e);}}
+    private void refreshDownloads(){refreshDownloads(downloadCards.keySet());}
+    private void refreshDownloads(Set<String> keys){for(String key:keys)if(downloadCards.containsKey(key))try{downloadState(downloadCards.get(key),downloadLists.get(key));}catch(Exception e){error(e);}}
     private void downloadState(LinearLayout footer,JSONObject list)throws Exception{
-        footer.removeAllViews();LibraryOffline.Job job=LibraryOffline.job(list);JSONObject saved=LibraryOffline.saved(activity,list);
+        footer.removeAllViews();LibraryOffline.Job job=LibraryOffline.job(list);
         if(job!=null&&!job.done){
             LinearLayout row=new LinearLayout(activity);ProgressBar progress=new ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(job.total==0);progress.setMax(Math.max(1,job.total));progress.setProgress(job.completed);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(colors.accent));row.addView(progress,new LayoutParams(0,dp(48),1));Button cancel=action("×",()->cancelDownload(list));cancel.setTextSize(24);cancel.setContentDescription("Cancel download "+list.optString("name"));cancel.setEnabled(!job.cancel.get());row.addView(cancel,new LayoutParams(dp(48),dp(48)));footer.addView(row);
             TextView state=label(job.cancel.get()?"Cancelling…":job.total==0?"Preparing download…":"Downloading · "+job.completed+" of "+job.total+" songs");state.setTextSize(14);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);footer.addView(state);return;
         }
-        if(saved!=null){TextView ready=label("✓ Available offline");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));row.addView(action("Manage",()->manageOffline(list)));footer.addView(row);}
+        JSONObject saved=LibraryOffline.saved(activity,list);
+        if(saved!=null){TextView ready=label("✓ Available offline");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));Button manage=action("Manage",()->manageOffline(list));manage.setContentDescription("Manage offline "+list.optString("name"));row.addView(manage);footer.addView(row);}
         else{Button download=action("↓ Download offline",()->startDownload(list));download.setTextColor(colors.accent);download.setContentDescription("Download offline "+list.optString("name"));footer.addView(download,new LayoutParams(-1,-2));TextView hint=label("Save audio on this phone");hint.setTextSize(13);hint.setTextColor(colors.muted);footer.addView(hint);}
         if(job!=null&&!job.error.isEmpty()){TextView failed=label(job.error);failed.setTextSize(13);failed.setTextColor(colors.muted);footer.addView(failed);}
     }

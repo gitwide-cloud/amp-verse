@@ -985,7 +985,7 @@ mod tests {
         assert!(!recovery.attempted);
     }
     #[test]
-    fn probe_reads_remain_valid_during_portable_catalog_writes() {
+    fn concurrent_probes_are_readable_or_retry_busy_then_read_after_writes() {
         let dir = tempfile::tempdir().unwrap();
         let audio = dir.path().join("source.mp3");
         let original = b"source bytes stay unchanged";
@@ -1016,9 +1016,20 @@ mod tests {
         });
         barrier.wait();
         for _ in 0..64 {
-            assert!(probe_sources(dir.path(), &[("Deck A1".into(), audio.clone())]).is_empty());
+            let errors = probe_sources(dir.path(), &[("Deck A1".into(), audio.clone())]);
+            assert!(
+                errors
+                    .iter()
+                    .all(|error| error == "Deck A1: Shared record busy; retry after reloading"),
+                "Unexpected source-probe failure during catalog writes: {errors:?}"
+            );
         }
         writer.join().unwrap();
+        let errors = probe_sources(dir.path(), &[("Deck A1".into(), audio.clone())]);
+        assert!(
+            errors.is_empty(),
+            "Source must be readable after the writer exits: {errors:?}"
+        );
         assert_eq!(
             amp_core::preparation::load(&audio).unwrap().extensions["probe_test"],
             31

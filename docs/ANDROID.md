@@ -204,3 +204,16 @@ and preserves already-published offline playlists. Completion offers Open offlin
 playlists. Audio integrity hashes and preparation/cues remain verified before
 publication; no Android analysis engine is included. Downloads still require
 explicit host sharing and an explicit Save offline action.
+
+
+### Library playlist sync and offline music
+
+Library → Playlists groups phone-only playlists before Server playlists. Sync now refreshes saved playlist definitions and saved edits; it does not start an audio download or change the server station. Sync settings can pause/resume the selected binding or open Devices to choose a server.
+
+Each server playlist has Download offline. Its card shows actual completed-song progress and Cancel, then Available offline with song count, storage size and Manage. Normal playlists retain their order and repeated entries; repeated paths use one downloaded audio file. Smart Playlists download the server’s selected snapshot. Downloads use authenticated stable file paths without requiring a broadcast or public Smart Station sharing.
+
+Play uses a completed phone copy when present, including with sync paused or the server offline. Otherwise it streams the saved server selection. Manage updates or removes the phone copy; server playlists and original files are preserved. A copy loaded or queued in Player/DJ must be cleared there before replacing or removing its files. Existing Cast downloads remain in Offline.
+
+New downloads contain original audio and embedded tags. Existing phone cues and overrides keep their identity when audio is unchanged. This private-path download does not claim to fetch new server DJ preparation; the existing prepared Cast download path remains available.
+
+Audio is staged and checked for playable duration before a durable index publishes a complete copy. Cancel, failure, interrupted writes and stale playback selections retain previous audio. Jobs survive changing views while this app process runs. If Android ends the process, retry the download; partial copies are not advertised as available, and interrupted staging/publication is cleaned up on the next download. No bulk library download starts automatically. Transfers run one playlist at a time, cap each source file at 512 MiB and reserve 64 MiB of phone storage.

@@ -79,7 +79,7 @@ public final class ModuleProvider extends ContentProvider {
             JSONArray downloads=ModuleJobs.podcastDownloads(context);for(int i=0;i<downloads.length();i++){JSONObject item=downloads.getJSONObject(i);String id=item.getString("id");if(id.equals(args.getString("id"))&&id.matches("[a-f0-9-]{36}")){java.io.File file=new java.io.File(context.getFilesDir(),"podcasts/downloads/"+id+".audio");if(!file.isFile())throw new IllegalStateException("Episode is no longer downloaded");player.setMediaItem(new MediaItem.Builder().setMediaId("amp-podcast:"+id).setUri(Uri.fromFile(file)).setMediaMetadata(new MediaMetadata.Builder().setTitle(item.optString("title")).build()).build());player.prepare();player.play();return new JSONObject();}}throw new IllegalArgumentException("Episode is not downloaded");
         }
         if("offline_play".equals(action)||"offline_queue".equals(action)){
-            if(action.equals("offline_queue"))PlaybackService.dj().queue(selection.items());else{player.setMediaItems(selection.items());player.prepare();player.play();}return new JSONObject().put("message","Loaded offline playlist with prepared cues");
+            if(action.equals("offline_queue"))PlaybackService.dj().queue(selection.items());else{player.setMediaItems(selection.items());player.prepare();player.play();}return new JSONObject().put("message","Loaded offline playlist");
         }
         if("player_stream".equals(action)){
             PlaybackService.switchToPlayer();
