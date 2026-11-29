@@ -1,0 +1,7 @@
+# Android Lab editing and navigation
+
+RC17 follows the supplied Import Audio / Player / Trim Audio reference. The AMP Verse module dropdown, overflow and four main navigation destinations remain outside the scrolling editor. Both embedded Full and optional Lab reuse the existing Lab Activity when returning, rather than creating a second editor. The core shell still chooses actual installed modules and owns music playback.
+
+Lab checkpoints before module navigation and on pause. Leaving stops only its preview; downloads retain their Activity while the process lives. Process death/explicit close still use the existing checkpoint and cancellation rules. Import tab changes do not hide progress, Cancel, completed downloads or errors. A/B labels reflect the actual restored preview mode. Existing timeline, fades, gain, normalization and sampler export remain under Tools. No additional downloading providers, stem models or recording engine were added by this layout change.
+
+Acceptance: LabNavigationDeviceTest exercises scroll-to-bottom, pinned app switching, an actual round trip through Library and unchanged in-memory trim/gain, preview-label and shared job status. Existing EditingSessionTest covers a real WAV, waveform gestures, rotation, recreation and disk checkpoint restoration. All signed Android editions/add-ons must build; final card screenshots must be reviewed before publishing. Do not use mocked reference artwork as a UI background.
