@@ -1195,7 +1195,7 @@ mod tests {
     async fn library_analysis_is_private_path_stable_and_does_not_start_audio() {
         let root = tempfile::tempdir().unwrap();
         wave(&root.path().join("a.wav"), 440.);
-        let mut prep = amp_core::preparation::Preparation::default();
+        let mut prep = amp_core::Preparation::default();
         prep.bpm = Some(128.);
         amp_core::preparation::save(root.path(), std::path::Path::new("a.wav"), &prep).unwrap();
         let cast = Cast::new(

@@ -10,7 +10,7 @@ import org.json.*;
 final class PhoneLibraryPanel extends LinearLayout {
     interface Host {void play(List<MediaItem> items);default void dj(List<MediaItem> items,JSONObject rules){throw new IllegalStateException("Open the full app to send this playlist to DJ");}default void summary(int playlists,int offline,boolean synced){}}
     private final Activity activity;private final Appearance colors;private final Host host;
-    PhoneLibraryPanel(Activity a,Appearance c,Host h){super(a);activity=a;colors=c;host=h;syncRefresh=()->{if(!activity.isFinishing())draw();};setOrientation(VERTICAL);draw();}
+    PhoneLibraryPanel(Activity a,Appearance c,Host h){super(a);activity=a;colors=c;host=h;syncRefresh=()->{if(!activity.isFinishing())draw();};setOrientation(VERTICAL);draw();PlaylistSyncUi.libraryOpened(activity);}
     private TextView label(String text){TextView v=new TextView(activity);v.setText(text);v.setTextColor(colors.text);v.setTextSize(16);v.setPadding(8,12,8,12);return v;}
     private Button action(String text,Runnable run){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
     private void error(Exception error){Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}

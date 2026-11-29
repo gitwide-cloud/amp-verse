@@ -12,7 +12,7 @@ final class PrivateLibraryPlayback {
  }
  private static final Map<String,Binding> bindings=new LinkedHashMap<>();
  private static final Set<String> prepared=new HashSet<>();
- static synchronized Binding binding(MediaItem item){if(item==null||!item.mediaId.startsWith("amp-private:"))return null;return bindings.get(item.mediaId.substring(12));}
+ static synchronized Binding binding(MediaItem item){if(item==null||!item.mediaId.startsWith("amp-private:"))return null;return bindings.get(item.mediaId.substring(12).split(":",2)[0]);}
  static boolean owns(MediaItem item){return item!=null&&item.mediaId.startsWith("amp-private:");}
  static JSONObject prepare(JSONObject args)throws Exception {
   String password=args.getString("password");
@@ -23,7 +23,7 @@ final class PrivateLibraryPlayback {
   JSONObject capabilities=status.optJSONObject("capabilities");if(capabilities==null||!"library_path_v1".equals(capabilities.optString("private_audio")))throw new IllegalStateException("Update the selected server for private library streaming");
   JSONArray paths=args.getJSONArray("tracks");CastLibraryModel.play(library,paths,false);
   String token=UUID.randomUUID().toString();List<MediaItem> items=new ArrayList<>();
-  for(int i=0;i<paths.length();i++){String path=paths.getString(i);Uri uri=Uri.parse(c.base).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).build();items.add(new MediaItem.Builder().setMediaId("amp-private:"+token).setUri(uri).setMediaMetadata(new MediaMetadata.Builder().setTitle(path.substring(path.lastIndexOf('/')+1)).build()).build());}
+  for(int i=0;i<paths.length();i++){String path=paths.getString(i);Uri uri=Uri.parse(c.base).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).build();items.add(new MediaItem.Builder().setMediaId("amp-private:"+token+":"+PlaylistSyncModel.trackKey(path)).setUri(uri).setMediaMetadata(new MediaMetadata.Builder().setTitle(path.substring(path.lastIndexOf('/')+1)).build()).build());}
   String first=items.get(0).localConfiguration.uri.toString();
   try(okhttp3.Response check=PrivateLibraryHttp.create(c.base,password,server,library,first).newCall(new okhttp3.Request.Builder().url(first).head().build()).execute()){
    if(check.code()!=200&&check.code()!=206)throw new java.io.IOException("First saved reference is unavailable; phone playback was kept");
