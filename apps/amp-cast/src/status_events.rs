@@ -462,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn actual_waveform_worker_announces_terminal_state_without_private_payload_or_polling() {
         let root = tempfile::tempdir().unwrap();
-        let count = 160u32;
+        let count = 8000u32;
         let mut wav = Vec::new();
         wav.extend(b"RIFF");
         wav.extend((36 + count * 2).to_le_bytes());
@@ -476,8 +476,10 @@ mod tests {
         wav.extend(16u16.to_le_bytes());
         wav.extend(b"data");
         wav.extend((count * 2).to_le_bytes());
-        for _ in 0..count {
-            wav.extend(1000i16.to_le_bytes());
+        for index in 0..count {
+            let sample =
+                (12000.0 * (std::f64::consts::TAU * 440.0 * index as f64 / 8000.0).sin()) as i16;
+            wav.extend(sample.to_le_bytes());
         }
         std::fs::write(root.path().join("wave.wav"), wav).unwrap();
         let cast = Cast::new(
