@@ -12,7 +12,13 @@ final class PrivateLibraryPlayback {
  }
  private static final Map<String,Binding> bindings=new LinkedHashMap<>();
  private static final Set<String> prepared=new HashSet<>();
- static synchronized Binding binding(MediaItem item){if(item==null||!item.mediaId.startsWith("amp-private:"))return null;return bindings.get(item.mediaId.substring(12).split(":",2)[0]);}
+ static synchronized Binding binding(MediaItem item){if(item==null||!item.mediaId.startsWith("amp-private:"))return null;return bindings.get(token(item));}
+ static String token(MediaItem item){return owns(item)?item.mediaId.substring(12).split(":",2)[0]:"";}
+ static Set<String> activeTokens()throws Exception{
+  java.util.concurrent.Callable<Set<String>> read=()->{Set<String> active=new HashSet<>();Player player=PlaybackService.player();if(player!=null)for(int n=0;n<player.getMediaItemCount();n++)active.add(token(player.getMediaItemAt(n)));DjEngine dj=PlaybackService.existingDj();if(dj!=null)dj.usedPrivateTokens(active);return active;};
+  if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())return read.call();
+  FutureTask<Set<String>> task=new FutureTask<>(read);new android.os.Handler(android.os.Looper.getMainLooper()).post(task);try{return task.get(3,TimeUnit.SECONDS);}catch(Exception error){task.cancel(false);throw new java.io.IOException("Playback is busy. Try opening the playlist again.",error);}
+ }
  static boolean owns(MediaItem item){return item!=null&&item.mediaId.startsWith("amp-private:");}
  static JSONObject prepare(JSONObject args)throws Exception {
   String password=args.getString("password");
@@ -28,13 +34,14 @@ final class PrivateLibraryPlayback {
   try(okhttp3.Response check=PrivateLibraryHttp.create(c.base,password,server,library,first).newCall(new okhttp3.Request.Builder().url(first).head().build()).execute()){
    if(check.code()!=200&&check.code()!=206)throw new java.io.IOException("First saved reference is unavailable; phone playback was kept");
   }
-  synchronized(PrivateLibraryPlayback.class){if(bindings.size()>=16){String oldest=bindings.keySet().iterator().next();bindings.remove(oldest);prepared.remove(oldest);}bindings.put(token,new Binding(c.base,password,server,library,items));prepared.add(token);}
+  Set<String> active=activeTokens();
+  synchronized(PrivateLibraryPlayback.class){while(bindings.size()>=16||items.size()+bindings.values().stream().mapToInt(value->value.items.size()).sum()>40000){String unused=null;for(Map.Entry<String,Binding> entry:bindings.entrySet())if(!active.contains(entry.getKey())&&android.os.SystemClock.elapsedRealtime()-entry.getValue().created>60000){unused=entry.getKey();break;}if(unused==null)throw new java.io.IOException("All playlist sessions are in use. Close an unused preview and try again shortly.");bindings.remove(unused);prepared.remove(unused);}bindings.put(token,new Binding(c.base,password,server,library,items));prepared.add(token);}
   return new JSONObject().put("token",token).put("count",items.size());
  }
  static MediaMetadata metadata(JSONObject args,String path){
   JSONObject titles=args.optJSONObject("titles"),preparations=args.optJSONObject("preparations");
   MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(titles==null?path.substring(path.lastIndexOf('/')+1):titles.optString(path,path));
-  JSONObject prep=preparations==null?null:preparations.optJSONObject(path);if(prep!=null){android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-preparation",prep.toString());metadata.setExtras(extras);}return metadata.build();
+  JSONObject prep=preparations==null?null:preparations.optJSONObject(path);android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-private-cue-identity","server:"+args.optString("server_id")+":"+args.optString("library_id")+":"+path);if(prep!=null)extras.putString("amp-preparation",prep.toString());metadata.setExtras(extras);return metadata.build();
  }
  static synchronized void discard(String token){bindings.remove(token);prepared.remove(token);}
  static synchronized List<MediaItem> take(String token){Binding b=bindings.get(token);if(b==null||!prepared.remove(token)||android.os.SystemClock.elapsedRealtime()-b.created>60000)throw new IllegalStateException("Reopen the selected server song before playing");return b.items;}

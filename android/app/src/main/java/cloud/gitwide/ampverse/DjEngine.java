@@ -94,6 +94,10 @@ final class DjEngine {
     private static boolean readable(Context context,android.net.Uri uri){try(android.content.res.AssetFileDescriptor descriptor=context.getContentResolver().openAssetFileDescriptor(uri,"r")){return descriptor!=null;}catch(Exception e){return false;}}
     static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
     static Bundle preparedExtras(String json){Bundle extras=new Bundle();extras.putString("amp-preparation",json);return extras;}
+    void usedPrivateTokens(java.util.Set<String> active){
+        for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)active.add(PrivateLibraryPlayback.token(deck.getMediaItemAt(n)));
+        for(MediaItem item:staged)active.add(PrivateLibraryPlayback.token(item));for(MediaItem item:autoQueue)active.add(PrivateLibraryPlayback.token(item));for(MediaItem item:autoSource)active.add(PrivateLibraryPlayback.token(item));
+    }
     boolean usesOfflineFolder(String prefix){
         java.util.function.Predicate<MediaItem> inside=item->item!=null&&item.localConfiguration!=null&&item.localConfiguration.uri.toString().startsWith(prefix);
         for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)if(inside.test(deck.getMediaItemAt(n)))return true;
