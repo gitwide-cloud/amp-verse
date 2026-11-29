@@ -157,8 +157,10 @@ impl Queue {
                 continue;
             }
             let committed=self.access(true,|db|{let tx=db.transaction().map_err(err)?;let mut n=0;for(path,stamp,complete)in chunk{n+=tx.execute("INSERT OR IGNORE INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,?3)",params![path,stamp,if *complete{"done"}else{"pending"}]).map_err(err)?;}tx.commit().map_err(err)?;Ok(n)})?;
-            added+=committed;
-            if committed>0&&self.shared{crate::library_commits::tasks_committed(&self.root);}
+            added += committed;
+            if committed > 0 && self.shared {
+                crate::library_commits::tasks_committed(&self.root);
+            }
         }
         Ok(added)
     }
@@ -451,8 +453,10 @@ impl Queue {
                 tx.commit().map_err(err)?;
                 Ok(added)
             })?;
-            added+=committed;
-            if committed>0&&self.shared{crate::library_commits::tasks_committed(&self.root);}
+            added += committed;
+            if committed > 0 && self.shared {
+                crate::library_commits::tasks_committed(&self.root);
+            }
         }
         if added > 0 && self.shared {
             let metadata = self.root.join("ampdj");
@@ -574,11 +578,15 @@ impl Queue {
                 ))
             })
             .unwrap_or_default();
-        self.access(true,|db|{
+        let completed=self.access(true,|db|{
         let(state,error)=match result{Ok(())=>("done",String::new()),Err(e)=>("failed",e.chars().take(2048).collect())};
         let n=db.execute("UPDATE analysis_jobs SET state=?3,error=?4,token=NULL,expires=0,stamp=?6 WHERE path=?1 AND token=?2 AND state='running' AND expires>=?5",params![job.path.to_str(),job.token,state,error,crate::coordination::now()? as i64,stamp]).map_err(err)?;
         if n!=1{return Err("Queue ownership changed; completion rejected".into());}Ok(())
-    })
+    });
+        if completed.is_ok() && self.shared {
+            crate::library_commits::tasks_committed(&self.root);
+        }
+        completed
     }
     pub fn retry_failed(&self) -> Result<usize, String> {
         self.access(true,|db|{
