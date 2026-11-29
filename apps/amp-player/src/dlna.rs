@@ -172,6 +172,33 @@ struct Route {
     observation: Arc<Mutex<Option<Instant>>>,
     cancel: Arc<AtomicBool>,
 }
+/// Read-only status handle. Dropping it never changes receiver ownership.
+#[derive(Clone)]
+pub struct RouteObserver {
+    authority: String,
+    receiver: String,
+    observation: Arc<Mutex<Option<Instant>>>,
+    cancel: Arc<AtomicBool>,
+}
+impl RouteObserver {
+    pub fn authority(&self) -> &str {
+        &self.authority
+    }
+    pub fn receiver(&self) -> &str {
+        &self.receiver
+    }
+    pub fn confirmed(&self) -> bool {
+        !self.cancel.load(Ordering::Relaxed)
+            && self
+                .observation
+                .lock()
+                .unwrap()
+                .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(10))
+    }
+    pub fn same_route(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.observation, &other.observation)
+    }
+}
 impl Drop for Route {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -224,6 +251,14 @@ impl Route {
         });
         route
     }
+    fn observer(&self) -> RouteObserver {
+        RouteObserver {
+            authority: self.authority.clone(),
+            receiver: self.device.name.clone(),
+            observation: self.observation.clone(),
+            cancel: self.cancel.clone(),
+        }
+    }
     fn confirmed(&self) -> bool {
         !self.cancel.load(Ordering::Relaxed)
             && self
@@ -257,7 +292,10 @@ impl Output {
             .map(|route| (route.authority.as_str(), route.device.name.as_str()))
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, address: &str, running: bool) {
+    pub fn observer(&self) -> Option<RouteObserver> {
+        self.active.as_ref().map(Route::observer)
+    }
+    pub fn poll(&mut self) {
         if let Some(rx) = &self.job
             && let Ok(update) = rx.try_recv()
         {
@@ -280,6 +318,9 @@ impl Output {
             }
             self.job = None;
         }
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui, address: &str, running: bool) {
+        self.poll();
         ui.heading("UPnP / DLNA speakers & TVs");
         ui.weak("Compatible audio renderers on your LAN. Uses the station or live MP3 stream; devices must support live HTTP MP3 audio.");
         if ui
@@ -461,14 +502,63 @@ mod tests {
             output.active_route(),
             Some(("original:8787", "Fixture speaker"))
         );
+        let observer = output.observer().unwrap();
+        let cloned = observer.clone();
+        assert!(observer.same_route(&cloned));
+        assert_eq!(observer.authority(), "original:8787");
+        assert_eq!(observer.receiver(), "Fixture speaker");
+        drop(cloned);
+        assert!(observer.confirmed());
+        let another = RouteObserver {
+            authority: observer.authority.clone(),
+            receiver: observer.receiver.clone(),
+            observation: Arc::new(Mutex::new(Some(Instant::now()))),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(!observer.same_route(&another));
+
         // A newly selected station must compare against this authority, not relabel this route.
         assert_ne!(output.active_route().unwrap().0, "new-selection:8787");
         let route = output.active.as_ref().unwrap();
         *route.observation.lock().unwrap() = Some(Instant::now() - Duration::from_secs(11));
         assert!(output.active_route().is_none());
+        assert!(!observer.confirmed());
         *route.observation.lock().unwrap() = Some(Instant::now());
+        assert!(observer.confirmed());
         route.invalidate();
         assert!(output.active_route().is_none());
+        assert!(!observer.confirmed());
+        drop(output);
+        assert!(!observer.confirmed());
+    }
+    #[test]
+    fn global_poll_exposes_observer_and_only_route_owner_drop_cancels() {
+        let route = Route {
+            device: Renderer {
+                name: "Kitchen".into(),
+                control: "http://127.0.0.1/control".into(),
+                service: "urn:schemas-upnp-org:service:AVTransport:1".into(),
+                host: "127.0.0.1".into(),
+            },
+            authority: "original:8787".into(),
+            observation: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let (tx, rx) = mpsc::channel();
+        let mut output = Output {
+            job: Some(rx),
+            ..Output::default()
+        };
+        tx.send(Update::Played(Ok(route))).unwrap();
+        output.poll();
+        let observer = output.observer().unwrap();
+        assert!(!observer.confirmed());
+        *observer.observation.lock().unwrap() = Some(Instant::now());
+        let clone = observer.clone();
+        drop(clone);
+        assert!(observer.confirmed());
+        drop(output);
+        assert!(!observer.confirmed());
     }
     #[test]
     fn sends_standard_transport_requests_to_real_http_endpoint() {
