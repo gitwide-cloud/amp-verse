@@ -265,7 +265,7 @@ pub(crate) async fn serve_router(
         }
         #[cfg(not(unix))]
         tokio::select!{_=optional_signal(tokio::signal::ctrl_c())=>{},_=cast.updater.exit.notified()=>{}};
-        cast.analysis.stop();cast.shutdown().await;
+        cast.analysis.stop();cast.ingest_analysis.stop();cast.shutdown().await;
     },std::time::Duration::from_secs(3)).await;
     #[cfg(target_os = "linux")]
     if let Some(mut command) = shutdown_cast.updater.handoff.lock().unwrap().take() {

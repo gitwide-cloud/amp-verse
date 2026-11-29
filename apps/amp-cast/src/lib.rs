@@ -168,7 +168,6 @@ impl Cast {
         })
     }
     pub async fn shutdown(&self) {
-        self.ingest_analysis.stop();
         station_control::stop_output(self);
         let worker = {
             let mut station = self.station.lock().await;
@@ -186,6 +185,7 @@ impl Cast {
         }
         self.recovery.reset();
         self.hls.reset().await;
+        self.ingest_analysis.wake(false);
     }
     fn authorized(&self, headers: &HeaderMap) -> bool {
         if headers
