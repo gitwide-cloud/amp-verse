@@ -244,6 +244,17 @@ impl Dashboard {
     }
 }
 
+/// Paint the activity marker so platform font coverage cannot hide it.
+pub(super) fn active_protocol(ui: &mut egui::Ui, protocol: &str) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(8.0, ui.text_style_height(&egui::TextStyle::Body)),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .circle_filled(rect.center(), 3.0, egui::Color32::LIGHT_GREEN);
+    ui.colored_label(egui::Color32::LIGHT_GREEN, protocol);
+}
+
 pub(super) fn render_cast_route(
     ui: &mut egui::Ui,
     casting: &Casting,
@@ -262,7 +273,7 @@ pub(super) fn render_cast_route(
         };
         ui.horizontal_wrapped(|ui| {
             if fresh && running && output.active() {
-                ui.colored_label(egui::Color32::LIGHT_GREEN, format!("● {protocol}"));
+                active_protocol(ui, protocol);
             } else {
                 ui.weak(format!(
                     "{protocol} · {}",
@@ -273,7 +284,10 @@ pub(super) fn render_cast_route(
                     }
                 ));
             }
-            ui.label(format!("{} → {}", casting.host_label, output.receiver_name));
+            ui.label(format!(
+                "{} to {}",
+                casting.host_label, output.receiver_name
+            ));
             if fresh
                 && let Some(url) = casting.control_url(address, server, station)
                 && ui.button("Control source").clicked()

@@ -972,10 +972,10 @@ impl Dashboard {
                                     })
                             })
                         {
-                            ui.colored_label(
-                                egui::Color32::LIGHT_GREEN,
-                                format!("● DLNA → {receiver}"),
-                            );
+                            ui.horizontal_wrapped(|ui| {
+                                identity::active_protocol(ui, "DLNA");
+                                ui.label(format!("to {receiver}"));
+                            });
                         }
                     });
                 }
@@ -1164,14 +1164,14 @@ impl Dashboard {
                     })
                 {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(egui::Color32::LIGHT_GREEN, "● DLNA");
+                        identity::active_protocol(ui, "DLNA");
                         let host = snapshot
                             .status
                             .casting
                             .as_ref()
                             .map(|c| c.host_label.as_str())
                             .unwrap_or("Connected player");
-                        ui.label(format!("{host} → {receiver}"));
+                        ui.label(format!("{host} to {receiver}"));
                         if fresh
                             && ui.button("Control source").clicked()
                             && let Some(casting) = &snapshot.status.casting
