@@ -25,6 +25,42 @@ fn child(node: roxmltree::Node<'_, '_>, name: &str) -> String {
         .trim()
         .into()
 }
+fn receiver_name(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty()
+        || raw.len() > 160
+        || raw.chars().any(char::is_control)
+        || raw.contains("://")
+        || raw.contains('@')
+        || raw.contains(char::from(92))
+        || raw.contains('?')
+        || raw.contains('=')
+        || raw.starts_with('/')
+        || raw.contains("//")
+    {
+        return "DLNA speaker".into();
+    }
+    let human = raw
+        .split_whitespace()
+        .filter(|word| {
+            let token = word.trim_matches(['(', ')', '[', ']', ',', ';']);
+            token.parse::<std::net::IpAddr>().is_err()
+                && word
+                    .trim_matches(['(', ')', ',', ';'])
+                    .parse::<std::net::SocketAddr>()
+                    .is_err()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let human = human.trim_start_matches(|c: char| c == '-' || c.is_whitespace());
+    // A spaced slash is a human room separator. Unspaced slashes look like paths.
+    let human = human.replace(" / ", " · ");
+    if human.is_empty() || human.len() > 160 || human.contains('/') {
+        "DLNA speaker".into()
+    } else {
+        human.into()
+    }
+}
 fn description(location: &str, xml: &str) -> Result<Renderer, String> {
     let location = crate::media_lookup::http_url(location)?;
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
@@ -52,7 +88,7 @@ fn description(location: &str, xml: &str) -> Result<Renderer, String> {
         .find(|n| n.tag_name().name() == "device")
         .ok_or("Missing renderer device")?;
     Ok(Renderer {
-        name: child(device, "friendlyName"),
+        name: receiver_name(&child(device, "friendlyName")),
         control: control.to_string(),
         service: child(service, "serviceType"),
         host: location.host_str().ok_or("Missing renderer host")?.into(),
@@ -223,6 +259,14 @@ fn transport_playing(device: &Renderer, expected_uri: &str) -> Result<bool, Stri
         .and_then(|n| n.text())
         == Some(expected_uri))
 }
+// A transient failed poll does not erase a recent receiver confirmation.
+fn observe(observation: &Mutex<Option<Instant>>, result: Result<bool, String>, now: Instant) {
+    match result {
+        Ok(true) => *observation.lock().unwrap() = Some(now),
+        Ok(false) => *observation.lock().unwrap() = None,
+        Err(_) => {}
+    }
+}
 impl Route {
     fn monitor(device: Renderer, authority: String, uri: String) -> Self {
         let route = Self {
@@ -236,11 +280,11 @@ impl Route {
         let cancel = route.cancel.clone();
         std::thread::spawn(move || {
             while !cancel.load(Ordering::Relaxed) {
-                let confirmed = transport_playing(&device, &uri).unwrap_or(false);
+                let result = transport_playing(&device, &uri);
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                *observation.lock().unwrap() = confirmed.then(Instant::now);
+                observe(&observation, result, Instant::now());
                 for _ in 0..20 {
                     if cancel.load(Ordering::Relaxed) {
                         return;
@@ -559,6 +603,71 @@ mod tests {
         assert!(observer.confirmed());
         drop(output);
         assert!(!observer.confirmed());
+    }
+    #[test]
+    fn transient_protocol_error_retains_recent_confirmation_but_explicit_state_clears_it() {
+        let expected = "http://station:8787/listen.mp3";
+        let (device, worker) = fixture(vec![
+            state_xml("PLAYING"),
+            format!("<root><CurrentURI>{expected}</CurrentURI></root>"),
+            "<root><Fault><faultstring>Temporary failure</faultstring></Fault></root>".into(),
+            state_xml("PAUSED_PLAYBACK"),
+        ]);
+        let observation = Mutex::new(None);
+        let now = Instant::now();
+        observe(&observation, transport_playing(&device, expected), now);
+        assert_eq!(*observation.lock().unwrap(), Some(now));
+        observe(
+            &observation,
+            transport_playing(&device, expected),
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(*observation.lock().unwrap(), Some(now));
+        let observer = RouteObserver {
+            authority: "station:8787".into(),
+            receiver: "Kitchen".into(),
+            observation: Arc::new(Mutex::new(*observation.lock().unwrap())),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(observer.confirmed());
+        *observer.observation.lock().unwrap() = Some(Instant::now() - Duration::from_secs(11));
+        assert!(!observer.confirmed());
+        observe(
+            &observation,
+            transport_playing(&device, expected),
+            now + Duration::from_secs(2),
+        );
+        assert!(observation.lock().unwrap().is_none());
+        worker.join().unwrap();
+    }
+    #[test]
+    fn description_normalizes_receiver_labels_without_exposing_network_locations() {
+        let xml = |name: &str| {
+            format!(
+                "<root><device><friendlyName>{name}</friendlyName><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/control</controlURL></service></serviceList></device></root>"
+            )
+        };
+        let device = description(
+            "http://192.168.1.2/desc",
+            &xml("192.168.1.2 - Sonos One / Kitchen"),
+        )
+        .unwrap();
+        assert_eq!(device.name, "Sonos One · Kitchen");
+        assert_eq!(receiver_name("[fe80::1]:1400 - Living room"), "Living room");
+        for name in [
+            "",
+            "http://192.168.1.2/private",
+            "user@example.com",
+            "/private/path",
+            "private/path",
+            "bad\nname",
+            "192.168.1.2",
+            "token=secret",
+        ] {
+            let device = description("http://192.168.1.2/desc", &xml(&escape(name))).unwrap();
+            assert_eq!(device.name, "DLNA speaker", "{name}");
+        }
+        assert_eq!(receiver_name(&"x".repeat(161)), "DLNA speaker");
     }
     #[test]
     fn sends_standard_transport_requests_to_real_http_endpoint() {
