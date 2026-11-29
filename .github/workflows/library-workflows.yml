@@ -33,6 +33,8 @@ jobs:
       - name: Verified Windows audio tools
         if: runner.os == 'Windows'
         run: python tools/setup_ci_ffmpeg.py
+      - name: Real web event and workflow contracts
+        run: python tools/verify_library_contracts.py web
       - name: Typecheck actual desktop and server targets
         run: cargo check --locked -p amp-player -p amp-cast --all-targets
       - name: Original ingestion and shared catalog contracts
