@@ -21,6 +21,9 @@ pub(super) struct Revision {
     pub revision: u64,
     pub watch_state: &'static str,
     pub external_watch_state: &'static str,
+    pub peer_state: &'static str,
+    pub peer_count: u32,
+    pub peer_connected: u32,
     pub kind: &'static str,
     pub changes: Changes,
 }
@@ -37,6 +40,9 @@ impl Hub {
             revision: 0,
             watch_state: "starting",
             external_watch_state: "starting",
+            peer_state: "none",
+            peer_count: 0,
+            peer_connected: 0,
             kind: "library",
             changes: Changes::default(),
         };
@@ -89,6 +95,24 @@ impl Hub {
                 _ => "library",
             },
         );
+    }
+    pub fn peer_state(&self, state: &'static str, count: u32, connected: u32) {
+        self.tx.send_if_modified(|r| {
+            if r.peer_state == state && r.peer_count == count && r.peer_connected == connected {
+                return false;
+            }
+            r.peer_state = state;
+            r.peer_count = count;
+            r.peer_connected = connected;
+            r.revision = r.revision.saturating_add(1);
+            true
+        });
+    }
+    #[cfg(test)]
+    pub fn disable_external(&self) {
+        self.watcher.lock().unwrap().take();
+        self.tx
+            .send_modify(|r| r.external_watch_state = "unsupported");
     }
     pub fn state(&self) -> Revision {
         self.tx.borrow().clone()
@@ -143,6 +167,22 @@ impl Hub {
 }
 /// Event-only shared secret. Never reused for audio, control or user authentication.
 /// Creation is serialized on the shared root; replaced-library keys are rejected.
+pub(super) fn read_event_key(root: &std::path::Path, library_id: &str) -> Result<String, String> {
+    let path = root.join("ampdj/library-events.key");
+    let file = std::fs::File::open(&path).map_err(|_| "Library event key unavailable")?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > 1024 {
+        return Err("Event key record exceeds bound".into());
+    }
+    let record: serde_json::Value = serde_json::from_reader(file).map_err(|e| e.to_string())?;
+    if record["library_id"].as_str() != Some(library_id) {
+        return Err("Event key belongs to another library".into());
+    }
+    record["key"]
+        .as_str()
+        .filter(|key| key.len() == 72 && key.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        .map(str::to_owned)
+        .ok_or_else(|| "Invalid event key record".into())
+}
 pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<String, String> {
     let metadata = root.join("ampdj");
     amp_core::coordination::directory(&metadata)?;
@@ -150,19 +190,7 @@ pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<Stri
         amp_core::coordination::Lock::acquire(&metadata.join("library-event-key-publication"))?;
     let path = metadata.join("library-events.key");
     if path.exists() {
-        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() > 1024 {
-            return Err("Event key record exceeds bound".into());
-        }
-        let record: serde_json::Value = serde_json::from_reader(file).map_err(|e| e.to_string())?;
-        if record["library_id"].as_str() != Some(library_id) {
-            return Err("Event key belongs to another library".into());
-        }
-        return record["key"]
-            .as_str()
-            .filter(|key| key.len() == 72 && key.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-            .map(str::to_owned)
-            .ok_or_else(|| "Invalid event key record".into());
+        return read_event_key(root, library_id);
     }
     let key = format!(
         "{}{}",

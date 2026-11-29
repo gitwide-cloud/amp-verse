@@ -26,6 +26,9 @@ bytes = "1"
 http-body-util = "0.1"
 fs2 = "0.4"
 notify = "=8.2.0"
+hmac = "0.12"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["json"] }
 tempfile = "3"

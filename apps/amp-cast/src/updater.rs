@@ -230,7 +230,11 @@ async fn drain(
 ) -> std::io::Result<()> {
     let started = Arc::new(tokio::sync::Notify::new());
     let notify = started.clone();
-    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
         signal.await;
         notify.notify_one();
     });

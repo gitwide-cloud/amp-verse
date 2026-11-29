@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use tower::ServiceExt;
 
 pub struct Catalog {
+    pub(super) peers: Arc<super::library_peers::Peers>,
     pub(super) events: Arc<super::library_events::Hub>,
     pub(super) ingestion: Mutex<()>,
     current: RwLock<(Arc<Cast>, Router)>,
@@ -43,6 +44,7 @@ impl Catalog {
         Arc::new(Self {
             ingestion: Mutex::new(()),
             events,
+            peers: Arc::new(Default::default()),
             current: RwLock::new((cast.clone(), super::router(cast))),
             failed: std::sync::atomic::AtomicBool::new(false),
             analysis_options: Default::default(),
@@ -75,8 +77,20 @@ impl Catalog {
         next.catalog_ready = true;
         let next = Arc::new(next);
         let app = super::router(next.clone());
-        *self.current.write().unwrap() = (next.clone(), app);
+        let event_root = next.root.clone();
+        let event_library = next.library_id.clone().unwrap();
+        if !matches!(
+            tokio::task::spawn_blocking(move || super::library_events::event_key(
+                &event_root,
+                &event_library
+            ))
+            .await,
+            Ok(Ok(_))
+        ) {
+            self.events.peer_state("key_unavailable", 0, 0);
+        }
         self.events.start_external(&next.root);
+        *self.current.write().unwrap() = (next.clone(), app);
         self.events.ready();
         next.ingest_analysis.start(self);
         if let Some((workers, interval, pause_for_radio)) = *self.analysis_options.lock().unwrap() {
@@ -124,7 +138,7 @@ impl Catalog {
     }
     pub fn router(self: &Arc<Self>) -> Router {
         let host = self.clone();
-        Router::new().merge(super::ingestion::routes(self.clone())).merge(super::library_events::routes(self.clone())).fallback_service(tower::service_fn(move |request: axum::extract::Request| {
+        Router::new().merge(super::ingestion::routes(self.clone())).merge(super::library_events::routes(self.clone())).merge(super::library_peers::routes(self.clone())).fallback_service(tower::service_fn(move |request: axum::extract::Request| {
             let host = host.clone();
             async move {
                 let (cast, app) = host.current.read().unwrap().clone();
@@ -151,6 +165,7 @@ impl Catalog {
 }
 impl Drop for Catalog {
     fn drop(&mut self) {
+        self.peers.stop();
         // Wake the sleeping worker so dropping a server cannot leave a durable
         // local queue lock and its task alive until an unrelated event.
         if let Ok(current) = self.current.get_mut() {
@@ -250,9 +265,11 @@ where
     });
     let ingest_watcher = super::ingestion::watch(&host);
     let analysis_watcher = super::analysis_worker::watch(&host);
+    let peer_start = super::library_peers::start(&host);
     let result = updater::serve_router(listener, initial, host.router()).await;
     ingest_watcher.abort();
     analysis_watcher.abort();
+    peer_start.abort();
     bootstrap.abort();
     result
 }
