@@ -450,37 +450,30 @@ pub(super) fn watch(host: &Arc<catalog::Catalog>) -> tokio::task::JoinHandle<()>
     let weak = Arc::downgrade(host);
     let mut changes = host.events.subscribe();
     tokio::spawn(async move {
-        let mut seen = String::new();
+        let mut previous = changes.borrow_and_update().changes.clone();
         while changes.changed().await.is_ok() {
-            changes.borrow_and_update();
+            let latest = changes.borrow_and_update().changes.clone();
+            let refresh = latest.catalog != previous.catalog || latest.library != previous.library;
+            previous = latest;
+            if !refresh {
+                continue;
+            }
             let Some(host) = weak.upgrade() else { return };
             let cast = host.current();
             if !cast.catalog_ready {
                 continue;
             }
-            let marker = cast.root.join("ampdj/music-ingest.generation");
-            if !tokio::fs::metadata(&marker)
-                .await
-                .is_ok_and(|m| m.len() <= 128)
-            {
-                continue;
-            }
-            let Ok(value) = tokio::fs::read_to_string(marker).await else {
-                continue;
-            };
-            if value.len() != 36 || value == seen {
-                continue;
-            }
+            // A real catalog/native-source edit or authoritative peer-ready edge
+            // admits one append refresh. A marker is insufficient for external edits,
+            // and analysis/task/connection-state changes must never touch NAS here.
             let root = cast.root.clone();
             let worker_root = root.clone();
             if let Ok(Ok(library)) =
                 tokio::task::spawn_blocking(move || amp_core::scan(&worker_root)).await
-                && host
-                    .append(&root, library, cast.library_id.as_deref().unwrap())
-                    .await
-                    .is_ok()
             {
-                seen = value;
+                let _ = host
+                    .append(&root, library, cast.library_id.as_deref().unwrap())
+                    .await;
             }
         }
     })
