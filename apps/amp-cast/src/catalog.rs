@@ -489,7 +489,7 @@ mod tests {
         }
         let status = response(&app, "GET", "/api/status", None, None).await;
         assert_eq!(status.status(), 503);
-        assert_eq!(status.headers()["retry-after"], "2");
+        assert!(!status.headers().contains_key("retry-after"));
         let body = json(status).await;
         assert_eq!(body["catalog_state"], "loading");
         assert_eq!(body["server_id"], "server");

@@ -111,10 +111,13 @@ fn checked_path(c: &Cast, path: &Path) -> Result<(), String> {
         .ancestors()
         .find(|p| p.exists())
         .ok_or("Missing library parent")?;
+    // Windows canonical paths carry the extended-length prefix. Compare two
+    // canonical paths so an ordinary valid root is not mistaken for an escape.
+    let canonical_root = c.root.canonicalize().map_err(|e| e.to_string())?;
     if !existing
         .canonicalize()
         .map_err(|e| e.to_string())?
-        .starts_with(&c.root)
+        .starts_with(&canonical_root)
     {
         return Err("Playlist path leaves library".into());
     }
