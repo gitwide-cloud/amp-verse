@@ -18,17 +18,10 @@ final class Retro {
     static void configure(Context context){density=context.getResources().getDisplayMetrics().density;appearance=new cloud.gitwide.ampverse.Appearance(context);boolean light=appearance.background==0xfff1f3f9;CYAN=light?0xff006a70:0xff00e5ed;LED=light?0xff1d6d30:0xff72ff00;BLUE=light?0xff315d96:0xff85c6ff;INK=light?appearance.surface:0xff080d0a;}
 
     static GradientDrawable plate(boolean silver){
-        if(appearance!=null&&!appearance.classic){GradientDrawable modern=new GradientDrawable();modern.setColor(appearance.surface);modern.setCornerRadius(12);modern.setStroke(1,appearance.muted);return modern;}
-
-        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,silver?
-            new int[]{0xffeeeeed,0xffb3b4b4,0xff87898b,0xffbabcbc}:new int[]{0xff383c43,0xff272b31,0xff1b1e24}){
-                @Override public void draw(Canvas canvas){super.draw(canvas);Rect b=getBounds();Paint p=new Paint();p.setStrokeWidth(1.5f);
-                    p.setColor(silver?0xfffafafa:0xffa0a4ac);canvas.drawLine(b.left+4,b.top+2,b.right-4,b.top+2,p);
-                    p.setColor(0xff080a0f);canvas.drawLine(b.left+3,b.bottom-3,b.right-3,b.bottom-3,p);
-                    if(!silver){p.setColor(0x09333333);for(int y=b.top+5;y<b.bottom-4;y+=4)for(int x=b.left+5;x<b.right-4;x+=5)if((x*17+y*31)%7<2)canvas.drawPoint(x,y,p);}
-                }
-            };
-        d.setCornerRadius(10*density);d.setStroke(Math.max(1,(int)density),silver?0xffd9dada:0xff727780);return d;
+        boolean light=appearance!=null&&appearance.background==0xfff1f3f9;
+        int[] colors=silver?new int[]{0xffeeeeed,0xffb3b4b4,0xff87898b}:light?new int[]{0xffffffff,0xfff1f3f9}:new int[]{0xff282e34,0xff151a1f};
+        GradientDrawable card=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);
+        card.setCornerRadius(10*density);card.setStroke(Math.max(1,(int)density),light?0xff89919b:0xff717981);return card;
     }
     static void text(TextView v){v.setTextColor(appearance.text);v.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));if(appearance.classic)v.setShadowLayer(1,1,1,Color.BLACK);}
     static void button(Button b){
