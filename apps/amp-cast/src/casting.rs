@@ -285,6 +285,8 @@ mod tests {
             .unwrap();
         assert_eq!(leases.outputs(now)[0]["confirmed_active"], false);
         assert!(leases.outputs(now + LEASE_TTL).is_empty());
+        // Expiry observation must not rewind the simulated monotonic clock.
+        let now = now + LEASE_TTL;
         for index in 0..16 {
             leases
                 .report(report(&format!("sender-{index}"), "playing", true), now)

@@ -158,9 +158,11 @@ mod playback_tests {
         let visible = lists(&cast).unwrap();
         assert!(visible.iter().any(|v| v["name"] == "User mix"));
         assert!(!visible.iter().any(|v| v["name"] == "Phone source"));
-        let response = super::super::router(cast)
+        let response = super::super::router(cast.clone())
             .oneshot(
                 axum::http::Request::get("/api/sync/v1/playlists")
+                    .header("x-amp-server", cast.server_id.as_str())
+                    .header("x-amp-library", cast.library_id.as_deref().unwrap())
                     .body(Body::empty())
                     .unwrap(),
             )
