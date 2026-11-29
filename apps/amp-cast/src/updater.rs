@@ -9,6 +9,8 @@ pub struct Updater {
     state: std::sync::Mutex<Value>,
     committed: AtomicBool,
     pub exit: tokio::sync::Notify,
+    #[cfg(target_os = "linux")]
+    handoff: std::sync::Mutex<Option<std::process::Command>>,
 }
 fn available() -> bool {
     std::env::current_exe()
@@ -181,6 +183,14 @@ fn prepare(cast: &Cast) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    #[cfg(target_os = "linux")]
+    {
+        // A systemd service must keep its main PID alive: exiting would kill
+        // every child in its cgroup before the transaction could complete.
+        command = amp_updater::helper::in_place_command(command, &job);
+        *cast.updater.handoff.lock().unwrap() = Some(command);
+    }
+    #[cfg(not(target_os = "linux"))]
     command
         .spawn()
         .map_err(|e| format!("Could not start updater: {e}"))?;
@@ -239,8 +249,16 @@ async fn optional_signal<E>(signal: impl std::future::Future<Output = Result<(),
     }
 }
 pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::io::Result<()> {
-    let app = super::router(cast.clone());
-    drain(listener,app,async move {
+    serve_router(listener, cast.clone(), super::router(cast)).await
+}
+pub(crate) async fn serve_router(
+    listener: tokio::net::TcpListener,
+    cast: Arc<Cast>,
+    app: Router,
+) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let shutdown_cast = cast.clone();
+    let result = drain(listener,app,async move {
         #[cfg(unix)] {
             let mut terminate=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
             tokio::select!{_=optional_signal(tokio::signal::ctrl_c())=>{},_=terminate.recv()=>{},_=cast.updater.exit.notified()=>{}}
@@ -248,13 +266,43 @@ pub async fn serve(listener: tokio::net::TcpListener, cast: Arc<Cast>) -> std::i
         #[cfg(not(unix))]
         tokio::select!{_=optional_signal(tokio::signal::ctrl_c())=>{},_=cast.updater.exit.notified()=>{}};
         cast.analysis.stop();cast.shutdown().await;
-    },std::time::Duration::from_secs(3)).await
+    },std::time::Duration::from_secs(3)).await;
+    #[cfg(target_os = "linux")]
+    if let Some(mut command) = shutdown_cast.updater.handoff.lock().unwrap().take() {
+        use std::os::unix::process::CommandExt;
+        return Err(command.exec());
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tower::ServiceExt;
+    // Invoked as an isolated service main process by the process lifecycle
+    // harness. This uses the real serve/drain/exec path, with no production hooks.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "process fixture for tools/test_linux_service_update.py"]
+    async fn linux_service_handoff_fixture() {
+        let Ok(helper) = std::env::var("AMP_UPDATER_TEST_HELPER") else {
+            return;
+        };
+        let job = PathBuf::from(std::env::var_os("AMP_UPDATER_TEST_JOB").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            None,
+        );
+        let command =
+            amp_updater::helper::in_place_command(std::process::Command::new(helper), &job);
+        *cast.updater.handoff.lock().unwrap() = Some(command);
+        cast.updater.exit.notify_one();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        serve(listener, cast).await.unwrap();
+        panic!("service handoff returned without replacing its process");
+    }
     #[tokio::test]
     async fn cross_site_and_wrong_password_cannot_start_an_update() {
         for (name, value) in [

@@ -14,6 +14,17 @@ final class FeatureScreen {
     void open(LinearLayout parent){
         panel=new CastPanel(a,a.colors,new CastPanel.Listener(){
             public boolean phoneAvailable(){return a.playerReady;}
+            public void remote(){
+                String pkg="cloud.gitwide.ampverse.remote";
+                try{
+                    android.content.pm.PackageInfo info=a.getPackageManager().getPackageInfo(pkg,android.content.pm.PackageManager.GET_META_DATA);
+                    android.os.Bundle meta=info.applicationInfo.metaData;
+                    if(a.getPackageManager().checkSignatures(a.getPackageName(),pkg)!=android.content.pm.PackageManager.SIGNATURE_MATCH||meta==null||meta.getInt("amp.api")!=1||!"remote".equals(meta.getString("amp.module"))||meta.getInt("amp.minCore")>BuildConfig.VERSION_CODE)throw new IllegalStateException("Install the matching signed AMP Remote add-on.");
+                    a.startActivity(new android.content.Intent().setClassName(pkg,"cloud.gitwide.ampverse.CompanionActivity"));
+                }catch(Exception unavailable){
+                    new AlertDialog.Builder(a).setTitle("AMP Remote add-on required").setMessage("Open AMP Player > Add-ons to install or enable the matching AMP Remote. Source controls remain available here.").setPositiveButton("Open AMP Player",(d,n)->a.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity"))).setNegativeButton("Close",null).show();
+                }
+            }
             public void listen(String url,String name){if(phoneReady())a.command("player_stream",args("url",url,"title",name));}
             public void stopListening(){if(phoneReady())a.command("player_stop_radio",null);}
         }){

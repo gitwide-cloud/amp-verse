@@ -40,6 +40,8 @@ struct View {
     state: String,
     device: Option<String>,
     player_state: Option<String>,
+    #[serde(skip)]
+    media_seen: Option<Instant>,
     confirmed_playing: bool,
     confirmed_stopped: bool,
     controller_active: bool,
@@ -56,6 +58,7 @@ impl Default for View {
             state: "stopped".into(),
             device: None,
             player_state: None,
+            media_seen: None,
             confirmed_playing: false,
             confirmed_stopped: false,
             controller_active: false,
@@ -144,7 +147,29 @@ pub(super) struct Service {
     discovering: AtomicBool,
     controller: StdMutex<Option<Controller>>,
 }
+fn public_view(view: &View) -> Value {
+    let fresh = view
+        .media_seen
+        .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(15));
+    let active = view.controller_active
+        && view.confirmed_playing
+        && view.player_state.as_deref() == Some("PLAYING")
+        && view.state == "playing"
+        && fresh;
+    json!({
+        "protocol":"google_cast",
+        "receiver_name":super::casting::safe_label(view.device.as_deref().unwrap_or(""), "Google speaker"),
+        "state":if view.state == "playing" && !fresh {"unconfirmed"} else {view.state.as_str()},
+        "confirmed_active":active,
+        "controller_active":view.controller_active
+    })
+}
 impl Service {
+    pub(super) fn public_output(&self) -> Option<Value> {
+        let view = self.view();
+        view.device.as_ref()?;
+        Some(public_view(&view))
+    }
     fn view(&self) -> View {
         self.controller
             .lock()
@@ -784,7 +809,7 @@ fn session_with_limits(
     let state=match entry["playerState"].as_str(){Some("PLAYING")=>"PLAYING",Some("PAUSED")=>"PAUSED",Some("BUFFERING")=>"BUFFERING",Some("IDLE")=>"IDLE",_=>"UNKNOWN"};
     shared.observe_receiver(state);
     if state=="BUFFERING"{if buffering.is_none(){buffering=Some(Instant::now());}}else{buffering=None;}
-played|=state=="PLAYING";let mut v=shared.view.lock().unwrap();v.player_state=Some(state.into());v.confirmed_playing=state=="PLAYING";v.state=state.to_ascii_lowercase();v.message=match state{"PLAYING"=>"Speaker reports PLAYING. Physical audibility has not been verified.","BUFFERING"=>"Google speaker is buffering the server stream.","PAUSED"=>"Google speaker reports paused.",_=>"Google speaker is idle."}.into();
+played|=state=="PLAYING";let mut v=shared.view.lock().unwrap();v.media_seen=Some(Instant::now());v.player_state=Some(state.into());v.confirmed_playing=state=="PLAYING";v.state=state.to_ascii_lowercase();v.message=match state{"PLAYING"=>"Speaker reports PLAYING. Physical audibility has not been verified.","BUFFERING"=>"Google speaker is buffering the server stream.","PAUSED"=>"Google speaker reports paused.",_=>"Google speaker is idle."}.into();
     if state=="IDLE"{
      if entry["idleReason"]=="ERROR"{return Err("Google speaker could not decode the server stream.".into())}
      if entry["idleReason"]=="INTERRUPTED"{return Err("Another controller interrupted this speaker stream.".into())}
@@ -810,6 +835,41 @@ mod tests {
             socket: StdMutex::new(None),
             diagnostics: Diagnostics::default(),
         })
+    }
+    #[test]
+    fn public_cast_status_requires_fresh_receiver_playing() {
+        let mut view = View {
+            device: Some("Kitchen".into()),
+            state: "playing".into(),
+            player_state: Some("PLAYING".into()),
+            confirmed_playing: true,
+            controller_active: true,
+            media_seen: Some(Instant::now()),
+            ..View::default()
+        };
+        assert_eq!(public_view(&view)["confirmed_active"], true);
+        view.media_seen = Some(Instant::now() - Duration::from_secs(16));
+        assert_eq!(public_view(&view)["confirmed_active"], false);
+        assert_eq!(public_view(&view)["state"], "unconfirmed");
+        view.media_seen = Some(Instant::now());
+        for state in [
+            "connecting",
+            "loading",
+            "paused",
+            "buffering",
+            "error",
+            "stopping",
+            "stopped",
+        ] {
+            view.state = state.into();
+            assert_eq!(public_view(&view)["confirmed_active"], false, "{state}");
+        }
+        view.state = "playing".into();
+        view.controller_active = false;
+        assert_eq!(public_view(&view)["confirmed_active"], false);
+        let exposed = public_view(&view).to_string();
+        assert!(!exposed.contains("receiver_history"));
+        assert!(!exposed.contains("media_seen"));
     }
     #[test]
     fn receiver_pause_history_is_bounded_and_does_not_resume_the_speaker() {

@@ -1,6 +1,9 @@
 //! Native Cast dashboard. The independent server owns broadcasting, not this viewport.
 use eframe::egui;
 use serde::Deserialize;
+#[path = "cast_identity.rs"]
+mod identity;
+use identity::{RouteProbe, render_cast_route};
 use std::{sync::mpsc, time::Duration};
 
 #[derive(Default, Deserialize)]
@@ -19,6 +22,8 @@ struct Status {
     password_required: bool,
     #[serde(default)]
     capabilities: serde_json::Value,
+    #[serde(default)]
+    casting: Option<identity::Casting>,
 }
 #[derive(Deserialize)]
 struct Track {
@@ -68,7 +73,13 @@ impl Client {
             .agent
             .get(format!("{}/api/status", self.base))
             .call()
-            .map_err(failure)?
+            .map_err(|error| match error {
+                ureq::Error::StatusCode(503) => {
+                    "The server music library is loading or temporarily unavailable. Retry shortly."
+                        .into()
+                }
+                other => failure(other),
+            })?
             .body_mut()
             .read_json::<Status>()
             .map_err(failure)?;
@@ -133,6 +144,7 @@ impl Client {
                 "Access denied. Enter the server's admin password and reconnect.".into()
             }
             ureq::Error::StatusCode(409) => "The server music folder is empty.".into(),
+            ureq::Error::StatusCode(503) => "The server is not ready. Its music library may still be loading; refresh its status and retry shortly.".into(),
             other => failure(other),
         })?;
         Ok(())
@@ -209,6 +221,13 @@ pub struct Dashboard {
     tx: Option<mpsc::Sender<Command>>,
     rx: Option<mpsc::Receiver<Update>>,
     snapshot: Option<Snapshot>,
+    last_snapshot_at: Option<std::time::Instant>,
+    station_routes: Vec<RouteProbe>,
+    station_routes_rx: Option<mpsc::Receiver<RouteProbe>>,
+    last_route_poll: Option<std::time::Instant>,
+    receiver_sender_id: String,
+    receiver_publisher: Option<identity::ReceiverPublisher>,
+    source_contexts: Vec<identity::SourceContext>,
     busy: bool,
     message: String,
     last_poll_error: Option<String>,
@@ -260,6 +279,20 @@ impl Default for Dashboard {
             tx: None,
             rx: None,
             snapshot: None,
+            last_snapshot_at: None,
+            station_routes: Vec::new(),
+            station_routes_rx: None,
+            last_route_poll: None,
+            receiver_sender_id: format!(
+                "desktop-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ),
+            receiver_publisher: None,
+            source_contexts: Vec::new(),
             busy: false,
             last_poll_error: None,
             message:
@@ -563,6 +596,7 @@ impl Dashboard {
         }
     }
     pub fn poll(&mut self) {
+        self.report_verified_receiver();
         self.google.poll();
         if let Some(receiver) = &mut self.radio {
             let status = receiver.status();
@@ -582,6 +616,8 @@ impl Dashboard {
                         format!("Found {} servers. Choose one to connect.", servers.len())
                     };
                     self.servers = servers;
+                    self.station_routes.clear();
+                    self.last_route_poll = None;
                 }
                 Err(e) => self.message = e,
             }
@@ -607,6 +643,13 @@ impl Dashboard {
                         self.listen_after_play = false;
                         self.message = error;
                     }
+                    identity::remember_source(
+                        &mut self.source_contexts,
+                        &self.connected_address,
+                        &self.connected_password,
+                        &snapshot.status,
+                    );
+                    self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
                 Err(error) => {
@@ -782,6 +825,7 @@ impl Dashboard {
         sidebar: bool,
     ) {
         self.poll();
+        self.poll_station_routes();
         if self.listen_after_play
             && !self.busy
             && self.snapshot.as_ref().is_some_and(|s| s.status.running)
@@ -890,12 +934,50 @@ impl Dashboard {
                 });
                 let mut chosen = None;
                 for server in &self.servers {
-                    if ui
-                        .button(format!("{} · Connect", server.info.name))
-                        .clicked()
-                    {
-                        chosen = Some(server.address.clone());
-                    }
+                    crate::skin::panel(ui, false, |ui| {
+                        if ui
+                            .button(format!("{} · Connect", server.info.name))
+                            .clicked()
+                        {
+                            chosen = Some(server.address.clone());
+                        }
+                        if let Some(route) = self.station_routes.iter().find(|route| {
+                            route.address == server.address
+                                && route.server_id == server.info.server_id
+                                && route.station_id == server.info.station_id
+                                && route.checked_at.elapsed() <= Duration::from_secs(12)
+                        }) && let Some(casting) = &route.casting
+                        {
+                            render_cast_route(
+                                ui,
+                                casting,
+                                &route.server_id,
+                                &route.station_id,
+                                route.running,
+                                &route.address,
+                                true,
+                            );
+                        }
+                        if let Some((source, receiver)) = self.dlna.active_route()
+                            && source == server.address
+                            && !self.station_routes.iter().any(|route| {
+                                route.address == source
+                                    && route.checked_at.elapsed() <= Duration::from_secs(12)
+                                    && route.casting.as_ref().is_some_and(|casting| {
+                                        casting.outputs.iter().any(|output| {
+                                            output.protocol == "dlna"
+                                                && output.receiver_name == receiver
+                                                && output.active()
+                                        })
+                                    })
+                            })
+                        {
+                            ui.colored_label(
+                                egui::Color32::LIGHT_GREEN,
+                                format!("● DLNA → {receiver}"),
+                            );
+                        }
+                    });
                 }
                 if let Some(address) = chosen {
                     self.address = address;
@@ -1057,6 +1139,52 @@ impl Dashboard {
             ui.set_min_width(ui.available_width());
             ui.heading("Station Status");
             if let Some(snapshot) = &self.snapshot {
+                let fresh = self
+                    .last_snapshot_at
+                    .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(12));
+                if let Some(casting) = &snapshot.status.casting {
+                    render_cast_route(
+                        ui,
+                        casting,
+                        &snapshot.status.server_id,
+                        &snapshot.status.station_id,
+                        snapshot.status.running,
+                        &self.connected_address,
+                        fresh,
+                    );
+                }
+                if let Some((source, receiver)) = self.dlna.active_route()
+                    && source == self.connected_address
+                    && !snapshot.status.casting.as_ref().is_some_and(|casting| {
+                        casting.outputs.iter().any(|output| {
+                            output.protocol == "dlna"
+                                && output.receiver_name == receiver
+                                && output.active()
+                        })
+                    })
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(egui::Color32::LIGHT_GREEN, "● DLNA");
+                        let host = snapshot
+                            .status
+                            .casting
+                            .as_ref()
+                            .map(|c| c.host_label.as_str())
+                            .unwrap_or("Connected player");
+                        ui.label(format!("{host} → {receiver}"));
+                        if fresh
+                            && ui.button("Control source").clicked()
+                            && let Some(casting) = &snapshot.status.casting
+                            && let Some(url) = casting.control_url(
+                                &self.connected_address,
+                                &snapshot.status.server_id,
+                                &snapshot.status.station_id,
+                            )
+                        {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    });
+                }
                 ui.label(format!(
                     "{} songs · {} listeners",
                     snapshot.status.tracks, snapshot.status.listeners
