@@ -20,17 +20,19 @@ import org.json.*;
 final class PlaylistSyncMusic {
     private static final ExecutorService WORK=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean RUNNING=new AtomicBoolean();
+    private static final Object ADMISSION=new Object();
+    private static boolean pendingChange;
     private static volatile Call active;
     static volatile String status="";
     private static final long MAX=512L*1024*1024;
     interface Published { void accept(String path,String mediaId,String title)throws Exception; }
     static void cancel(){Call call=active;if(call!=null)call.cancel();}
     static void wake(Context context,JSONObject access,BooleanSupplier wanted,Published published){
-        if(!RUNNING.compareAndSet(false,true))return;
+        synchronized(ADMISSION){if(RUNNING.get()){pendingChange=true;return;}RUNNING.set(true);pendingChange=false;}
         Context c=context.getApplicationContext();
         WORK.execute(()->{try{status="Checking phone music backups…";PlaylistSync.musicChanged();run(c,access,wanted,published);status="Phone originals retained · Backup check complete";}catch(Exception error){
             status=wanted.getAsBoolean()?"Music backup waiting · "+(error.getMessage()==null?"Retry on the next sync":error.getMessage()):"Music backup paused · Originals retained";
-        }finally{active=null;RUNNING.set(false);PlaylistSync.musicChanged();}});
+        }finally{active=null;boolean again;synchronized(ADMISSION){RUNNING.set(false);again=pendingChange;pendingChange=false;}PlaylistSync.musicChanged();if(again&&wanted.getAsBoolean())PlaylistSync.wake(c);}});
     }
     private static void check(BooleanSupplier wanted)throws IOException {if(!wanted.getAsBoolean())throw new IOException("Music backup paused; originals retained");}
     private static AtomicFile file(Context c){return new AtomicFile(new File(c.getNoBackupFilesDir(),"music-backup-state.json"));}
