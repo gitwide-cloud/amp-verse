@@ -14,6 +14,9 @@ final class PrivateLibraryHttp {
      ||!base.host().equals(target.host())||base.port()!=target.port()||!target.username().isEmpty()||!target.password().isEmpty()
      ||!(target.encodedPath().equals("/api/player/audio")||target.encodedPath().equals("/api/player/metadata"))||!library.equals(target.queryParameter("library_id"))
      ||!target.equals(chain.request().url()))throw new IOException("Private library source left its selected authority");
+    if(chain.call().isCanceled())throw new IOException("Library file request cancelled");
+    PrivateLibraryIdentity.verify(base,server,library);
+    if(chain.call().isCanceled())throw new IOException("Library file request cancelled; password was not sent");
     return chain.proceed(chain.request().newBuilder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library).build());
    }).build();
  }

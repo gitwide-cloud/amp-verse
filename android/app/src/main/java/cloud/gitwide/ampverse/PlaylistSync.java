@@ -164,6 +164,21 @@ final class PlaylistSync {
             if(PhoneSmartRules.matches(c,m,local))out.add(m);
         }return out;
     }
+    /** Read-only access never enables definition sync or starts a music backup. */
+    private static JSONObject assetAccess(Context c,JSONObject captured,java.util.function.BooleanSupplier wanted)throws Exception {
+        final JSONObject saved;
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Selected Library changed");saved=credential(c,active(c));}
+        LibraryDiscovery.Host verified=LibraryDiscovery.probe(saved.getString("base"));
+        if(!verified.matches(captured.getString("server_id"),captured.getString("library_id")))throw new IOException("Library identity changed; saved password was not sent");
+        synchronized(LOCK){
+            if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Selected Library changed; current music was kept");
+            // The verified origin is the same selected authority, never an alternate host.
+            saved.put("base",verified.base);
+            String key=active(c);JSONObject state=read(c,key);state.put("server_name",verified.name);write(c,key,state);
+            c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();
+            return saved;
+        }
+    }
     static final class DownloadPlan {
         final JSONObject captured,access;final CastLibraryModel.Snapshot snapshot;
         DownloadPlan(JSONObject c,JSONObject a,CastLibraryModel.Snapshot s){captured=c;access=a;snapshot=s;}
@@ -171,7 +186,7 @@ final class PlaylistSync {
     static DownloadPlan downloadPlan(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
         if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))throw new IOException("Finish syncing this playlist before downloading its server copy");
         JSONObject captured=stateFor(c,list),access;
-        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Connect to this playlist server first");access=credential(c,active(c));}
+        access=assetAccess(c,captured,wanted);
         PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),access.getString("password"),captured.getString("server_id"),captured.getString("library_id"));
         CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&assetCurrent(c,captured);}},captured.getString("server_id"),captured.getString("library_id"),list.getJSONObject("_sync_envelope"));
         return new DownloadPlan(captured,access,snapshot);
@@ -187,7 +202,7 @@ final class PlaylistSync {
         if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))
             throw new IOException("Finish syncing or review this playlist's changes before playing its saved server version");
         JSONObject captured=stateFor(c,list),access;
-        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Reconnect to this playlist's server before playing");access=credential(c,active(c));}
+        access=assetAccess(c,captured,wanted);
         String base=access.getString("base"),password=access.getString("password"),server=captured.getString("server_id"),library=captured.getString("library_id");
         PlaylistSyncHttp http=new PlaylistSyncHttp(base,password,server,library);
         CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&assetCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
