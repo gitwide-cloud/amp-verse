@@ -228,6 +228,25 @@ pub enum Receipt {
     },
 }
 
+/// Internal phone source-membership documents stay in sync history, not user playlist menus.
+pub fn is_phone_source_document(document: &Value) -> bool {
+    let Some(marker) = document.get("phone_sync") else {
+        return false;
+    };
+    let owner = marker["owner"].as_str().unwrap_or("");
+    let local = marker["local_id"].as_str().unwrap_or("");
+    marker["version"].as_u64() == Some(1)
+        && marker["kind"].as_str() == Some("source")
+        && !owner.is_empty()
+        && owner.len() <= 80
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !local.is_empty()
+        && local.len() <= 256
+        && !local.chars().any(char::is_control)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +270,18 @@ mod tests {
                 json!({"version":1,"name":"Ordered","companion_available":true,"tracks":[track("missing/song.mp3"),track("another.flac"),track("missing/song.mp3")],"future_extension":{"preserve":true}}),
             ),
         }
+    }
+    #[test]
+    fn only_typed_source_helpers_are_hidden_from_user_menus() {
+        let mut value = serde_json::json!({"name":"[Phone source] User playlist"});
+        assert!(!is_phone_source_document(&value));
+        value["phone_sync"] =
+            serde_json::json!({"version":1,"kind":"playlist","owner":"owner","local_id":"id"});
+        assert!(!is_phone_source_document(&value));
+        value["phone_sync"]["kind"] = serde_json::json!("source");
+        assert!(is_phone_source_document(&value));
+        value["phone_sync"]["owner"] = serde_json::json!("http://untrusted");
+        assert!(!is_phone_source_document(&value));
     }
     #[test]
     fn preserves_duplicates_unresolved_references_and_compatible_fields() {

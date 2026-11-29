@@ -59,8 +59,20 @@ final class PlaylistSyncMusic {
         try(InputStream in=open(c,uri)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){check(wanted);size+=n;if(size>MAX)throw new IOException("Song exceeds backup limit");digest.update(buffer,0,n);}}
         StringBuilder value=new StringBuilder();for(byte b:digest.digest())value.append(String.format(Locale.ROOT,"%02x",b&255));return value.toString();
     }
+    private static void verifyIdentity(OkHttpClient client,Request selected,BooleanSupplier wanted)throws Exception{
+        check(wanted);Request publicRequest=new Request.Builder().url(selected.url().newBuilder().encodedPath("/api/status").query(null).build()).get().build();
+        Call call=client.newCall(publicRequest);active=call;
+        try(Response response=call.execute()){
+            if(response.code()!=200||response.body()==null)throw new IOException("Library identity is unavailable; backup retained for retry");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>65536)throw new IOException("Invalid Library identity");bytes.write(buffer,0,n);}}
+            JSONObject identity=new JSONObject(bytes.toString("UTF-8"));
+            if(!Objects.equals(selected.header("x-amp-server"),identity.optString("server_id"))||!Objects.equals(selected.header("x-amp-library"),identity.optString("library_id")))throw new IOException("Library identity changed; saved access code was not sent");
+        }finally{active=null;}
+        check(wanted);
+    }
     private static JSONObject exchange(OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{
-        check(wanted);Call call=client.newCall(request);active=call;
+        verifyIdentity(client,request,wanted);check(wanted);Call call=client.newCall(request);active=call;
         try(Response response=call.execute()){
             if(response.code()==404)return null;
             if(response.code()!=200||response.body()==null)throw new IOException("Music backup HTTP "+response.code());

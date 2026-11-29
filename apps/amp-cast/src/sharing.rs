@@ -109,7 +109,10 @@ pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
         {
             continue;
         }
-        if let Ok(p) = normal_playlist(cast, &path) {
+        if let Ok((p, raw)) = normal_playlist_data(cast, &path) {
+            if amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
+                continue;
+            }
             let tracks: Vec<_> = p
                 .tracks
                 .iter()
@@ -128,6 +131,53 @@ mod playback_tests {
     use super::*;
     use axum::http::Request;
     use tower::ServiceExt;
+    #[tokio::test]
+    async fn source_helpers_are_hidden_from_station_lists_but_retained_by_sync_snapshot() {
+        use tower::ServiceExt;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("ampdj/playlists")).unwrap();
+        let helper = serde_json::json!({"version":1,"name":"Phone source","tracks":[],
+            "phone_sync":{"version":1,"kind":"source","owner":"phone-owner","local_id":"source-id"}});
+        let user = serde_json::json!({"version":1,"name":"User mix","tracks":[]});
+        std::fs::write(
+            root.path().join("ampdj/playlists/helper.json"),
+            helper.to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("ampdj/playlists/user.json"),
+            user.to_string(),
+        )
+        .unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            None,
+        );
+        let visible = lists(&cast).unwrap();
+        assert!(visible.iter().any(|v| v["name"] == "User mix"));
+        assert!(!visible.iter().any(|v| v["name"] == "Phone source"));
+        let response = super::super::router(cast)
+            .oneshot(
+                axum::http::Request::get("/api/sync/v1/playlists")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            snapshot["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["document"]["phone_sync"]["kind"] == "source")
+        );
+    }
     #[tokio::test]
     #[ignore = "requires FFmpeg; no hardware playback"]
     async fn remote_smart_playlist_streams_only_its_selected_folder() {

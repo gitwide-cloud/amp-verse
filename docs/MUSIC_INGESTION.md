@@ -50,6 +50,23 @@ content-verified server path. IDs derive from a durable phone owner identity, sh
 library ID and local playlist ID, so another server on the same storage adopts the
 same copy. Repeated song entries and order are retained. Phone drafts/history remain
 local; last acknowledged server revisions prevent overwriting remote edits. Missing
-song mappings stay visibly pending. Local Smart Playlist source/rule translation
-remains an explicit source-review gap; this implementation does not silently flatten
-or convert those rules and does not describe them as synchronized.
+song mappings stay visibly pending. Local Smart Playlists retain their actual rule fields while phone-all, selected songs,
+folder descendants, local normal playlists and cycle-checked recursive Smart sources
+are mapped to content-verified memberships. Deterministic normal source documents
+retain those memberships; the Smart wire format embeds membership snapshots and is
+refreshed by Sync, rather than claiming server-side live document references.
+Unknown source bindings and cycles remain explicit review states, never a fallback
+to every song on the server. Incomplete content mappings remain pending.
+
+
+Generated documents carry versioned phone_sync origin metadata. Source helpers stay
+in the full sync snapshot/history but are excluded from ordinary server/station
+playlist menus. On the originating phone, its server copy occupies the original
+logical card position with canonical synced state; the physical phone draft remains
+in local storage/history and is accessible through Edit retained phone draft.
+Other phones still see the real user playlist. Names alone never hide a playlist.
+
+The background backup rechecks public server/library identity before each private
+HTTP request and withholds its saved access code from a replacement host. Selected
+server display names come from the verified host, are persisted with the binding,
+and are read cheaply from selection preferences for Library headings.

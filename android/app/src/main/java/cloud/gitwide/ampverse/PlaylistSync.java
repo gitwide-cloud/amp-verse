@@ -48,19 +48,26 @@ final class PlaylistSync {
         if(verified.passwordRequired&&password.isEmpty())throw new IOException("This library server requires its configured password");
         String server=verified.server,library=verified.library;
         PlaylistSyncHttp http=new PlaylistSyncHttp(normalized,password,server,library);JSONObject snapshot=http.snapshot();String key=hash(server+"\n"+library);
-        boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,UUID.randomUUID().toString());PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("enabled",true);selectionGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));if(!c.getSharedPreferences("playlist-sync-selection",0).edit().putString("active",key).commit())throw new IOException("Could not select saved server");}return true;});
-        if(!committed)return;phase=Phase.CHECKING;status="Playlist sync enabled; checking server delivery. Phone-only drafts stay local until explicitly published.";wake(c);changed();
+        boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,UUID.randomUUID().toString());PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("server_name",verified.name).put("enabled",true);selectionGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));if(!c.getSharedPreferences("playlist-sync-selection",0).edit().putString("active",key).putString("name",verified.name).commit())throw new IOException("Could not select saved server");}return true;});
+        if(!committed)return;phase=Phase.CHECKING;status="Library sync enabled · Backing up phone music and syncing playlist copies.";wake(c);changed();
     }
     static boolean reconnectPaired(Context context,LibraryDiscovery.Host host)throws Exception {
         Context c=context.getApplicationContext();String password;
         synchronized(LOCK){String key=active(c);if(key.isEmpty()||!key.equals(hash(host.server+"\n"+host.library)))return false;JSONObject state=read(c,key);if(!host.matches(state.getString("server_id"),state.getString("library_id")))return false;password=credential(c,key).getString("password");}
         enable(c,host.base,password,host.server,host.library);return true;
     }
+    static String selectedName(Context c){android.content.SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);return CastDiscovery.displayLabel(selection.getString("active","").isEmpty()?"":selection.getString("name",""),"Library server");}
     static void musicChanged(){changed();}
     static void pause(Context c)throws Exception {PlaylistSyncMusic.cancel();synchronized(LOCK){String key=active(c);JSONObject state=read(c,key);state.put("enabled",false);selectionGeneration++;write(c,key,state);}phase=Phase.PAUSED;status="Playlist sync paused; phone drafts retained.";changed();}
     static void resume(Context c)throws Exception {synchronized(LOCK){String key=active(c);if(key.isEmpty())throw new IOException("Choose a server first");JSONObject state=read(c,key);credential(c,key);state.put("enabled",true);selectionGeneration++;write(c,key,state);}phase=Phase.CHECKING;status="Checking playlist sync…";wake(c);changed();}
     private static boolean selected(Context c,String key,JSONObject state) {
         return PlaylistSyncBoundary.selected(active(c),key,state.optBoolean("enabled"));
+    }
+    private static PlaylistSyncSmart.Inventory phoneSources(Context c,JSONArray local)throws JSONException {
+        Map<String,MediaItem> songs=new LinkedHashMap<>();for(MediaItem item:LibraryStore.read(c))songs.put(item.mediaId,item);
+        Map<String,String> folders=new HashMap<>();android.content.SharedPreferences paths=c.getSharedPreferences("phone-folders",0);
+        for(String id:songs.keySet())folders.put(id,paths.getString(id,"").replace((char)92,'/'));
+        return PlaylistSyncSmart.build(local,new ArrayList<>(songs.keySet()),folders,(id,list)->PhoneSmartRules.matches(c,songs.get(id),list));
     }
     private static void cycle(Context c){
         String key=active(c);
@@ -73,15 +80,20 @@ final class PlaylistSync {
             // Public identity verification precedes every use of the saved access code.
             LibraryDiscovery.Host verified=LibraryDiscovery.reconnect(sealed.getString("base"),state.getString("server_id"),state.getString("library_id"));
             synchronized(LOCK){state=read(c,key);if(authorityGeneration!=selectionGeneration||!selected(c,key,state)||!verified.matches(state.getString("server_id"),state.getString("library_id")))return;
-                if(!verified.base.equals(sealed.getString("base"))){sealed.put("base",verified.base);credential(c,key,sealed);state.put("base",verified.base);write(c,key,state);}
+                boolean sourceChanged=!verified.base.equals(sealed.getString("base"))||!verified.name.equals(state.optString("server_name"));
+                if(!verified.base.equals(sealed.getString("base"))){sealed.put("base",verified.base);credential(c,key,sealed);}
+                if(sourceChanged){state.put("base",verified.base).put("server_name",verified.name);write(c,key,state);}
+                c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();
             }
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
+            JSONArray phoneLists=PhonePlaylists.local(c);
+            PlaylistSyncSmart.Inventory phoneSources=phoneSources(c,phoneLists);
             synchronized(LOCK){
                 state=read(c,key);if(!selected(c,key,state))return;PlaylistSyncModel.pull(state,snapshot);
                 android.content.SharedPreferences phone=c.getSharedPreferences("phone-music-sync",0);String owner=phone.getString("owner","");
                 if(owner.isEmpty()){owner=UUID.randomUUID().toString();if(!phone.edit().putString("owner",owner).commit())throw new IOException("Cannot save phone sync identity");}
-                PlaylistSyncAuto.Result copies=PlaylistSyncAuto.queue(state,PhonePlaylists.local(c),owner);
+                PlaylistSyncAuto.Result copies=PlaylistSyncAuto.queue(state,phoneLists,owner,phoneSources);
                 state.put("phone_backup_pending",copies.pending).put("phone_backup_smart_review",copies.smart);
                 write(c,key,state);
             }
@@ -104,7 +116,7 @@ final class PlaylistSync {
             }
             refreshCatalog(c,key,http);
             final JSONObject musicCapture; final JSONObject musicAccess=sealed;
-            synchronized(LOCK){musicCapture=PlaylistSyncModel.copy(read(c,key)).put("_publication_generation",selectionGeneration);}
+            synchronized(LOCK){if(authorityGeneration!=selectionGeneration||!selected(c,key,read(c,key)))return;musicCapture=PlaylistSyncModel.copy(read(c,key)).put("_publication_generation",authorityGeneration);}
             PlaylistSyncMusic.wake(c,musicAccess,()->{synchronized(LOCK){return selectionGeneration==musicCapture.optLong("_publication_generation",-1)&&key.equals(active(c));}},(path,mediaId,title)->{
                 synchronized(LOCK){
                     if(!searchCurrent(c,musicCapture))throw new IOException("Selected server changed; backup mapping retained for retry");

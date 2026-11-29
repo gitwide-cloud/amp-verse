@@ -27,12 +27,17 @@ public class MusicBackupDeviceTest {
   String old=CatalogStore.get(c,"library");File cache=new File(c.getNoBackupFilesDir(),"music-backup-state.json");byte[] oldCache=cache.isFile()?java.nio.file.Files.readAllBytes(cache.toPath()):null;
   File audio=new File(c.getFilesDir(),"audio");audio.mkdirs();File source=new File(audio,"music-backup-fixture.wav");assertFalse(source.exists());
   byte[] original=wav((short)1),changed=wav((short)2);assertEquals(original.length,changed.length);
-  Set<String> stored=ConcurrentHashMap.newKeySet();AtomicInteger uploads=new AtomicInteger(),requests=new AtomicInteger();AtomicReference<Throwable> failure=new AtomicReference<>();
+  Set<String> stored=ConcurrentHashMap.newKeySet();AtomicInteger uploads=new AtomicInteger(),requests=new AtomicInteger();AtomicReference<Throwable> failure=new AtomicReference<>();AtomicReference<String> actualServer=new AtomicReference<>("first-server");
   try(ServerSocket server=new ServerSocket(0,16,InetAddress.getByName("127.0.0.1"))){
    server.setSoTimeout(15000);
-   Thread service=new Thread(()->{try{for(int n=0;n<5;n++)try(Socket socket=server.accept()){
+   Thread service=new Thread(()->{try{for(int n=0;n<11;n++)try(Socket socket=server.accept()){
     socket.setSoTimeout(10000);BufferedReader reader=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.ISO_8859_1));String line=reader.readLine();assertNotNull(line);
     Map<String,String> headers=new HashMap<>();String header;while(!(header=reader.readLine()).isEmpty()){String[] pair=header.split(":",2);headers.put(pair[0].toLowerCase(Locale.ROOT),pair[1].trim());}
+    if(line.startsWith("GET /api/status ")){
+     assertFalse("Public identity probe must withhold credentials",headers.containsKey("x-amp-password"));
+     byte[] body=new JSONObject().put("server_id",actualServer.get()).put("library_id","shared-library").toString().getBytes(StandardCharsets.UTF_8);
+     socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));socket.getOutputStream().write(body);continue;
+    }
     assertEquals("fixture-password",headers.get("x-amp-password"));assertEquals("shared-library",headers.get("x-amp-library"));String serverId=headers.get("x-amp-server");assertTrue(serverId.equals("first-server")||serverId.equals("second-server"));
     int length=Integer.parseInt(headers.getOrDefault("content-length","0"));char[] raw=new char[length];int offset=0;while(offset<length){int got=reader.read(raw,offset,length-offset);assertTrue(got>0);offset+=got;}
     String hash;
@@ -47,8 +52,11 @@ public class MusicBackupDeviceTest {
     List<String> mappings=new ArrayList<>();String owner=PlaybackService.owner();
     run(c,access,()->true,(path,id,title)->mappings.add(path));assertEquals(1,uploads.get());assertEquals(1,mappings.size());assertArrayEquals(original,java.nio.file.Files.readAllBytes(source.toPath()));
     run(c,access,()->true,(path,id,title)->fail("Fresh unchanged cache should not rewrite mappings"));assertEquals(2,requests.get());assertEquals(1,uploads.get());
-    access.put("server_id","second-server");run(c,access,()->true,(path,id,title)->mappings.add(path));assertEquals(1,uploads.get());assertEquals(mappings.get(0),mappings.get(1));
+    actualServer.set("second-server");access.put("server_id","second-server");run(c,access,()->true,(path,id,title)->mappings.add(path));assertEquals(1,uploads.get());assertEquals(mappings.get(0),mappings.get(1));
     java.nio.file.Files.write(source.toPath(),changed);assertTrue(source.setLastModified(System.currentTimeMillis()+2000));run(c,access,()->true,(path,id,title)->mappings.add(path));assertEquals(2,uploads.get());assertNotEquals(mappings.get(1),mappings.get(2));
+    actualServer.set("replacement-server");assertTrue(source.setLastModified(System.currentTimeMillis()+4000));
+    try{run(c,access,()->true,(path,id,title)->fail("Replacement host cannot publish mappings"));fail("Replacement host must be rejected");}catch(IOException expected){}
+    assertEquals("No private request reached the replacement host",5,requests.get());
     try{run(c,access,()->false,(path,id,title)->fail("Cancelled backup cannot publish mappings"));fail("Cancellation must stop backup");}catch(IOException expected){}
     assertArrayEquals(changed,java.nio.file.Files.readAllBytes(source.toPath()));assertEquals(owner,PlaybackService.owner());service.join(16000);assertFalse(service.isAlive());if(failure.get()!=null)throw new AssertionError(failure.get());
    }finally{server.close();service.join(2000);}
