@@ -441,6 +441,29 @@ impl Output {
         }
     }
 }
+/// Test ownership fixture; transport verification is covered by the SOAP fixtures below.
+#[cfg(test)]
+pub(crate) fn observed_test_route(authority: &str, receiver: &str) -> (Output, RouteObserver) {
+    let route = Route {
+        device: Renderer {
+            name: receiver.into(),
+            control: "http://127.0.0.1/control".into(),
+            service: "urn:schemas-upnp-org:service:AVTransport:1".into(),
+            host: "127.0.0.1".into(),
+        },
+        authority: authority.into(),
+        observation: Arc::new(Mutex::new(Some(Instant::now()))),
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    let observer = route.observer();
+    (
+        Output {
+            active: Some(route),
+            ..Output::default()
+        },
+        observer,
+    )
+}
 #[cfg(test)]
 mod tests {
     use super::*;
