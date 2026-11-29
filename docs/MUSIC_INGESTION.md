@@ -23,20 +23,23 @@ has been made for large SMB libraries.
 
 Catalog publication appends paths and refreshes metadata at fixed indices without moving existing numeric indices or changing
 active audio state. In-flight requests and running audio own immutable snapshots.
-A shared 36-byte generation marker is polled every three seconds by other servers;
-only changed generations cause a scan and append. Shared playlists and preparation
-remain in the root's existing catalog; analysis work queues are device-local, with
-shared analysis claims/publication. Ingestion queues analysis without overriding a
+A committed generation marker is read only after a verified catalog/library change
+notification. Shared-root peers subscribe to authenticated events; no timer checks
+the marker or rescans the catalog. Shared playlists and preparation remain in the
+root's existing catalog; analysis work queues are device-local, with shared
+analysis claims/publication. Ingestion queues analysis without overriding a
 user-paused analysis setting.
 
 Android backup runs on a separate app-context executor after playlist-definition
-sync. A durable source URI/size/modified/digest/destination cache and cursor limit each
-wake to 256 inspected entries, eight transfers, and a two-minute admission budget
-(one already-started transfer may take its bounded HTTP deadline). Unchanged known
-sources reuse the cache; sources without a reliable modification timestamp are
-rehash-checked at least daily. Pause/selection changes reject further mapping
-publication; Pause also cancels the active network call. Completed path mappings
-are written only under the still-selected server/library generation.
+sync. Each admitted sync captures one finite Library pass. It checkpoints confirmed
+mappings every eight items and at completion, without stopping at eight transfers
+or waiting for a timer. A real change received while a pass is active coalesces into
+one subsequent pass. A durable source URI/size/modified/digest/destination cache
+avoids network work for unchanged known sources; sources without a reliable
+modification timestamp are hash-checked when a real sync pass is admitted.
+Pause/selection changes reject further mapping publication; Pause also cancels
+the active network call. Completed path mappings are written only under the
+still-selected server/library generation. Phone originals are retained.
 
 Tests: catalog append/index/runtime snapshot regressions; ingestion router tests
 with actual WAV bytes and ffprobe, cross-host hash reuse, repeated PUT, identity/origin
