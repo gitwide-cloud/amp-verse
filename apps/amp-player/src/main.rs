@@ -3563,6 +3563,9 @@ impl Player {
                         self.remote_devices.show(ui);
                     } else {
                         self.cast.show(ui, &self.root, self.library.is_some());
+                        if std::mem::take(&mut self.cast.open_library) {
+                            self.activate(ui, Some(skin::Module::Library));
+                        }
                         egui::CollapsingHeader::new("Allow Remote control of this Player / DJ")
                             .show(ui, |ui| self.remote_access_controls(ui));
                     }

@@ -208,7 +208,7 @@ pub struct Dashboard {
     connected_password: String,
     attempted_host: bool,
     pub(super) google: crate::google_cast::Output,
-    listen_after_play: bool,
+    pub open_library: bool,
     pub live_action: Option<bool>,
     pub live_active: bool,
     pub live_player_only: bool,
@@ -236,7 +236,6 @@ pub struct Dashboard {
     host: Option<std::process::Child>,
     host_broadcast: bool,
     hosting: String,
-    download: Option<mpsc::Receiver<Result<std::path::PathBuf, String>>>,
     radio_job: Option<mpsc::Receiver<Result<Vec<Radio>, String>>>,
     radio_results: Vec<Radio>,
     radio: Option<crate::station_receiver::Receiver>,
@@ -266,7 +265,7 @@ impl Default for Dashboard {
             connected_password: String::new(),
             attempted_host: false,
             google: Default::default(),
-            listen_after_play: false,
+            open_library: false,
             live_action: None,
             live_active: false,
             live_player_only: false,
@@ -303,7 +302,6 @@ impl Default for Dashboard {
             host: None,
             host_broadcast: false,
             hosting: String::new(),
-            download: None,
             radio_job: None,
             radio_results: Vec::new(),
             radio: None,
@@ -625,7 +623,6 @@ impl Dashboard {
                         .control_error
                         .or_else(|| snapshot.status.error.clone())
                     {
-                        self.listen_after_play = false;
                         self.message = error;
                     }
                     identity::remember_source(
@@ -638,7 +635,6 @@ impl Dashboard {
                     self.snapshot = Some(snapshot);
                 }
                 Err(error) => {
-                    self.listen_after_play = false;
                     self.snapshot = None;
                     if let Some(control_error) = update.control_error {
                         self.last_poll_error = None;
@@ -721,7 +717,7 @@ impl Dashboard {
                 self.host = Some(child);
                 self.host_broadcast = !smart;
                 self.hosting = if smart {
-                    "Smart Station · playlists and offline downloads"
+                    "Smart Station · shared station playlists"
                 } else {
                     "Live broadcast"
                 }
@@ -811,13 +807,6 @@ impl Dashboard {
     ) {
         self.poll();
         self.poll_station_routes();
-        if self.listen_after_play
-            && !self.busy
-            && self.snapshot.as_ref().is_some_and(|s| s.status.running)
-        {
-            self.listen_after_play = false;
-            self.listen(&format!("http://{}/listen.mp3", self.connected_address));
-        }
         if let Some(child) = &mut self.host
             && let Ok(Some(code)) = child.try_wait()
         {
@@ -847,15 +836,6 @@ impl Dashboard {
         {
             self.host_broadcast = false;
             self.send(Command::Start);
-        }
-        if let Some(rx) = &self.download
-            && let Ok(result) = rx.try_recv()
-        {
-            self.message = result.map_or_else(
-                |e| e,
-                |p| format!("Saved offline with cues: {}", p.display()),
-            );
-            self.download = None;
         }
         if let Some(rx) = &self.radio_job
             && let Ok(result) = rx.try_recv()
@@ -1075,7 +1055,7 @@ impl Dashboard {
                         self.send(Command::Share);
                     }
                     ui.weak(
-                        "Enables shared playlists and offline downloads on the selected server.",
+                        "Enables shared station playlists on the selected server. Library manages music assets and offline downloads.",
                     );
                 }
                 if self.host.is_none() {
@@ -1116,7 +1096,6 @@ impl Dashboard {
             }
         });
         ui.separator();
-        let mut download = None;
         let mut listen_url = None;
         let mut stop_remote = false;
         let mut play_remote = None;
@@ -1199,10 +1178,11 @@ impl Dashboard {
                 if snapshot.status.running && ui.button("Listen to live station").clicked() {
                     listen_url = Some(format!("http://{}/listen.mp3", self.connected_address));
                 }
+                if ui.button("Open Library for saved playlists and offline music").clicked() {
+                    self.open_library = true;
+                }
                 if let Some(manifest) = &snapshot.manifest {
-                    ui.label(
-                        "Playlists · songs and full cue metadata are included in offline copies",
-                    );
+                    ui.weak("Station playlist actions below replace this host’s broadcast for all listeners.");
                     if let Some(lists) = manifest["playlists"].as_array() {
                         for playlist in lists {
                             ui.horizontal_wrapped(|ui| {
@@ -1211,23 +1191,15 @@ impl Dashboard {
                                     playlist["name"].as_str().unwrap_or("Playlist"),
                                     playlist["tracks"].as_array().map_or(0, Vec::len)
                                 ));
-                                if ui.button("Play here").clicked() {
+                                if ui.button("Broadcast station playlist").clicked() {
                                     play_remote = playlist["id"].as_str().map(str::to_owned);
                                 }
-                                if ui
-                                    .add_enabled(
-                                        self.download.is_none(),
-                                        egui::Button::new("Save offline…"),
-                                    )
-                                    .clicked()
-                                {
-                                    download = Some((manifest.clone(), playlist.clone()));
-                                }
+
                             });
                         }
                     }
                 } else if snapshot.status.capabilities["smart_sharing"].as_bool() != Some(true) {
-                    ui.weak("Live station. Offline playlists are available from a Smart Station.");
+                    ui.weak("Saved music and offline downloads are available in Library.");
                 }
             } else if self.busy {
                 ui.horizontal(|ui| {
@@ -1243,7 +1215,6 @@ impl Dashboard {
             self.send(Command::Stop);
         }
         if let Some(id) = play_remote {
-            self.listen_after_play = true;
             self.send(Command::Play(id));
         }
         if let Some(url) = listen_url {
@@ -1281,29 +1252,9 @@ impl Dashboard {
                 receiver.stop();
             }
         }
-        if let Some((manifest, playlist)) = download
-            && let Some(destination) = rfd::FileDialog::new()
-                .set_title("Save offline playlist and cues")
-                .pick_folder()
-        {
-            let (tx, rx) = mpsc::channel();
-            self.download = Some(rx);
-            let base = format!("http://{}", self.connected_address);
-            let password = self.password.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::station_download::save(
-                    &base,
-                    &password,
-                    &manifest,
-                    &playlist,
-                    &destination,
-                ));
-            });
-        }
         if self.busy
             || self.discovery.is_some()
             || self.radio_job.is_some()
-            || self.download.is_some()
         {
             ui.spinner();
         }
