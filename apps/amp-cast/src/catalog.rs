@@ -155,6 +155,7 @@ impl Drop for Catalog {
         // local queue lock and its task alive until an unrelated event.
         if let Ok(current) = self.current.get_mut() {
             current.0.ingest_analysis.stop();
+            current.0.analysis.stop();
         }
     }
 }
@@ -248,8 +249,10 @@ where
         }
     });
     let ingest_watcher = super::ingestion::watch(&host);
+    let analysis_watcher = super::analysis_worker::watch(&host);
     let result = updater::serve_router(listener, initial, host.router()).await;
     ingest_watcher.abort();
+    analysis_watcher.abort();
     bootstrap.abort();
     result
 }

@@ -450,6 +450,16 @@ impl Queue {
                 Ok(added)
             })?;
         }
+        if added > 0 && self.shared {
+            let metadata = self.root.join("ampdj");
+            let mut marker = tempfile::NamedTempFile::new_in(&metadata).map_err(err)?;
+            std::io::Write::write_all(&mut marker, crate::coordination::token().as_bytes())
+                .map_err(err)?;
+            marker.as_file().sync_all().map_err(err)?;
+            marker
+                .persist(metadata.join("analysis-tasks.changed"))
+                .map_err(err)?;
+        }
         Ok(added)
     }
     pub fn cached_complete(root: &Path, track: &crate::Track) -> bool {

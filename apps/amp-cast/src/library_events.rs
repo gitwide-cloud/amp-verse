@@ -11,6 +11,7 @@ pub(super) struct Changes {
     pub catalog: u64,
     pub preparation: u64,
     pub analysis: u64,
+    pub tasks: u64,
     pub library: u64,
 }
 #[derive(Clone, Serialize)]
@@ -56,6 +57,7 @@ impl Hub {
                 "catalog" => &mut r.changes.catalog,
                 "preparation" => &mut r.changes.preparation,
                 "analysis" => &mut r.changes.analysis,
+                "tasks" => &mut r.changes.tasks,
                 _ => &mut r.changes.library,
             };
             *counter = counter.saturating_add(1);
@@ -83,6 +85,7 @@ impl Hub {
                 "playlists" => "playlists",
                 "preparation" => "preparation",
                 "analysis" => "analysis",
+                "tasks" => "tasks",
                 _ => "library",
             },
         );
@@ -123,7 +126,7 @@ impl Hub {
             }
         })
         .and_then(|mut watcher| {
-            watcher.watch(&root.join("ampdj"), notify::RecursiveMode::Recursive)?;
+            watcher.watch(root, notify::RecursiveMode::Recursive)?;
             Ok(watcher)
         });
         match result {
@@ -187,6 +190,36 @@ pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<Stri
 // not guessed from WAL writes (which would turn every analysis update into a full snapshot).
 fn external_kind(path: &std::path::Path) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?;
+    if name == "music-preparation.generation" {
+        return Some("preparation");
+    }
+    if name == "analysis-tasks.changed" {
+        return Some("tasks");
+    }
+    let in_metadata = path.components().any(|part| part.as_os_str() == "ampdj");
+    if !in_metadata
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "mp3"
+                        | "flac"
+                        | "wav"
+                        | "m4a"
+                        | "ogg"
+                        | "opus"
+                        | "aac"
+                        | "aif"
+                        | "aiff"
+                        | "wma"
+                )
+            })
+    {
+        return Some("catalog");
+    }
+
     if name == "library.json" {
         return Some("library");
     }
@@ -293,6 +326,18 @@ mod tests {
         );
         assert_eq!(
             external_kind(std::path::Path::new("ampdj/music-ingest.generation")),
+            Some("catalog")
+        );
+        assert_eq!(
+            external_kind(std::path::Path::new("ampdj/music-preparation.generation")),
+            Some("preparation")
+        );
+        assert_eq!(
+            external_kind(std::path::Path::new("ampdj/analysis-tasks.changed")),
+            Some("tasks")
+        );
+        assert_eq!(
+            external_kind(std::path::Path::new("Album/Song.flac")),
             Some("catalog")
         );
     }

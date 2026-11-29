@@ -186,6 +186,7 @@ impl Cast {
         self.recovery.reset();
         self.hls.reset().await;
         self.ingest_analysis.wake(false);
+        self.analysis.wake(false, false);
     }
     fn authorized(&self, headers: &HeaderMap) -> bool {
         if headers
@@ -335,6 +336,7 @@ async fn resume_analysis(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> R
     cast.analysis
         .enabled
         .store(true, std::sync::atomic::Ordering::Relaxed);
+    cast.analysis.wake(true, true);
     StatusCode::NO_CONTENT.into_response()
 }
 async fn playlist(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
@@ -399,6 +401,8 @@ async fn start_unlocked(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Re
             return;
         }
         station.running = false;
+        worker_cast.analysis.wake(false, false);
+        worker_cast.ingest_analysis.wake(false);
         station.now_playing = None;
         station.current_index = None;
         station.error = outcome.err();

@@ -124,8 +124,13 @@ impl Worker {
                 if self.stopped.load(Ordering::Acquire) {
                     break;
                 }
-                let paused = cast.analysis.pause_for_radio.load(Ordering::Relaxed)
-                    && cast.station.blocking_lock().running;
+                let paused = {
+                    // Source replacement may briefly stop the old station under its
+                    // operation lock. Observe the committed state after that change.
+                    let _operation = cast.operation.blocking_lock();
+                    cast.analysis.pause_for_radio.load(Ordering::Relaxed)
+                        && cast.station.blocking_lock().running
+                };
                 self.progress.lock().unwrap().paused_for_radio = paused;
                 if paused {
                     break;
@@ -148,7 +153,7 @@ impl Worker {
                         if let Err(error) = knowledge::index_preparation(cast, prep) {
                             self.progress.lock().unwrap().error = Some(error);
                         }
-                        ingestion::publish_generation(&cast.root)?;
+                        ingestion::publish_preparation_generation(&cast.root)?;
                         cast.library_events.publish("preparation");
                     }
                     Ok(_) => {

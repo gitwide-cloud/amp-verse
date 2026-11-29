@@ -428,6 +428,12 @@ async fn upload(
 }
 
 pub(super) fn publish_generation(root: &Path) -> Result<(), String> {
+    write_generation(root, "music-ingest.generation")
+}
+pub(super) fn publish_preparation_generation(root: &Path) -> Result<(), String> {
+    write_generation(root, "music-preparation.generation")
+}
+fn write_generation(root: &Path, name: &str) -> Result<(), String> {
     let metadata = root.join("ampdj");
     amp_core::coordination::directory(&metadata)?;
     let mut generation = tempfile::NamedTempFile::new_in(&metadata).map_err(|e| e.to_string())?;
@@ -435,7 +441,7 @@ pub(super) fn publish_generation(root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     generation.as_file().sync_all().map_err(|e| e.to_string())?;
     generation
-        .persist(metadata.join("music-ingest.generation"))
+        .persist(metadata.join(name))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
