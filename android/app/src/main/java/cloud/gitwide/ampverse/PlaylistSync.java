@@ -107,6 +107,25 @@ final class PlaylistSync {
             if(PhoneSmartRules.matches(c,m,local))out.add(m);
         }return out;
     }
+    static final class StreamedPlaylist {
+        final JSONObject captured; final List<MediaItem> items; final String token;
+        StreamedPlaylist(JSONObject state,List<MediaItem> songs,String key){captured=state;items=songs;token=key;}
+    }
+    static StreamedPlaylist stream(Context c,JSONObject list)throws Exception {
+        if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))
+            throw new IOException("Finish syncing or review this playlist's changes before playing its saved server version");
+        JSONObject captured=stateFor(c,list),access;
+        synchronized(LOCK){if(!searchCurrent(c,captured))throw new IOException("Reconnect to this playlist's server before playing");access=credential(c,active(c));}
+        String base=access.getString("base"),password=access.getString("password"),server=captured.getString("server_id"),library=captured.getString("library_id");
+        PlaylistSyncHttp http=new PlaylistSyncHttp(base,password,server,library);
+        CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return searchCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
+        JSONObject prepared=PrivateLibraryPlayback.prepare(new JSONObject().put("base",base).put("password",password).put("server_id",server).put("library_id",library).put("tracks",snapshot.paths));
+        String token=prepared.getString("token");
+        synchronized(LOCK){if(!searchCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}return new StreamedPlaylist(captured,PrivateLibraryPlayback.take(token),token);}
+    }
+    static void playStream(Context c,StreamedPlaylist prepared,Runnable play)throws Exception {
+        synchronized(LOCK){if(!searchCurrent(c,prepared.captured))throw new IOException("Selected server changed; current playback was kept");play.run();}
+    }
     static void review(Context c,JSONObject list,boolean useServer,JSONObject reviewed)throws Exception {String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");synchronized(LOCK){JSONObject s=read(c,key);if(useServer)PlaylistSyncModel.useServer(s,id,reviewed);else PlaylistSyncModel.reviewKeepDraft(s,id,reviewed);write(c,key,s);}wake(c);changed();}
     static JSONObject rememberedAccess(Context c,String base,String server,String library)throws Exception {synchronized(LOCK){String key=hash(server+"\n"+library);JSONObject saved=credential(c,key);if(!base.equals(saved.getString("base"))||!server.equals(saved.getString("server_id"))||!library.equals(saved.getString("library_id")))throw new IOException("No remembered access for this selected authority");return new JSONObject().put("password",saved.getString("password"));}}
     static void requireBinding(Context c,String server,String library)throws Exception {synchronized(LOCK){String key=hash(server+"\n"+library);JSONObject state=read(c,key);if(!selected(c,key,state)||!server.equals(state.getString("server_id"))||!library.equals(state.getString("library_id")))throw new IOException("Enable sync for this exact selected server/library first");}}

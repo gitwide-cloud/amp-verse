@@ -18,13 +18,13 @@ final class PlaylistSyncUi {
     static void edit(Activity a,JSONObject list,Runnable play){
         try{JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
             LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,10,20,10);ScrollView scroll=new ScrollView(a);scroll.addView(form);EditText name=new EditText(a);name.setText(document.getString("name"));form.addView(name);
-            TextView note=new TextView(a);note.setText("Saved server playlist · changes use its captured revision. Missing references remain saved. Current audio is unchanged.");form.addView(note);Button listen=new Button(a);listen.setText("Play mapped saved version");listen.setOnClickListener(v->play.run());form.addView(listen);
+            TextView note=new TextView(a);note.setText("Saved server playlist · changes use its captured revision. Missing references remain saved. Current audio is unchanged.");form.addView(note);Button listen=new Button(a);listen.setText("Play saved playlist");listen.setOnClickListener(v->play.run());form.addView(listen);
             if(envelope.getString("kind").equals("normal")){
                 Button order=new Button(a);order.setText("Order / remove references");order.setOnClickListener(v->order(a,document));form.addView(order);
                 Button add=new Button(a);add.setText("Add server song (duplicates allowed)");add.setOnClickListener(v->add(a,original,document));form.addView(add);
                 Button map=new Button(a);map.setText("Match server songs to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
             }else{
-                TextView rulesNote=new TextView(a);rulesNote.setText("Full server rules are retained. This editor changes name, style and target energy only. Source/filter editing remains on desktop/web. Local playback uses mapped eligible files, not the server's live running order.");form.addView(rulesNote);
+                TextView rulesNote=new TextView(a);rulesNote.setText("Full server rules are retained. This editor changes name, style and target energy only. Source/filter editing remains on desktop/web. Play streams the saved server selection while sync is enabled. It does not change the server station. Downloaded copies remain available in Offline.");form.addView(rulesNote);
                 Spinner style=new Spinner(a);style.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"steady","hype","chill"}));style.setSelection(Arrays.asList("steady","hype","chill").indexOf(document.optString("style","steady")));form.addView(style);
                 EditText energy=new EditText(a);energy.setHint("Target energy 1–10; blank = Auto");energy.setInputType(8194);energy.setText(document.isNull("target_energy")?"":String.valueOf(document.optDouble("target_energy")));form.addView(energy);
                 form.setTag(new Object[]{style,energy});
