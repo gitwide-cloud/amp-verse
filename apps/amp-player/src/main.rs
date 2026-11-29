@@ -72,6 +72,7 @@ mod preparation_speed;
 mod preparer;
 mod remote_access;
 mod remote_catalog;
+mod remote_devices;
 mod resources;
 mod sample_editor;
 mod sample_library;
@@ -219,6 +220,8 @@ struct Player {
     control_password: String,
     catalog_updated: std::time::Instant,
     remote_catalog: remote_catalog::Cache,
+    remote_devices: remote_devices::Dashboard,
+    cast_remote: bool,
     control_published: std::time::Instant,
     last_master: u8,
     waveforms: [waveform::Lane; 6],
@@ -338,6 +341,8 @@ impl Default for Player {
             control_password: std::env::var("AMP_CONTROL_PASSWORD").unwrap_or_default(),
             catalog_updated: std::time::Instant::now() - std::time::Duration::from_secs(3),
             remote_catalog: Default::default(),
+            remote_devices: Default::default(),
+            cast_remote: false,
             control_published: std::time::Instant::now() - Duration::from_secs(1),
             last_master: 75,
             waveforms: Default::default(),
@@ -3543,14 +3548,22 @@ impl Player {
         }
         skin::panel(ui, true, |ui| {
             ui.set_min_size(ui.available_size());
-            self.header(ui, "AMP Cast", true);
+            self.header(ui, if self.cast_remote { "AMP Remote" } else { "AMP Cast" }, true);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.cast_remote, false, "Cast");
+                ui.selectable_value(&mut self.cast_remote, true, "Remote");
+            });
             egui::ScrollArea::vertical()
                 .id_salt("cast-content")
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
-                    self.cast.show(ui, &self.root, self.library.is_some());
-                    self.playlist_sync
-                        .show(ui, self.cast.sync_candidate(), &self.root);
+                    if self.cast_remote {
+                        self.remote_devices.show(ui);
+                    } else {
+                        self.cast.show(ui, &self.root, self.library.is_some());
+                        egui::CollapsingHeader::new("Allow Remote control of this Player / DJ")
+                            .show(ui, |ui| self.remote_access_controls(ui));
+                    }
                 });
         });
     }
