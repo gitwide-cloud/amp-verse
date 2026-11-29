@@ -1311,21 +1311,27 @@ mod tests {
             buffer: bool,
             pings: usize,
             snapshots: usize,
+            loaded: bool,
+            buffered: bool,
+            began: Instant,
         }
         impl Wire for Push {
             fn send(&mut self, namespace: &str, _: &str, value: Value) -> Result<(), String> {
                 match(namespace,value["type"].as_str().unwrap_or("")){
                     (RECEIVER,"GET_STATUS")=>{self.snapshots+=1;assert_eq!(self.snapshots,1,"only the initial snapshot is allowed");self.events.push_back((RECEIVER.into(),json!({"type":"RECEIVER_STATUS","status":{"applications":[]}})));},
                     (RECEIVER,"LAUNCH")=>self.events.push_back((RECEIVER.into(),json!({"type":"RECEIVER_STATUS","status":{"applications":[{"appId":APP,"transportId":"transport","sessionId":"fresh"}]}}))),
-                    (MEDIA,"LOAD")=>self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"PLAYING"}]}))),
+                    (MEDIA,"LOAD")=>{self.loaded=true;self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"PLAYING"}]})));},
                     (MEDIA,"GET_STATUS")=>panic!("media state must arrive through receiver events"),
-                    (HEARTBEAT,"PING")=>{self.pings+=1;self.events.push_back((HEARTBEAT.into(),json!({"type":"PONG"})));if self.buffer&&self.pings==1{self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"BUFFERING"}]})));}},
+                    (HEARTBEAT,"PING")=>{self.pings+=1;self.events.push_back((HEARTBEAT.into(),json!({"type":"PONG"})));if self.buffer&&self.loaded&&!self.buffered{self.buffered=true;self.events.push_back((MEDIA.into(),json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":77,"playerState":"BUFFERING"}]})));}},
                     _=>{}
                 }
                 Ok(())
             }
             fn receive(&mut self) -> Result<Option<(String, Value)>, String> {
                 std::thread::sleep(Duration::from_millis(1));
+                if self.began.elapsed() > Duration::from_secs(1) {
+                    return Err("fixture deadline exceeded".into());
+                }
                 if !self.buffer && self.pings >= 4 && self.events.is_empty() {
                     return Err("fixture finished after healthy idle heartbeats".into());
                 }
@@ -1339,6 +1345,9 @@ mod tests {
                 buffer,
                 pings: 0,
                 snapshots: 0,
+                loaded: false,
+                buffered: false,
+                began: Instant::now(),
             };
             let limits = Limits {
                 opening: Duration::from_millis(100),
