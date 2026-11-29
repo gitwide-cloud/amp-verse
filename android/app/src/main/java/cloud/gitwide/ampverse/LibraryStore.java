@@ -33,11 +33,24 @@ final class LibraryStore {
                 } else {
                     File file = new File(context.getFilesDir(), entry.getString("file"));
                     if (!file.getCanonicalPath().startsWith(context.getFilesDir().getCanonicalPath() + File.separator)) continue;
-                    if (file.isFile()) items.add(item(file, entry.getString("title")));
+                    if (file.isFile()) {
+                        MediaItem saved=item(file,savedTitle(entry,file.getName()));
+                        MediaMetadata.Builder metadata=saved.mediaMetadata.buildUpon();
+                        if(entry.has("artist"))metadata.setArtist(entry.optString("artist"));
+                        if(entry.has("album"))metadata.setAlbumTitle(entry.optString("album"));
+                        if(saved.mediaMetadata.extras==null&&entry.has("preparation"))metadata.setExtras(DjEngine.preparedExtras(entry.getString("preparation")));
+                        items.add(saved.buildUpon().setMediaMetadata(metadata.build()).build());
+                    }
                 }
             }
         } catch (Exception error) { throw new IllegalStateException("Cannot read saved library", error); }
         return items;
+    }
+    private static String savedTitle(JSONObject entry,String fallback) {
+        String title=entry.optString("title","");return title.trim().isEmpty()?fallback:title;
+    }
+    private static String title(MediaItem item,String fallback) {
+        return item.mediaMetadata.title==null||item.mediaMetadata.title.toString().trim().isEmpty()?fallback:item.mediaMetadata.title.toString();
     }
     static MediaItem reference(Context context,Uri uri,String name,String preparation) {
         String title=name,artist="",album="";
@@ -60,13 +73,17 @@ final class LibraryStore {
             if(item.localConfiguration==null)continue;
             Uri uri=item.localConfiguration.uri;
             if("content".equals(uri.getScheme())) {
-                JSONObject entry=new JSONObject().put("uri",uri.toString()).put("id",item.mediaId).put("title",item.mediaMetadata.title).put("artist",item.mediaMetadata.artist==null?"":item.mediaMetadata.artist).put("album",item.mediaMetadata.albumTitle==null?"":item.mediaMetadata.albumTitle);
+                JSONObject entry=new JSONObject().put("uri",uri.toString()).put("id",item.mediaId).put("title",title(item,"Audio track")).put("artist",item.mediaMetadata.artist==null?"":item.mediaMetadata.artist).put("album",item.mediaMetadata.albumTitle==null?"":item.mediaMetadata.albumTitle);
                 if(item.mediaMetadata.extras!=null&&item.mediaMetadata.extras.containsKey("amp-preparation"))entry.put("preparation",item.mediaMetadata.extras.getString("amp-preparation"));
                 array.put(entry);
             }else{
                 File file = new File(uri.getPath());
                 if(!file.getCanonicalPath().startsWith(new File(context.getFilesDir(),"audio").getCanonicalPath()+File.separator))continue;
-                array.put(new JSONObject().put("file", "audio/" + file.getName()).put("title", item.mediaMetadata.title));
+                JSONObject entry=new JSONObject().put("file","audio/"+file.getName()).put("title",title(item,file.getName()));
+                if(item.mediaMetadata.artist!=null)entry.put("artist",item.mediaMetadata.artist);
+                if(item.mediaMetadata.albumTitle!=null)entry.put("album",item.mediaMetadata.albumTitle);
+                if(item.mediaMetadata.extras!=null&&item.mediaMetadata.extras.containsKey("amp-preparation"))entry.put("preparation",item.mediaMetadata.extras.getString("amp-preparation"));
+                array.put(entry);
             }
         }
         CatalogStore.put(context,"library",array.toString());
