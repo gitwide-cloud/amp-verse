@@ -36,17 +36,18 @@ final class PlaylistSync {
     private static JSONObject credential(Context c,String key)throws Exception {byte[] bytes;try(InputStream in=new AtomicFile(file(c,key,".credential")).openRead()){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[1024];int n;while((n=in.read(b))!=-1){if(out.size()+n>16384)throw new IOException("Credential record invalid");out.write(b,0,n);}bytes=out.toByteArray();}JSONObject sealed=new JSONObject(new String(bytes,StandardCharsets.UTF_8));Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,secretKey(),new GCMParameterSpec(128,android.util.Base64.decode(sealed.getString("iv"),android.util.Base64.NO_WRAP)));cipher.updateAAD(key.getBytes(StandardCharsets.UTF_8));return new JSONObject(new String(cipher.doFinal(android.util.Base64.decode(sealed.getString("ciphertext"),android.util.Base64.NO_WRAP)),StandardCharsets.UTF_8));}
     private static volatile LibraryEventStream push;
     private static volatile String pushKey="";
-    private static final java.util.concurrent.atomic.AtomicBoolean connecting=new java.util.concurrent.atomic.AtomicBoolean(),cycleQueued=new java.util.concurrent.atomic.AtomicBoolean();
+    private static final LibraryConnectionLifecycle.Requests CONNECTIONS=new LibraryConnectionLifecycle.Requests();
+    private static final java.util.concurrent.atomic.AtomicBoolean cycleQueued=new java.util.concurrent.atomic.AtomicBoolean();
     private static boolean subscriptionReady(String key){LibraryEventStream source=push;return key.equals(pushKey)&&source!=null&&source.ready();}
     static String connectionLabel(Context c){try{if(!hasBinding(c))return "No server";if(!enabled(c))return "Paused";}catch(Exception error){return "Disconnected";}return subscriptionReady(active(c))?"Connected":phase==Phase.CONNECTING?"Connecting":phase==Phase.UNSUPPORTED?"Update server":"Disconnected";}
     private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";if(previous!=null)previous.close();}
     static void start(Context context){
         Context c=context.getApplicationContext();synchronized(LOCK){if(started)return;started=true;}
         android.net.ConnectivityManager network=c.getSystemService(android.net.ConnectivityManager.class);
-        if(network!=null){final android.net.Network initial=network.getActiveNetwork();java.util.concurrent.atomic.AtomicBoolean initialNotification=new java.util.concurrent.atomic.AtomicBoolean(initial!=null);
+        if(network!=null){LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
             network.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
-                @Override public void onAvailable(android.net.Network available){if(initialNotification.compareAndSet(true,false)&&available.equals(initial))return;requestConnection(c,true);}
-                @Override public void onLost(android.net.Network lost){WORK.execute(()->{closePush();phase=Phase.DISCONNECTED;status="Library network disconnected. Saved data and current audio were kept.";PlaylistSyncMusic.cancel();changed();});}
+                @Override public void onAvailable(android.net.Network available){if(networks.available(available))requestConnection(c,true);}
+                @Override public void onLost(android.net.Network lost){if(!networks.lost(lost))return;WORK.execute(()->{closePush();phase=Phase.DISCONNECTED;status="Library network disconnected. Saved data and current audio were kept.";PlaylistSyncMusic.cancel();changed();});}
             });
         }
         requestConnection(c,false);
@@ -54,14 +55,20 @@ final class PlaylistSync {
     static void onForeground(Context c){start(c);requestConnection(c,false);}
     static void wake(Context context){Context c=context.getApplicationContext();start(c);if(!cycleQueued.compareAndSet(false,true))return;WORK.execute(()->{cycleQueued.set(false);cycle(c);});}
     private static void requestConnection(Context context,boolean networkEdge){
-        Context c=context.getApplicationContext();if(!connecting.compareAndSet(false,true))return;
-        WORK.execute(()->{try{connectPush(c,networkEdge);}catch(Exception error){closePush();phase=Phase.DISCONNECTED;status=error.getMessage()==null?"Library connection failed. Reconnect explicitly.":error.getMessage();changed();}finally{connecting.set(false);}});
+        Context c=context.getApplicationContext();if(!CONNECTIONS.request(networkEdge))return;
+        WORK.execute(()->{
+            Boolean requested;
+            while((requested=CONNECTIONS.next())!=null){
+                try{connectPush(c,requested);}
+                catch(Exception error){closePush();phase=Phase.DISCONNECTED;status=error.getMessage()==null?"Library connection failed. Reconnect explicitly.":error.getMessage();changed();}
+            }
+        });
     }
     private static void connectPush(Context c,boolean networkEdge)throws Exception{
         String key=active(c);
         if(key.isEmpty()){
             List<LibraryDiscovery.Host> hosts=LibraryDiscovery.find();LibraryDiscovery.Host automatic=LibraryDiscovery.automatic(hosts);
-            if(automatic!=null){enableInitial(c,automatic);connectPush(c,false);}else{phase=hosts.isEmpty()?Phase.DISCONNECTED:Phase.REVIEW;status=hosts.isEmpty()?"No Library server discovered. Choose Library servers to connect.":"Choose your Library collection.";changed();}return;
+            if(automatic!=null){enableInitial(c,automatic);}else{phase=hosts.isEmpty()?Phase.DISCONNECTED:Phase.REVIEW;status=hosts.isEmpty()?"No Library server discovered. Choose Library servers to connect.":"Choose your Library collection.";changed();}return;
         }
         JSONObject state,access;long generation;
         synchronized(LOCK){state=read(c,key);if(!selected(c,key,state)){closePush();return;}if(!networkEdge&&key.equals(pushKey)&&push!=null&&push.active()){if(push.ready())wake(c);return;}access=credential(c,key);generation=bindingGeneration;}
