@@ -74,7 +74,7 @@ final class PlaylistSyncMusic {
     private static JSONObject exchange(OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{
         verifyIdentity(client,request,wanted);check(wanted);Call call=client.newCall(request);active=call;
         try(Response response=call.execute()){
-            if(response.code()==404)return null;
+            if(response.code()==404)throw new IOException("This Library server does not support music backup; no alternate route was used");
             if(response.code()!=200||response.body()==null)throw new IOException("Music backup HTTP "+response.code());
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>8192)throw new IOException("Invalid backup response");bytes.write(buffer,0,n);}}
             check(wanted);return new JSONObject(bytes.toString("UTF-8"));
@@ -118,7 +118,6 @@ final class PlaylistSyncMusic {
             JSONObject query=new JSONObject().put("sha256",hash).put("size",stat[0]);
             Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
             JSONObject reply=exchange(client,headers.url(origin.newBuilder().encodedPath("/api/library/ingest/lookup").build()).post(RequestBody.create(MediaType.parse("application/json"),query.toString())).build(),wanted);
-            if(reply==null)return; // Older servers continue ordinary playlist synchronization.
             if(!reply.optBoolean("present")){
                 RequestBody audio=new RequestBody(){
                     @Override public MediaType contentType(){return MediaType.parse("application/octet-stream");}
@@ -128,7 +127,8 @@ final class PlaylistSyncMusic {
                 reply=exchange(client,headers.url(origin.newBuilder().encodedPath("/api/library/ingest/"+hash).build()).header("x-amp-content-size",Long.toString(stat[0])).header("x-amp-extension",ext).put(audio).build(),wanted);
             }
             if(reply==null||!reply.optBoolean("present")||!hash.equals(reply.optString("sha256"))||!library.equals(reply.optString("library_id"))||!server.equals(reply.optString("server_id")))throw new IOException("Backup identity changed");
-            if(!reply.optBoolean("analysis_queued",true))throw new IOException("Original backed up; server analysis will retry");
+            // Content publication is confirmed independently from preparation. A
+            // completed or failed analysis must not cause another original upload.
             String path=reply.getString("relative_path");
             if(path.isEmpty()||path.startsWith("/")||path.contains("\\")||path.contains(":")||Arrays.asList(path.split("/",-1)).contains(".."))throw new IOException("Invalid backup path");
             check(wanted);published.accept(path,item.mediaId,String.valueOf(item.mediaMetadata.title));

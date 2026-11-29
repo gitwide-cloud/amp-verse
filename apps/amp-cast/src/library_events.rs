@@ -145,7 +145,7 @@ pub(super) fn event_key(root: &std::path::Path, library_id: &str) -> Result<Stri
     amp_core::coordination::directory(&metadata)?;
     let _guard =
         amp_core::coordination::Lock::acquire(&metadata.join("library-event-key-publication"))?;
-    let path = metadata.join("library-event-key.json");
+    let path = metadata.join("library-events.key");
     if path.exists() {
         let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
         if file.metadata().map_err(|e| e.to_string())?.len() > 1024 {
@@ -280,7 +280,7 @@ mod tests {
             "catalog.ampdb-wal",
             "catalog.ampdb",
             "analysis.owner",
-            "library-event-key.json",
+            "library-events.key",
         ] {
             assert_eq!(
                 external_kind(&std::path::Path::new("ampdj").join(name)),
