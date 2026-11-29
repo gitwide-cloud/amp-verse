@@ -67,6 +67,58 @@ fn private_base(base: &str) -> Result<(), String> {
     }
     Ok(())
 }
+fn pin_named_base_with(
+    base: &str,
+    resolve: impl FnOnce(&str, u16) -> Result<Vec<std::net::SocketAddr>, String>,
+) -> Result<String, String> {
+    let mut url = url::Url::parse(base).map_err(error)?;
+    let Some(url::Host::Domain(host)) = url.host() else {
+        private_base(base)?;
+        return Ok(base.into());
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err("Library connection is not a plain private server origin".into());
+    }
+    let port = url
+        .port_or_known_default()
+        .ok_or("Library server port unavailable")?;
+    let mut addresses = resolve(host, port)?;
+    addresses.sort();
+    addresses.dedup();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|a| a.port() != port || private_base(&format!("{}://{a}", url.scheme())).is_err())
+    {
+        return Err(
+            "Library server name does not resolve exclusively to this private network".into(),
+        );
+    }
+    // Pin one route for this selected authority. A failed request never tries
+    // another address or server. Identity is verified before signing a commit.
+    url.set_ip_host(addresses[0].ip())
+        .map_err(|_| "Library server address could not be pinned".to_owned())?;
+    Ok(url.as_str().trim_end_matches('/').into())
+}
+fn pin_named_target(target: &Target) -> Result<Target, String> {
+    use std::net::ToSocketAddrs;
+    Ok(Target {
+        base: pin_named_base_with(&target.base, |host, port| {
+            (host, port)
+                .to_socket_addrs()
+                .map(|a| a.collect())
+                .map_err(error)
+        })?,
+        server: target.server.clone(),
+        library: target.library.clone(),
+    })
+}
 fn verify(http: &Http, target: &Target) -> Result<(), String> {
     private_base(&target.base)?;
     let authority = Authority {
@@ -392,7 +444,8 @@ impl Publisher {
         let allowed = self.roots.clone();
         self.forward = Some(std::thread::spawn(move || {
             while let Some(commit) = receiver.recv() {
-                if allowed.lock().unwrap().contains(&commit.root)
+                let admitted = allowed.lock().unwrap().contains(&commit.root);
+                if admitted
                     && commit.root.join("ampdj/library-events.key").is_file()
                     && tx.send(Command::Commit(commit)).is_err()
                 {
@@ -425,7 +478,8 @@ impl Publisher {
                                 }
                             }
                             Command::Target(target) => {
-                                for root in allowed.lock().unwrap().iter() {
+                                let roots = allowed.lock().unwrap().clone();
+                                for root in &roots {
                                     if identity(root).ok().as_deref()
                                         == Some(target.library.as_str())
                                     {
@@ -438,7 +492,8 @@ impl Publisher {
                                 }
                             }
                             Command::Retry => {
-                                for root in allowed.lock().unwrap().iter() {
+                                let roots = allowed.lock().unwrap().clone();
+                                for root in &roots {
                                     if !root.join("ampdj/library-events.key").is_file() {
                                         continue;
                                     }
@@ -450,7 +505,8 @@ impl Publisher {
                             Command::Roots => {
                                 // One source/startup edge also repairs a crash before the
                                 // asynchronous commit notification reached its local journal.
-                                for root in allowed.lock().unwrap().iter() {
+                                let roots = allowed.lock().unwrap().clone();
+                                for root in &roots {
                                     if root.join("ampdj/library-events.key").is_file()
                                         && let Err(error) = outbox.invalidate(root)
                                     {
@@ -499,7 +555,13 @@ impl Publisher {
                                     target
                                 }
                             };
-                            publish(&agent, &http, &target, &pending)
+                            let pinned = pin_named_target(&target)?;
+                            if pinned.base != target.base {
+                                outbox.targets.retain(|(root, _)| root != &pending.root);
+                                outbox.targets.push((pending.root.clone(), pinned.clone()));
+                                outbox.save(&path)?;
+                            }
+                            publish(&agent, &http, &pinned, &pending)
                         })();
                         match attempt {
                             Ok(()) => {
@@ -561,6 +623,45 @@ impl Drop for Publisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_private_hostname_is_pinned_without_asking_for_an_ip() {
+        let base = pin_named_base_with("http://OFFICECOMP:8787", |host, port| {
+            assert_eq!(host, "officecomp");
+            assert_eq!(port, 8787);
+            Ok(vec!["192.168.1.25:8787".parse().unwrap()])
+        })
+        .unwrap();
+        assert_eq!(base, "http://192.168.1.25:8787");
+        assert!(private_base(&base).is_ok());
+    }
+    #[test]
+    fn named_authority_rejects_public_mixed_and_changed_port_routes() {
+        for routes in [
+            vec!["203.0.113.9:8787"],
+            vec!["192.168.1.25:8787", "203.0.113.9:8787"],
+            vec!["192.168.1.25:80"],
+            vec![],
+        ] {
+            assert!(
+                pin_named_base_with("http://officecomp:8787", |_, _| Ok(routes
+                    .into_iter()
+                    .map(|a| a.parse().unwrap())
+                    .collect()))
+                .is_err()
+            );
+        }
+        for base in [
+            "http://user:secret@officecomp:8787",
+            "http://officecomp:8787/music",
+            "http://officecomp:8787/?token=secret",
+        ] {
+            assert!(
+                pin_named_base_with(base, |_, _| panic!("Invalid origins must never resolve"))
+                    .is_err()
+            );
+        }
+    }
+
     fn pending() -> Pending {
         Pending {
             root: "/music".into(),

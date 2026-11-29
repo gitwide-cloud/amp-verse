@@ -49,16 +49,21 @@ fn network_host() -> String {
         .unwrap_or_else(|_| "PC-LAN-IP".into())
 }
 
+fn remote_access_launcher(ui: &mut egui::Ui) -> egui::Response {
+    let button = ui.button("Remote / Web UI");
+    if button.clicked() {
+        // Context data takes a write lock. Read the viewport before entering it.
+        let owner = ui.ctx().viewport_id();
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::unique("remote-access-owner"), owner);
+        });
+    }
+    button
+}
+
 impl Player {
     pub(super) fn remote_access_button(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Remote / Web UI").clicked() {
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    egui::Id::unique("remote-access-owner"),
-                    ui.ctx().viewport_id(),
-                )
-            });
-        }
+        let _ = remote_access_launcher(ui);
     }
     pub(super) fn remote_access_window(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("remote-access-owner");
@@ -199,6 +204,45 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clicking_remote_launcher_opens_its_viewport_without_blocking_the_ui() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            let ctx = egui::Context::default();
+            let mut point = egui::Pos2::ZERO;
+            for frame in 0..4 {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640., 480.),
+                    )),
+                    ..Default::default()
+                };
+                input.events.push(egui::Event::PointerMoved(point));
+                if frame == 2 || frame == 3 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 2,
+                        modifiers: Default::default(),
+                    });
+                }
+                let _ = ctx.run_ui(input, |ui| {
+                    point = remote_access_launcher(ui).rect.center();
+                });
+            }
+            let owner = ctx.viewport_id();
+            let opened = ctx.data(|data| {
+                data.get_temp::<egui::ViewportId>(egui::Id::unique("remote-access-owner"))
+            });
+            tx.send(opened == Some(owner)).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .expect("Remote launcher re-entered the Context lock and blocked its UI")
+        );
+        worker.join().unwrap();
+    }
     #[test]
     fn browser_links_use_reachable_loopback_and_preserve_ports() {
         assert_eq!(
