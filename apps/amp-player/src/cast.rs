@@ -1,6 +1,8 @@
 //! Native Cast dashboard. The independent server owns broadcasting, not this viewport.
 use eframe::egui;
 use serde::Deserialize;
+#[path = "cast_identity.rs"]
+mod identity;
 use std::{sync::mpsc, time::Duration};
 
 #[derive(Default, Deserialize)]
@@ -19,6 +21,8 @@ struct Status {
     password_required: bool,
     #[serde(default)]
     capabilities: serde_json::Value,
+    #[serde(default)]
+    casting: Option<identity::Casting>,
 }
 #[derive(Deserialize)]
 struct Track {
@@ -182,6 +186,7 @@ enum Command {
     Refresh,
     Play(String),
     Share,
+    ReceiverState(ReceiverReport),
 }
 struct Update {
     generation: u64,
@@ -209,6 +214,13 @@ pub struct Dashboard {
     tx: Option<mpsc::Sender<Command>>,
     rx: Option<mpsc::Receiver<Update>>,
     snapshot: Option<Snapshot>,
+    last_snapshot_at: Option<std::time::Instant>,
+    station_routes: Vec<RouteProbe>,
+    station_routes_rx: Option<mpsc::Receiver<RouteProbe>>,
+    last_route_poll: Option<std::time::Instant>,
+    receiver_sender_id: String,
+    last_receiver_report: Option<std::time::Instant>,
+    reported_receiver: Option<String>,
     busy: bool,
     message: String,
     last_poll_error: Option<String>,
@@ -260,6 +272,20 @@ impl Default for Dashboard {
             tx: None,
             rx: None,
             snapshot: None,
+            last_snapshot_at: None,
+            station_routes: Vec::new(),
+            station_routes_rx: None,
+            last_route_poll: None,
+            receiver_sender_id: format!(
+                "desktop-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ),
+            last_receiver_report: None,
+            reported_receiver: None,
             busy: false,
             last_poll_error: None,
             message:
@@ -509,6 +535,13 @@ impl Dashboard {
                                 .collect::<String>();
                             client.control(&format!("smart/playlists/{id}/play"))
                         }
+                        Command::ReceiverState(ref report) => {
+                            // Optional status publication never changes station playback,
+                            // never shares credentials with another discovered endpoint,
+                            // and does not make a receiver monitor error a player error.
+                            let _ = client.report_receiver(report);
+                            continue;
+                        }
                         Command::Share => client.control("smart/enable"),
                         _ => Ok(()),
                     };
@@ -563,6 +596,7 @@ impl Dashboard {
         }
     }
     pub fn poll(&mut self) {
+        self.report_verified_receiver();
         self.google.poll();
         if let Some(receiver) = &mut self.radio {
             let status = receiver.status();
@@ -582,6 +616,8 @@ impl Dashboard {
                         format!("Found {} servers. Choose one to connect.", servers.len())
                     };
                     self.servers = servers;
+                    self.station_routes.clear();
+                    self.last_route_poll = None;
                 }
                 Err(e) => self.message = e,
             }
@@ -607,6 +643,7 @@ impl Dashboard {
                         self.listen_after_play = false;
                         self.message = error;
                     }
+                    self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
                 Err(error) => {
@@ -782,6 +819,7 @@ impl Dashboard {
         sidebar: bool,
     ) {
         self.poll();
+        self.poll_station_routes();
         if self.listen_after_play
             && !self.busy
             && self.snapshot.as_ref().is_some_and(|s| s.status.running)
@@ -890,12 +928,39 @@ impl Dashboard {
                 });
                 let mut chosen = None;
                 for server in &self.servers {
-                    if ui
-                        .button(format!("{} · Connect", server.info.name))
-                        .clicked()
-                    {
-                        chosen = Some(server.address.clone());
-                    }
+                    crate::skin::panel(ui, false, |ui| {
+                        if ui
+                            .button(format!("{} · Connect", server.info.name))
+                            .clicked()
+                        {
+                            chosen = Some(server.address.clone());
+                        }
+                        if let Some(route) = self.station_routes.iter().find(|route| {
+                            route.address == server.address
+                                && route.server_id == server.info.server_id
+                                && route.station_id == server.info.station_id
+                                && route.checked_at.elapsed() <= Duration::from_secs(12)
+                        }) && let Some(casting) = &route.casting
+                        {
+                            render_cast_route(
+                                ui,
+                                casting,
+                                &route.server_id,
+                                &route.station_id,
+                                route.running,
+                                &route.address,
+                                true,
+                            );
+                        }
+                        if let Some((source, receiver)) = self.dlna.active_route()
+                            && source == server.address
+                        {
+                            ui.colored_label(
+                                egui::Color32::LIGHT_GREEN,
+                                format!("● DLNA → {receiver}"),
+                            );
+                        }
+                    });
                 }
                 if let Some(address) = chosen {
                     self.address = address;
@@ -1057,6 +1122,45 @@ impl Dashboard {
             ui.set_min_width(ui.available_width());
             ui.heading("Station Status");
             if let Some(snapshot) = &self.snapshot {
+                let fresh = self
+                    .last_snapshot_at
+                    .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(12));
+                if let Some(casting) = &snapshot.status.casting {
+                    render_cast_route(
+                        ui,
+                        casting,
+                        &snapshot.status.server_id,
+                        &snapshot.status.station_id,
+                        snapshot.status.running,
+                        &self.connected_address,
+                        fresh,
+                    );
+                }
+                if let Some((source, receiver)) = self.dlna.active_route()
+                    && source == self.connected_address
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(egui::Color32::LIGHT_GREEN, "● DLNA");
+                        let host = snapshot
+                            .status
+                            .casting
+                            .as_ref()
+                            .map(|c| c.host_label.as_str())
+                            .unwrap_or("Connected player");
+                        ui.label(format!("{host} → {receiver}"));
+                        if fresh
+                            && ui.button("Control source").clicked()
+                            && let Some(casting) = &snapshot.status.casting
+                            && let Some(url) = casting.control_url(
+                                &self.connected_address,
+                                &snapshot.status.server_id,
+                                &snapshot.status.station_id,
+                            )
+                        {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    });
+                }
                 ui.label(format!(
                     "{} songs · {} listeners",
                     snapshot.status.tracks, snapshot.status.listeners
@@ -1533,5 +1637,238 @@ mod tests {
             .unwrap();
         dashboard.poll();
         assert_eq!(dashboard.message, "Server rejected user command");
+    }
+}
+
+struct RouteProbe {
+    address: String,
+    server_id: String,
+    station_id: String,
+    casting: Option<identity::Casting>,
+    running: bool,
+    checked_at: std::time::Instant,
+}
+
+fn station_route(server: &amp_core::discovery::Found) -> RouteProbe {
+    use std::io::Read;
+    let casting = (|| {
+        let client = Client::new(&server.address, String::new()).ok()?;
+        let mut response = client
+            .agent
+            .get(format!("{}/api/status", client.base))
+            .call()
+            .ok()?;
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > 65536 {
+            return None;
+        }
+        let status: Status = serde_json::from_slice(&bytes).ok()?;
+        if status.server_id != server.info.server_id || status.station_id != server.info.station_id
+        {
+            return None;
+        }
+        let casting = status.casting?;
+        if !casting.bound_to(&status.server_id, &status.station_id) {
+            return None;
+        }
+        Some((casting, status.running))
+    })();
+    let (casting, running) = casting.map_or((None, false), |(c, r)| (Some(c), r));
+    RouteProbe {
+        address: server.address.clone(),
+        server_id: server.info.server_id.clone(),
+        station_id: server.info.station_id.clone(),
+        casting,
+        running,
+        checked_at: std::time::Instant::now(),
+    }
+}
+
+impl Dashboard {
+    fn poll_station_routes(&mut self) {
+        let mut disconnected = false;
+        if let Some(rx) = &self.station_routes_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(route) => {
+                        if self.servers.iter().any(|s| {
+                            s.address == route.address
+                                && s.info.server_id == route.server_id
+                                && s.info.station_id == route.station_id
+                        }) {
+                            self.station_routes
+                                .retain(|old| old.address != route.address);
+                            self.station_routes.push(route);
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                }
+            }
+        }
+        if disconnected {
+            self.station_routes_rx = None;
+        }
+        if self.servers.is_empty()
+            || self.station_routes_rx.is_some()
+            || self
+                .last_route_poll
+                .is_some_and(|time| time.elapsed() < Duration::from_secs(8))
+        {
+            return;
+        }
+        let servers: Vec<_> = self.servers.iter().take(16).cloned().collect();
+        let (tx, rx) = mpsc::channel();
+        self.station_routes_rx = Some(rx);
+        self.last_route_poll = Some(std::time::Instant::now());
+        std::thread::spawn(move || {
+            std::thread::scope(|scope| {
+                for lane in 0..4 {
+                    let servers = &servers;
+                    let tx = tx.clone();
+                    scope.spawn(move || {
+                        for server in servers.iter().skip(lane).step_by(4) {
+                            if tx.send(station_route(server)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+        });
+    }
+}
+
+fn render_cast_route(
+    ui: &mut egui::Ui,
+    casting: &identity::Casting,
+    server: &str,
+    station: &str,
+    running: bool,
+    address: &str,
+    fresh: bool,
+) {
+    if !casting.bound_to(server, station) || casting.outputs.is_empty() {
+        return;
+    }
+    for output in &casting.outputs {
+        let Some(protocol) = output.label() else {
+            continue;
+        };
+        ui.horizontal_wrapped(|ui| {
+            if fresh && running && output.active() {
+                ui.colored_label(egui::Color32::LIGHT_GREEN, format!("● {protocol}"));
+            } else {
+                ui.weak(format!(
+                    "{protocol} · {}",
+                    if fresh {
+                        output.state.as_str()
+                    } else {
+                        "Status unavailable"
+                    }
+                ));
+            }
+            ui.label(format!("{} → {}", casting.host_label, output.receiver_name));
+            if fresh
+                && let Some(url) = casting.control_url(address, server, station)
+                && ui.button("Control source").clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
+    }
+    ui.weak(format!("Playing from {}", casting.source_label));
+}
+
+struct ReceiverReport {
+    address: String,
+    server_id: String,
+    station_id: String,
+    sender_id: String,
+    receiver_name: String,
+    playing: bool,
+}
+impl Client {
+    fn report_receiver(&self, report: &ReceiverReport) -> Result<(), String> {
+        if self.base != format!("http://{}", report.address) {
+            return Ok(());
+        }
+        let identity = self
+            .identity
+            .lock()
+            .map_err(|_| "Station identity lock failed")?
+            .clone();
+        if identity.as_ref() != Some(&(report.server_id.clone(), report.station_id.clone())) {
+            return Ok(());
+        }
+        self.agent.post(format!("{}/api/casting/receiver-state",self.base))
+            .header("x-amp-password", &self.password)
+            .header("x-amp-server", &report.server_id)
+            .header("x-amp-station", &report.station_id)
+            .send_json(serde_json::json!({"protocol":"dlna","sender_id":report.sender_id,
+                "receiver_name":report.receiver_name,"state":if report.playing {"playing"} else {"unconfirmed"},
+                "confirmed_active":report.playing}))
+            .map_err(failure)?;
+        Ok(())
+    }
+}
+impl Dashboard {
+    fn report_verified_receiver(&mut self) {
+        if self
+            .last_receiver_report
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if !self
+            .last_snapshot_at
+            .is_some_and(|at| at.elapsed() <= Duration::from_secs(12))
+        {
+            return;
+        }
+        let Some(casting) = &snapshot.status.casting else {
+            return;
+        };
+        if !casting.bound_to(&snapshot.status.server_id, &snapshot.status.station_id) {
+            return;
+        }
+        let current = self
+            .dlna
+            .active_route()
+            .filter(|(address, _)| *address == self.connected_address)
+            .map(|(_, receiver)| receiver.to_owned());
+        let Some(receiver_name) = current
+            .as_ref()
+            .or(self.reported_receiver.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        let report = ReceiverReport {
+            address: self.connected_address.clone(),
+            server_id: snapshot.status.server_id.clone(),
+            station_id: snapshot.status.station_id.clone(),
+            sender_id: self.receiver_sender_id.clone(),
+            receiver_name,
+            playing: current.is_some(),
+        };
+        if let Some(tx) = &self.tx
+            && tx.send(Command::ReceiverState(report)).is_ok()
+        {
+            self.last_receiver_report = Some(std::time::Instant::now());
+            self.reported_receiver = current;
+        }
     }
 }
