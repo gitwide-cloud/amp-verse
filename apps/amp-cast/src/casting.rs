@@ -91,7 +91,16 @@ struct Report {
 struct Lease {
     report: Report,
     seen: Instant,
+    expiry: Option<tokio::task::JoinHandle<()>>,
 }
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(expiry) = self.expiry.take() {
+            expiry.abort();
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Leases {
     senders: HashMap<String, Lease>,
@@ -126,13 +135,18 @@ impl Leases {
         if !self.senders.contains_key(&report.sender_id) && self.senders.len() >= 16 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        self.senders
-            .insert(report.sender_id.clone(), Lease { report, seen: now });
+        self.senders.insert(
+            report.sender_id.clone(),
+            Lease {
+                report,
+                seen: now,
+                expiry: None,
+            },
+        );
         Ok(())
     }
     fn outputs(&mut self, now: Instant) -> Vec<Value> {
-        self.prune(now);
-        self.senders.values().map(|lease| json!({
+        self.senders.values().filter(|lease|now.saturating_duration_since(lease.seen)<LEASE_TTL).map(|lease| json!({
             "protocol":"dlna","receiver_name":lease.report.receiver_name,
             "state":lease.report.state,
             "confirmed_active":lease.report.state == "playing" && lease.report.confirmed_active,
@@ -161,15 +175,44 @@ async fn receiver_state(
     {
         return StatusCode::UNAUTHORIZED;
     }
-    match cast
-        .casting_leases
-        .lock()
-        .unwrap()
-        .report(report, Instant::now())
-    {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(code) => code,
+    let now = Instant::now();
+    let sender = report.sender_id.clone();
+    let mut leases = cast.casting_leases.lock().unwrap();
+    let before = leases.outputs(now);
+    if let Err(code) = leases.report(report, now) {
+        return code;
     }
+    let changed = before != leases.outputs(now);
+    let weak_leases = Arc::downgrade(&cast.casting_leases);
+    let weak_events = Arc::downgrade(&cast.status_events);
+    let slot = sender.clone();
+    let expiry = tokio::spawn(async move {
+        // This is a real lease expiry deadline, not a repeated status probe.
+        tokio::time::sleep_until(tokio::time::Instant::from_std(now + LEASE_TTL)).await;
+        let Some(leases) = weak_leases.upgrade() else {
+            return;
+        };
+        let mut leases = leases.lock().unwrap();
+        if leases
+            .senders
+            .get(&sender)
+            .is_some_and(|lease| lease.seen == now)
+        {
+            leases.senders.remove(&sender);
+            drop(leases);
+            if let Some(events) = weak_events.upgrade() {
+                events.publish(super::status_events::Topic::Status);
+            }
+        }
+    });
+    // One deadline per bounded sender; replacing a report cancels its old deadline.
+    leases.senders.get_mut(&slot).unwrap().expiry = Some(expiry);
+    drop(leases);
+    if changed {
+        cast.status_events
+            .publish(super::status_events::Topic::Status);
+    }
+    StatusCode::NO_CONTENT
 }
 #[cfg(test)]
 mod tests {

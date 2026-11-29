@@ -145,7 +145,7 @@ async fn bootstrap(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
     if !cast.authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(json!({"password_required":cast.password.is_some(),"browser_session_persistent":cast.config_dir.lock().unwrap().is_some(),"library_id":cast.library_id,"server_name":cast.station_name,"smart_playlist_template":amp_core::show::Settings::default().playlists.into_iter().next(),"tracks":cast.tracks.len(),"capabilities":{"library":true,"server_output_control":true,"preparation":true,"waveform":true,"lab_export":true,"playlists":true,"smart_playlists":true,"google_cast":true,"google_cast_server_owned":true,"dj":false,"stems":false,"arrangement":false},"modules":[{"id":"library","available":true},{"id":"preparation","available":true},{"id":"lab","available":true},{"id":"dj","available":false},{"id":"stems","available":false},{"id":"arrangement","available":false}]})).into_response()
+    Json(json!({"password_required":cast.password.is_some(),"browser_session_persistent":cast.config_dir.lock().unwrap().is_some(),"library_id":cast.library_id,"server_name":cast.station_name,"smart_playlist_template":amp_core::show::Settings::default().playlists.into_iter().next(),"tracks":cast.tracks.len(),"capabilities":{"status_events":1,"library":true,"server_output_control":true,"preparation":true,"waveform":true,"lab_export":true,"playlists":true,"smart_playlists":true,"google_cast":true,"google_cast_server_owned":true,"dj":false,"stems":false,"arrangement":false},"modules":[{"id":"library","available":true},{"id":"preparation","available":true},{"id":"lab","available":true},{"id":"dj","available":false},{"id":"stems","available":false},{"id":"arrangement","available":false}]})).into_response()
 }
 async fn tracks(
     State(cast): State<Arc<Cast>>,
@@ -431,6 +431,8 @@ async fn waveform(
         }
         s.waves.insert(key.clone(), json!({"state":"pending"}));
     }
+    let events = cast.status_events.clone();
+    events.publish(status_events::Topic::Tasks);
     tokio::task::spawn_blocking(move || {
         let result = (|| -> Result<Value, String> {
             let pcm = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
@@ -492,6 +494,7 @@ async fn waveform(
             key,
             result.unwrap_or_else(|e| json!({"state":"error","error":e})),
         );
+        events.publish(status_events::Topic::Tasks);
     });
     (StatusCode::ACCEPTED, Json(json!({"state":"pending"}))).into_response()
 }
@@ -565,6 +568,8 @@ async fn export(
     }
     let output = config.join("downloads/exports").join(format!("{id}.mp3"));
     let job_id = id.clone();
+    let events = cast.status_events.clone();
+    events.publish(status_events::Topic::Tasks);
     tokio::task::spawn_blocking(move || {
         let result = (|| -> Result<(), String> {
             std::fs::create_dir_all(output.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -620,6 +625,7 @@ async fn export(
             let _ = std::fs::remove_file(&output);
         }
         store().lock().unwrap().jobs.insert(key,match result{Ok(())=>json!({"id":job_id,"state":"ready","url":format!("/api/studio/exports/{job_id}/audio")}),Err(e)=>json!({"id":job_id,"state":"error","error":e})});
+        events.publish(status_events::Topic::Tasks);
     });
     (
         StatusCode::ACCEPTED,

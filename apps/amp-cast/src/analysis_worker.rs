@@ -32,22 +32,29 @@ pub struct Worker {
     pub pause_for_radio: AtomicBool,
     started: AtomicBool,
     stopped: AtomicBool,
-    progress: Mutex<Progress>,
+    progress: crate::status_events::Tracked<Progress>,
     host: Arc<Mutex<std::sync::Weak<crate::Cast>>>,
     signals: Mutex<Signals>,
     changed: Condvar,
 }
 impl Worker {
+    pub(crate) fn attach_events(&self, hub: &Arc<crate::status_events::Hub>) {
+        self.progress.attach(hub);
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             enabled: AtomicBool::new(false),
             pause_for_radio: AtomicBool::new(true),
             started: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
-            progress: Mutex::new(Progress {
-                refresh_mode: "events".into(),
-                ..Progress::default()
-            }),
+            progress: crate::status_events::Tracked::detached(
+                Progress {
+                    refresh_mode: "events".into(),
+                    ..Progress::default()
+                },
+                crate::status_events::Topic::Status,
+            ),
             host: Default::default(),
             signals: Default::default(),
             changed: Condvar::new(),

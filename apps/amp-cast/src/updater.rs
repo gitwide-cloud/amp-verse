@@ -2,16 +2,34 @@
 use super::*;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
-#[derive(Default)]
 pub struct Updater {
     busy: AtomicBool,
     cancel: AtomicBool,
-    state: std::sync::Mutex<Value>,
+    state: status_events::Tracked<Value>,
     committed: AtomicBool,
     pub exit: tokio::sync::Notify,
     #[cfg(target_os = "linux")]
     handoff: std::sync::Mutex<Option<std::process::Command>>,
 }
+impl Default for Updater {
+    fn default() -> Self {
+        Self {
+            busy: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            state: status_events::Tracked::detached(Value::Null, status_events::Topic::Update),
+            committed: AtomicBool::new(false),
+            exit: tokio::sync::Notify::new(),
+            #[cfg(target_os = "linux")]
+            handoff: std::sync::Mutex::new(None),
+        }
+    }
+}
+impl Updater {
+    pub(crate) fn attach_events(&self, hub: &Arc<status_events::Hub>) {
+        self.state.attach(hub);
+    }
+}
+
 fn available() -> bool {
     std::env::current_exe()
         .ok()
@@ -56,7 +74,9 @@ async fn cancel(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
         )
             .into_response();
     }
-    cast.updater.cancel.store(true, Ordering::Relaxed);
+    if !cast.updater.cancel.swap(true, Ordering::Relaxed) {
+        cast.status_events.publish(status_events::Topic::Update);
+    }
     Json(json!({"status":"Cancelling update; installed files are retained"})).into_response()
 }
 async fn install(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
@@ -82,6 +102,7 @@ async fn install(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response 
         }
         if !cast.updater.committed.load(Ordering::SeqCst) {
             cast.updater.busy.store(false, Ordering::SeqCst);
+            cast.status_events.publish(status_events::Topic::Update);
         }
     });
     (

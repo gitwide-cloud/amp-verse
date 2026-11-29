@@ -67,21 +67,39 @@ async fn start_live(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respon
     let owner = token.clone();
     let worker = cast.clone();
     station.worker = Some(tokio::spawn(async move {
+        let mut activity = worker.station.activity();
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            activity.borrow_and_update();
+            let deadline = {
+                let station = worker.station.lock().await;
+                if station.live_token.as_deref() != Some(&owner) {
+                    break;
+                }
+                station
+                    .live_seen
+                    .map(|seen| {
+                        tokio::time::Instant::from_std(seen + std::time::Duration::from_secs(8))
+                    })
+                    .unwrap_or_else(tokio::time::Instant::now)
+            };
+            tokio::select! {
+                result=activity.changed()=>{if result.is_err(){break;}continue;},
+                _=tokio::time::sleep_until(deadline)=>{},
+            }
             let mut station = worker.station.lock().await;
             if station.live_token.as_deref() != Some(&owner) {
                 break;
             }
             if station
                 .live_seen
-                .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(8))
+                .is_none_or(|seen| seen.elapsed() >= std::time::Duration::from_secs(8))
             {
                 station.running = false;
-                // Retain this owner token briefly for guarded reconnection. Explicit stop,
-                // another owner, and radio playback still invalidate automatic resume.
+                // Retain the owner token for the existing guarded resume contract.
                 station.audio_ready = false;
                 station.error = Some("Live DJ sender disconnected".into());
+                worker.analysis.wake(false, false);
+                worker.ingest_analysis.wake(false);
                 break;
             }
         }

@@ -21,9 +21,13 @@ pub(super) struct Worker {
     retry: AtomicBool,
     wake: tokio::sync::Notify,
     queue: StdMutex<Option<Queue>>,
-    progress: StdMutex<Progress>,
+    progress: crate::status_events::Tracked<Progress>,
 }
 impl Worker {
+    pub(crate) fn attach_events(&self, hub: &Arc<crate::status_events::Hub>) {
+        self.progress.attach(hub);
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             started: AtomicBool::new(false),
@@ -31,7 +35,10 @@ impl Worker {
             retry: AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
             queue: StdMutex::new(None),
-            progress: StdMutex::new(Progress::default()),
+            progress: crate::status_events::Tracked::detached(
+                Progress::default(),
+                crate::status_events::Topic::Status,
+            ),
         })
     }
     pub fn snapshot(&self) -> Progress {

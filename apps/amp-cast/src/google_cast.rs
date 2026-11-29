@@ -72,7 +72,7 @@ impl Default for View {
     }
 }
 struct Shared {
-    view: StdMutex<View>,
+    view: status_events::Tracked<View>,
     cancel: AtomicBool,
     valid: AtomicBool,
     done: AtomicBool,
@@ -417,13 +417,17 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         );
     }
     let shared = Arc::new(Shared {
-        view: StdMutex::new(View {
-            state: "connecting".into(),
-            controller_active: true,
-            device: Some(device.name.clone()),
-            message: "Connecting to the selected Google speaker.".into(),
-            ..View::default()
-        }),
+        view: status_events::Tracked::new(
+            View {
+                state: "connecting".into(),
+                controller_active: true,
+                device: Some(device.name.clone()),
+                message: "Connecting to the selected Google speaker.".into(),
+                ..View::default()
+            },
+            &c.status_events,
+            status_events::Topic::Status,
+        ),
         cancel: AtomicBool::new(false),
         valid: AtomicBool::new(true),
         done: AtomicBool::new(false),
@@ -434,6 +438,7 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         shared: shared.clone(),
         token,
     });
+    c.status_events.publish(status_events::Topic::Status);
     std::thread::spawn(move || {
         let result = control(device, url, shared.clone());
         shared.valid.store(false, Relaxed);
@@ -828,7 +833,11 @@ mod tests {
     use tower::ServiceExt;
     fn shared() -> Arc<Shared> {
         Arc::new(Shared {
-            view: StdMutex::new(View::default()),
+            view: status_events::Tracked::new(
+                View::default(),
+                &status_events::Hub::new(),
+                status_events::Topic::Status,
+            ),
             cancel: AtomicBool::new(false),
             valid: AtomicBool::new(true),
             done: AtomicBool::new(false),

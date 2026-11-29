@@ -19,6 +19,7 @@ impl Output {
     pub(super) fn spawn(
         mut command: Command,
         mut receiver: broadcast::Receiver<Bytes>,
+        events: Arc<status_events::Hub>,
     ) -> std::io::Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
@@ -58,6 +59,7 @@ impl Output {
                     Err(broadcast::error::TryRecvError::Closed) => break,
                 }
             }
+            events.publish(status_events::Topic::Status);
         });
         Ok(Self {
             child,
@@ -144,8 +146,9 @@ mod tests {
         let mut command = Command::new("sh");
         #[cfg(not(windows))]
         command.args(["-c", "exit 1"]);
-        *cast.server_output.lock().unwrap() =
-            Some(Output::spawn(command, cast.audio.subscribe()).unwrap());
+        *cast.server_output.lock().unwrap() = Some(
+            Output::spawn(command, cast.audio.subscribe(), cast.status_events.clone()).unwrap(),
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while station_control::output_running(&cast) {
             assert!(std::time::Instant::now() < deadline);
@@ -162,7 +165,7 @@ mod tests {
     fn idle_and_stalled_input_are_cancelled_and_children_reaped() {
         for stalled in [false, true] {
             let (tx, rx) = broadcast::channel(8);
-            let mut output = Output::spawn(idle_process(), rx).unwrap();
+            let mut output = Output::spawn(idle_process(), rx, status_events::Hub::new()).unwrap();
             if stalled {
                 tx.send(Bytes::from(vec![0; 2 * 1024 * 1024])).unwrap();
             }

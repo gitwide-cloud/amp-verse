@@ -186,6 +186,7 @@ pub(super) fn stop_output(cast: &Cast) {
     *cast.server_output_error.lock().unwrap() = None;
     if let Some(mut output) = cast.server_output.lock().unwrap().take() {
         output.stop();
+        cast.status_events.publish(status_events::Topic::Status);
     }
 }
 pub(super) fn output_running(cast: &Cast) -> bool {
@@ -265,8 +266,8 @@ pub(super) async fn output_start_unlocked(cast: Arc<Cast>) -> Response {
         "-i",
         "pipe:0",
     ]);
-    match server_output::Output::spawn(command,cast.audio.subscribe()) {
-        Ok(output)=>{*cast.server_output.lock().unwrap()=Some(output);*cast.server_output_error.lock().unwrap()=None;StatusCode::NO_CONTENT.into_response()},
+    match server_output::Output::spawn(command,cast.audio.subscribe(),cast.status_events.clone()) {
+        Ok(output)=>{*cast.server_output.lock().unwrap()=Some(output);*cast.server_output_error.lock().unwrap()=None;cast.status_events.publish(status_events::Topic::Status);StatusCode::NO_CONTENT.into_response()},
         Err(_)=>(StatusCode::SERVICE_UNAVAILABLE,"Server speakers could not start. Check FFplay and the server audio device, or select This device.").into_response(),
     }
 }

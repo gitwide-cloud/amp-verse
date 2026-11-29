@@ -93,6 +93,9 @@ impl Catalog {
         }
         self.events.start_external(&next.root);
         *self.current.write().unwrap() = (next.clone(), app);
+        next.status_events.follow(&next);
+        next.status_events
+            .publish(super::status_events::Topic::Status);
         self.events.ready();
         next.ingest_analysis.start(self);
         if let Some((workers, interval, pause_for_radio)) = *self.analysis_options.lock().unwrap() {
@@ -133,6 +136,9 @@ impl Catalog {
         let next = Arc::new(next);
         let app = super::router(next.clone());
         next.analysis.follow(&next);
+        next.status_events.follow(&next);
+        next.status_events
+            .publish(super::status_events::Topic::Status);
         *self.current.write().unwrap() = (next, app);
         self.events
             .publish(if added > 0 { "catalog" } else { "preparation" });
@@ -153,7 +159,7 @@ impl Catalog {
                     if public_audio && [("x-amp-server", &cast.server_id), ("x-amp-station", &cast.station_id)].iter().any(|(key, expected)| request.headers().get(*key).is_some_and(|v| v.to_str().ok() != Some(expected.as_str()))) {
                         return Ok(StatusCode::CONFLICT.into_response());
                     }
-                    if !public_audio && !matches!(path, "/api/status" | "/api/playlist" | "/listen.mp3" | "/amp-protected.mp3") && !cast.authorized(request.headers()) {
+                    if !public_audio && !matches!(path, "/api/status" | "/api/status/events" | "/api/playlist" | "/listen.mp3" | "/amp-protected.mp3") && !cast.authorized(request.headers()) {
                         return Ok(StatusCode::UNAUTHORIZED.into_response());
                     }
                     let failed = host.failed.load(std::sync::atomic::Ordering::Relaxed);
