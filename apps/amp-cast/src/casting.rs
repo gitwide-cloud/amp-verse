@@ -51,8 +51,8 @@ fn host_label() -> String {
 pub(super) fn summary(cast: &Cast, station: &Station) -> Value {
     let mut outputs: Vec<_> = cast.google_cast.public_output().into_iter().collect();
     outputs.extend(cast.casting_leases.lock().unwrap().outputs(Instant::now()));
-    let uploaded = station.source == "live_dj" && station.live_token.is_some();
-    let player = station.source == "live_dj" && !uploaded;
+    let uploaded = station.source == "live_dj";
+    let player = station.source == "player_queue";
     let source_label = if uploaded {
         "Live DJ master".into()
     } else if player {

@@ -486,6 +486,53 @@ mod tests {
         assert_eq!(station.current_index, Some(7));
     }
     #[tokio::test]
+    async fn public_casting_status_is_read_only_and_has_no_false_output() {
+        let root = tempfile::tempdir().unwrap();
+        let cast = Cast::with_identity(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            Some("secret".into()),
+            "server-a".into(),
+            "station-a".into(),
+            "Office radio".into(),
+        );
+        {
+            let mut station = cast.station.lock().await;
+            station.source = "player_queue".into();
+            station.running = true;
+            station.current_index = Some(7);
+            station.generation = 42;
+        }
+        let response = router(cast.clone())
+            .oneshot(Request::get("/api/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status["casting"]["owner_server_id"], "server-a");
+        assert_eq!(status["casting"]["owner_station_id"], "station-a");
+        assert_eq!(status["casting"]["control_target"], "player");
+        assert_eq!(status["casting"]["source_kind"], "player");
+        assert_eq!(status["casting"]["outputs"], serde_json::json!([]));
+        let mut station = cast.station.lock().await;
+        assert!(station.running);
+        assert_eq!(station.current_index, Some(7));
+        assert_eq!(station.generation, 42);
+        station.source = "live_dj".into();
+        let unknown_owner = casting::summary(&cast, &station);
+        assert_eq!(unknown_owner["source_kind"], "live_dj");
+        assert_eq!(unknown_owner["source_label"], "Live DJ master");
+        assert_eq!(unknown_owner["control_target"], "station");
+        station.live_token = Some("private-upload-token".into());
+        let uploaded = casting::summary(&cast, &station);
+        assert_eq!(uploaded["source_kind"], "live_dj");
+        assert_eq!(uploaded["control_target"], "station");
+        assert!(!uploaded.to_string().contains("private-upload-token"));
+    }
+    #[tokio::test]
     async fn password_control_and_public_listener() {
         let app = app(Some("secret".into()));
         let response = app
