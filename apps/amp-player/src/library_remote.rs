@@ -200,6 +200,7 @@ impl Remote {
         });
     }
     fn connect(&mut self, mut selected: Host) {
+        self.sought = true;
         if self.busy {
             return;
         }
