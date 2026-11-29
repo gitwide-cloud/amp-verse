@@ -5,10 +5,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.TextView;
+import androidx.appcompat.widget.AppCompatTextView;
 
 /** Small status marker. The source/receiver route belongs in text, never inside this pill. */
-final class CastBadgeView extends TextView {
+final class CastBadgeView extends AppCompatTextView {
     CastBadgeView(Context context){
         super(context);
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT);
