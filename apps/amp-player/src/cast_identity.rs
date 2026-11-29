@@ -461,3 +461,154 @@ impl Dashboard {
         ));
     }
 }
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+    use std::io::{BufRead, Read, Write};
+
+    fn api_fixture(
+        server: &'static str,
+        requests: usize,
+    ) -> (
+        String,
+        mpsc::Receiver<serde_json::Value>,
+        std::thread::JoinHandle<usize>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        listener.set_nonblocking(true).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let task = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(16);
+            let mut posts = 0;
+            for _ in 0..requests {
+                let (mut stream, _) = loop {
+                    match listener.accept() {
+                        Ok(value) => break value,
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(Duration::from_millis(5))
+                        }
+                        Err(error) => panic!("status publication request did not arrive: {error}"),
+                    }
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut headers = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    assert!(!line.is_empty() && headers.len() < 8192);
+                    if let Some((key, value)) = line.split_once(':')
+                        && key.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                    headers.push_str(&line.to_ascii_lowercase());
+                }
+                if first.starts_with("GET /api/status ") {
+                    assert!(
+                        !headers.contains("x-amp-password"),
+                        "identity probe must not transmit the saved access code"
+                    );
+                    let body=serde_json::json!({"server_id":server,"station_id":"t","library_id":null,"running":true,"now_playing":null,"error":null,"tracks":1,"listeners":0,"password_required":true,"capabilities":{},"casting":{"version":1,"owner_server_id":server,"owner_station_id":"t","host_label":"Office","source_label":"R&B","control_target":"station","outputs":[]}}).to_string();
+                    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+                    if server != "s" {
+                        let _ = tx.send(serde_json::json!({"probe":true}));
+                    }
+                } else {
+                    assert!(
+                        first.starts_with("POST /api/casting/receiver-state "),
+                        "publisher must not call any audio action: {first}"
+                    );
+                    assert!(headers.contains("x-amp-password: fixture-code"));
+                    assert!(
+                        headers.contains("x-amp-server: s") && headers.contains("x-amp-station: t")
+                    );
+                    assert!(length <= 4096);
+                    let mut bytes = vec![0; length];
+                    reader.read_exact(&mut bytes).unwrap();
+                    let body = serde_json::from_slice(&bytes).unwrap();
+                    write!(
+                        stream,
+                        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    tx.send(body).unwrap();
+                    posts += 1;
+                }
+            }
+            posts
+        });
+        (address, rx, task)
+    }
+    #[test]
+    fn publication_continues_without_window_frames_or_current_browsing_source() {
+        let (address, events, server) = api_fixture("s", 4);
+        let (owner, _) = crate::dlna::observed_test_route(&address, "Living room");
+        let context = SourceContext {
+            address: address.clone(),
+            password: "fixture-code".into(),
+            server_id: "s".into(),
+            station_id: "t".into(),
+        };
+        let mut dashboard = Dashboard::default();
+        dashboard.dlna = owner;
+        dashboard.connected_address = address.clone();
+        dashboard.source_contexts.push(context);
+        dashboard.report_verified_receiver();
+        let first = events.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(first["receiver_name"], "Living room");
+        assert_eq!(first["protocol"], "dlna");
+        // Switching the browsing host must not redirect the existing source's reports.
+        let other = SourceContext {
+            address: "another-host:8787".into(),
+            password: "different-code".into(),
+            server_id: "other".into(),
+            station_id: "other-station".into(),
+        };
+        dashboard.connected_address = other.address.clone();
+        dashboard.connected_password = other.password.clone();
+        dashboard.source_contexts.push(other);
+        dashboard.report_verified_receiver();
+        // No further UI frames or poll calls are made while the second report arrives.
+        let second = events.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(second["receiver_name"], "Living room");
+        assert_eq!(second["sender_id"], first["sender_id"]);
+        drop(dashboard);
+        assert_eq!(server.join().unwrap(), 2);
+    }
+    #[test]
+    fn changed_host_identity_receives_no_saved_password_or_status_mutation() {
+        let (address, events, server) = api_fixture("replacement-server", 2);
+        let (_owner, observer) = crate::dlna::observed_test_route(&address, "Living room");
+        let context = SourceContext {
+            address,
+            password: "fixture-code".into(),
+            server_id: "s".into(),
+            station_id: "t".into(),
+        };
+        let publisher = ReceiverPublisher::start(observer, context, "fixture-sender".into());
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(8)).unwrap()["probe"],
+            true
+        );
+        drop(publisher);
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(8)).unwrap()["probe"],
+            true
+        );
+        assert_eq!(server.join().unwrap(), 0);
+    }
+}
