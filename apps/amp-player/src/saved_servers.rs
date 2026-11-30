@@ -187,6 +187,10 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
                         )
                     }
                 });
+                if checked.is_ok() {
+                    // A user address edit is a connection event, not a playback command.
+                    NETWORK_VERSION.fetch_add(1,std::sync::atomic::Ordering::Release);
+                }
                 let message = match checked {
                     Ok(()) => "Saved server address updated. Playback is unchanged.".to_owned(),
                     Err(error) => error,

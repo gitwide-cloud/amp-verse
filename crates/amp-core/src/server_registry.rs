@@ -45,11 +45,12 @@ pub enum Role {
 #[derive(Clone, Serialize, Deserialize)]
 struct Document {
     version: u32,
-    #[serde(default)]
+    #[serde(default = "existing_registry_is_authoritative")]
     legacy_library_imported: bool,
     servers: BTreeMap<String, Server>,
     selected: BTreeMap<Role, String>,
 }
+fn existing_registry_is_authoritative()->bool {true}
 pub struct Registry {
     path: PathBuf,
     document: Document,
@@ -332,5 +333,13 @@ mod tests {
         registry.remember(server("sager","http://sager:8790")).unwrap();registry.select(Role::Library,"sager").unwrap();
         registry.import_legacy_library(Some(server("office","http://office:8787"))).unwrap();
         assert_eq!(registry.selected(Role::Library).unwrap().id,"sager");assert_eq!(registry.all().len(),1);
+    }
+    #[test]
+    fn existing_registry_without_migration_marker_cannot_revive_old_pairing() {
+        let temp=tempfile::tempdir().unwrap();let path=temp.path().join("servers.json");
+        std::fs::write(&path,r#"{"version":1,"servers":{},"selected":{}}"#).unwrap();
+        let mut registry=Registry::load(&path).unwrap();
+        assert!(!registry.import_legacy_library(Some(server("office","http://office:8787"))).unwrap());
+        assert!(registry.all().is_empty());
     }
 }
