@@ -15,14 +15,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: amp-engines-Linux-9370ae4d6b550dfe4a93019d2447238e36b45a4f
-          run-id: 46402563273
+          name: amp-engines-Linux-0d4d57b29af5813802eea10bb2f1104281861b8a
+          run-id: 46404688724
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: candidate
       - name: Verify pinned production binary and subscribe without playback
         env:
-          AMP_EXPECTED_SOURCE: 9370ae4d6b550dfe4a93019d2447238e36b45a4f
-          AMP_ENGINE_RUN: '46402563273'
+          AMP_EXPECTED_SOURCE: 0d4d57b29af5813802eea10bb2f1104281861b8a
+          AMP_ENGINE_RUN: '46404688724'
           AMP_SERVER_BINARY: ${{ github.workspace }}/candidate/amp-cast
           AMP_PROOF_OUT: ${{ github.workspace }}/linux-push-proof.json
         run: |
@@ -37,5 +37,5 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: rc22-linux-runtime-9370ae4d6b550dfe4a93019d2447238e36b45a4f
+          name: rc22-linux-runtime-0d4d57b29af5813802eea10bb2f1104281861b8a
           path: linux-push-proof.json
