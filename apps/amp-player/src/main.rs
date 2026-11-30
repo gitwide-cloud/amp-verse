@@ -3437,6 +3437,7 @@ impl Player {
         }
     }
     fn release_jog_wheels(&mut self, ctx: &egui::Context) {
+        self.release_held_loops(ctx);
         if ctx.input(|i| i.pointer.primary_down() && i.viewport().focused.unwrap_or(true)) {
             return;
         }

@@ -323,6 +323,7 @@ struct Loop {
     origin: f64,
     rate: f32,
     capturing: bool,
+    edge_blend: usize,
 }
 #[derive(Default)]
 struct Voice {
@@ -430,6 +431,9 @@ enum Command {
     Cancel,
     Loop(usize, Option<Vec<DeckFrame>>),
     LoopHalve(usize),
+    HeldLoopStart(usize, Vec<DeckFrame>),
+    HeldLoopFinish(usize),
+    HeldLoopAbort(usize),
 }
 impl Command {
     fn intent_mask(&self) -> [bool; 6] {
@@ -444,7 +448,10 @@ impl Command {
             | Self::Section(d, ..)
             | Self::CancelSection(d)
             | Self::Loop(d, ..)
-            | Self::LoopHalve(d) => {
+            | Self::LoopHalve(d)
+            | Self::HeldLoopStart(d, ..)
+            | Self::HeldLoopFinish(d)
+            | Self::HeldLoopAbort(d) => {
                 if *d < 6 {
                     changed[*d] = true;
                 }
@@ -882,6 +889,25 @@ impl Mixer {
                     self.controls.mashup_active.store(false, Relaxed);
                     self.controls.fading.store(false, Relaxed);
                 }
+                Command::HeldLoopStart(d, frames) => {
+                    self.voices[d].pending_loop = None;
+                    self.voices[d].looped = Some(Loop { length: frames.capacity(), frames, phase: 0., origin: self.voices[d].source.as_ref().map_or(0., |s| s.position), rate: self.controls.effective_rate(d), capturing: true, edge_blend: (self.rate as usize / 40).max(1) });
+                    self.controls.looping[d].store(true, Relaxed);
+                }
+                Command::HeldLoopFinish(d) => {
+                    if let Some(looped) = &mut self.voices[d].looped {
+                        if looped.capturing && looped.frames.len() >= self.rate as usize / 10 {
+                            looped.length = looped.frames.len();
+                            looped.edge_blend = looped.edge_blend.min(looped.length / 4);
+                            looped.phase = 0.; looped.capturing = false;
+                        } else if looped.capturing { self.voices[d].looped = None; self.controls.looping[d].store(false, Relaxed); }
+                    }
+                }
+                Command::HeldLoopAbort(d) => {
+                    self.voices[d].looped = None;
+                    self.voices[d].pending_loop = None;
+                    self.controls.looping[d].store(false, Relaxed);
+                }
                 Command::LoopHalve(d) => {
                     if let Some(l) = &mut self.voices[d].looped
                         && l.length >= 4
@@ -900,7 +926,7 @@ impl Mixer {
                         && let Some(source) = self.voices[d].source.as_mut()
                         && !old.capturing
                     {
-                        source.position = old.origin + old.frames.len() as f64 * old.rate as f64;
+                        if old.edge_blend == 0 { source.position = old.origin + old.frames.len() as f64 * old.rate as f64; }
                     }
                     self.voices[d].pending_loop = None;
                     let frames = if self.controls.synced[d].load(Relaxed)
@@ -927,6 +953,7 @@ impl Mixer {
                         origin: self.voices[d].source.as_ref().map_or(0., |s| s.position),
                         rate: self.controls.effective_rate(d),
                         capturing: true,
+                        edge_blend: 0,
                     });
                     self.controls.looping[d].store(
                         self.voices[d].looped.is_some() || self.voices[d].pending_loop.is_some(),
@@ -1395,6 +1422,7 @@ impl Mixer {
                         origin: v.source.as_ref().map_or(0., |s| s.position),
                         rate: c.effective_rate(d),
                         capturing: true,
+                        edge_blend: 0,
                     });
                 }
                 if !c.play[d].load(Relaxed) {
@@ -1483,10 +1511,15 @@ impl Mixer {
                     let a = l.phase as usize % l.frames.len();
                     let b = (a + 1) % l.frames.len();
                     let f = l.phase.fract() as f32;
-                    let frame = std::array::from_fn(|ch| {
+                    let mut frame = std::array::from_fn(|ch| {
                         l.frames[a][ch] + (l.frames[b][ch] - l.frames[a][ch]) * f
                     });
-                    l.phase = (l.phase + (rates[d] / l.rate) as f64) % l.frames.len() as f64;
+                    if l.edge_blend > 0 && a < l.edge_blend {
+                        let tail = l.frames[l.frames.len() - l.edge_blend + a];
+                        let mix = l.phase as f32 / l.edge_blend as f32;
+                        for ch in 0..frame.len() { frame[ch] = tail[ch] * (1. - mix) + frame[ch] * mix; }
+                    }
+                    l.phase = (l.phase + (rates[d] / l.rate) as f64) % (l.frames.len() - l.edge_blend) as f64;
                     source.position = l.origin + l.phase * l.rate as f64;
                     Some(frame)
                 } else {
@@ -2903,6 +2936,13 @@ impl Engine {
         };
         self.send(Command::Loop(deck, frames))
     }
+    pub fn held_loop_start(&self, deck: usize) -> Result<(), String> {
+        if deck >= 6 || !self.loaded(deck) || !self.playing(deck) { return Err("Play a loaded deck, then hold Loop through the section".into()); }
+        // Reserve on the caller thread, never allocate in the audio callback.
+        self.send(Command::HeldLoopStart(deck, Vec::with_capacity(self.sample_rate as usize * 30)))
+    }
+    pub fn held_loop_finish(&self, deck: usize) -> Result<(), String> { self.send(Command::HeldLoopFinish(deck)) }
+    pub fn held_loop_abort(&self, deck: usize) { let _ = self.send(Command::HeldLoopAbort(deck)); }
     pub fn loop_stop(&self, deck: usize) {
         let _ = self.send(Command::Loop(deck, None));
     }
@@ -4839,6 +4879,36 @@ mod tests {
         m.render(10, |_, _| {});
         assert_eq!(get(&c.crossfader), 0.4);
         assert!(!c.fading.load(Relaxed));
+    }
+    #[test]
+    fn held_section_finishes_on_release_blends_and_leaves_other_decks_running() {
+        let c = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut m = Mixer::new(1000, rx, c.clone());
+        for deck in [0, 1] { tx.send(Command::Load(deck, source(0.2, 5000), true, 0)).unwrap(); c.play[deck].store(true, Relaxed); }
+        m.render(200, |_, _| {});
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000))).unwrap();
+        m.render(300, |_, _| {});
+        assert!(m.voices[0].looped.as_ref().unwrap().capturing);
+        assert_eq!(m.voices[0].looped.as_ref().unwrap().frames.len(), 300);
+        tx.send(Command::HeldLoopFinish(0)).unwrap();
+        m.render(600, |_, _| {});
+        let looped=m.voices[0].looped.as_ref().unwrap();
+        assert!(!looped.capturing);assert_eq!(looped.edge_blend,25);assert_eq!(looped.frames.capacity(),1000);
+        assert!(c.position[0].load(Relaxed)<500);
+        assert_eq!(c.position[1].load(Relaxed),1100);
+        let before=c.position[0].load(Relaxed);
+        tx.send(Command::Loop(0,None)).unwrap();m.render(1,|_,_|{});
+        assert!(!c.looping[0].load(Relaxed));assert!(c.position[0].load(Relaxed).abs_diff(before)<=2);
+    }
+    #[test]
+    fn held_loop_short_tap_or_cancel_keeps_source_cursor_and_allocations_bounded() {
+        let c=Arc::new(Controls::default());let(tx,rx)=mpsc::sync_channel(16);let mut m=Mixer::new(1000,rx,c.clone());
+        tx.send(Command::Load(0,source(0.2,5000),true,0)).unwrap();c.play[0].store(true,Relaxed);
+        tx.send(Command::HeldLoopStart(0,Vec::with_capacity(1000))).unwrap();m.render(10,|_,_|{});
+        tx.send(Command::HeldLoopFinish(0)).unwrap();m.render(1,|_,_|{});assert!(!c.looping[0].load(Relaxed));assert_eq!(c.position[0].load(Relaxed),11);
+        tx.send(Command::HeldLoopStart(0,Vec::with_capacity(1000))).unwrap();m.render(200,|_,_|{});
+        tx.send(Command::HeldLoopAbort(0)).unwrap();m.render(1,|_,_|{});assert!(!c.looping[0].load(Relaxed));assert_eq!(c.position[0].load(Relaxed),212);
     }
     #[test]
     fn buildup_halves_captured_audio_without_new_allocations_or_empty_loops() {

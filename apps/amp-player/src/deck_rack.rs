@@ -5,6 +5,8 @@ use super::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rack {
     pub live: [usize; 2],
+    #[serde(skip)]
+    pub held_loops: [Option<(egui::ViewportId, bool)>; 6],
     pub expanded: bool,
     pub six: bool,
     #[serde(default)]
@@ -18,6 +20,7 @@ impl Default for Rack {
     fn default() -> Self {
         Self {
             live: [0, 1],
+            held_loops: [None; 6],
             expanded: false,
             six: true,
             strip_ratios: strip_ratios(),
@@ -841,6 +844,34 @@ impl Player {
             for (i, gain) in amp_core::stem_mix::gains(knobs).into_iter().enumerate() {
                 audio.controls.stem_knobs[d][i].store(knobs[i].to_bits(), Relaxed);
                 audio.controls.stem_level[d][i].store(gain.to_bits(), Relaxed);
+            }
+        }
+    }
+    pub(super) fn held_loop_button(&mut self, ui: &mut egui::Ui, d: usize, response: egui::Response) {
+        if response.is_pointer_button_down_on() && self.rack.held_loops[d].is_none() {
+            if let Some(audio) = &self.audio {
+                let recording = !audio.controls.looping[d].load(Relaxed);
+                let result = if recording { audio.held_loop_start(d) } else { audio.loop_stop(d); Ok(()) };
+                match result {
+                    Ok(()) => { self.rack.held_loops[d] = Some((ui.ctx().viewport_id(), recording)); self.status = if recording { "Hold Loop through the section · release to blend back and repeat (up to 30 seconds)" } else { "Loop released · playback continues" }.into(); }
+                    Err(error) => self.status = error,
+                }
+            }
+        } else if response.clicked() && !ui.input(|i| i.pointer.any_released()) {
+            self.rack_loop(d);
+        }
+        response.on_hover_text("Hold to mark a section; release to blend back and repeat. Tap to release the loop.");
+    }
+    pub(super) fn release_held_loops(&mut self, ctx: &egui::Context) {
+        for deck in 0..6 {
+            let Some((viewport, recording)) = self.rack.held_loops[deck] else { continue };
+            if viewport != ctx.viewport_id() { continue; }
+            let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+            if focused && ctx.input(|i| i.pointer.primary_down()) { continue; }
+            self.rack.held_loops[deck] = None;
+            if recording && let Some(audio) = &self.audio {
+                if focused { if let Err(error) = audio.held_loop_finish(deck) { self.status = error; } }
+                else { audio.held_loop_abort(deck); }
             }
         }
     }

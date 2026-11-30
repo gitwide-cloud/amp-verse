@@ -172,9 +172,7 @@ impl Player {
                 if ui.button("Sync").clicked() {
                     self.sync_deck(d);
                 }
-                if ui.button("Loop").clicked() {
-                    self.rack_loop(d);
-                }
+                let response=ui.button("Loop");self.held_loop_button(ui,d,response);
             });
             ui.vertical_centered(|ui| {
                 self.rack_platter(ui, d, 180.);

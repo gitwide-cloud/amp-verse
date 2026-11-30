@@ -50,6 +50,8 @@ jobs:
         run: python tools/verify_library_contracts.py web
       - name: Typecheck actual desktop and server targets
         run: cargo check --locked -p amp-player -p amp-cast --all-targets
+      - name: Held section loops on the actual desktop mixer
+        run: cargo test --locked -p amp-player held_ -- --test-threads=1
       - name: Original ingestion and shared catalog contracts
         run: python tools/verify_library_contracts.py server
       - name: Desktop private assets, local destinations and Remote
