@@ -181,6 +181,11 @@ impl Dashboard {
                         server.info.server_id.clone(),
                         server.info.station_id.clone(),
                         move |result| {
+                        let base=format!("http://{}",server.address);
+                        match &result {
+                            Ok((status,_))=>{let _=crate::saved_servers::observed(&base,status);},
+                            Err(_)=>{let _=crate::saved_servers::disconnected(&base,&server.info.server_id);},
+                        }
                             let status = result.ok().and_then(|(value, _)| {
                                 serde_json::from_value::<Status>(value).ok()
                             });

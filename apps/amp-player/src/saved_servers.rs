@@ -58,6 +58,19 @@ pub fn offline(id: &str) -> Result<(), String> {
         .offline(id);
     Ok(())
 }
+pub fn disconnected(base:&str,id:&str) -> Result<(),String> {
+    let mut registry=registry()?.lock().map_err(|_|"Saved server registry busy")?;
+    if registry.all().iter().any(|server|server.id==id&&server.base==base) {registry.offline(id);}
+    Ok(())
+}
+pub fn observed(base:&str,status:&Value) -> Result<(),String> {
+    let record=library(base,status)?;
+    let mut registry=registry()?.lock().map_err(|_|"Saved server registry busy")?;
+    if let Some(previous)=registry.all().into_iter().find(|server|server.id==record.id&&server.base==base) {
+        registry.remember_if_current(&previous,record)?;
+    }
+    Ok(())
+}
 pub fn select(role: Role, id: &str) -> Result<(), String> {
     registry()?
         .lock()
