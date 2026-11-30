@@ -82,6 +82,25 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void serverSmartEditorExposesGenresAndFiltersWithoutChangingSavedSourcesOnCancel()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();
+        JSONObject document=new JSONObject().put("id","editor-fixture").put("name","EDM editor fixture").put("style","hype").put("target_energy",8).put("folders",new JSONArray().put("Dance")).put("restrict_folders",true).put("excluded",new JSONArray().put("server-exception"));
+        JSONObject list=new JSONObject().put("_sync_envelope",new JSONObject().put("kind","smart").put("document",document));
+        String before=list.toString();
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+            screen.onActivity(a->PlaylistSyncUi.edit(a,list,()->fail("Editing must not play")));
+            androidx.test.uiautomator.UiObject2 options=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Genres & filters")),5000);
+            assertNotNull("Server Smart Playlists need editable rules on mobile",options);options.click();
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Choose genres")),3000));
+            assertNotNull(device.findObject(androidx.test.uiautomator.By.text("+ Add filter")));
+            assertNull("Never offer phone-only song IDs in server rules",device.findObject(androidx.test.uiautomator.By.textStartsWith("Exclude songs (")));
+            device.findObject(androidx.test.uiautomator.By.text("Cancel")).click();
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Edit server playlist")),3000));
+            device.findObject(androidx.test.uiautomator.By.text("Cancel")).click();
+            assertEquals("Cancelling both editors must preserve the saved playlist",before,list.toString());
+        }
+    }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
         try(Fixture fixture=new Fixture()){

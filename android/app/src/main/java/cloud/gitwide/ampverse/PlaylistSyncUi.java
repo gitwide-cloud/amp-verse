@@ -44,17 +44,18 @@ final class PlaylistSyncUi {
             LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,10,20,10);ScrollView scroll=new ScrollView(a);scroll.addView(form);EditText name=new EditText(a);name.setText(document.getString("name"));form.addView(name);
             TextView note=new TextView(a);note.setText("Saved server playlist · changes use its captured revision. Missing references remain saved. Current audio is unchanged.");form.addView(note);Button listen=new Button(a);listen.setText("Play saved playlist");listen.setOnClickListener(v->play.run());form.addView(listen);
             if(envelope.getString("kind").equals("normal")){
-                Button order=new Button(a);order.setText("Order / remove references");order.setOnClickListener(v->order(a,document));form.addView(order);
-                Button add=new Button(a);add.setText("Add server song (duplicates allowed)");add.setOnClickListener(v->add(a,original,document));form.addView(add);
+                Button order=new Button(a);order.setText("Reorder or remove songs");order.setOnClickListener(v->order(a,document));form.addView(order);
+                Button add=new Button(a);add.setText("Add songs from server");add.setOnClickListener(v->add(a,original,document));form.addView(add);
                 Button map=new Button(a);map.setText("Match server songs to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
             }else{
-                TextView rulesNote=new TextView(a);rulesNote.setText("Full server rules are retained. This editor changes name, style and target energy only. Source/filter editing remains on desktop/web. Play streams the saved server selection while sync is enabled. It does not change the server station. Downloaded copies remain available in Offline.");form.addView(rulesNote);
+                TextView rulesNote=new TextView(a);rulesNote.setText("Choose genres and filters, mixing style and energy. Your saved music sources stay unchanged. Save playlist applies your edits across synced devices.");form.addView(rulesNote);
                 Spinner style=new Spinner(a);style.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"steady","hype","chill"}));style.setSelection(Arrays.asList("steady","hype","chill").indexOf(document.optString("style","steady")));form.addView(style);
                 EditText energy=new EditText(a);energy.setHint("Target energy 1–10; blank = Auto");energy.setInputType(8194);energy.setText(document.isNull("target_energy")?"":String.valueOf(document.optDouble("target_energy")));form.addView(energy);
                 form.setTag(new Object[]{style,energy});
+                Button rules=new Button(a);rules.setText("Genres & filters");rules.setOnClickListener(v->new PhoneSmartEditor(a,new Appearance(a),document).showFiltersOnly());form.addView(rules);
                 Button map=new Button(a);map.setText("Match server catalog to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
             }
-            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Edit synchronized playlist").setView(scroll).setPositiveButton("Save draft",null).setNeutralButton("Review conflict",(d,n)->review(a,original)).setNegativeButton("Cancel",null).create();
+            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Edit server playlist").setView(scroll).setPositiveButton("Save playlist",null).setNeutralButton("Review conflict",(d,n)->review(a,original)).setNegativeButton("Cancel",null).create();
             dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(b->{try{String value=name.getText().toString().trim();if(value.isEmpty())throw new IllegalArgumentException("Enter a playlist name");document.put("name",value);if(envelope.getString("kind").equals("smart")){Object[] fields=(Object[])form.getTag();document.put("style",((Spinner)fields[0]).getSelectedItem().toString());String text=((EditText)fields[1]).getText().toString().trim();if(text.isEmpty())document.put("target_energy",JSONObject.NULL);else{double target=Double.parseDouble(text);if(!Double.isFinite(target)||target<1||target>10)throw new IllegalArgumentException("Energy must be 1–10");document.put("target_energy",target);}}PlaylistSync.saved(a,original,document);dialog.dismiss();}catch(Exception e){error(a,e);}}));dialog.show();
         }catch(Exception e){error(a,e);}
     }
