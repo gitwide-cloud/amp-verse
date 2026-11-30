@@ -53,7 +53,7 @@ fn main() {
     }
     if args.iter().any(|a| a == "--dump-single-json") {
         println!(
-            "{{\"id\":\"{id}\",\"webpage_url\":\"{source}\",\"title\":\"Test: audio / source\",\"is_live\":false,\"duration\":2}}"
+            "{{\"id\":\"{id}\",\"webpage_url\":\"{source}\",\"title\":\"Test: audio / source\",\"artist\":\"Fixture artist\",\"album\":\"Fixture album\",\"is_live\":false,\"duration\":2}}"
         );
         return;
     }

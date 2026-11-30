@@ -961,6 +961,7 @@ fn convert_publish(
     cmd.args(["-metadata", &format!("title={name}")]);
     if let Some(info) = metadata {
         for (field, tag) in [
+            ("title", "title"),
             ("artist", "artist"),
             ("album", "album"),
             ("release_date", "date"),
@@ -1194,6 +1195,24 @@ mod tests {
             assert!(saved.is_file());
             assert_eq!(saved.extension().unwrap(), "mp3");
             assert!(crate::lab_editor::duration(&saved).unwrap() > 1.5);
+            let output = Command::new(&tools.probe)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format_tags=title,artist,album,comment",
+                    "-of",
+                    "json",
+                ])
+                .arg(&saved)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let tags: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(tags["format"]["tags"]["title"], "Test: audio / source");
+            assert_eq!(tags["format"]["tags"]["artist"], "Fixture artist");
+            assert_eq!(tags["format"]["tags"]["album"], "Fixture album");
+            assert_eq!(tags["format"]["tags"]["comment"], url);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
