@@ -22,12 +22,19 @@ jobs:
       - name: Verify pinned production binary and subscribe without playback
         env:
           AMP_EXPECTED_SOURCE: 5ddb709b5f5d7f940438738884f4a02293cd9860
-          AMP_46338902537: '46338902537'
+          AMP_ENGINE_RUN: '46338902537'
           AMP_SERVER_BINARY: ${{ github.workspace }}/candidate/amp-cast
           AMP_PROOF_OUT: ${{ github.workspace }}/linux-push-proof.json
         run: |
-          export AMP_EXPECTED_BINARY_SHA256=$(sha256sum candidate/amp-cast | cut -d' ' -f1)
-          python tools/verify_rc22_linux_runtime.py
+          python - <<'PY'
+          import json,os,subprocess,sys
+          from pathlib import Path
+          manifest=json.loads(Path('candidate/build.json').read_text())
+          assert manifest['commit']==os.environ['AMP_EXPECTED_SOURCE']
+          binary=next(item for item in manifest['files'] if item['name']=='amp-cast')
+          os.environ['AMP_EXPECTED_BINARY_SHA256']=binary['sha256']
+          subprocess.run([sys.executable,'tools/verify_rc22_linux_runtime.py'],check=True)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: rc22-linux-runtime-5ddb709b5f5d7f940438738884f4a02293cd9860
