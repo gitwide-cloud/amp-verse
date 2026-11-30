@@ -439,6 +439,7 @@ pub(super) fn download(
             name: &title,
             id: &id,
             suno_source: Some(&canonical),
+            metadata: None,
         },
     )
 }
@@ -495,6 +496,7 @@ mod tests {
                 name: "Suno codec fixture",
                 id: ID,
                 suno_source: Some("https://suno.com/song/ab39a04d-b2e6-463b-9b8e-ddea725422f5"),
+                metadata: None,
             },
         )
         .unwrap();

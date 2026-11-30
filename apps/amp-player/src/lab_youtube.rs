@@ -1,4 +1,6 @@
 //! AMP Lab-only URL import. No shell, cookies, user yt-dlp config, or hidden playlist expansion.
+#[path = "lab_music_source.rs"]
+mod music_source;
 #[path = "lab_suno.rs"]
 mod suno;
 use eframe::egui;
@@ -291,6 +293,17 @@ impl Tools {
             probe: locate("ffprobe")?,
         })
     }
+    fn for_provider(provider: music_source::Provider) -> Result<Self, String> {
+        if provider == music_source::Provider::YouTube {
+            return Self::discover();
+        }
+        Ok(Self {
+            yt: locate("yt-dlp")?,
+            deno: PathBuf::new(),
+            ffmpeg: locate("ffmpeg")?,
+            probe: locate("ffprobe")?,
+        })
+    }
     fn audio_only() -> Result<Self, String> {
         Ok(Self {
             yt: PathBuf::new(),
@@ -313,10 +326,12 @@ impl Tools {
             "--fragment-retries",
             "2",
             "--no-js-runtimes",
-            "--js-runtimes",
-        ])
-        .arg(format!("deno:{}", self.deno.display()))
-        .args(["--remote-components", "ejs:github"]);
+        ]);
+        if !self.deno.as_os_str().is_empty() {
+            cmd.arg("--js-runtimes")
+                .arg(format!("deno:{}", self.deno.display()))
+                .args(["--remote-components", "ejs:github"]);
+        }
         cmd
     }
 }
@@ -350,18 +365,24 @@ pub struct Panel {
 }
 impl Panel {
     fn start(&mut self) {
-        let is_suno = suno::recognizes(&self.url);
-        let playlist = self.playlist && !is_suno;
-        let url = match if is_suno {
-            suno::canonical_url(&self.url)
-        } else if playlist {
+        let provider = match music_source::provider(&self.url) {
+            Ok(provider) => provider,
+            Err(error) => {
+                self.status = error;
+                self.failed = true;
+                return;
+            }
+        };
+        let is_suno = provider == music_source::Provider::Suno;
+        let playlist = self.playlist && provider == music_source::Provider::YouTube;
+        let url = match if playlist {
             playlist_url(&self.url)
         } else {
-            video_url(&self.url)
+            music_source::normalize(&self.url)
         } {
-            Ok(u) => u,
-            Err(e) => {
-                self.status = e;
+            Ok(url) => url,
+            Err(error) => {
+                self.status = error;
                 self.failed = true;
                 return;
             }
@@ -388,7 +409,7 @@ impl Panel {
                     downloads().and_then(|dir| suno::download(&url, &dir, &tools, &cancel, &tx))
                 })
             } else {
-                Tools::discover().and_then(|tools| {
+                Tools::for_provider(provider).and_then(|tools| {
                     downloads().and_then(|dir| download(&url, &dir, &tools, &cancel, &tx))
                 })
             };
@@ -472,9 +493,13 @@ impl Panel {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         crate::skin::panel(ui, false, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let is_suno = suno::recognizes(&self.url);
-                ui.strong(if is_suno { "Suno URL" } else { "YouTube URL" });
-                if !is_suno {
+                let provider = music_source::provider(&self.url).ok();
+                ui.strong(
+                    provider
+                        .map(|p| format!("{} link", p.label()))
+                        .unwrap_or_else(|| "Music link".into()),
+                );
+                if provider == Some(music_source::Provider::YouTube) {
                     ui.add_enabled(
                         self.job.is_none(),
                         egui::Checkbox::new(&mut self.playlist, "Playlist"),
@@ -485,7 +510,7 @@ impl Panel {
                     egui::TextEdit::singleline(&mut self.url)
                         .id(egui::Id::unique("lab-youtube-url"))
                         .desired_width((ui.available_width() - 230.).max(130.))
-                        .hint_text("Paste a YouTube video URL…"),
+                        .hint_text("Paste a music link…"),
                 );
                 if ui
                     .add_enabled(self.job.is_none(), egui::Button::new("Download MP3"))
@@ -565,7 +590,7 @@ impl Panel {
                 }
             }
             egui::CollapsingHeader::new("Downloads / tools").id_salt("lab-youtube-tools").show(ui, |ui| {
-                ui.weak("One video · MP3 256 kbps · conversion does not improve source quality.");
+                ui.weak("YouTube · Suno downloadable audio · SoundCloud · Bandcamp. MP3 256 kbps. Conversion does not improve source quality.");
                 if let Ok(dir) = downloads() { ui.label(format!("Original MP3s: {}", dir.display())); }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Locate tools…").clicked() && let Some(dir) = rfd::FileDialog::new().set_title("Folder containing yt-dlp, Deno or FFmpeg tools").pick_folder() {
@@ -779,15 +804,18 @@ fn download(
     tx: &mpsc::SyncSender<Event>,
 ) -> Result<PathBuf, String> {
     let short = Duration::from_secs(45);
-    let mut deno = Command::new(&tools.deno);
-    deno.arg("--version");
-    let version = run(deno, cancel, tx, short)?;
-    let version = version.split_whitespace().nth(1).unwrap_or("");
-    let parts: Vec<u32> = version.split('.').filter_map(|p| p.parse().ok()).collect();
-    if parts.len() < 2 || (parts[0], parts[1]) < (2, 3) {
-        return Err(
-            "Deno 2.3.0 or newer is required. Use Setup instructions to update tools.".into(),
-        );
+    let provider = music_source::provider(url)?;
+    if provider == music_source::Provider::YouTube {
+        let mut deno = Command::new(&tools.deno);
+        deno.arg("--version");
+        let version = run(deno, cancel, tx, short)?;
+        let version = version.split_whitespace().nth(1).unwrap_or("");
+        let parts: Vec<u32> = version.split('.').filter_map(|p| p.parse().ok()).collect();
+        if parts.len() < 2 || (parts[0], parts[1]) < (2, 3) {
+            return Err(
+                "Deno 2.3.0 or newer is required. Use Setup instructions to update tools.".into(),
+            );
+        }
     }
     for path in [&tools.ffmpeg, &tools.probe] {
         let mut cmd = Command::new(path);
@@ -800,8 +828,9 @@ fn download(
         .prefix(".amp-lab-download-")
         .tempdir_in(dir)
         .map_err(|e| format!("Cannot write downloads directory: {e}"))?;
-    progress(tx, "Reading video information…", None);
+    progress(tx, &format!("Reading {} song…", provider.label()), None);
     let mut info = tools.yt_command();
+    info.args(["--use-extractors", provider.extractor()]);
     info.args([
         "--dump-single-json",
         "--skip-download",
@@ -812,16 +841,17 @@ fn download(
     let text = run(info, cancel, tx, Duration::from_secs(120))?;
     let info: serde_json::Value = serde_json::from_str(&text)
         .map_err(|_| "yt-dlp returned invalid video information".to_owned())?;
-    if info.get("entries").is_some() || info["is_live"] == true {
-        return Err("Choose a single, completed video, not a playlist or live broadcast.".into());
-    }
-    let id = info["id"].as_str().ok_or("Video information has no ID")?;
-    if !url.ends_with(&format!("v={id}")) {
-        return Err("Video identity changed; no audio was imported.".into());
-    }
+    music_source::validate_info(url, &info)?;
+    let id = info["id"].as_str().ok_or("Song information has no ID")?;
     let name = safe_name(info["title"].as_str().unwrap_or(id));
     progress(tx, "Downloading audio…", Some(0.));
     let mut cmd = tools.yt_command();
+    cmd.args([
+        "--use-extractors",
+        provider.extractor(),
+        "--max-filesize",
+        "256M",
+    ]);
     cmd.args([
         "--no-simulate",
         "-f",
@@ -856,6 +886,9 @@ fn download(
     {
         return Err("Downloader returned an unexpected file location.".into());
     }
+    if fs::metadata(&source).map_err(|e| e.to_string())?.len() > 256 * 1024 * 1024 {
+        return Err("Downloaded audio exceeds the 256 MB import limit.".into());
+    }
     convert_publish(
         &source,
         dir,
@@ -866,6 +899,7 @@ fn download(
             name: &name,
             id,
             suno_source: None,
+            metadata: Some(&info),
         },
     )
 }
@@ -873,6 +907,7 @@ struct ImportLabel<'a> {
     name: &'a str,
     id: &'a str,
     suno_source: Option<&'a str>,
+    metadata: Option<&'a serde_json::Value>,
 }
 fn convert_publish(
     source: &Path,
@@ -886,6 +921,7 @@ fn convert_publish(
         name,
         id,
         suno_source,
+        metadata,
     } = label;
     let work = tempfile::Builder::new()
         .prefix(".amp-lab-convert-")
@@ -922,6 +958,19 @@ fn convert_publish(
         "-id3v2_version",
         "3",
     ]);
+    cmd.args(["-metadata", &format!("title={name}")]);
+    if let Some(info) = metadata {
+        for (field, tag) in [
+            ("artist", "artist"),
+            ("album", "album"),
+            ("release_date", "date"),
+            ("webpage_url", "comment"),
+        ] {
+            if let Some(value) = info[field].as_str().filter(|s| !s.is_empty()) {
+                cmd.args(["-metadata", &format!("{tag}={value}")]);
+            }
+        }
+    }
     if let Some(source_url) = suno_source {
         cmd.args([
             "-metadata",
@@ -951,7 +1000,12 @@ fn convert_publish(
     if !duration.is_finite() || duration <= 0. {
         return Err("Converted MP3 is empty or invalid; original editor audio was kept.".into());
     }
-    let output = publish(&converted, dir, &format!("{name} [{id}]"), cancel)?;
+    let output = publish(
+        &converted,
+        dir,
+        &format!("{name} [{}]", safe_name(id)),
+        cancel,
+    )?;
     if let Some(source_url) = suno_source {
         let mut preparation = amp_core::Preparation::default();
         amp_core::music_annotations::set(
@@ -1124,6 +1178,24 @@ mod tests {
         assert!(list.starts_with("#EXTM3U\n"));
         assert!(list.contains("[BaW_jenozKc].mp3"));
         assert!(!list.contains("abcdefghijk"));
+    }
+    #[test]
+    #[ignore = "requires AMP_LAB_YOUTUBE_FIXTURE executable, Deno and real FFmpeg"]
+    fn local_pipeline_other_providers_select_exact_extractor_and_save_playable_mp3() {
+        let mut tools = Tools::discover().unwrap();
+        tools.yt = PathBuf::from(std::env::var_os("AMP_LAB_YOUTUBE_FIXTURE").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::sync_channel(64);
+        for url in [
+            "https://soundcloud.com/fixture/example",
+            "https://fixture.bandcamp.com/track/example",
+        ] {
+            let saved = download(url, dir.path(), &tools, &AtomicBool::new(false), &tx).unwrap();
+            assert!(saved.is_file());
+            assert_eq!(saved.extension().unwrap(), "mp3");
+            assert!(crate::lab_editor::duration(&saved).unwrap() > 1.5);
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
     #[test]
     #[ignore = "requires AMP_LAB_YOUTUBE_FIXTURE executable, Deno and real FFmpeg"]

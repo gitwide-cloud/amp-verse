@@ -1,4 +1,6 @@
-# AMP Lab — YouTube URL import
+# AMP Lab — music URL import
+
+The provider engine now handles YouTube, directly downloadable Suno audio, public SoundCloud tracks and Bandcamp track links. See [Music import engine](MUSIC_IMPORT_ENGINE.md) for supported sources, limits and verification. The existing YouTube playlist/setup instructions below remain applicable.
 
 In desktop **AMP Lab**, paste a YouTube video URL and press **Download MP3**. Progress covers downloading and MP3 conversion; **Cancel** stops the stage and its child processes. **Retry** appears after errors. The completed MP3 automatically enters the existing waveform editor with preview, selection, fades, gain, normalize and export. There is no format selector.
 
@@ -35,7 +37,7 @@ The script fetches pinned official GitHub releases, verifies release SHA256 dige
 
 Accepts ordinary YouTube watch, youtu.be, Shorts, live-video permalink and embed URLs containing a single valid video ID. Canonicalization removes playlist/tracking parameters, and yt-dlp also receives `--no-playlist`. Channel URLs and ongoing livestreams are rejected. With Playlist off, video URLs still download one video and strip playlist parameters. With Playlist on, a YouTube playlist URL (or video URL with a list ID) queues up to 500 unique video IDs. Items download/convert sequentially; failed/private items are reported and skipped. A collision-safe M3U8 playlist is also saved beside the MP3s, containing only successful downloads in playlist order (including a partial playlist after Cancel). Completed MP3s remain available under Downloaded MP3s; choose a result to open through Lab’s normal unsaved-edit protection. Cancel stops the active process tree and retains completed files. Re-running a playlist currently downloads its available entries again with collision-safe names; persistent resume/deduplication is not implemented. No cookies, browser sessions, user yt-dlp configuration, user plugins, DRM bypass or access-control bypass are used. Private/unavailable videos, network failures, disk errors and conversion errors leave the existing editor/source intact.
 
-The UI uses bounded worker channels. Processes use structured argument arrays and isolated Windows Job Objects / Unix process groups; cancellation and timeouts terminate the whole tree. No URL-import screens are added to Player, DJ, Library or Android.
+The UI uses bounded worker channels. Processes use structured argument arrays and isolated Windows Job Objects / Unix process groups; cancellation and timeouts terminate the whole tree. URL imports remain in Lab on desktop and Android; Player, DJ and Library do not own a second downloader.
 
 ## Verification
 

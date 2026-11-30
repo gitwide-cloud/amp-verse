@@ -1,0 +1,112 @@
+[
+  {
+    "input": "https://youtu.be/BaW_jenozKc?list=PL123",
+    "provider": "YouTube",
+    "url": "https://www.youtube.com/watch?v=BaW_jenozKc"
+  },
+  {
+    "input": "https://music.youtube.com/watch?v=BaW_jenozKc",
+    "provider": "YouTube",
+    "url": "https://www.youtube.com/watch?v=BaW_jenozKc"
+  },
+  {
+    "input": "https://suno.com/s/fC9zFVvfrx0temjq?share=1",
+    "provider": "Suno",
+    "url": "https://suno.com/s/fC9zFVvfrx0temjq"
+  },
+  {
+    "input": "https://suno.com/song/0724d5a4-1344-4426-8334-55046528a845",
+    "provider": "Suno",
+    "url": "https://suno.com/song/0724d5a4-1344-4426-8334-55046528a845"
+  },
+  {
+    "input": "https://www.soundcloud.com/artist/song-title/?utm_source=x",
+    "provider": "SoundCloud",
+    "url": "https://soundcloud.com/artist/song-title"
+  },
+  {
+    "input": "https://m.soundcloud.com/artist/song",
+    "provider": "SoundCloud",
+    "url": "https://soundcloud.com/artist/song"
+  },
+  {
+    "input": "https://artist.bandcamp.com/track/my-song?from=discover",
+    "provider": "Bandcamp",
+    "url": "https://artist.bandcamp.com/track/my-song"
+  },
+  {
+    "input": "https://pandora.com/station/play/123",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://www.pandora.com/artist/artist/song",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://soundcloud.com/artist",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://soundcloud.com/artist/sets/my-set",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://soundcloud.com/discover/sets",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://artist.bandcamp.com/album/example",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://www.bandcamp.com/track/example",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://evil.test/track/example",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://soundcloud.com.evil.test/artist/song",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://user@soundcloud.com/artist/song",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "http://soundcloud.com/artist/song",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://soundcloud.com:444/artist/song",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "file:///tmp/song.mp3",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://youtube.com/playlist?list=PL123",
+    "provider": null,
+    "url": null
+  },
+  {
+    "input": "https://suno.com/playlist/0724d5a4-1344-4426-8334-55046528a845",
+    "provider": null,
+    "url": null
+  }
+]

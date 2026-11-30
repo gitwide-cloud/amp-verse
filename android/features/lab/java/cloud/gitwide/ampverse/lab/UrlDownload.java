@@ -104,7 +104,7 @@ final class UrlDownload {
         if(text.contains("unavailable")||text.contains("removed"))return "This video is unavailable.";
         if(text.contains("space")||text.contains("permission denied"))return "Cannot write the download. Check storage space and retry.";
         if(text.contains("timed out")||text.contains("network")||text.contains("resolve"))return "Network connection failed. Check your connection and retry.";
-        return "YouTube download failed. Update AMP Lab and retry. "+error.substring(Math.max(0,error.length()-400)).trim();
+        return "Music download failed. Update AMP Lab and retry. "+error.substring(Math.max(0,error.length()-400)).trim();
     }
     static String safeTitle(String input){String title=input.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();if(title.codePointCount(0,title.length())>100)title=title.substring(0,title.offsetByCodePoints(0,100));while(title.getBytes(StandardCharsets.UTF_8).length>160)title=title.substring(0,title.offsetByCodePoints(title.length(),-1));title=title.replaceAll("[. ]+$","");if(title.isEmpty())title="YouTube audio";if(title.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?"))title="_"+title;return title;}
     private void run(String url,boolean inspectionOnly) {
@@ -116,23 +116,26 @@ final class UrlDownload {
             work=Files.createTempDirectory(downloads.toPath(),".pending-").toFile();
             JSONObject info;SunoImport.Song song=null;
             if(isSuno){listener.progress("Reading Suno song…");song=suno.inspect(video);info=song.info();}
-            else{listener.progress("Preparing download tools…");YoutubeDL.INSTANCE.init(context);check();listener.progress("Reading video information…");info=new JSONObject(execute(work,Arrays.asList("--dump-single-json","--skip-download","--",video),true));}
+            else{listener.progress("Preparing download tools…");YoutubeDL.INSTANCE.init(context);check();listener.progress("Reading "+ImportUrl.provider(video).label+" song…");info=new JSONObject(execute(work,Arrays.asList("--use-extractors",ImportUrl.provider(video).extractor,"--dump-single-json","--skip-download","--",video),true));}
+            if(!isSuno)ImportUrl.validateInfo(video,info);
             if(info.optBoolean("is_live")||info.has("entries"))throw new IOException("Choose one completed video, not a live stream or playlist.");
             double duration=info.optDouble("duration",0);if(!Double.isFinite(duration)||(!isSuno&&duration<=0)||duration>14400)throw new IOException("Choose audio up to four hours long.");
             if(inspectionOnly){check();listener.inspected(info);return;}
             check();listener.progress("Downloading audio…");
             if(isSuno)suno.download(song,new File(work,"source.audio"),listener::progress);
-            else execute(work,Arrays.asList("-f","bestaudio/best","--newline","--no-overwrites","--max-filesize","512M","-o",new File(work,"source.%(ext)s").toString(),"--",video),false);
+            else execute(work,Arrays.asList("--use-extractors",ImportUrl.provider(video).extractor,"-f","bestaudio/best","--newline","--no-overwrites","--max-filesize","256M","-o",new File(work,"source.%(ext)s").toString(),"--",video),false);
             check();File[] sources=work.listFiles((dir,name)->name.startsWith("source.")&&!name.endsWith(".part")&&!name.endsWith(".ytdl"));
+            if(sources!=null&&sources.length==1&&sources[0].length()>256L*1024*1024)throw new IOException("Downloaded audio exceeds the 256 MB import limit.");
             if(sources==null||sources.length!=1||sources[0].length()==0)throw new IOException("No complete audio file was downloaded");
             File mp3=new File(work,"converted.mp3");listener.progress("Converting to MP3 · 256 kbps…");
             List<String> convert=new ArrayList<>(Arrays.asList("-nostdin","-v","error","-i",sources[0].toString(),"-vn","-map","0:a:0","-c:a","libmp3lame","-b:a","256k","-metadata","title="+info.optString("title","Audio")));
+            for(String key:new String[]{"artist","album","release_date","webpage_url"}){String value=info.optString(key,"");if(!value.isEmpty())convert.addAll(Arrays.asList("-metadata",(key.equals("webpage_url")?"comment":key.equals("release_date")?"date":key)+"="+value));}
             if(isSuno)convert.addAll(Arrays.asList("-metadata","comment=Suno source: "+song.source,"-metadata","source_service=Suno"));
-            convert.add(mp3.toString());FFmpegSession session=FFmpegKit.executeWithArgumentsAsync(convert.toArray(new String[0]),null);
+            convert.add(mp3.toString());CountDownLatch converted=new CountDownLatch(1);FFmpegSession session=FFmpegKit.executeWithArgumentsAsync(convert.toArray(new String[0]),finished->converted.countDown());
             conversion=session.getSessionId();
             if(cancelled)FFmpegKit.cancel(conversion);
             // FFmpegKit completes on its own executor; waiting never blocks the UI.
-            while(session.getState()==com.arthenica.ffmpegkit.SessionState.CREATED||session.getState()==com.arthenica.ffmpegkit.SessionState.RUNNING){Thread.sleep(100);if(cancelled)FFmpegKit.cancel(conversion);}
+            converted.await();
             check();if(!ReturnCode.isSuccess(session.getReturnCode()))throw new IOException("MP3 conversion failed. The original edit was retained.");
             MediaMetadataRetriever verify=new MediaMetadataRetriever();try{verify.setDataSource(mp3.toString());String length=verify.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);if(length==null||Long.parseLong(length)<=0)throw new IOException("Converted audio could not be verified");}finally{verify.release();}
             check();File completed=publish(mp3,downloads,info.optString("title","YouTube audio"),UUID.randomUUID());
