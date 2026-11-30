@@ -26,7 +26,7 @@ public final class OwnedMixerSettingsDeviceTest {
   private static void await(java.util.function.BooleanSupplier condition) throws Exception {
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
     while (!condition.getAsBoolean()) {
-      if (System.nanoTime() > end) fail("Mixer settings fixture timed out");
+      if (System.nanoTime() > end) {AtomicReference<String> diagnostic=new AtomicReference<>("unavailable");main(()->{Player p=PlaybackService.player();DjEngine d=PlaybackService.existingDj();diagnostic.set("owner="+PlaybackService.owner()+" player="+(p==null?"none":p.getPlayWhenReady()+"/"+p.isPlaying()+"/"+p.getPlaybackSuppressionReason()+"/"+p.getCurrentPosition())+" dj0="+(d==null?"none":d.decks[0].getPlayWhenReady()+"/"+d.decks[0].isPlaying()+"/"+d.decks[0].getCurrentPosition())+" ownedPcm="+(PlaybackService.ownedOutput()!=null&&PlaybackService.ownedOutput().hasOwnedPcm())+" frames="+(PlaybackService.ownedOutput()==null?-1:PlaybackService.ownedOutput().presentedFrames()));});fail("Mixer settings fixture timed out: "+diagnostic.get());}
       Thread.sleep(30);
     }
   }
