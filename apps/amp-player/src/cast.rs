@@ -54,7 +54,7 @@ impl Client {
         if let Ok(identity) = self.identity.lock()
             && let Some((id, _)) = identity.as_ref()
         {
-            let _ = crate::saved_servers::disconnected(&self.base,id);
+            let _ = crate::saved_servers::disconnected(&self.base, id);
         }
     }
     fn new(address: &str, password: String) -> Result<Self, String> {
@@ -352,7 +352,7 @@ fn saved_cast_hosts() -> Result<Vec<amp_core::discovery::Found>, String> {
         let port = url
             .port_or_known_default()
             .ok_or("Saved server port missing")?;
-        let label=server.label().to_owned();
+        let label = server.label().to_owned();
         hosts.push(amp_core::discovery::Found {
             address: server.base.trim_start_matches("http://").into(),
             info: amp_core::discovery::Advertisement {
@@ -1143,11 +1143,16 @@ impl Dashboard {
                         {
                             chosen = Some(server.address.clone());
                         }
-                        if let Ok(records)=crate::saved_servers::all()
-                            && let Some(record)=records.iter().find(|record|record.id==server.info.server_id) {
-                            ui.horizontal_wrapped(|ui|{
-                                ui.weak(if record.online {"Online"} else {"Offline"});
-                                if let Err(error)=crate::saved_servers::manage(ui,record){self.message=error;}
+                        if let Ok(records) = crate::saved_servers::all()
+                            && let Some(record) = records
+                                .iter()
+                                .find(|record| record.id == server.info.server_id)
+                        {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.weak(if record.online { "Online" } else { "Offline" });
+                                if let Err(error) = crate::saved_servers::manage(ui, record) {
+                                    self.message = error;
+                                }
                             });
                         }
                         if let Some(route) = self.station_routes.iter().find(|route| {

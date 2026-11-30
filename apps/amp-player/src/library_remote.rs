@@ -299,7 +299,10 @@ impl Remote {
             // An old cancelled subscription cannot disconnect its replacement.
             if !cancel.is_cancelled() {
                 online.store(false, Ordering::Release);
-                let _=crate::saved_servers::disconnected(&selected.authority.base,&selected.authority.server);
+                let _ = crate::saved_servers::disconnected(
+                    &selected.authority.base,
+                    &selected.authority.server,
+                );
                 let message = result.err().unwrap_or_else(|| {
                     "Library live connection ended; reconnect explicitly".into()
                 });
@@ -392,10 +395,15 @@ impl Remote {
         for h in self.hosts.clone() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&h.name);
-                if let Ok(records)=crate::saved_servers::all()
-                    && let Some(record)=records.iter().find(|record|record.id==h.authority.server) {
-                    ui.weak(if record.online {"Online"} else {"Offline"});
-                    if let Err(error)=crate::saved_servers::manage(ui,record){self.status=error;}
+                if let Ok(records) = crate::saved_servers::all()
+                    && let Some(record) = records
+                        .iter()
+                        .find(|record| record.id == h.authority.server)
+                {
+                    ui.weak(if record.online { "Online" } else { "Offline" });
+                    if let Err(error) = crate::saved_servers::manage(ui, record) {
+                        self.status = error;
+                    }
                 }
                 ui.weak(if h.password_required {
                     "Password required"
