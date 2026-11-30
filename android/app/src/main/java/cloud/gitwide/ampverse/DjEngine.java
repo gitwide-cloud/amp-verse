@@ -201,8 +201,9 @@ final class DjEngine {
     void dislike(int deck){
         MediaItem item=decks[deck].getCurrentMediaItem();
         if(item==null){message="Load a song first.";return;}
-        if(mixing||(scratch!=null&&scratch.any())){message="Finish the current mix or scratch before using Dislike.";return;}
+        if(scratch!=null&&scratch.any()){message="Release the vinyl before using Dislike.";return;}
         try{PhonePlaylistDislike.save(context,autoRules,item);}catch(Exception error){message=error.getMessage();return;}
+        if(mixing)cancelMix();
         String key=PhonePlaylistDislike.serverKey(item);
         java.util.function.Predicate<MediaItem> rejected=value->item.mediaId.equals(value.mediaId)||!key.isEmpty()&&key.equals(PhonePlaylistDislike.serverKey(value));
         int removedBefore=0;for(int n=0;n<nextAuto&&n<autoQueue.size();n++)if(rejected.test(autoQueue.get(n)))removedBefore++;
