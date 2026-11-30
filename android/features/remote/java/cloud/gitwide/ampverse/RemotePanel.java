@@ -43,9 +43,8 @@ final class RemotePanel extends LinearLayout {
     RemotePanel(Activity a,Appearance c,boolean background){super(a);activity=a;colors=c;setOrientation(VERTICAL);setPadding(12,12,12,12);
         setBackground(Chrome.panel(colors,false));addView(label("Remote · your desktop",22));addView(label("Control its Player and DJ decks. Audio stays on the selected computer.",14));
         discoverButton=button("Discover devices",this::discover);discoverButton.setContentDescription("Discover AMP Verse devices");addView(discoverButton);
-        addView(new SavedServersView(a,c,"remote",this::chooseSaved));
         discoveryStatus=label("Find Player, DJ and Cast hosts on your Wi-Fi.",14);addView(discoveryStatus);
-        nearbyDevices=new LinearLayout(a);nearbyDevices.setOrientation(VERTICAL);addView(nearbyDevices);
+        nearbyDevices=new LinearLayout(a);nearbyDevices.setOrientation(VERTICAL);addView(nearbyDevices);nearbyDevices.addView(new SavedServersView(a,c,"remote",this::chooseSaved,false));
         int connectionStart=getChildCount();
         address=field("http://192.168.1.50:8790",false);address.setText(a.getSharedPreferences("settings",0).getString("remote-server",""));address.setContentDescription("Desktop server address");passwordPrompt=label("",14);passwordPrompt.setVisibility(GONE);addView(passwordPrompt);password=field("Optional control password",true);password.setContentDescription("Desktop control password");
         if(address.getText().toString().equals(rememberedBase))password.setText(rememberedSecret);
@@ -192,7 +191,7 @@ final class RemotePanel extends LinearLayout {
         try{
             if("library".equals(server.optString("kind"))){
                 submit(()->{ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));},access->{
-                    try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(access.getJSONObject("server").getString("base"))));}catch(Exception unavailable){status.setText("Could not open the server web interface.");}
+                    try{JSONObject verified=access.getJSONObject("server");if(verified.optJSONObject("capabilities")==null||verified.getJSONObject("capabilities").optInt("full_web_ui")!=1){status.setText("This host offers listening but no server controls.");return;}activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(verified.getString("base"))));}catch(Exception unavailable){status.setText("Could not open the server web interface.");}
                 });return;
             }
             submit(()->{JSONObject access=ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return access;},access->{

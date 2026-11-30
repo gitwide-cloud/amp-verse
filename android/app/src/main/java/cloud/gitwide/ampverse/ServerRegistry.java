@@ -13,6 +13,7 @@ final class ServerRegistry {
     private final Store store;
     private JSONObject document;
     private final Map<String,String> states=new HashMap<>();
+    private final Map<String,JSONObject> observations=new HashMap<>();
     private final Set<Runnable> listeners=new CopyOnWriteArraySet<>();
     private long revision;
     ServerRegistry(Store store)throws Exception{
@@ -52,6 +53,21 @@ final class ServerRegistry {
             if(!"online".equals(states.put(id,"online"))&&!notify){revision++;notify=true;}
         }
         if(notify)changed();
+        if(observed.has("observation"))observe(id,observed.getJSONObject("observation"));
+    }
+    void observe(String id,JSONObject snapshot)throws Exception{
+        synchronized(this){
+            JSONObject saved=document.getJSONObject("servers").optJSONObject(id);
+            if(saved==null||!id.equals(snapshot.optString("server_id"))||!saved.optString("station_id").equals(snapshot.optString("station_id")))return;
+            JSONObject source=snapshot.optJSONObject("casting");if(source==null)return;
+            JSONObject casting=new JSONObject();for(String key:new String[]{"version","owner_server_id","owner_station_id","host_label","source_label","control_target"})if(source.has(key))casting.put(key,source.get(key));
+            JSONArray outputs=new JSONArray(),incoming=source.optJSONArray("outputs");
+            if(incoming!=null)for(int i=0;i<Math.min(16,incoming.length());i++){JSONObject input=incoming.optJSONObject(i);if(input==null)continue;JSONObject output=new JSONObject();for(String key:new String[]{"protocol","receiver_name","state","confirmed_active","controller_active"})if(input.has(key))output.put(key,input.get(key));outputs.put(output);}
+            casting.put("outputs",outputs);if(casting.toString().length()>16384)throw new IOException("Casting status exceeds its limit");
+            JSONObject value=new JSONObject().put("server_id",id).put("station_id",snapshot.optString("station_id")).put("running",snapshot.optBoolean("running")).put("casting",casting);
+            JSONObject prior=observations.get(id);if(prior!=null&&prior.toString().equals(value.toString()))return;
+            observations.put(id,value);revision++;
+        }changed();
     }
     void select(String purpose,String id)throws Exception{
         purpose=role(purpose);identity(id);
@@ -61,7 +77,7 @@ final class ServerRegistry {
         purpose=role(purpose);synchronized(this){if(!document.getJSONObject("selected").has(purpose))return;JSONObject next=new JSONObject(document.toString());next.getJSONObject("selected").remove(purpose);save(next);}changed();
     }
     synchronized JSONObject selected(String purpose)throws Exception{return server(document.getJSONObject("selected").optString(role(purpose)));}
-    synchronized JSONObject server(String id)throws Exception{JSONObject value=document.getJSONObject("servers").optJSONObject(id);if(value==null)return null;JSONObject copy=new JSONObject(value.toString());copy.put("status",states.getOrDefault(id,"offline"));return copy;}
+    synchronized JSONObject server(String id)throws Exception{JSONObject value=document.getJSONObject("servers").optJSONObject(id);if(value==null)return null;JSONObject copy=new JSONObject(value.toString());copy.put("status",states.getOrDefault(id,"offline"));if("online".equals(states.get(id))&&observations.containsKey(id))copy.put("observation",new JSONObject(observations.get(id).toString()));return copy;}
     synchronized JSONObject snapshot()throws Exception{
         JSONObject servers=document.getJSONObject("servers");List<JSONObject> records=new ArrayList<>();for(Iterator<String> ids=servers.keys();ids.hasNext();)records.add(server(ids.next()));
         records.sort(Comparator.<JSONObject,Boolean>comparing(record->!"online".equals(record.optString("status"))).thenComparing(record->label(record).toLowerCase(Locale.ROOT)));
@@ -77,6 +93,6 @@ final class ServerRegistry {
         synchronized(this){JSONObject next=new JSONObject(document.toString()),record=next.getJSONObject("servers").optJSONObject(id);if(record==null)throw new IOException("Saved server is unavailable");if(alias.isEmpty())record.remove("alias");else record.put("alias",alias);save(next);}changed();
     }
     void remove(String id)throws Exception{
-        synchronized(this){JSONObject next=new JSONObject(document.toString());if(next.getJSONObject("servers").remove(id)==null)return;JSONObject selected=next.getJSONObject("selected");for(String role:new String[]{"listen","remote","library"})if(id.equals(selected.optString(role)))selected.remove(role);save(next);states.remove(id);}changed();
+        synchronized(this){JSONObject next=new JSONObject(document.toString());if(next.getJSONObject("servers").remove(id)==null)return;JSONObject selected=next.getJSONObject("selected");for(String role:new String[]{"listen","remote","library"})if(id.equals(selected.optString(role)))selected.remove(role);save(next);states.remove(id);observations.remove(id);}changed();
     }
 }

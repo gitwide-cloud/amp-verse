@@ -54,16 +54,20 @@ final class ServerConnections {
                 @Override public void onLost(android.net.Network lost){if(networks.lost(lost))worker.execute(()->{try{offline();}catch(Exception failure){android.util.Log.w("AMPServers","Could not mark saved servers offline",failure);}});}
             });
         }
-        reconnectSelected();
+        reconnectSelected(true);
     }
-    void remember(LibraryDiscovery.Host host)throws Exception{
-        registry.remember(new JSONObject().put("id",host.server).put("base",host.base).put("library_id",host.library).put("name",host.name).put("station_id",host.station).put("capabilities",host.capabilities).put("password_required",host.passwordRequired).put("kind","library"));
+    void remember(LibraryDiscovery.Host host)throws Exception{registry.remember(describe(host));}
+    private JSONObject describe(LibraryDiscovery.Host host)throws Exception{
+        return new JSONObject().put("id",host.server).put("base",host.base).put("library_id",host.library).put("name",host.name).put("station_id",host.station).put("capabilities",host.capabilities).put("password_required",host.passwordRequired).put("kind","library").put("observation",host.observation);
     }
     private JSONObject control(String address,String expected)throws Exception{
         String base=ServerRegistry.base(address);
         try(okhttp3.Response response=HTTP.newCall(new okhttp3.Request.Builder().url(base+"/api/v1/identity").build()).execute()){
             if(response.code()!=200||response.body()==null)throw new IOException("Remote player unavailable");
-            String text=response.body().string();if(text.length()>65536)throw new IOException("Remote identity too large");
+            String text;
+            try(java.io.InputStream input=response.body().byteStream();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
+                byte[] buffer=new byte[2048];int count;while((count=input.read(buffer))!=-1){if(bytes.size()+count>65536)throw new IOException("Remote identity too large");bytes.write(buffer,0,count);}text=bytes.toString("UTF-8");
+            }
             JSONObject info=new JSONObject(text);String id=info.optString("source_id");
             if(info.optInt("protocol")!=1||!"amp-control".equals(info.optString("service"))||id.isEmpty()||!expected.isEmpty()&&!id.equals(expected))throw new IOException("Remote player identity changed or needs an update");
             return new JSONObject().put("id",id).put("base",base).put("kind","control").put("name",info.optString("name","AMP Verse player")).put("capabilities",new JSONObject().put("remote",true).put("player",true).put("dj",true)).put("password_required",info.optBoolean("password_required"));
@@ -74,18 +78,18 @@ final class ServerConnections {
     void reconnectSelected(boolean networkChanged){
         if(!checking.compareAndSet(false,true)){if(networkChanged)pendingNetworkChange.set(true);return;}
         worker.execute(()->{try{
-            java.util.Set<String> checked=new java.util.HashSet<>();
-            for(String role:new String[]{"listen","remote","library"}){
-                JSONObject saved=registry.selected(role);if(saved==null||!checked.add(saved.getString("id")))continue;
-                String id=saved.getString("id");
-                registry.state(id,"connecting");
-                try{if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),id));else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!id.equals(host.server))throw new IOException("Saved server identity changed");remember(host);}}
-                catch(Exception unavailable){
-                    registry.state(id,"offline");
-                    if(networkChanged&&"library".equals(saved.optString("kind")))for(LibraryDiscovery.Host host:LibraryDiscovery.find())if(id.equals(host.server)){remember(host);break;}
-                    if(networkChanged&&"control".equals(saved.optString("kind")))for(ControlDiscovery.Server host:ControlDiscovery.find())try{JSONObject record=control(host.url,id);registry.remember(record);break;}catch(IOException differentOrUnavailable){/* Only the same verified device may repair its address. */}
+            SavedServerReconnect.run(registry,networkChanged,new SavedServerReconnect.Transport(){
+                public JSONObject probe(JSONObject saved)throws Exception{
+                    if("control".equals(saved.optString("kind")))return control(saved.getString("base"),saved.getString("id"));
+                    LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));return describe(host);
                 }
-            }
+                public java.util.List<JSONObject> discover()throws Exception{
+                    java.util.List<JSONObject> records=new java.util.ArrayList<>();
+                    for(LibraryDiscovery.Host host:LibraryDiscovery.find())records.add(describe(host));
+                    for(ControlDiscovery.Server host:ControlDiscovery.find())try{records.add(control(host.url,""));}catch(IOException unavailable){android.util.Log.i("AMPServers","A discovered control source could not be verified");}
+                    return records;
+                }
+            });
         }catch(Exception unavailable){android.util.Log.w("AMPServers","Saved server check could not finish",unavailable);}finally{checking.set(false);if(pendingNetworkChange.getAndSet(false))reconnectSelected(true);}});
     }
     void offline()throws Exception{
@@ -102,6 +106,7 @@ final class ServerConnections {
                 if(library!=null&&id.equals(library.getString("id"))){PlaylistSync.pause(app);if(!app.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",true).commit())throw new IOException("Could not save server removal");}
                 registry.remove(id);break;
             }
+            case "servers_observed":{JSONObject status=args.getJSONObject("status");registry.observe(status.getString("server_id"),status);break;}
             case "servers_disconnected":registry.state(args.getString("id"),"offline");break;
             case "servers_retry":{
                 JSONObject saved=registry.server(args.getString("id"));if(saved==null)throw new IOException("Saved server removed");

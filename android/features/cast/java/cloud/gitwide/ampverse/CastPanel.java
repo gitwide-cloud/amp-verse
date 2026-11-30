@@ -36,13 +36,7 @@ class CastPanel extends LinearLayout {
     private TextView sourceControlsTitle;
     private Button sourceStart,sourceStop,sourcePlaylist;
     private CastIdentity casting;
-    private final ExecutorService discoveryStatusWorkers=Executors.newFixedThreadPool(2);
-    private final java.util.Map<String,CastBadgeView> discoveredBadges=new java.util.LinkedHashMap<>();
-    private final java.util.Map<String,CastDiscovery.Server> discoveredHosts=new java.util.LinkedHashMap<>();
-    private final java.util.Map<String,Long> discoveredStatusAt=new java.util.HashMap<>();
-    private final java.util.Map<String,okhttp3.Call> discoveryStatusCalls=new java.util.HashMap<>();
-    private final okhttp3.OkHttpClient discoveryStatusHttp=new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(700,TimeUnit.MILLISECONDS).readTimeout(700,TimeUnit.MILLISECONDS).callTimeout(1200,TimeUnit.MILLISECONDS).build();
-    private int discoveryStatusGeneration;
+
 
     private Button chromecast,hostBroadcast,serverPlay,serverStop,stationPlaylist,phoneSend,phoneStop;
     private TextView phoneSendNote;
@@ -273,6 +267,8 @@ class CastPanel extends LinearLayout {
     private void refresh(boolean foreground){final CastClient selected=client;if(selected==null){restoredOnce=false;resumeConnection();return;}work(()->{readStatus(selected);return "Host reconnected to live updates.";});}
     private void command(boolean launch){final CastClient selected=client;if(selected==null||!verified||(launch&&!playlistSupported))return;work(()->{selected.command(launch);return launch?"Start requested; awaiting host event.":"Stop requested; awaiting host event.";});}
     private void render(JSONObject snapshot,JSONObject list){
+        try{ServerRegistryClient.get(activity).command("servers_observed",new JSONObject().put("status",snapshot));}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share casting status",invalid);}
+
         verified=true;pollFailed=false;hostSession.selection.recovered();
         casting=CastIdentity.read(snapshot);
         JSONObject capabilities=snapshot.optJSONObject("capabilities");
@@ -385,35 +381,8 @@ class CastPanel extends LinearLayout {
         }catch(RuntimeException unavailable){networkCallback=null;}
     }
     private void renderServers(java.util.List<CastDiscovery.Server> ignored){
-        invalidateDiscoveredBadges();serverList.removeAllViews();
+        serverList.removeAllViews();
         serverList.addView(new SavedServersView(activity,colors,"listen",record->{try{address.setText(record.getString("base"));password.setText("");connect(record.getString("id")+"/"+record.getString("station_id"));}catch(Exception invalid){status.setText("This server is unavailable for listening.");}}));
-    }
-    private void invalidateDiscoveredBadges(){
-        discoveryStatusGeneration++;for(okhttp3.Call call:discoveryStatusCalls.values())call.cancel();discoveryStatusCalls.clear();discoveredStatusAt.clear();discoveredHosts.clear();discoveredBadges.clear();
-    }
-    private void refreshDiscoveredBadges(){
-        if(closed)return;final long now=android.os.SystemClock.elapsedRealtime();final int generation=discoveryStatusGeneration;
-        for(java.util.Map.Entry<String,CastDiscovery.Server> entry:discoveredHosts.entrySet()){
-            final String key=entry.getKey();Long checked=discoveredStatusAt.get(key);if(checked!=null&&now-checked<15000||discoveryStatusCalls.containsKey(key))continue;
-            if(discoveryStatusCalls.size()>=2)break;
-            final CastBadgeView badge=discoveredBadges.get(key);badge.setVisibility(GONE);final CastDiscovery.Server host=entry.getValue();
-            final okhttp3.Call call=discoveryStatusHttp.newCall(new okhttp3.Request.Builder().url(host.url+"/api/status").build());discoveryStatusCalls.put(key,call);discoveredStatusAt.put(key,now);
-            discoveryStatusWorkers.execute(()->{
-                JSONObject snapshot=null;
-                try(okhttp3.Response response=call.execute()){
-                    if(response.code()==200&&response.body()!=null)try(java.io.InputStream input=response.body().byteStream();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
-                        byte[] buffer=new byte[2048];int count;while((count=input.read(buffer))!=-1){if(bytes.size()+count>65536)throw new java.io.IOException("Status too large");bytes.write(buffer,0,count);}snapshot=new JSONObject(bytes.toString("UTF-8"));
-                    }
-                }catch(Exception ignored){}
-                final JSONObject result=snapshot;final long received=android.os.SystemClock.elapsedRealtime();
-                activity.runOnUiThread(()->{
-                    if(closed||generation!=discoveryStatusGeneration)return;discoveryStatusCalls.remove(key);discoveredStatusAt.put(key,received);
-                    CastIdentity identity=result==null?null:CastIdentity.discovered(result,host.id,received,android.os.SystemClock.elapsedRealtime());
-                    boolean active=identity!=null&&!identity.badge.isEmpty();badge.showCasting(active?identity:null);
-                    refreshDiscoveredBadges();
-                });
-            });
-        }
     }
     void findServers(){
         work(()->{ModuleRpc.call(activity,"servers_refresh",null);return "Saved servers refreshed. Your selected server and audio are unchanged.";});
@@ -422,5 +391,5 @@ class CastPanel extends LinearLayout {
         try{activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP Library").putExtra("library_tab",offline?"Offline":"Playlists"));}
         catch(android.content.ActivityNotFoundException missing){Toast.makeText(activity,"Open AMP Player to manage Library playlists and downloads.",Toast.LENGTH_LONG).show();}
     }
-    void close(){ServerRegistryClient.get(activity).unlisten(serversChanged);closeStatusEvents();invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
+    void close(){ServerRegistryClient.get(activity).unlisten(serversChanged);closeStatusEvents();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
 }

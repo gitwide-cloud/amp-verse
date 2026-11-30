@@ -338,6 +338,7 @@ struct Shared {
     shutdown: Arc<AtomicBool>,
     session: String,
     source_id: String,
+    name: String,
     discovery_ready: AtomicBool,
 }
 pub struct Control {
@@ -382,6 +383,7 @@ impl Control {
             shutdown: shutdown.clone(),
             session: amp_core::coordination::token(),
             source_id: amp_core::coordination::device_id()?,
+            name: local_name(),
             discovery_ready: AtomicBool::new(false),
         });
         let discovery = shared.clone();
@@ -423,7 +425,7 @@ impl Control {
                             && &packet[..n] == b"AMPVERSE_CONTROL_DISCOVER_V1"
                             && replies < 20
                         {
-                            let reply = json!({"protocol":1,"service":"amp-control","name":std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME")).unwrap_or_else(|_|"AMP Verse".into()),"port":local.port(),"session":discovery.session,"source_id":discovery.source_id,"password_required":discovery.password.is_some()});
+                            let reply = json!({"protocol":1,"service":"amp-control","name":discovery.name,"port":local.port(),"session":discovery.session,"source_id":discovery.source_id,"password_required":discovery.password.is_some()});
                             let _ = socket.send_to(reply.to_string().as_bytes(), peer);
                             replies += 1;
                         }
@@ -507,8 +509,13 @@ impl Control {
         }
     }
 }
+fn local_name() -> String {
+    let host=std::env::var("COMPUTERNAME").ok().or_else(||std::env::var("HOSTNAME").ok()).or_else(||std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default();
+    let name=host.trim().chars().filter(|c|!c.is_control()).take(100).collect::<String>();
+    if name.is_empty()||name.contains("://"){"AMP Verse computer".into()}else{name}
+}
 fn protocol(s: &Shared) -> Value {
-    json!({"protocol":1,"service":"amp-control","session":s.session,"source_id":s.source_id,"password_required":s.password.is_some(),"discovery_available":s.discovery_ready.load(Ordering::Relaxed),"capabilities":["player","dj","catalog","websocket","energy","progression","song_requests","samplers","six_decks","master_clock","scoped_resources","state_events_v1"]})
+    json!({"protocol":1,"service":"amp-control","name":s.name,"session":s.session,"source_id":s.source_id,"password_required":s.password.is_some(),"discovery_available":s.discovery_ready.load(Ordering::Relaxed),"capabilities":["player","dj","catalog","websocket","energy","progression","song_requests","samplers","six_decks","master_clock","scoped_resources","state_events_v1"]})
 }
 /// Natural elapsed clocks are local render anchors, not network source events.
 fn semantic_snapshot(value: &Value) -> Value {
@@ -1182,4 +1189,15 @@ mod tests {
             .unwrap();
         assert_eq!(state["control"]["session"], value["session"]);
     }
+    #[test]
+    fn source_events_identity_survives_restart_while_command_session_changes(){
+        let first=Control::start(&eframe::egui::Context::default(),"127.0.0.1:0",Some("local-test-password".into())).unwrap();
+        let identity:Value=ureq::get(format!("http://{}/api/v1/identity",first.address)).call().unwrap().body_mut().read_json().unwrap();
+        assert_eq!(identity["name"],local_name());assert!(!identity["source_id"].as_str().unwrap().is_empty());assert!(first.commands.try_recv().is_err());
+        let second=Control::start(&eframe::egui::Context::default(),"127.0.0.1:0",Some("local-test-password".into())).unwrap();
+        let restarted:Value=ureq::get(format!("http://{}/api/v1/identity",second.address)).call().unwrap().body_mut().read_json().unwrap();
+        assert_eq!(identity["source_id"],restarted["source_id"]);assert_ne!(identity["session"],restarted["session"]);assert!(second.commands.try_recv().is_err());
+        assert!(ureq::get(format!("http://{}/api/v1/state",second.address)).call().is_err());
+    }
+
 }

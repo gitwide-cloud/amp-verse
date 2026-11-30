@@ -20,4 +20,11 @@ public class ServerRegistryTest {
  @Test public void registryNeverStoresCredentialsAndFailedStorageKeepsThePreviousIdentity()throws Exception{
   Memory store=new Memory();ServerRegistry registry=new ServerRegistry(store);JSONObject observed=host("office","http://office:8787").put("password","must-not-be-saved");observed.getJSONObject("capabilities").put("api_token","also-not-saved");registry.remember(observed);assertFalse(store.json.contains("must-not-be-saved"));assertFalse(store.json.contains("also-not-saved"));store.fail=true;try{registry.remember(host("office","http://new-office:8787"));fail();}catch(IOException expected){}assertEquals("http://office:8787",registry.server("office").getString("base"));
  }
+ @Test public void castingProofIsSharedButNeverPersistedOrShownAfterDisconnect()throws Exception{
+  Memory store=new Memory();ServerRegistry registry=new ServerRegistry(store);registry.remember(host("office","http://office:8787").put("station_id","radio"));
+  JSONObject casting=new JSONObject().put("version",1).put("owner_server_id","office").put("owner_station_id","radio").put("host_label","Office").put("source_label","DJ").put("password","never-copy").put("outputs",new JSONArray().put(new JSONObject().put("protocol","google_cast").put("receiver_name","Test speaker").put("state","playing").put("confirmed_active",true).put("controller_active",true)));
+  registry.observe("office",new JSONObject().put("server_id","office").put("station_id","radio").put("running",true).put("casting",casting));
+  JSONObject shared=registry.server("office").getJSONObject("observation");assertEquals("Google CASTING",CastIdentity.read(shared).badge);assertFalse(shared.toString().contains("never-copy"));assertFalse(store.json.contains("Test speaker"));
+  registry.state("office","offline");assertFalse(registry.server("office").has("observation"));assertFalse(new ServerRegistry(store).server("office").has("observation"));
+ }
 }
