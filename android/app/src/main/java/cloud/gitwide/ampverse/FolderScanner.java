@@ -11,6 +11,7 @@ import java.util.*;
 final class FolderScanner {
     private static final ThreadLocal<Map<String,String>> packed = ThreadLocal.withInitial(HashMap::new);
     private static final ThreadLocal<Map<String,String>> paths = ThreadLocal.withInitial(HashMap::new);
+    static String folder(Uri tree,Uri song){String relative=paths.get().get(song.toString());String root=DocumentsContract.getTreeDocumentId(tree);int slash=relative==null?-1:relative.lastIndexOf('/');return slash<0?root:root+"/"+relative.substring(0,slash);}
     private static Uri child(ContentResolver resolver, Uri parent, String name)throws IOException {
         String id=DocumentsContract.getDocumentId(parent);
         try(Cursor c=resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(parent,id),new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)) {

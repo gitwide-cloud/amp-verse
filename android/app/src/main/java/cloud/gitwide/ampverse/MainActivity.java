@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private byte[] displayedArtwork;
     private SeekBar seek;
     private Button play, shuffleButton, repeatButton;
+    private String libraryFolder="";
     private String libraryFacet="",libraryValue="";
     private boolean library, dragging, importing;
     private String module = "AMP Player";
@@ -66,9 +67,9 @@ public final class MainActivity extends Activity {
         if(!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
         try{CatalogStore.migrate(this);}catch(Exception error){message=error.getMessage();}
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
+        if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");libraryFolder=state.getString("libraryFolder","");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
         if(state==null&&getIntent().hasExtra("module")){module=getIntent().getStringExtra("module");library=module.equals("AMP Library");}
-        if(getIntent().hasExtra("library_tab")){String requested=getIntent().getStringExtra("library_tab");if(Arrays.asList("Songs","Playlists","Offline").contains(requested))libraryTab=requested;}
+        if(getIntent().hasExtra("library_tab")){String requested=getIntent().getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;}
         if(module.equals("AMP Cast")||module.equals("AMP Remote"))deviceMode=module;
         if(state!=null){Bundle positions=state.getBundle("scroll-positions");if(positions!=null)for(String key:positions.keySet())scrollPositions.put(key,positions.getInt(key));}
         boolean openLab=module.equals("AMP Lab")&&Modules.embedded("lab");if(openLab)module="AMP Player";
@@ -76,8 +77,8 @@ public final class MainActivity extends Activity {
         else pendingExternalAudio=state.getParcelable("external-audio");
         draw();if(openLab)handler.post(()->selectModule("AMP Lab"));
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
+    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putString("libraryFolder",libraryFolder);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
     @Override public void onStart() {
         super.onStart();
         connection = new MediaController.Builder(this, new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
@@ -165,6 +166,7 @@ public final class MainActivity extends Activity {
         Button more=button("⋮",this::showModules);more.setTextSize(24);more.setContentDescription("More apps and settings");header.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(header);
         playbackContext=label("",12,muted);playbackContext.setSingleLine(true);playbackContext.setEllipsize(android.text.TextUtils.TruncateAt.END);playbackContext.setPadding(dp(8),dp(3),dp(8),dp(5));playbackContext.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(playbackContext);if(module.equals("AMP Cast")||module.equals("AMP Remote"))playbackContext.setVisibility(View.GONE);
         if(module.equals("AMP Cast")||module.equals("AMP Remote")){LinearLayout deviceHeading=new LinearLayout(this);deviceHeading.setGravity(android.view.Gravity.CENTER_VERTICAL);TextView deviceTitle=label("Devices",22,text);deviceTitle.setCompoundDrawablesWithIntrinsicBounds(new NavIcon(this,"Devices",accent),null,null,null);deviceHeading.addView(deviceTitle,new LinearLayout.LayoutParams(0,-2,1));Button deviceSettings=button("⚙",this::openSettings);deviceSettings.setContentDescription("Device settings");deviceHeading.addView(deviceSettings,new LinearLayout.LayoutParams(dp(52),dp(52)));root.addView(deviceHeading);LinearLayout modes=new LinearLayout(this);String[] labels={"Listen & Cast","Remote Control"};String[] destinations={"AMP Cast","AMP Remote"};for(int i=0;i<2;i++){final String destination=destinations[i];boolean selected=module.equals(destination);Button mode=button(labels[i],()->selectModule(destination));mode.setTag(i==0?"nav-cast":"nav-remote");mode.setSelected(selected);mode.setTextColor(Chrome.ink(appearance,selected));mode.setBackground(Chrome.button(appearance,selected));modes.addView(mode,new LinearLayout.LayoutParams(0,dp(50),1));}root.addView(modes);}
+        if(module.equals("AMP Library")){LinearLayout libraryActions=new LinearLayout(this);Button importButton=button("＋ Add music",this::addMusic);importButton.setTag("library-add-music-toolbar");libraryActions.addView(importButton,new LinearLayout.LayoutParams(0,dp(48),1));libraryActions.addView(button("Folders",()->{libraryTab="Folders";libraryFacet="";libraryValue="";draw();}),new LinearLayout.LayoutParams(0,dp(48),1));root.addView(libraryActions);}
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
         if(module.equals("AMP Player"))root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         else {moduleScroll=new ScrollView(this);root.addView(moduleScroll,new LinearLayout.LayoutParams(-1,0,1));moduleScroll.addView(page);final ScrollView current=moduleScroll;int offset=scrollPositions.getOrDefault(renderedKey,0);current.post(()->current.scrollTo(0,offset));}
@@ -243,12 +245,12 @@ public final class MainActivity extends Activity {
     private void drawLibrary(){
         LinearLayout top=card();top.setBackground(Chrome.highlighted(appearance,accent));
         Button add=button(importing?"Adding music…":"Add music\nImport songs or folders",this::addMusic);add.setTag("library-add-music");add.setContentDescription("Add music; import songs or folders");add.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(this,"folder",accent),null,null,null);add.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);add.setPadding(dp(12),dp(8),dp(12),dp(8));add.setTextSize(16);add.setEnabled(!importing);add.setMinHeight(dp(66));top.addView(add,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout tabs=new LinearLayout(this);for(String section:new String[]{"Songs","Playlists","Offline"}){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));}top.addView(tabs);
+        LinearLayout tabs=new LinearLayout(this);for(String section:new String[]{"Songs","Folders","Playlists","Offline"}){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));}top.addView(tabs);
         LinearLayout counts=new LinearLayout(this);int songs=0,lists=0,offline=RadioOffline.albums(this).size();boolean sync=false;
         try{songs=LibraryStore.read(this).size();lists=PhonePlaylists.read(this).length();sync=PlaylistSync.enabled(this);}catch(Exception ignored){}
         Button[] stats=new Button[4];String[] values={songs+"\nSongs",lists+"\nPlaylists",offline+"\nOffline lists","Sync\n"+(sync?"Enabled":"Paused")};
         for(int i=0;i<values.length;i++){final int section=i;Button stat=button(values[i],()->{if(section==3)PlaylistSyncUi.settings(this);else{libraryTab=section==0?"Songs":section==1?"Playlists":"Offline";draw();}});stats[i]=stat;stat.setTextSize(12);if(i==3)stat.setTextColor(0xff38d6df);stat.setMinHeight(dp(64));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1);slot.setMargins(dp(2),dp(6),dp(2),0);counts.addView(stat,slot);}top.addView(counts);
-        if(libraryTab.equals("Songs"))drawQueue(true);
+        if(libraryTab.equals("Songs")||libraryTab.equals("Folders"))drawQueue(true);
         else if(libraryTab.equals("Offline")){
             LinearLayout downloads=card();downloads.addView(label("Offline playlists",16,accent));
             List<File> albums=RadioOffline.albums(this);if(albums.isEmpty())downloads.addView(label("Download a server playlist from Library to listen offline.",14,muted));
@@ -261,26 +263,48 @@ public final class MainActivity extends Activity {
         final boolean radio=isRadio();final List<MediaItem> localItems=new ArrayList<>();
         try{if(radio||editable)localItems.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)localItems.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+error.getMessage();}
         if(editable){LinearLayout browse=new LinearLayout(this);for(String facet:new String[]{"All songs","Artists","Albums"})browse.addView(button(facet,()->{if(facet.equals("All songs")){libraryFacet="";libraryValue="";draw();return;}java.util.SortedSet<String> values=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(MediaItem item:localItems){CharSequence v=facet.equals("Artists")?item.mediaMetadata.artist:item.mediaMetadata.albumTitle;values.add(v==null||v.toString().trim().isEmpty()?"Unknown":v.toString());}String[] names=values.toArray(new String[0]);new android.app.AlertDialog.Builder(this).setTitle(facet).setItems(names,(d,n)->{libraryFacet=facet;libraryValue=names[n];draw();}).setNegativeButton("Cancel",null).show();}),new LinearLayout.LayoutParams(0,dp(48),1));queue.addView(browse);if(!libraryFacet.isEmpty())queue.addView(label(libraryFacet+" · "+libraryValue,14,accent));}
+        if(editable&&libraryTab.equals("Folders"))drawFolderNavigation(queue,localItems);
         EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Search your songs");search.setTextColor(text);search.setHintTextColor(muted);search.setContentDescription("Search phone music");search.setMinHeight(dp(48));search.setText(musicQuery);queue.addView(search);
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);queue.addView(rows);
         Runnable filter=()->{rows.removeAllViews();drawMusicRows(rows,localItems,radio,editable,search.getText().toString().trim().toLowerCase(Locale.ROOT));};
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int d){}public void onTextChanged(CharSequence t,int a,int b,int c){musicQuery=t.toString();filter.run();}public void afterTextChanged(android.text.Editable t){}});filter.run();
     }
     private void drawMusicRows(LinearLayout rows,List<MediaItem> localItems,boolean radio,boolean editable,String query){
-        int matches=0,shown=0;
+        int matches=0,shown=0;final List<MediaItem> playbackItems=editable?new ArrayList<>():localItems;
         for(int i=0;i<localItems.size();i++){
             MediaItem candidate=localItems.get(i);
+            if(editable&&libraryTab.equals("Folders")&&!PhoneLibraryFolders.inside(PhoneLibraryFolders.of(this,candidate),libraryFolder))continue;
             if(editable&&!libraryFacet.isEmpty()){CharSequence value=libraryFacet.equals("Artists")?candidate.mediaMetadata.artist:candidate.mediaMetadata.albumTitle;String group=value==null||value.toString().trim().isEmpty()?"Unknown":value.toString();if(!group.equalsIgnoreCase(libraryValue))continue;}
             String description=String.valueOf(candidate.mediaMetadata.title)+" "+String.valueOf(candidate.mediaMetadata.artist)+" "+String.valueOf(candidate.mediaMetadata.albumTitle);
-            if(!description.toLowerCase(Locale.ROOT).contains(query))continue;matches++;if(shown++>=queueLimit)continue;
-            final int index=i;MediaItem item=localItems.get(i);LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);row.setPadding(dp(4),dp(5),dp(4),dp(5));row.setBackground(Chrome.panel(appearance,false));
+            if(!description.toLowerCase(Locale.ROOT).contains(query))continue;if(editable)playbackItems.add(candidate);matches++;if(shown++>=queueLimit)continue;
+            final int index=editable?matches-1:i;MediaItem item=candidate;LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);row.setPadding(dp(4),dp(5),dp(4),dp(5));row.setBackground(Chrome.panel(appearance,false));
             ImageView cover=new ImageView(this);Chrome.artwork(cover,item,accent);cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);LinearLayout.LayoutParams art=new LinearLayout.LayoutParams(dp(48),dp(48));art.setMargins(0,0,dp(6),0);row.addView(cover,art);
             String artist=item.mediaMetadata.artist==null?"":item.mediaMetadata.artist.toString();
-            Button song=button(item.mediaMetadata.title+(artist.isEmpty()?"":"\n"+artist),()->{if(player==null)return;if(radio||editable)player.setMediaItems(localItems);player.seekTo(index,0);player.prepare();player.play();draw();});song.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);song.setOnLongClickListener(v->{PhoneLibraryPanel.trackDetails(this,item);return true;});song.setTextSize(14);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(song,new LinearLayout.LayoutParams(0,-2,1));
-            if(editable){Button remove=button("−",()->{if(player!=null){try{localItems.remove(index);LibraryStore.write(this,localItems);if(!radio){for(int n=player.getMediaItemCount()-1;n>=0;n--)if(player.getMediaItemAt(n).mediaId.equals(item.mediaId))player.removeMediaItem(n);}}catch(Exception error){message=error.getMessage();}draw();}});remove.setContentDescription("Remove "+item.mediaMetadata.title+" from library");row.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(50)));}LinearLayout.LayoutParams songCard=new LinearLayout.LayoutParams(-1,-2);songCard.setMargins(0,dp(5),0,0);rows.addView(row,songCard);
+            Button song=button("▶  "+item.mediaMetadata.title+(artist.isEmpty()?"":"\n"+artist),()->playLibrarySong(playbackItems,index,radio||editable));song.setTag("library-play-"+item.mediaId);song.setContentDescription("Play "+item.mediaMetadata.title);row.setOnClickListener(v->playLibrarySong(playbackItems,index,radio||editable));cover.setOnClickListener(v->row.performClick());song.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);song.setOnLongClickListener(v->{PhoneLibraryPanel.trackDetails(this,item);return true;});song.setTextSize(14);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(song,new LinearLayout.LayoutParams(0,-2,1));
+            if(editable){Button menu=button("⋮",()->librarySongMenu(item,playbackItems,index));menu.setContentDescription("Song options for "+item.mediaMetadata.title);menu.setTag("library-song-menu-"+item.mediaId);row.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(50)));}LinearLayout.LayoutParams songCard=new LinearLayout.LayoutParams(-1,-2);songCard.setMargins(0,dp(5),0,0);rows.addView(row,songCard);
         }
         if(matches>queueLimit)rows.addView(button("Show 100 more songs",()->{queueLimit+=100;draw();}));
         if(matches==0)rows.addView(label(localItems.isEmpty()?"No songs yet. Scan a music folder to begin.":"No songs match your search.",14,muted));
+    }
+    private void playLibrarySong(List<MediaItem> items,int index,boolean replaceQueue){
+        if(player==null){message="Player is starting. Try Play again in a moment.";Toast.makeText(this,message,Toast.LENGTH_SHORT).show();return;}
+        try{LibraryOffline.requireCurrent(this,items);PlaybackService.switchToPlayer();if(replaceQueue)player.setMediaItems(items);player.seekTo(index,0);player.prepare();player.play();message="Playing "+items.get(index).mediaMetadata.title;refresh();}
+        catch(Exception error){message="Could not play this song: "+error.getMessage();Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
+    }
+    private void librarySongMenu(MediaItem item,List<MediaItem> items,int index){
+        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Remove from library…"},(dialog,choice)->{
+            if(choice==0)playLibrarySong(items,index,true);
+            if(choice==1){if(player==null){Toast.makeText(this,"Player is starting. Try again shortly.",Toast.LENGTH_SHORT).show();return;}player.addMediaItem(item);Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show();}
+            if(choice==2)PhoneLibraryPanel.trackDetails(this,item);
+            if(choice==3)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{List<MediaItem> saved=LibraryStore.read(this);saved.removeIf(song->song.mediaId.equals(item.mediaId));LibraryStore.write(this,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private void drawFolderNavigation(LinearLayout parent,List<MediaItem> items){
+        Set<String> paths=new HashSet<>();for(MediaItem item:items)paths.add(PhoneLibraryFolders.of(this,item));
+        parent.addView(label(libraryFolder.isEmpty()?"Folders · all phone music":libraryFolder,16,accent));
+        if(!libraryFolder.isEmpty()){LinearLayout actions=new LinearLayout(this);actions.addView(button("‹ Parent folder",()->{libraryFolder=PhoneLibraryFolders.parent(libraryFolder);draw();}),new LinearLayout.LayoutParams(0,dp(48),1));actions.addView(button("All folders",()->{libraryFolder="";draw();}),new LinearLayout.LayoutParams(0,dp(48),1));parent.addView(actions);}
+        for(String folder:PhoneLibraryFolders.children(paths,libraryFolder)){Button open=button("▸  "+PhoneLibraryFolders.label(folder),()->{libraryFolder=folder;libraryFacet="";libraryValue="";queueLimit=100;draw();});open.setTag("library-folder-"+folder);open.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);parent.addView(open,new LinearLayout.LayoutParams(-1,dp(48)));}
+        parent.addView(label("Songs in this folder and its subfolders",13,muted));
     }
     private void refresh() {
         if(playbackContext!=null){String context=module.equals("AMP Library")?"Library · music, playlists & offline files":module.equals("AMP DJ")?"DJ · two-deck mixing · Android playback":module.equals("AMP Remote")?"REMOTE · controls your selected computer":module.equals("AMP Cast")?"DEVICES · station listening & speaker casting":PlaybackService.owner().equals("dj")?"PHONE · DJ playback · Android audio output":"PHONE · Player · Android audio output";if(!context.contentEquals(playbackContext.getText()))playbackContext.setText(context);}
@@ -390,7 +414,7 @@ public final class MainActivity extends Activity {
         java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
         worker.execute(() -> {
             List<MediaItem> added = new ArrayList<>(); String error = "";
-            Map<String,String> importedSources=new HashMap<>();int skipped=0;
+            Map<String,String> importedSources=new HashMap<>(),importedFolders=new HashMap<>();int skipped=0;
             Set<String> savedIds=new HashSet<>();
             try{for(MediaItem saved:LibraryStore.read(this))savedIds.add(saved.mediaId);}catch(Exception failure){error=failure.getMessage();}
             if(tree!=null){
@@ -399,7 +423,7 @@ public final class MainActivity extends Activity {
             }
             final android.content.SharedPreferences sources=getSharedPreferences("import-sources",MODE_PRIVATE);
             for (Uri uri : uris) {
-                if(savedIds.contains(sources.getString(uri.toString(),""))){if(tree!=null)getSharedPreferences("phone-folders",0).edit().putString(sources.getString(uri.toString(),""),android.provider.DocumentsContract.getTreeDocumentId(tree)).apply();skipped++;continue;}
+                if(savedIds.contains(sources.getString(uri.toString(),""))){if(tree!=null)getSharedPreferences("phone-folders",0).edit().putString(sources.getString(uri.toString(),""),FolderScanner.folder(tree,uri)).apply();skipped++;continue;}
                 File target = null;
                 try {
                     String name = "Imported audio";
@@ -408,7 +432,7 @@ public final class MainActivity extends Activity {
                     String prep=null;if(tree!=null)try{prep=FolderScanner.preparation(getContentResolver(),tree,uri);}catch(Exception failure){error="Some saved preparation could not be read; original songs remain playable.";}
                     MediaItem item=LibraryStore.reference(this,uri,name,prep);
                     added.add(item);
-                    importedSources.put(uri.toString(),item.mediaId);
+                    importedSources.put(uri.toString(),item.mediaId);if(tree!=null)importedFolders.put(item.mediaId,FolderScanner.folder(tree,uri));
                     final int count=added.size();runOnUiThread(()->{message="Indexing songs… "+count;refresh();});
                 } catch (Exception failure) { error = failure.getMessage(); }
             }
@@ -418,7 +442,7 @@ public final class MainActivity extends Activity {
                 // Persist from the current saved library if the activity controller was stopped by the picker.
                 try {
                     List<MediaItem> items = LibraryStore.read(this); items.addAll(added); LibraryStore.write(this, items);
-                    if(tree!=null){String folder=android.provider.DocumentsContract.getTreeDocumentId(tree);android.content.SharedPreferences.Editor folders=getSharedPreferences("phone-folders",0).edit();for(MediaItem item:added)folders.putString(item.mediaId,folder);folders.apply();}
+                    if(tree!=null){String folder=android.provider.DocumentsContract.getTreeDocumentId(tree);android.content.SharedPreferences.Editor folders=getSharedPreferences("phone-folders",0).edit();for(MediaItem item:added)folders.putString(item.mediaId,importedFolders.getOrDefault(item.mediaId,folder));folders.apply();}
                     android.content.SharedPreferences.Editor sourceEditor=sources.edit();for(Map.Entry<String,String> entry:importedSources.entrySet())sourceEditor.putString(entry.getKey(),entry.getValue());sourceEditor.apply();
                     if (player != null && !isRadio()) player.addMediaItems(added);
                     message = "Added " + added.size() + " songs. Original files stay in place." + (skippedCount>0?" Skipped "+skippedCount+" already imported.":"") + (failure.isEmpty() ? "" : " "+failure);
