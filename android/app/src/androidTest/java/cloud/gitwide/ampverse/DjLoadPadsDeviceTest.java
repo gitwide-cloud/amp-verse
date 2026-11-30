@@ -15,6 +15,16 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void explicitPlaylistStartsAutoButQueueStagingStaysManual()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        java.io.File source=OwnedMixerSettingsDeviceTest.input(context);
+        try(java.io.RandomAccessFile wave=new java.io.RandomAccessFile(source,"rw")){int bytes=96000*30;wave.setLength(44L+bytes);wave.seek(4);wave.writeInt(Integer.reverseBytes(36+bytes));wave.seek(40);wave.writeInt(Integer.reverseBytes(bytes));}
+        List<MediaItem> items=Arrays.asList(new MediaItem.Builder().setMediaId("handoff-one").setUri(android.net.Uri.fromFile(source)).build(),new MediaItem.Builder().setMediaId("handoff-two").setUri(android.net.Uri.fromFile(source)).build());
+        org.json.JSONObject rules=new org.json.JSONObject().put("name","Handoff fixture").put("style","hype");
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP DJ"))){
+            scenario.onActivity(a->{DjEngine e=PlaybackService.dj();assertNotNull(e);e.pauseAll();assertTrue(e.queue(items,rules));assertFalse("Queue staging must remain manual",e.auto);assertFalse(e.active(0));assertFalse(e.active(1));assertTrue(e.startPlaylist(items,rules));assertTrue(e.auto);assertTrue(e.active(0));assertEquals("hype",e.autoRules.optString("style"));assertFalse(e.startPlaylist(Collections.emptyList(),rules));assertTrue("An empty selection must keep the running playlist",e.auto);assertEquals(2,e.autoQueue.size());e.auto(false);e.load(1,items.get(1),0);e.play(1);e.setFader(.8f);assertTrue(e.active(0));assertTrue(e.active(1));assertTrue(e.startPlaylist(items,rules));assertTrue("Keep the audible B deck",e.active(1));assertFalse(e.active(0));assertEquals(1f,e.fader,0f);e.auto(false);e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}});
+        }finally{source.delete();}
+    }
     @Test(timeout=60000) public void heldSectionReturnsToStartRepeatsAndTapReleases()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();java.io.File source=OwnedMixerSettingsDeviceTest.input(context);
         // ActivityScenario waits for a UI turn; a two-second clip can end before

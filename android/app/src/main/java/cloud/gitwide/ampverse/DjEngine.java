@@ -204,8 +204,26 @@ final class DjEngine {
         if(!remoteMixNext()){decks[deck].pause();message="Removed from this playlist. No next song is ready.";}
         else message="Removed from this playlist · mixing next.";
     }
-    void queue(List<MediaItem> items,JSONObject rules){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}queue(items);try{autoRules=rules==null?new JSONObject():new JSONObject(rules.toString());}catch(JSONException e){autoRules=new JSONObject();}}
-    void queue(List<MediaItem> items){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";}
+    boolean queue(List<MediaItem> items,JSONObject rules){
+        final JSONObject copied;
+        try{copied=rules==null?new JSONObject():new JSONObject(rules.toString());}
+        catch(Exception error){message="Could not read playlist rules; current playback was kept.";return false;}
+        if(!queue(items))return false;
+        autoRules=copied;return true;
+    }
+    boolean queue(List<MediaItem> items){
+        try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
+        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
+    }
+    /** Explicit playlist playback, unlike staging a queue or loading a manual deck. */
+    boolean startPlaylist(List<MediaItem> items,JSONObject rules){
+        if(items.isEmpty()){message="This playlist has no available songs; current playback was kept.";return false;}
+        if(scratch!=null&&scratch.any()){message="Release the vinyl before starting this playlist.";return false;}
+        if(!queue(items,rules))return false;
+        // Keep the audible main deck when handing an existing mix over to Auto Mix.
+        if(active(0)&&active(1))pause(fader<.5?1:0);
+        auto(true);return auto;
+    }
     void auto(boolean enabled){
         if(enabled&&scratch!=null&&scratch.any()){message="Release the vinyl before enabling Auto Mix.";return;}
         if(!enabled){boolean changed=auto;auto=false;if(changed)PlaybackService.phoneStateChanged();cancelMix();handler.removeCallbacks(autoTick);message="Auto DJ off; current playback retained.";return;}

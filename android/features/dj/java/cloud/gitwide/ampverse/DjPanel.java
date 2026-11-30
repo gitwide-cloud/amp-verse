@@ -144,7 +144,7 @@ final class DjPanel extends LinearLayout {
             if(index<lists.length()){rules=lists.getJSONObject(index);items=PhonePlaylists.tracks(activity,rules);}
             else{java.io.File folder=offline.get(index-lists.length());items=RadioOffline.items(folder);rules=RadioOffline.album(folder).getJSONObject("playlist").optJSONObject("rules");if(rules==null)rules=new org.json.JSONObject();else rules.put("smart",true);}
             final org.json.JSONObject selectedRules=rules;
-            activity.runOnUiThread(()->{engine.queue(items,selectedRules);if(startAfterLoad&&!items.isEmpty()){host.beforeMainPlay();engine.auto(true);}draw();});
+            activity.runOnUiThread(()->{if(startAfterLoad)engine.startPlaylist(items,selectedRules);else engine.queue(items,selectedRules);draw();});
         }catch(Exception error){activity.runOnUiThread(()->{engine.message=error.getMessage();refresh();});}finally{worker.shutdown();}});}).setNegativeButton("Cancel",null).show();
     }catch(Exception error){engine.message=error.getMessage();refresh();}}
 
