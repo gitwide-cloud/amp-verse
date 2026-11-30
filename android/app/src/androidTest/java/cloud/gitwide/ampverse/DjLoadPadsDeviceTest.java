@@ -15,6 +15,23 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void dislikeButtonSavesSmartExclusionWithoutDeletingTheSong()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("phone-playlists",0);String previous=prefs.getString("lists",null);
+        java.io.File song=java.io.File.createTempFile("dislike-kept-",".mp3",context.getCacheDir());
+        Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP DJ").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
+            long end=android.os.SystemClock.elapsedRealtime()+6000;while(PlaybackService.dj()==null&&android.os.SystemClock.elapsedRealtime()<end)Thread.sleep(40);
+            scenario.onActivity(activity->{try{
+                org.json.JSONObject list=new org.json.JSONObject().put("id","qa-dislike-only").put("name","EDM fixture").put("smart",true).put("sources",new org.json.JSONArray().put("all"));PhonePlaylists.save(activity,list);
+                MediaItem item=new MediaItem.Builder().setMediaId("qa-dislike-song").setUri(android.net.Uri.fromFile(song)).build();DjEngine engine=PlaybackService.dj();engine.auto(false);engine.pauseAll();engine.queue(Collections.singletonList(item),list);engine.setFader(0);engine.decks[0].setMediaItem(item);
+                DjPanel panel=new DjPanel(activity,new Appearance(activity),engine,new DjPanel.Host(){public void effect(int side,int pad){}public void beforeMainPlay(){}public void equalizer(){}});
+                View dislike=panel.findViewWithTag("deck-dislike-0");assertNotNull(dislike);assertTrue(dislike.performClick());assertTrue(song.isFile());assertTrue(engine.autoQueue.isEmpty());assertFalse(engine.decks[0].getPlayWhenReady());
+                org.json.JSONArray saved=PhonePlaylists.local(activity);boolean excluded=false;for(int n=0;n<saved.length();n++)if("qa-dislike-only".equals(saved.getJSONObject(n).optString("id")))excluded=PhoneSmartRules.contains(saved.getJSONObject(n).optJSONArray("excluded"),item.mediaId);assertTrue("Exclusion survives reading saved playlists",excluded);
+                engine.decks[0].clearMediaItems();
+            }catch(Exception error){throw new AssertionError(error);}});
+        }finally{android.content.SharedPreferences.Editor edit=prefs.edit();if(previous==null)edit.remove("lists");else edit.putString("lists",previous);edit.commit();assertTrue(song.delete());}
+    }
     private int tags(View view,String prefix){int count=view.getTag() instanceof String&&((String)view.getTag()).startsWith(prefix)?1:0;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)count+=tags(((ViewGroup)view).getChildAt(i),prefix);return count;}
     @Test public void distinctHotCueAndSamplerBanksAndQueuedSongsRemainLoadable()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
