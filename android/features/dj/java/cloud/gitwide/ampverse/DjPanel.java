@@ -189,7 +189,7 @@ final class DjPanel extends LinearLayout {
             return true;
         }
         private void finishTouch(){pointer=-1;setPressed(false);if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);}
-        @Override protected void onDetachedFromWindow(){engine.cancelLoopMark(deck);finishTouch();super.onDetachedFromWindow();}
+        @Override protected void onDetachedFromWindow(){if(pointer!=-1)engine.cancelLoopMark(deck);finishTouch();super.onDetachedFromWindow();}
     }
     private final class Jog extends View {
         private long token;
