@@ -1,7 +1,8 @@
 package cloud.gitwide.ampverse;
 import android.content.*;
-import android.database.*;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDoneException;
+import android.database.sqlite.SQLiteStatement;
 import java.io.*;
 /** Embedded file database. No network, server, or analysis engine. */
 final class CatalogStore {
@@ -37,7 +38,13 @@ final class CatalogStore {
     static String get(Context context,String key){return get(file(context),key);}
     static String get(File file,String key){
         if(!file.isFile())return null;
-        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READONLY);Cursor c=db.rawQuery("SELECT document FROM records WHERE key=?",new String[]{key})){return c.moveToFirst()?c.getString(0):null;}
+        // A playlist with hundreds of prepared songs can exceed CursorWindow's
+        // row limit. This scalar read returns the document without that window.
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READONLY);
+            SQLiteStatement query=db.compileStatement("SELECT document FROM records WHERE key=?")){
+            query.bindString(1,key);
+            try{return query.simpleQueryForString();}catch(SQLiteDoneException absent){return null;}
+        }
     }
     static void put(Context context,String key,String document){put(file(context),key,document);}
     static void put(File file,String key,String document){
