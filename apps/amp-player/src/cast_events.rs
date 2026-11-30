@@ -111,7 +111,9 @@ impl Subscription {
         let pending = cancel.clone();
         std::thread::spawn(move || {
             let result = stream(&base, &server, &station, &pending, &receive);
-            if !pending.is_cancelled() && let Err(error) = result {
+            if !pending.is_cancelled()
+                && let Err(error) = result
+            {
                 receive(Err(error));
             }
         });
@@ -177,7 +179,8 @@ fn stream(
                     &event,
                     serde_json::from_str(&data).map_err(|e| e.to_string())?,
                 )?
-                && !cancel.is_cancelled() {
+                && !cancel.is_cancelled()
+            {
                 receive(Ok(value));
             }
             event.clear();

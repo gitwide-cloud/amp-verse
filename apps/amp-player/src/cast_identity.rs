@@ -134,9 +134,9 @@ mod tests {
 
 use super::{Client, Dashboard, Status, failure};
 use eframe::egui;
-use std::time::Duration;
 #[cfg(test)]
 use std::sync::mpsc;
+use std::time::Duration;
 
 pub(super) struct RouteProbe {
     pub(super) address: String,
