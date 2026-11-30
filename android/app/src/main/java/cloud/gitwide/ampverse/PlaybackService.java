@@ -145,6 +145,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setShuffleModeEnabled(settings.getBoolean("shuffle",false));
         player.addListener(new Player.Listener(){
             @Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(instance!=PlaybackService.this)return;phoneControlChanged();if(ready)claimPlayer();else{if(!djOwner&&(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY))suppressOwnedOutput(true);cancelRadioRetry();bufferingSince=0;hlsAttemptSince=0;}}
+            @Override public void onPlaybackSuppressionReasonChanged(int reason){if(instance!=PlaybackService.this||djOwner)return;if(reason!=Player.PLAYBACK_SUPPRESSION_REASON_NONE)suppressOwnedOutput(true);else if(player.getPlayWhenReady())suppressOwnedOutput(false);}
             @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item,int reason){
                 notePhoneSource();bufferingSince=0;lastLiveCatchup=0;
                 String selected=item!=null&&item.localConfiguration!=null?item.localConfiguration.uri.toString():"";

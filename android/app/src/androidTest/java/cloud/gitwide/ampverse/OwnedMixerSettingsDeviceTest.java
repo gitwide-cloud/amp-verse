@@ -352,7 +352,7 @@ public final class OwnedMixerSettingsDeviceTest {
       android.media.AudioFocusRequest external = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()).setOnAudioFocusChangeListener(change -> {}).build();
       try {
         main(() -> assertEquals(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,manager.requestAudioFocus(external)));
-        await(() -> {main(() -> ready.set(!PlaybackService.player().getPlayWhenReady() && !PlaybackService.ownedOutput().hasOwnedPcm()));return ready.get();});
+        await(() -> {main(() -> ready.set(!PlaybackService.player().isPlaying() && !PlaybackService.ownedOutput().hasOwnedPcm()));return ready.get();});
       } finally {main(() -> manager.abandonAudioFocusRequest(external));}
     } finally {
       main(() -> {if(PlaybackService.existingDj()!=null)PlaybackService.existingDj().pauseForPlayer();if(PlaybackService.player()!=null){PlaybackService.player().stop();PlaybackService.player().clearMediaItems();}});

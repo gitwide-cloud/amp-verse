@@ -925,8 +925,9 @@ impl Mixer {
                         && let Some(old) = self.voices[d].looped.take()
                         && let Some(source) = self.voices[d].source.as_mut()
                         && !old.capturing
+                        && old.edge_blend == 0
                     {
-                        if old.edge_blend == 0 { source.position = old.origin + old.frames.len() as f64 * old.rate as f64; }
+                        source.position = old.origin + old.frames.len() as f64 * old.rate as f64;
                     }
                     self.voices[d].pending_loop = None;
                     let frames = if self.controls.synced[d].load(Relaxed)
