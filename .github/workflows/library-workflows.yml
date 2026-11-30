@@ -1,13 +1,22 @@
 name: Verify Library and Remote workflows
 on:
   workflow_dispatch:
+    inputs:
+      music_import_only:
+        description: Run only the finite music import engine checks
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: library-workflows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  music-import:
+    if: ${{ inputs.music_import_only }}
+    uses: ./.github/workflows/music-import-engine.yml
   library:
+    if: ${{ !inputs.music_import_only }}
     strategy:
       fail-fast: false
       matrix:
