@@ -17,6 +17,10 @@ import static org.junit.Assert.*;
 public class DjLoadPadsDeviceTest {
     @Test public void heldSectionReturnsToStartRepeatsAndTapReleases()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();java.io.File source=OwnedMixerSettingsDeviceTest.input(context);
+        // ActivityScenario waits for a UI turn; a two-second clip can end before
+        // a busy emulator reaches the hold action. Keep real playback available.
+        try(java.io.RandomAccessFile wave=new java.io.RandomAccessFile(source,"rw")){int bytes=96000*30;wave.setLength(44L+bytes);wave.seek(4);wave.writeInt(Integer.reverseBytes(36+bytes));wave.seek(40);wave.writeInt(Integer.reverseBytes(bytes));}
+
         Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP DJ").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         final long[] position={0};final boolean[] playing={false};
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
