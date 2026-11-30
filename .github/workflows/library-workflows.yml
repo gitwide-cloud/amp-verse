@@ -25,6 +25,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Format candidate and capture reviewable patch
+        shell: bash
+        run: |
+          cargo fmt --all
+          git diff --binary > server-connections-format.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-connections-format-${{ runner.os }}
+          path: server-connections-format.patch
+      - name: Verify saved server identity and role persistence
+        run: cargo test --locked -p amp-core server_registry::tests
       - name: Linux desktop and audio dependencies
         if: runner.os == 'Linux'
         run: |
