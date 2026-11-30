@@ -129,7 +129,7 @@ public class LibrarySyncCardsDeviceTest {
         }
     }
     @Test public void streamedDislikeReplacesWaitingDeckAndMixesLiveWithoutLocalCatalogEntry()throws Exception{
-        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),local=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousDrafts=local.getString("lists",null);local.edit().putString("lists","[]").commit();
         try(Fixture fixture=new Fixture(30)){
             JSONObject envelope=fixture.envelope("smart_dislike",true,"Replacement radio");fixture.published.put("smart_dislike",envelope);
             PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject source=list(c,"Replacement radio");
@@ -154,7 +154,7 @@ public class LibrarySyncCardsDeviceTest {
                 screen.onActivity(a->{DjEngine e=PlaybackService.dj();assertEquals(songs.get(2).mediaId,e.decks[0].getCurrentMediaItem().mediaId);assertEquals("Replacement radio",e.playlistName());assertTrue(e.playlistStreamed());e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}});
             }
             assertTrue(fixture.requests.stream().noneMatch(request->request.startsWith("DELETE ")));
-        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
+        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();if(previousDrafts==null)local.edit().remove("lists").commit();else local.edit().putString("lists",previousDrafts).commit();}
     }
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
