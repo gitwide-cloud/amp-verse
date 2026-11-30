@@ -137,7 +137,7 @@ final class DjEngine {
         autoQueue.removeIf(rejected);autoSource.removeIf(rejected);nextAuto=Math.max(0,nextAuto-before);
         for(int n=0;n<decks.length;n++){
             MediaItem item=decks[n].getCurrentMediaItem();
-            if(rejected.test(item)){if(active(n)||mixing&&n<2)busy.add(item.localConfiguration.uri.toString());else{decks[n].stop();decks[n].clearMediaItems();}}
+            if(rejected.test(item)){if(active(n)||mixing&&n<2)busy.add(item.localConfiguration.uri.toString());else{cancelSectionLoop(n);if(scratch!=null)scratch.invalidate(n);decks[n].stop();decks[n].clearMediaItems();}}
             if(rejected.test(staged[n]))staged[n]=null;
         }
         for(String[] side:samples)for(String path:side)if(path!=null&&!path.isEmpty()){String uri=path.startsWith("file:")?path:android.net.Uri.fromFile(new File(path)).toString();if(uris.contains(uri))busy.add(uri);}
