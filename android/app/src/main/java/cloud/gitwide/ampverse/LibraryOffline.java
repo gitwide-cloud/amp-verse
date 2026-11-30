@@ -53,11 +53,11 @@ final class LibraryOffline {
         for(MediaItem item:items){if(item==null||item.localConfiguration==null)continue;android.net.Uri uri=item.localConfiguration.uri;if(!"file".equals(uri.getScheme())||uri.getPath()==null)continue;File folder=new File(uri.getPath()).getParentFile();if(folder!=null&&folder.getName().startsWith("library-")&&base.equals(folder.getParentFile())&&checked.add(folder)&&!isPublished(c,folder))throw new IOException("Offline copy changed. Tap Play again; current audio was kept.");}
     }
     private static boolean references(MediaItem item,String prefix){return item!=null&&item.localConfiguration!=null&&item.localConfiguration.uri.toString().startsWith(prefix);}
-    private static boolean inUse(Context c,File folder){
+    private static boolean inUse(Context c,File folder)throws Exception{return onMain(()->{
         String prefix=android.net.Uri.fromFile(folder).toString()+"/";Player player=PlaybackService.player();
         if(player!=null)for(int n=0;n<player.getMediaItemCount();n++)if(references(player.getMediaItemAt(n),prefix))return true;
         for(int n=0;n<4;n++)if(c.getSharedPreferences("dj",0).getString("prepared-uri-"+n,"").startsWith(prefix))return true;DjEngine dj=PlaybackService.existingDj();return dj!=null&&dj.usesOfflineFolder(prefix);
-    }
+    });}
     private static <T>T onMain(Callable<T> action)throws Exception{if(Looper.myLooper()==Looper.getMainLooper())return action.call();FutureTask<T> task=new FutureTask<>(action);MAIN.post(task);return task.get();}
     static synchronized void start(Context context,JSONObject original)throws Exception{
         Context c=context.getApplicationContext();JSONObject list=new JSONObject(original.toString());String key=key(list);

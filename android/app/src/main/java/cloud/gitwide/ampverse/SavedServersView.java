@@ -24,11 +24,11 @@ final class SavedServersView extends LinearLayout {
     private Button button(String label,Runnable action){Button button=new Button(activity);button.setText(label);button.setAllCaps(false);button.setTextColor(colors.text);button.setBackground(Chrome.button(colors,false));button.setOnClickListener(v->action.run());return button;}
     private void send(String action,JSONObject args){client.command(action,args);}
     private void render(JSONObject snapshot,String error){
-        removeAllViews();addView(text("Saved servers"));
+        removeAllViews();addView(text("Saved servers"));addView(text("Discovery does not join a station or change audio."));
         if(!error.isEmpty())addView(text(error));
         LinearLayout actions=new LinearLayout(activity);
         actions.addView(button("Refresh",()->send("servers_refresh",null)),new LayoutParams(0,-2,1));
-        actions.addView(button("Add by address",()->edit(null,false)),new LayoutParams(0,-2,1));addView(actions);
+        actions.addView(button("Connect by address",()->edit(null,false)),new LayoutParams(0,-2,1));addView(actions);
         if(snapshot==null)return;
         JSONArray rows=snapshot.optJSONArray("servers");if(rows==null)return;
         for(int i=0;i<rows.length();i++){
@@ -37,9 +37,9 @@ final class SavedServersView extends LinearLayout {
             String label=server.optString("alias",server.optString("name","AMP Verse server"));
             String status=server.optString("status","offline");
             LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setBackground(Chrome.panel(colors,false));
-            card.addView(text(label+" · "+(status.equals("online")?"Online":status.equals("connecting")?"Connecting…":"Offline")));
+            card.addView(text(label));card.addView(text(status.equals("online")?"Online":status.equals("connecting")?"Connecting…":"Offline"));
             LinearLayout controls=new LinearLayout(activity);
-            controls.addView(button(role.equals("remote")?"Control":"Select",()->select.choose(server)),new LayoutParams(0,-2,1));
+            Button choose=button(role.equals("remote")?"Control":"Select",()->select.choose(server));choose.setContentDescription((role.equals("remote")?"Control":"Select")+" · "+label);controls.addView(choose,new LayoutParams(0,-2,1));
             controls.addView(button("Manage",()->manage(server)),new LayoutParams(0,-2,1));card.addView(controls);addView(card);
         }
         if(rows.length()==0)addView(text("Connect once to keep a server here."));

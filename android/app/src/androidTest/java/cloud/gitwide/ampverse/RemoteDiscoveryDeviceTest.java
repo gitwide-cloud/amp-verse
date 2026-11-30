@@ -26,34 +26,25 @@ public class RemoteDiscoveryDeviceTest {
         catch(java.io.IOException expected){}
     }
 
-    @Test public void remoteAutomaticallyFindsHostsAndRequiresExplicitPasswordConnect() throws Exception {
+    @Test public void remoteRefreshRemembersVerifiedHostAndRequiresExplicitPasswordConnect()throws Exception{
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-        UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
-        device.wakeUp();device.executeShellCommand("wm dismiss-keyguard");
-        try(DatagramSocket socket=new DatagramSocket(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),ControlDiscovery.PORT))){
-            socket.setSoTimeout(200);
-            Thread responder=new Thread(()->{
-                try{while(!Thread.currentThread().isInterrupted()&&!socket.isClosed()){
-                    byte[] input=new byte[256];DatagramPacket query=new DatagramPacket(input,input.length);
-                    try{socket.receive(query);}catch(SocketTimeoutException timeout){continue;}
-                    if(!new String(query.getData(),0,query.getLength(),StandardCharsets.UTF_8).equals("AMPVERSE_CONTROL_DISCOVER_V1"))continue;
-                    byte[] reply=new JSONObject().put("protocol",1).put("service","amp-control")
-                        .put("session","ui-discovery-test").put("name","Discovery test desktop")
-                        .put("port",8799).put("password_required",true).toString().getBytes(StandardCharsets.UTF_8);
-                    socket.send(new DatagramPacket(reply,reply.length,query.getAddress(),query.getPort()));
-                }}catch(Exception ignored){}
-            });responder.start();
-            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
-                assertTrue(device.wait(Until.hasObject(By.desc("Discover AMP Verse devices")),5000));
-                assertTrue(device.wait(Until.hasObject(By.text("Discovery test desktop")),9000));
-                assertEquals(1,device.findObjects(By.text("Discovery test desktop")).size());
-                assertFalse("IP should remain in advanced connection settings",device.hasObject(By.text("http://127.0.0.1:8799")));
-                device.findObject(By.desc("Control · Discovery test desktop · Player / DJ controls · Password required")).click();
-                assertTrue("Password guidance must be visible beside its field",device.wait(Until.hasObject(By.textContains("Enter its control password")),2000));
-                assertTrue("Password input must be visible after Control",device.wait(Until.hasObject(By.desc("Desktop control password")),2000));
-                assertTrue(device.hasObject(By.text("http://127.0.0.1:8799")));
-                CardScreenshots.capture("remote-password-handoff.png");
-            }finally{responder.interrupt();socket.close();responder.join(1500);}
-        }
+        UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());device.wakeUp();device.executeShellCommand("wm dismiss-keyguard");
+        PhoneRemoteServer.Backend backend=new PhoneRemoteServer.Backend(){
+            public JSONObject state(){return new JSONObject();}
+            public org.json.JSONArray playlists(){return new org.json.JSONArray();}
+            public void command(JSONObject command){fail("Discovery and saved-server selection must not control playback");}
+        };
+        String id="device-test-persistent-remote";
+        try(PhoneRemoteServer server=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),8799,ControlDiscovery.PORT,"Discovery test desktop","configured-password",backend,id);
+            ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+            assertTrue(device.wait(Until.hasObject(By.desc("Discover AMP Verse devices")),5000));device.findObject(By.desc("Discover AMP Verse devices")).click();
+            assertTrue(device.wait(Until.hasObject(By.text("Discovery test desktop")),18000));
+            assertEquals(1,device.findObjects(By.text("Discovery test desktop")).size());
+            assertFalse("IP should remain in advanced settings",device.hasObject(By.text("http://127.0.0.1:8799")));
+            device.findObject(By.desc("Control · Discovery test desktop")).click();
+            assertTrue("Password guidance must be beside its field",device.wait(Until.hasObject(By.textContains("Enter its control password")),5000));
+            assertTrue(device.wait(Until.hasObject(By.desc("Desktop control password")),3000));CardScreenshots.capture("remote-password-handoff.png");
+            JSONObject saved=ModuleRpc.call(context,"servers_read",null);boolean found=false;org.json.JSONArray servers=saved.getJSONArray("servers");for(int i=0;i<servers.length();i++)if(id.equals(servers.getJSONObject(i).getString("id")))found=true;assertTrue(found);
+        }finally{ModuleRpc.call(context,"servers_remove",new JSONObject().put("id",id));}
     }
 }

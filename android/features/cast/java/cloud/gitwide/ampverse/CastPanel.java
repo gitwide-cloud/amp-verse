@@ -133,7 +133,6 @@ class CastPanel extends LinearLayout {
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int d){}public void onTextChanged(CharSequence t,int a,int b,int c){renderQueue();}public void afterTextChanged(android.text.Editable t){}});
         addView(action("Help",()->new android.app.AlertDialog.Builder(activity).setTitle("Radio help").setMessage("Station access selects a host without changing playback. Local listening plays its stream here. Server speakers play it on the host audio output. Remote desktop broadcast changes the host source to its desktop Player/DJ master. Google Cast asks a Google speaker to fetch the host stream. Full Player/DJ can send this phone’s master to the selected host. Server speakers are a separate explicit output action. Internet radio and offline playlists are separate listening choices.").setPositiveButton("Done",null).show()));enabled(false);
 
-        addView(new SavedServersView(activity,colors,"listen",record->{try{address.setText(record.getString("base"));password.setText("");connect(record.getString("id")+"/"+record.getString("station_id"));}catch(Exception invalid){status.setText("This server is unavailable for listening.");}}));
         buildDeviceCards();
         renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));
         CastHostSelection.Host saved=hostSession.selection.selected();
@@ -143,8 +142,11 @@ class CastPanel extends LinearLayout {
         handler.post(this::resumeConnection);
     }
     private void savedServersChanged(JSONObject snapshot,String error){
-        if(closed||restoredOnce)return;CastHostSelection.Host saved=hostSession.selection.selected();
-        if(saved!=null){address.setText(saved.base);resumeConnection();}
+        if(closed)return;CastHostSelection.Host saved=hostSession.selection.selected();
+        if(saved!=null){
+            if(client!=null&&!client.base.equals(saved.base))restoredOnce=false;
+            if(!restoredOnce){address.setText(saved.base);resumeConnection();}
+        }
     }
     /** Cards expose the common listening path; existing administrative tools stay intact below. */
     private void buildDeviceCards(){
@@ -382,21 +384,9 @@ class CastPanel extends LinearLayout {
             connectivity.registerDefaultNetworkCallback(networkCallback);
         }catch(RuntimeException unavailable){networkCallback=null;}
     }
-    private void renderServers(java.util.List<CastDiscovery.Server> servers){
+    private void renderServers(java.util.List<CastDiscovery.Server> ignored){
         invalidateDiscoveredBadges();serverList.removeAllViews();
-        CastHostSelection.Host saved=hostSession.selection.selected();
-        if(saved!=null)serverList.addView(label("Your selected server · remembered across navigation",14));
-        java.util.Map<String,Integer> counts=new java.util.HashMap<>(),shown=new java.util.HashMap<>();
-        for(CastDiscovery.Server server:servers)counts.merge(server.name,1,Integer::sum);
-        for(CastDiscovery.Server server:servers){
-            String name=server.name.trim().isEmpty()?"AMP Verse Server":server.name;
-            if(counts.get(server.name)>1)name+=" ("+shown.merge(server.name,1,Integer::sum)+")";
-            serverList.addView(action(server.hostLabel+"\n"+name+" · Station host",()->{address.setText(server.url);password.setText("");connect(server.id);}));
-            {
-                String key=server.id+"|"+server.url;CastBadgeView badge=new CastBadgeView(activity);serverList.addView(badge);discoveredHosts.put(key,server);discoveredBadges.put(key,badge);
-            }
-        }
-        refreshDiscoveredBadges();
+        serverList.addView(new SavedServersView(activity,colors,"listen",record->{try{address.setText(record.getString("base"));password.setText("");connect(record.getString("id")+"/"+record.getString("station_id"));}catch(Exception invalid){status.setText("This server is unavailable for listening.");}}));
     }
     private void invalidateDiscoveredBadges(){
         discoveryStatusGeneration++;for(okhttp3.Call call:discoveryStatusCalls.values())call.cancel();discoveryStatusCalls.clear();discoveredStatusAt.clear();discoveredHosts.clear();discoveredBadges.clear();
@@ -421,20 +411,12 @@ class CastPanel extends LinearLayout {
                     CastIdentity identity=result==null?null:CastIdentity.discovered(result,host.id,received,android.os.SystemClock.elapsedRealtime());
                     boolean active=identity!=null&&!identity.badge.isEmpty();badge.showCasting(active?identity:null);
                     refreshDiscoveredBadges();
-                    if(active)handler.postDelayed(()->{if(!closed&&generation==discoveryStatusGeneration){badge.setVisibility(GONE);discoveredStatusAt.remove(key);refreshDiscoveredBadges();}},15000);
                 });
             });
         }
     }
-    void findServers() {
-        work(()->{
-            java.util.List<CastDiscovery.Server> fresh=CastDiscovery.find();
-            final java.util.List<CastDiscovery.Server> known=hostSession.selection.merge(fresh);
-            activity.runOnUiThread(()->{if(!closed)renderServers(known);});
-            return fresh.isEmpty()
-                ?"No servers replied this time. Last known hosts and your selected host are retained; check the network or retry."
-                :"Choose a server to connect. Previously selected host is unchanged.";
-        });
+    void findServers(){
+        work(()->{ModuleRpc.call(activity,"servers_refresh",null);return "Saved servers refreshed. Your selected server and audio are unchanged.";});
     }
     static void openLibrary(Activity activity,boolean offline){
         try{activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP Library").putExtra("library_tab",offline?"Offline":"Playlists"));}

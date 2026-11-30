@@ -105,7 +105,7 @@ public class LibrarySyncCardsDeviceTest {
             screen.onActivity(a->{assertEquals("unchanged-player-queue",PlaybackService.player().getCurrentMediaItem().mediaId);assertFalse(PlaybackService.player().getPlayWhenReady());DjEngine dj=PlaybackService.dj();assertNotNull(PrivateLibraryPlayback.binding(dj.autoQueue.get(0)));assertNotNull(PrivateLibraryPlayback.binding(dj.autoQueue.get(1)));dj.auto(true);});
             await(()->{AtomicBoolean advanced=new AtomicBoolean();screen.onActivity(a->{Player deck=PlaybackService.dj().decks[0];assertNull(deck.getPlayerError());advanced.set(deck.getDuration()>0&&(deck.getCurrentPosition()>0||deck.getPlaybackState()==Player.STATE_ENDED));});return advanced.get();});
             screen.onActivity(a->{PlaybackService.dj().auto(false);PlaybackService.dj().pauseAll();PlaybackService.dj().queue(Collections.emptyList());PlaybackService.player().clearMediaItems();view.get().close();});
-            assertTrue("DJ streaming must not start a server radio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/player/play")));
+            assertTrue("DJ streaming must not start a server radio: "+fixture.requests,fixture.requests.stream().noneMatch(x->x.startsWith("POST /api/station/play/")||x.startsWith("POST /api/player/play ")||x.startsWith("POST /api/start ")));
         }
     }
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{

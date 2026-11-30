@@ -147,8 +147,21 @@ fn host(base: String, status: Value) -> Result<Host, String> {
         password_required: status["password_required"] == true,
     })
 }
-fn saved_hosts()->Result<Vec<Host>,String>{
-    Ok(crate::saved_servers::all()?.into_iter().filter(|server|server.kind=="library"&&!server.library_id.is_empty()).map(|server|Host{name:server.label().into(),password_required:server.password_required,authority:Authority{base:server.base,server:server.id,library:server.library_id,password:String::new()}}).collect())
+fn saved_hosts() -> Result<Vec<Host>, String> {
+    Ok(crate::saved_servers::all()?
+        .into_iter()
+        .filter(|server| server.kind == "library" && !server.library_id.is_empty())
+        .map(|server| Host {
+            name: server.label().into(),
+            password_required: server.password_required,
+            authority: Authority {
+                base: server.base,
+                server: server.id,
+                library: server.library_id,
+                password: String::new(),
+            },
+        })
+        .collect())
 }
 fn probe(base: &str) -> Result<Host, String> {
     let mut url = url::Url::parse(if base.contains("://") {
@@ -174,19 +187,25 @@ fn probe(base: &str) -> Result<Host, String> {
         library: String::new(),
         password: String::new(),
     };
-    let status=Http::default().json(&public, "/api/status", false)?;
-    let found=host(base.clone(),status.clone())?;
-    crate::saved_servers::remember(crate::saved_servers::library(&base,&status)?)?;
+    let status = Http::default().json(&public, "/api/status", false)?;
+    let found = host(base.clone(), status.clone())?;
+    crate::saved_servers::remember(crate::saved_servers::library(&base, &status)?)?;
     Ok(found)
 }
 fn reconnect(authority: &Authority) -> Result<Authority, String> {
-    let selected=crate::saved_servers::all()?.into_iter().find(|server|server.id==authority.server&&server.library_id==authority.library);
-    let base=selected.map(|server|server.base).unwrap_or_else(||authority.base.clone());
+    let selected = crate::saved_servers::all()?
+        .into_iter()
+        .find(|server| server.id == authority.server && server.library_id == authority.library);
+    let base = selected
+        .map(|server| server.base)
+        .unwrap_or_else(|| authority.base.clone());
     let found = probe(&base)?;
     if found.authority.server != authority.server || found.authority.library != authority.library {
         return Err("Library identity changed; password was not sent".into());
     }
-    let mut repaired=authority.clone();repaired.base=base;Ok(repaired)
+    let mut repaired = authority.clone();
+    repaired.base = base;
+    Ok(repaired)
 }
 impl Remote {
     fn discover(&mut self) {
@@ -364,7 +383,9 @@ impl Remote {
         {
             self.discover();
         }
-        if let Ok(hosts)=saved_hosts(){self.hosts=hosts;}
+        if let Ok(hosts) = saved_hosts() {
+            self.hosts = hosts;
+        }
         for h in self.hosts.clone() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&h.name);
@@ -489,8 +510,21 @@ impl Remote {
                     self.busy = false;
                     match result {
                         Ok(hosts) => {
-                            self.hosts = saved_hosts().unwrap_or_else(|error|{self.status=error;Vec::new()});
-                            for found in hosts {if let Some(old)=self.hosts.iter_mut().find(|old|old.authority.server==found.authority.server){*old=found}else{self.hosts.push(found)}}
+                            self.hosts = saved_hosts().unwrap_or_else(|error| {
+                                self.status = error;
+                                Vec::new()
+                            });
+                            for found in hosts {
+                                if let Some(old) = self
+                                    .hosts
+                                    .iter_mut()
+                                    .find(|old| old.authority.server == found.authority.server)
+                                {
+                                    *old = found
+                                } else {
+                                    self.hosts.push(found)
+                                }
+                            }
                             if self.authority.is_none() {
                                 let libraries = self
                                     .hosts
@@ -535,7 +569,13 @@ impl Remote {
                         Ok((a, lists)) => {
                             self.failures.clear();
                             self.definitions_changed = true;
-                            if let Err(error)=crate::saved_servers::select(amp_core::server_registry::Role::Library,&a.server){self.status=error;continue;}
+                            if let Err(error) = crate::saved_servers::select(
+                                amp_core::server_registry::Role::Library,
+                                &a.server,
+                            ) {
+                                self.status = error;
+                                continue;
+                            }
                             self.authority = Some(a);
                             self.lists = lists;
                             self.settings_open = false;

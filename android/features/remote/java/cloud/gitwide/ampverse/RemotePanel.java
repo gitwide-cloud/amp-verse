@@ -32,6 +32,8 @@ final class RemotePanel extends LinearLayout {
     private JSONArray catalog=new JSONArray(),playlists=new JSONArray();
     private String base="",secret="",session="",deck="a";private volatile boolean closed;private boolean connected;
     private static String rememberedBase="",rememberedSecret="";
+    private boolean restorePending=true,registryWasOnline,autoReconnect=true,registryRestoreInFlight;
+    private final ServerRegistryClient.Listener registryListener=this::registryChanged;
     private int reconnectAttempts;
     private int searchGeneration; private Runnable pendingSearch;
     private volatile int generation;private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -78,7 +80,7 @@ final class RemotePanel extends LinearLayout {
         UiSections.fold(controls,colors,"More DJ controls",advancedStart);
         search=field("Search desktop songs",false);search.setContentDescription("Search desktop music");songs=new LinearLayout(a);songs.setOrientation(VERTICAL);addView(songs);search.setVisibility(GONE);songs.setVisibility(GONE);
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int s,int count,int after){}public void onTextChanged(CharSequence t,int s,int before,int count){searchSongs();}public void afterTextChanged(android.text.Editable e){}});
-        if(background)handler.post(this::restoreSaved);
+        if(background)ServerRegistryClient.get(activity).listen(registryListener);
         buildCards();
     }
     private void buildCards(){
@@ -114,7 +116,7 @@ final class RemotePanel extends LinearLayout {
         connectionOptions.setVisibility(VISIBLE);connectionOptions.requestLayout();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private void problem(String action,Throwable error){if(error.getMessage()!=null&&error.getMessage().startsWith("Unsupported source")){connected=false;pendingConnection("Unsupported source");status.setText(error.getMessage());return;}if(!connected&&connectedCard!=null)pendingConnection("Not connected");if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the host password in Host settings.":" Check the host connection in Host settings."));}
+    private void problem(String action,Throwable error){registryRestoreInFlight=false;if(error.getMessage()!=null&&error.getMessage().startsWith("Unsupported source")){connected=false;pendingConnection("Unsupported source");status.setText(error.getMessage());return;}if(!connected&&connectedCard!=null)pendingConnection("Not connected");if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the host password in Host settings.":" Check the host connection in Host settings."));}
     private TextView label(String text,int size){TextView v=new TextView(activity);v.setText(text);v.setTextSize(size);v.setTextColor(colors.text);v.setPadding(6,10,6,10);return v;}
     private EditText field(String hint,boolean secret){EditText v=new EditText(activity);v.setSingleLine(true);v.setMinHeight(dp(48));v.setHint(hint);v.setTextColor(colors.text);v.setHintTextColor(colors.muted);v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_VARIATION_URI));addView(v);return v;}
     private Button button(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);b.setTextSize(14);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setPadding(4,8,4,8);b.setTextColor(text.equals("A")||text.endsWith("→ A")?0xffffbf24:text.equals("B")||text.endsWith("→ B")?0xff22d4ed:Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->action.run());return b;}
@@ -128,31 +130,11 @@ final class RemotePanel extends LinearLayout {
     private void pendingConnection(String label){
         connectedCard.setVisibility(VISIBLE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
     }
-    private void disconnect(){generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
+    private void disconnect(){autoReconnect=false;generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
     private void discover(){
-        if(closed||discoveryPending>0)return;
-        final int scan=++discoveryGeneration;
-        discoveryPending=2;discoveryFound=0;discoveryErrors=0;
-        nearbyDevices.removeAllViews();stationDevices.removeAllViews();discoverButton.setEnabled(false);discoverButton.setText("Discovering…");
-        discoveryStatus.setText("Searching this Wi-Fi for Player, DJ and Cast hosts…");
-        discoveryWorkers.execute(()->{
-            try{List<ControlDiscovery.Server> hosts=ControlDiscovery.find();activity.runOnUiThread(()->{
-                if(closed||scan!=discoveryGeneration)return;
-                for(ControlDiscovery.Server host:hosts){
-                    addControlHost(host);discoveryFound++;
-                }
-                discoveryFinished(scan,false);
-            });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
-        });
-        discoveryWorkers.execute(()->{
-            try{List<CastDiscovery.Server> hosts=CastDiscovery.find();activity.runOnUiThread(()->{
-                if(closed||scan!=discoveryGeneration)return;
-                for(CastDiscovery.Server host:hosts){
-                    addStationHost(host);discoveryFound++;
-                }
-                discoveryFinished(scan,false);
-            });}catch(Exception error){activity.runOnUiThread(()->discoveryFinished(scan,true));}
-        });
+        if(closed)return;
+        ServerRegistryClient.get(activity).command("servers_refresh",null);
+        discoveryStatus.setText("Refreshing saved servers. Offline servers stay listed.");
     }
     private void addControlHost(ControlDiscovery.Server host){
                     addDiscoveredCard(nearbyDevices,CastDiscovery.displayLabel(host.name,"AMP Verse computer"),"Player / DJ controls"+(host.passwordRequired?" · Password required":""),"Control",()->{
@@ -195,14 +177,18 @@ final class RemotePanel extends LinearLayout {
             :"No hosts found. Use the same Wi-Fi, open desktop AMP Verse and enable Remote control in Library > Sources. You can also enter an address below.");
     }
     private static String describe(Throwable error){if(error instanceof java.net.ConnectException)return "Connection refused. Check desktop control is running on port 8790.";if(error instanceof java.net.UnknownHostException)return "Device unavailable: hostname not found.";if(error instanceof java.net.SocketTimeoutException)return "Device unavailable or connection lost (timeout).";return error.getMessage()==null?error.toString():error.getMessage();}
-    private void restoreSaved(){
-        submit(()->ModuleRpc.call(activity,"servers_read",null),value->{
-            String id=value.optJSONObject("selected")==null?"":value.optJSONObject("selected").optString("remote");
-            JSONArray saved=value.optJSONArray("servers");if(saved==null)return;
-            for(int i=0;i<saved.length();i++){JSONObject server=saved.optJSONObject(i);if(server!=null&&id.equals(server.optString("id"))&&"control".equals(server.optString("kind"))){chooseSaved(server);return;}}
-        },error->status.setText("Saved servers unavailable. Open AMP Verse to reconnect."));
+    private void registryChanged(JSONObject snapshot,String error){
+        if(closed||snapshot==null||!autoReconnect)return;
+        String id=snapshot.optJSONObject("selected")==null?"":snapshot.optJSONObject("selected").optString("remote");
+        JSONArray servers=snapshot.optJSONArray("servers");if(servers==null)return;
+        for(int i=0;i<servers.length();i++){
+            JSONObject server=servers.optJSONObject(i);if(server==null||!id.equals(server.optString("id"))||!"control".equals(server.optString("kind")))continue;
+            boolean online="online".equals(server.optString("status"));boolean reconnect=!registryRestoreInFlight&&(restorePending||online&&!registryWasOnline&&!connected);
+            restorePending=false;registryWasOnline=online;if(reconnect)chooseSaved(server);return;
+        }
     }
     private void chooseSaved(JSONObject server){
+        autoReconnect=true;registryRestoreInFlight=true;
         try{
             if("library".equals(server.optString("kind"))){
                 submit(()->{ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));},access->{
@@ -210,7 +196,9 @@ final class RemotePanel extends LinearLayout {
                 });return;
             }
             submit(()->{JSONObject access=ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return access;},access->{
-                try{JSONObject verified=access.getJSONObject("server");address.setText(verified.getString("base"));hostSessions.remove(verified.getString("base"));password.setText(access.getString("password"));connect();}catch(Exception invalid){status.setText("Could not reconnect to this player.");}
+                try{JSONObject verified=access.getJSONObject("server");address.setText(verified.getString("base"));hostSessions.remove(verified.getString("base"));password.setText(access.getString("password"));if(verified.optBoolean("password_required")&&access.getString("password").isEmpty()){
+                    registryRestoreInFlight=false;passwordPrompt.setVisibility(VISIBLE);passwordPrompt.setText("Enter its control password for "+verified.optString("name","this computer")+", then Connect.");openConnectionSettings();password.requestFocus();status.setText("Host selected · password required");return;
+                }connect();}catch(Exception invalid){status.setText("Could not reconnect to this player.");}
             });
         }catch(Exception invalid){status.setText("Saved server unavailable.");}
     }
@@ -221,7 +209,7 @@ final class RemotePanel extends LinearLayout {
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
         String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
         submit(()->handshake(endpoint,credential),value->{
-            JSONObject info=value.optJSONObject("control");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
+            registryRestoreInFlight=false;JSONObject info=value.optJSONObject("control");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
             session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
             if(!info.optString("source_id").isEmpty())worker.execute(()->{try{ModuleRpc.call(activity,"servers_control",new JSONObject().put("base",endpoint).put("id",info.getString("source_id")).put("password",credential).put("select",true));}catch(Exception failure){activity.runOnUiThread(()->{if(!closed)status.setText("Connected, but server could not be saved. Open AMP Verse to save it.");});}});
             catalog=new JSONArray();playlists=new JSONArray();
@@ -315,5 +303,5 @@ final class RemotePanel extends LinearLayout {
         HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection();connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(4000);connection.setReadTimeout(7000);if(!secret.isEmpty())connection.setRequestProperty("x-amp-password",secret);if(!identity.isEmpty())connection.setRequestProperty("x-amp-session",identity);
         try{if(body!=null){connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");try(OutputStream output=connection.getOutputStream()){output.write(body.toString().getBytes(StandardCharsets.UTF_8));}}int code=connection.getResponseCode();if(code<200||code>=300){String reason=code==401||code==403?"Incorrect password or host session changed. Connect again.":"desktop rejected this request";InputStream failure=connection.getErrorStream();if(failure!=null)try(InputStream input=failure;ByteArrayOutputStream message=new ByteArrayOutputStream()){byte[] buffer=new byte[512];int count;while(message.size()<4096&&(count=input.read(buffer,0,Math.min(buffer.length,4096-message.size())))!=-1)message.write(buffer,0,count);String text=message.toString("UTF-8");try{reason=new JSONObject(text).optString("error",reason);}catch(JSONException ignored){if(!text.isEmpty())reason=text.substring(0,Math.min(180,text.length()));}}throw new IOException("HTTP "+code+": "+reason);}try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){byte[] bytes=new byte[8192];int n;while((n=input.read(bytes))!=-1){if(output.size()+n>8*1024*1024)throw new IOException("This response is too large; refine the song search");output.write(bytes,0,n);}JSONObject result=new JSONObject(output.toString("UTF-8"));if(!identity.isEmpty()&&path.equals("/api/v1/state")){JSONObject control=result.optJSONObject("control");if(control==null||!identity.equals(control.optString("session")))throw new IOException("Host session changed. Reconnect before sending more commands.");}return result;}}finally{connection.disconnect();}
     }
-    void close(){closed=true;generation++;discoveryGeneration++;discoveryWorkers.shutdownNow();handler.removeCallbacksAndMessages(null);if(socket!=null)socket.cancel();socketClient.dispatcher().executorService().shutdown();socketClient.connectionPool().evictAll();worker.shutdownNow();browsingWorker.shutdownNow();}
+    void close(){ServerRegistryClient.get(activity).unlisten(registryListener);closed=true;generation++;discoveryGeneration++;discoveryWorkers.shutdownNow();handler.removeCallbacksAndMessages(null);if(socket!=null)socket.cancel();socketClient.dispatcher().executorService().shutdown();socketClient.connectionPool().evictAll();worker.shutdownNow();browsingWorker.shutdownNow();}
 }

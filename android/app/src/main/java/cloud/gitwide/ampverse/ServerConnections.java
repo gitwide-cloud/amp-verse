@@ -17,6 +17,7 @@ final class ServerConnections {
     private final Context app;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final AtomicBoolean checking=new AtomicBoolean();
+    private final AtomicBoolean pendingNetworkChange=new AtomicBoolean();
     private static final okhttp3.OkHttpClient HTTP=new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).callTimeout(2,java.util.concurrent.TimeUnit.SECONDS).build();
     static synchronized ServerConnections get(Context context)throws Exception{
         if(instance==null)instance=new ServerConnections(context.getApplicationContext());
@@ -45,6 +46,15 @@ final class ServerConnections {
             if(!prefs.edit().putBoolean("legacy-imported",true).commit())throw new IOException("Could not migrate saved servers");
         }
         registry.listen(()->app.getContentResolver().notifyChange(URI,null));
+        android.net.ConnectivityManager network=app.getSystemService(android.net.ConnectivityManager.class);
+        if(network!=null){
+            LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
+            network.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
+                @Override public void onAvailable(android.net.Network available){if(networks.available(available))reconnectSelected(true);}
+                @Override public void onLost(android.net.Network lost){if(networks.lost(lost))worker.execute(()->{try{offline();}catch(Exception failure){android.util.Log.w("AMPServers","Could not mark saved servers offline",failure);}});}
+            });
+        }
+        reconnectSelected();
     }
     void remember(LibraryDiscovery.Host host)throws Exception{
         registry.remember(new JSONObject().put("id",host.server).put("base",host.base).put("library_id",host.library).put("name",host.name).put("station_id",host.station).put("capabilities",host.capabilities).put("password_required",host.passwordRequired).put("kind","library"));
@@ -62,7 +72,7 @@ final class ServerConnections {
     /** A launch/network edge performs metadata reads only, never playback commands. */
     void reconnectSelected(){reconnectSelected(false);}
     void reconnectSelected(boolean networkChanged){
-        if(!checking.compareAndSet(false,true))return;
+        if(!checking.compareAndSet(false,true)){if(networkChanged)pendingNetworkChange.set(true);return;}
         worker.execute(()->{try{
             java.util.Set<String> checked=new java.util.HashSet<>();
             for(String role:new String[]{"listen","remote","library"}){
@@ -76,7 +86,7 @@ final class ServerConnections {
                     if(networkChanged&&"control".equals(saved.optString("kind")))for(ControlDiscovery.Server host:ControlDiscovery.find())try{JSONObject record=control(host.url,id);registry.remember(record);break;}catch(IOException differentOrUnavailable){/* Only the same verified device may repair its address. */}
                 }
             }
-        }catch(Exception unavailable){android.util.Log.w("AMPServers","Saved server check could not finish",unavailable);}finally{checking.set(false);}});
+        }catch(Exception unavailable){android.util.Log.w("AMPServers","Saved server check could not finish",unavailable);}finally{checking.set(false);if(pendingNetworkChange.getAndSet(false))reconnectSelected(true);}});
     }
     void offline()throws Exception{
         JSONArray rows=registry.snapshot().getJSONArray("servers");
@@ -87,7 +97,12 @@ final class ServerConnections {
             case "servers_read":return registry.snapshot();
             case "servers_select":registry.select(args.getString("role"),args.getString("id"));break;
             case "servers_rename":registry.rename(args.getString("id"),args.getString("name"));break;
-            case "servers_remove":registry.remove(args.getString("id"));break;
+            case "servers_remove":{
+                String id=args.getString("id");JSONObject library=registry.selected("library");
+                if(library!=null&&id.equals(library.getString("id"))){PlaylistSync.pause(app);if(!app.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",true).commit())throw new IOException("Could not save server removal");}
+                registry.remove(id);break;
+            }
+            case "servers_disconnected":registry.state(args.getString("id"),"offline");break;
             case "servers_retry":{
                 JSONObject saved=registry.server(args.getString("id"));if(saved==null)throw new IOException("Saved server removed");
                 try{if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),saved.getString("id")));else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!saved.getString("id").equals(host.server))throw new IOException("Saved server identity changed");remember(host);}}
