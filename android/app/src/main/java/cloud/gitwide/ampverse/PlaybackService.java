@@ -236,7 +236,7 @@ public final class PlaybackService extends MediaSessionService {
                     try{owned.prepare();return new OwnedMediaAudioSink(owned,source,playerFade);}
                     catch(java.io.IOException unavailable){owned.disqualify();android.util.Log.w("AMPVerse","Owned output unavailable; preserving normal playback");}
                 }
-                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{new AudioDsp(playerFade)}).build();
+                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{new AudioDsp(playerFade,source)}).build();
             }
         };
         return renderers;

@@ -15,9 +15,14 @@ final class AudioDsp extends BaseAudioProcessor {
     static volatile long spectrumTime;
     static volatile boolean visible;
     static volatile float playerEnvelope=1f;
+    static final class Spectrum {final float[] levels;final long time;Spectrum(float[] levels,long time){this.levels=levels;this.time=time;}}
+    private static final java.util.concurrent.atomic.AtomicReferenceArray<Spectrum> spectra=new java.util.concurrent.atomic.AtomicReferenceArray<>(OwnedPcmMixer.Source.values().length);
+    static Spectrum spectrum(OwnedPcmMixer.Source source){return spectra.get(source.ordinal());}
+    private final OwnedPcmMixer.Source source;
     private final boolean playerFade;
     AudioDsp(){this(false);}
-    AudioDsp(boolean playerFade){this.playerFade=playerFade;}
+    AudioDsp(boolean playerFade){this(playerFade,playerFade?OwnedPcmMixer.Source.PLAYER:OwnedPcmMixer.Source.PRIVATE_CUE);}
+    AudioDsp(boolean playerFade,OwnedPcmMixer.Source source){this.playerFade=playerFade;this.source=source;}
     private static volatile float[] gains=new float[5];
     private static volatile boolean enabled;
     private float[] applied;
@@ -44,12 +49,14 @@ final class AudioDsp extends BaseAudioProcessor {
             if(active)for(int band=0;band<5;band++){double[] c=coefficients[band],m=memory[frameChannel][band];double filtered=c[0]*value+m[0];m[0]=c[1]*value-c[3]*filtered+m[1];m[1]=c[2]*value-c[4]*filtered;value=filtered;}
             if(playerFade)value*=playerEnvelope;
             value=Math.max(-1,Math.min(32767./32768.,value));output.putShort((short)Math.round(value*32768));sum+=value;
-            if(++frameChannel==channels){samples[count++]=sum/channels;frameChannel=0;sum=0;if(count==samples.length){if(visible)analyze(samples,rate);count=0;}}
+            if(++frameChannel==channels){samples[count++]=sum/channels;frameChannel=0;sum=0;if(count==samples.length){if(visible)analyze(samples,rate,source);count=0;}}
         }
         output.flip();
     }
-    static void analyze(double[] mono,int rate){
-        if(SystemClock.elapsedRealtime()-spectrumTime<32)return;
+    static void analyze(double[] mono,int rate){analyze(mono,rate,null);}
+    static void analyze(double[] mono,int rate,OwnedPcmMixer.Source source){
+        Spectrum previousFrame=source==null?null:spectrum(source);
+        if(SystemClock.elapsedRealtime()-(source==null?spectrumTime:previousFrame==null?0:previousFrame.time)<32)return;
         float[] levels=new float[24];
         for(int band=0;band<24;band++){
             double frequency=60*Math.pow(Math.min(16000,rate*.45)/60.,band/23.),coefficient=2*Math.cos(2*Math.PI*frequency/rate),previous=0,older=0;
@@ -57,7 +64,8 @@ final class AudioDsp extends BaseAudioProcessor {
             double magnitude=2*Math.sqrt(Math.max(0,previous*previous+older*older-coefficient*previous*older))/mono.length;
             levels[band]=(float)Math.max(0,Math.min(1,(20*Math.log10(magnitude+1e-9)+65)/65));
         }
-        spectrum=levels;spectrumTime=SystemClock.elapsedRealtime();
+        long now=SystemClock.elapsedRealtime();if(source!=null)spectra.set(source.ordinal(),new Spectrum(levels,now));
+        if(source!=OwnedPcmMixer.Source.PRIVATE_CUE){spectrum=levels;spectrumTime=now;}
     }
     @Override protected void onFlush(){count=0;frameChannel=0;sum=0;applied=null;spectrum=new float[24];}
 }

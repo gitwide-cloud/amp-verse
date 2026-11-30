@@ -15,6 +15,13 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class AudioFeatureDeviceTest {
+    @Test public void deckSpectraKeepSeparateAudioAndPrivateCueCannotReplaceThem(){
+        double[] tone=new double[1024];for(int n=0;n<tone.length;n++)tone[n]=.5*Math.sin(2*Math.PI*1000*n/44100);
+        AudioDsp.analyze(tone,44100,OwnedPcmMixer.Source.DECK_A);AudioDsp.Spectrum a=AudioDsp.spectrum(OwnedPcmMixer.Source.DECK_A);assertNotNull(a);
+        AudioDsp.analyze(new double[1024],44100,OwnedPcmMixer.Source.DECK_B);AudioDsp.Spectrum b=AudioDsp.spectrum(OwnedPcmMixer.Source.DECK_B);assertNotNull(b);for(float value:b.levels)assertEquals(0,value,0);
+        boolean audible=false;for(float value:a.levels)audible|=value>.3f;assertTrue(audible);
+        AudioDsp.analyze(new double[1024],44100,OwnedPcmMixer.Source.PRIVATE_CUE);assertSame(a,AudioDsp.spectrum(OwnedPcmMixer.Source.DECK_A));assertSame(b,AudioDsp.spectrum(OwnedPcmMixer.Source.DECK_B));
+    }
     private double render(SharedPreferences settings)throws Exception{
         AudioDsp.load(settings);AudioDsp dsp=new AudioDsp();dsp.configure(new AudioProcessor.AudioFormat(44100,1,C.ENCODING_PCM_16BIT));dsp.flush();
         ByteBuffer input=ByteBuffer.allocateDirect(8192).order(ByteOrder.LITTLE_ENDIAN);

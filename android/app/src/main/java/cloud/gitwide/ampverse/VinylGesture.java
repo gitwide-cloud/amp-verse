@@ -2,6 +2,7 @@ package cloud.gitwide.ampverse;
 
 /** Angular hand travel: one revolution is 1.8 seconds (33 1/3 RPM), with seam-safe reversal. */
 final class VinylGesture {
+    static float playbackRotation(long positionMs){return Math.floorMod(positionMs,1800L)*.2f;}
     private double angle;private boolean held,tracking;
     static boolean hit(double x,double y,double radius,double margin){return radius>0&&Math.hypot(x,y)<=radius+Math.max(0,margin);}
     void downPixels(double x,double y,double radius){down(x/Math.max(1,radius),y/Math.max(1,radius));}

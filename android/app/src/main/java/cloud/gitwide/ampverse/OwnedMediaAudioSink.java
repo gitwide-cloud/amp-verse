@@ -30,7 +30,7 @@ final class OwnedMediaAudioSink implements AudioSink {
     generation = voice.generation();
     sonic.setOutputSampleRateHz(48000);
     processors =
-        new AudioProcessingPipeline(ImmutableList.of(input, new AudioDsp(playerFade), sonic));
+        new AudioProcessingPipeline(ImmutableList.of(input, new AudioDsp(playerFade, source), sonic));
   }
 
   @Override
