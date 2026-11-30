@@ -64,7 +64,7 @@ final class ServerRegistry {
     synchronized JSONObject server(String id)throws Exception{JSONObject value=document.getJSONObject("servers").optJSONObject(id);if(value==null)return null;JSONObject copy=new JSONObject(value.toString());copy.put("status",states.getOrDefault(id,"offline"));return copy;}
     synchronized JSONObject snapshot()throws Exception{
         JSONObject servers=document.getJSONObject("servers");List<JSONObject> records=new ArrayList<>();for(Iterator<String> ids=servers.keys();ids.hasNext();)records.add(server(ids.next()));
-        records.sort(Comparator.comparing(record->label(record).toLowerCase(Locale.ROOT)));
+        records.sort(Comparator.<JSONObject,Boolean>comparing(record->!"online".equals(record.optString("status"))).thenComparing(record->label(record).toLowerCase(Locale.ROOT)));
         return new JSONObject().put("version",1).put("revision",revision).put("servers",new JSONArray(records)).put("selected",new JSONObject(document.getJSONObject("selected").toString()));
     }
     static String label(JSONObject server){String alias=server.optString("alias");return alias.isEmpty()?server.optString("name","AMP Verse server"):alias;}

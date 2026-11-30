@@ -3764,9 +3764,13 @@ impl eframe::App for Player {
         let _ = onnx_stem_worker::shutdown();
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if !cfg!(test){
-            static NETWORK_STARTED:std::sync::OnceLock<()>=std::sync::OnceLock::new();
-            NETWORK_STARTED.get_or_init(||{if let Err(error)=saved_servers::start(ctx){self.status=error;}});
+        if !cfg!(test) {
+            static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            NETWORK_STARTED.get_or_init(|| {
+                if let Err(error) = saved_servers::start(ctx) {
+                    self.status = error;
+                }
+            });
         }
 
         if mini_player::root_minimized(ctx) {

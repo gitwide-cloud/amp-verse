@@ -102,7 +102,7 @@ impl Lease {
 pub struct Dashboard {
     hosts: Vec<Host>,
     restore_pending: bool,
-    network_version:u64,
+    network_version: u64,
     address: String,
     password: String,
     selected: Option<Connected>,
@@ -122,7 +122,7 @@ impl Default for Dashboard {
         Self {
             hosts: saved_hosts().unwrap_or_default(),
             restore_pending: true,
-            network_version:0,
+            network_version: 0,
             address: String::new(),
             password: String::new(),
             selected: None,
@@ -303,7 +303,22 @@ fn discover() -> Result<Vec<Host>, String> {
     }
     Ok(hosts)
 }
-pub(super) fn identity_paths()->Result<Vec<(String,String,String)>,String>{Ok(discover()?.into_iter().map(|host|(host.identity,host.base,if host.server{"library".into()}else{"control".into()})).collect())}
+pub(super) fn identity_paths() -> Result<Vec<(String, String, String)>, String> {
+    Ok(discover()?
+        .into_iter()
+        .map(|host| {
+            (
+                host.identity,
+                host.base,
+                if host.server {
+                    "library".into()
+                } else {
+                    "control".into()
+                },
+            )
+        })
+        .collect())
+}
 fn saved_hosts() -> Result<Vec<Host>, String> {
     Ok(crate::saved_servers::all()?
         .into_iter()
@@ -529,11 +544,9 @@ impl Dashboard {
                     self.status = "Opened the verified server interface. Playback was kept.".into();
                 }
                 Err(error) => {
-                    if let Some(client) = &self.selected {
-                        if let Err(status_error) = crate::saved_servers::offline(&client.host.identity) {
-                            self.status = status_error;
-                        }
-                    }
+                    if let Some(client) = &self.selected
+                        && let Err(status_error) = crate::saved_servers::offline(&client.host.identity)
+                    {self.status = status_error;}
                     self.disconnect();
                     self.status = if error.starts_with("Unsupported") {
                         error
@@ -551,8 +564,13 @@ impl Dashboard {
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.drain_events(ui.ctx());
-        let network=crate::saved_servers::network_version();
-        if self.network_version!=network{self.network_version=network;if self.selected.is_none(){self.restore_pending=true;}}
+        let network = crate::saved_servers::network_version();
+        if self.network_version != network {
+            self.network_version = network;
+            if self.selected.is_none() {
+                self.restore_pending = true;
+            }
+        }
         if self.restore_pending {
             self.restore_pending = false;
             match crate::saved_servers::selected(amp_core::server_registry::Role::Remote) {
@@ -604,10 +622,13 @@ impl Dashboard {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&host.name);
                     if let Ok(records) = crate::saved_servers::all()
-                        && let Some(record) = records.iter().find(|record| record.id == host.identity)
+                        && let Some(record) =
+                            records.iter().find(|record| record.id == host.identity)
                     {
                         ui.weak(if record.online { "Online" } else { "Offline" });
-                        if let Err(error) = crate::saved_servers::manage(ui, record) {self.status = error;}
+                        if let Err(error) = crate::saved_servers::manage(ui, record) {
+                            self.status = error;
+                        }
                     }
                     ui.weak(if host.server {
                         "Server web interface"

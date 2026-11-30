@@ -38,7 +38,10 @@ public class RemoteDiscoveryDeviceTest {
         try(PhoneRemoteServer server=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),8799,ControlDiscovery.PORT,"Discovery test desktop","configured-password",backend,id);
             ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
             assertTrue(device.wait(Until.hasObject(By.desc("Discover AMP Verse devices")),5000));device.findObject(By.desc("Discover AMP Verse devices")).click();
-            assertTrue(device.wait(Until.hasObject(By.text("Discovery test desktop")),18000));
+            boolean visible=device.wait(Until.hasObject(By.text("Discovery test desktop")),18000);
+            CardScreenshots.capture("remote-registry-discovery-result.png");
+            JSONObject discovered=ModuleRpc.call(context,"servers_read",null);
+            assertTrue("Verified remote host should be remembered and visible: "+discovered,visible);
             assertEquals(1,device.findObjects(By.text("Discovery test desktop")).size());
             assertFalse("IP should remain in advanced settings",device.hasObject(By.text("http://127.0.0.1:8799")));
             device.findObject(By.desc("Control · Discovery test desktop")).click();

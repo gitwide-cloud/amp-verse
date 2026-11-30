@@ -26,7 +26,7 @@ final class PlaylistSyncUi {
         scroll.addView(new SavedServersView(a,new Appearance(a),"library",record->{
             java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
             worker.execute(()->{try{LibraryDiscovery.Host host=LibraryDiscovery.paired(record.getString("base"),record.getString("id"),record.getString("library_id"),LibraryDiscovery::probe);a.runOnUiThread(()->{if(chooser.isShowing())connectLibrary(a,host,chooser);});}catch(Exception failure){a.runOnUiThread(()->error(a,failure));}finally{worker.shutdown();}});
-        }));chooser.show();
+        }));chooser.setOnShowListener(d->chooser.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false));chooser.show();
     }
     private static void connectLibrary(Activity a,LibraryDiscovery.Host host,AlertDialog chooser){
         java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{

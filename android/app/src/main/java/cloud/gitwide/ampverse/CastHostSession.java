@@ -1,7 +1,6 @@
 package cloud.gitwide.ampverse;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
 /** Application-scoped host selection survives view/activity replacement; no Activity or secret is persisted. */
 final class CastHostSession {
@@ -11,15 +10,14 @@ final class CastHostSession {
         return instance;
     }
     final CastHostSelection selection;
-    private final SharedPreferences settings;
     private final Context app;
     private CastClient authenticated;
     private CastHostSession(Context app){
-        this.app=app;settings=app.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        this.app=app;
         selection=new CastHostSelection(null);
         ServerRegistryClient.get(app).listen((snapshot,error)->{
             if(snapshot==null)return;
-            try{String id=snapshot.getJSONObject("selected").optString("listen");if(id.isEmpty()){selection.disconnect();return;}org.json.JSONArray servers=snapshot.getJSONArray("servers");
+            try{String id=snapshot.getJSONObject("selected").optString("listen");if(id.isEmpty()){if(selection.selected()!=null)selection.disconnect();return;}org.json.JSONArray servers=snapshot.getJSONArray("servers");
                 for(int i=0;i<servers.length();i++){org.json.JSONObject row=servers.getJSONObject(i);if(id.equals(row.getString("id"))&&!row.optString("station_id").isEmpty()){
                     CastHostSelection.Host current=selection.selected();if(current==null||!current.base.equals(row.getString("base"))||!current.matches(id,row.getString("station_id")))selection.select(new CastHostSelection.Host(row.getString("base"),id,row.getString("station_id")));
                 }}

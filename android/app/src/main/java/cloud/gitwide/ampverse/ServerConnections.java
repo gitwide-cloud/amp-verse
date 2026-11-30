@@ -126,6 +126,7 @@ final class ServerConnections {
                 remember(host);if(args.has("role"))registry.select(args.getString("role"),host.server);break;
             }
             case "servers_refresh":
+                offline();
                 for(LibraryDiscovery.Host host:LibraryDiscovery.find())remember(host);
                 for(ControlDiscovery.Server host:ControlDiscovery.find())registry.remember(control(host.url,""));
                 break;

@@ -150,7 +150,12 @@ impl Registry {
         if !self.document.servers.contains_key(id) {
             return Err("Choose a saved server first".into());
         }
-        if self.document.selected.get(&role).is_some_and(|selected| selected == id) {
+        if self
+            .document
+            .selected
+            .get(&role)
+            .is_some_and(|selected| selected == id)
+        {
             return Ok(());
         }
         let mut next = self.document.clone();
