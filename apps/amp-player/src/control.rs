@@ -510,9 +510,22 @@ impl Control {
     }
 }
 fn local_name() -> String {
-    let host=std::env::var("COMPUTERNAME").ok().or_else(||std::env::var("HOSTNAME").ok()).or_else(||std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default();
-    let name=host.trim().chars().filter(|c|!c.is_control()).take(100).collect::<String>();
-    if name.is_empty()||name.contains("://"){"AMP Verse computer".into()}else{name}
+    let host = std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .unwrap_or_default();
+    let name = host
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect::<String>();
+    if name.is_empty() || name.contains("://") {
+        "AMP Verse computer".into()
+    } else {
+        name
+    }
 }
 fn protocol(s: &Shared) -> Value {
     json!({"protocol":1,"service":"amp-control","name":s.name,"session":s.session,"source_id":s.source_id,"password_required":s.password.is_some(),"discovery_available":s.discovery_ready.load(Ordering::Relaxed),"capabilities":["player","dj","catalog","websocket","energy","progression","song_requests","samplers","six_decks","master_clock","scoped_resources","state_events_v1"]})
@@ -1190,14 +1203,41 @@ mod tests {
         assert_eq!(state["control"]["session"], value["session"]);
     }
     #[test]
-    fn source_events_identity_survives_restart_while_command_session_changes(){
-        let first=Control::start(&eframe::egui::Context::default(),"127.0.0.1:0",Some("local-test-password".into())).unwrap();
-        let identity:Value=ureq::get(format!("http://{}/api/v1/identity",first.address)).call().unwrap().body_mut().read_json().unwrap();
-        assert_eq!(identity["name"],local_name());assert!(!identity["source_id"].as_str().unwrap().is_empty());assert!(first.commands.try_recv().is_err());
-        let second=Control::start(&eframe::egui::Context::default(),"127.0.0.1:0",Some("local-test-password".into())).unwrap();
-        let restarted:Value=ureq::get(format!("http://{}/api/v1/identity",second.address)).call().unwrap().body_mut().read_json().unwrap();
-        assert_eq!(identity["source_id"],restarted["source_id"]);assert_ne!(identity["session"],restarted["session"]);assert!(second.commands.try_recv().is_err());
-        assert!(ureq::get(format!("http://{}/api/v1/state",second.address)).call().is_err());
+    fn source_events_identity_survives_restart_while_command_session_changes() {
+        let first = Control::start(
+            &eframe::egui::Context::default(),
+            "127.0.0.1:0",
+            Some("local-test-password".into()),
+        )
+        .unwrap();
+        let identity: Value = ureq::get(format!("http://{}/api/v1/identity", first.address))
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_json()
+            .unwrap();
+        assert_eq!(identity["name"], local_name());
+        assert!(!identity["source_id"].as_str().unwrap().is_empty());
+        assert!(first.commands.try_recv().is_err());
+        let second = Control::start(
+            &eframe::egui::Context::default(),
+            "127.0.0.1:0",
+            Some("local-test-password".into()),
+        )
+        .unwrap();
+        let restarted: Value = ureq::get(format!("http://{}/api/v1/identity", second.address))
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_json()
+            .unwrap();
+        assert_eq!(identity["source_id"], restarted["source_id"]);
+        assert_ne!(identity["session"], restarted["session"]);
+        assert!(second.commands.try_recv().is_err());
+        assert!(
+            ureq::get(format!("http://{}/api/v1/state", second.address))
+                .call()
+                .is_err()
+        );
     }
-
 }
