@@ -45,6 +45,9 @@ pub fn remember(server: Server) -> Result<(), String> {
         .map_err(|_| "Saved server registry busy")?
         .remember(server)
 }
+pub fn remember_current(previous: &Server, verified: Server) -> Result<bool,String> {
+    registry()?.lock().map_err(|_|"Saved server registry busy")?.remember_if_current(previous,verified)
+}
 pub fn offline(id: &str) -> Result<(), String> {
     registry()?
         .lock()
@@ -135,12 +138,15 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
         if ui.button("Verify and save address").clicked() {
             let id = server.id.clone();
             let kind = server.kind.clone();
+            let previous = server.clone();
             let context = ui.ctx().clone();
             ui.data_mut(|data| {
                 data.insert_temp(status_key, "Checking the same server identity…".to_owned())
             });
             std::thread::spawn(move || {
-                let checked = verify_address(&id, &kind, &address).and_then(remember);
+                let checked = verify_address(&id, &kind, &address).and_then(|verified| {
+                    if remember_current(&previous,verified)? {Ok(())} else {Err("Saved server changed while checking. Your latest choice was kept.".into())}
+                });
                 let message = match checked {
                     Ok(()) => "Saved server address updated. Playback is unchanged.".to_owned(),
                     Err(error) => error,
@@ -266,7 +272,7 @@ fn reconnect_metadata() -> Result<(), String> {
             continue;
         }
         match verify_address(&server.id, &server.kind, &server.base) {
-            Ok(verified) => remember(verified)?,
+            Ok(verified) => {remember_current(&server, verified)?;},
             Err(_) => missing.push(server),
         }
     }
@@ -277,7 +283,7 @@ fn reconnect_metadata() -> Result<(), String> {
                 .iter()
                 .find(|(id, _, kind)| id == &saved.id && kind == &saved.kind)
             {
-                remember(verify_address(&saved.id, kind, base)?)?;
+                remember_current(&saved,verify_address(&saved.id, kind, base)?)?;
             }
         }
     }

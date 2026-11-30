@@ -47,6 +47,7 @@ struct Client {
     base: String,
     password: String,
     identity: std::sync::Mutex<Option<(String, String)>>,
+    registry_record: Mutex<Option<amp_core::server_registry::Server>>,
 }
 impl Client {
     fn offline(&self) {
@@ -65,6 +66,7 @@ impl Client {
         {
             return Err("Enter a server host and port, for example 127.0.0.1:8787".into());
         }
+        let remembered=crate::saved_servers::all()?.into_iter().find(|server|server.kind=="library"&&server.base==format!("http://{address}"));
         Ok(Self {
             agent: ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(3)))
@@ -74,14 +76,8 @@ impl Client {
                 .into(),
             base: format!("http://{address}"),
             password,
-            identity: std::sync::Mutex::new(
-                crate::saved_servers::all()?
-                    .into_iter()
-                    .find(|server| {
-                        server.kind == "library" && server.base == format!("http://{address}")
-                    })
-                    .map(|server| (server.id, server.station_id)),
-            ),
+            identity: std::sync::Mutex::new(remembered.as_ref().map(|server|(server.id.clone(),server.station_id.clone()))),
+            registry_record: Mutex::new(remembered),
         })
     }
     fn read(&self) -> Result<Snapshot, String> {
@@ -120,7 +116,7 @@ impl Client {
                 *identity = Some((status.server_id.clone(), status.station_id.clone()));
             }
         }
-        crate::saved_servers::remember(amp_core::server_registry::Server {
+        let record=amp_core::server_registry::Server {
             id: status.server_id.clone(),
             base: self.base.clone(),
             name: status
@@ -135,7 +131,15 @@ impl Client {
             capabilities: status.capabilities.clone(),
             password_required: status.password_required,
             online: true,
-        })?;
+        };
+        let mut remembered=self.registry_record.lock().map_err(|_|"Saved server state busy")?;
+        if let Some(previous)=remembered.as_ref() {
+            if crate::saved_servers::remember_current(previous,record.clone())? {*remembered=Some(record);}
+        } else {
+            crate::saved_servers::remember(record.clone())?;
+            *remembered=Some(record);
+        }
+        drop(remembered);
         if !metadata_changed && let Some(cached) = cached {
             return Ok(Snapshot {
                 status,

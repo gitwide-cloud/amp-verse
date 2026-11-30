@@ -92,6 +92,13 @@ impl Registry {
             .and_then(|id| self.document.servers.get(id))
             .cloned()
     }
+    /// A delayed background reply cannot undo a user's removal or address edit.
+    pub fn remember_if_current(&mut self, previous: &Server, verified: Server) -> Result<bool, String> {
+        if previous.id != verified.id {return Err("Server identity changed".into());}
+        if !self.document.servers.get(&previous.id).is_some_and(|current|current.base==previous.base) {return Ok(false);}
+        self.remember(verified)?;
+        Ok(true)
+    }
     fn commit(&mut self, next: Document) -> Result<(), String> {
         let parent = self
             .path
@@ -249,6 +256,18 @@ mod tests {
         assert_eq!(registry.all().len(), 1);
         assert_eq!(registry.all()[0].label(), "Office music");
         assert_eq!(registry.all()[0].base, "http://192.168.1.20:8787");
+    }
+    #[test]
+    fn background_reply_cannot_restore_removed_server_or_undo_address_edit() {
+        let temp=tempfile::tempdir().unwrap();
+        let mut registry=Registry::load(&temp.path().join("servers.json")).unwrap();
+        let old=server("office","http://old:8787");registry.remember(old.clone()).unwrap();
+        registry.remember(server("office","http://edited:8787")).unwrap();
+        assert!(!registry.remember_if_current(&old,old.clone()).unwrap());
+        assert_eq!(registry.all()[0].base,"http://edited:8787");
+        registry.remove("office").unwrap();
+        assert!(!registry.remember_if_current(&old,old.clone()).unwrap());
+        assert!(registry.all().is_empty());
     }
     #[test]
     fn removing_one_server_preserves_other_role_and_music_is_not_in_registry() {
