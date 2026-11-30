@@ -314,3 +314,27 @@ fn reconnect_metadata() -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_observations_keep_alias_and_never_undo_removal_or_address_edits() {
+        let id=format!("shared-observation-{}",std::process::id());
+        let status=serde_json::json!({"server_id":id,"station_id":"station","library_id":"library","host_label":"Office","capabilities":{"library":true}});
+        let first="http://old-office:8787";let second="http://new-office:8787";
+        remember(library(first,&status).unwrap()).unwrap();
+        registry().unwrap().lock().unwrap().rename(&id,"My Office").unwrap();
+        disconnected(first,&id).unwrap();
+        assert!(!all().unwrap().into_iter().find(|server|server.id==id).unwrap().online);
+        observed(first,&status).unwrap();
+        let online=all().unwrap().into_iter().find(|server|server.id==id).unwrap();
+        assert!(online.online);assert_eq!(online.label(),"My Office");
+        remember(library(second,&status).unwrap()).unwrap();
+        disconnected(first,&id).unwrap();observed(first,&status).unwrap();
+        let edited=all().unwrap().into_iter().find(|server|server.id==id).unwrap();
+        assert_eq!(edited.base,second);assert!(edited.online);assert_eq!(edited.label(),"My Office");
+        registry().unwrap().lock().unwrap().remove(&id).unwrap();
+        observed(second,&status).unwrap();
+        assert!(!all().unwrap().iter().any(|server|server.id==id));
+    }
+}
