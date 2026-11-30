@@ -12,6 +12,13 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class UrlImportDeviceTest {
+ @Test public void androidPublicationNeverOverwritesAnExistingDownload()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();File dir=java.nio.file.Files.createTempDirectory(c.getFilesDir().toPath(),"publish-fixture-").toFile();File first=new File(dir,"first.pending"),second=new File(dir,"second.pending");
+  try{java.nio.file.Files.write(first.toPath(),new byte[]{1,2,3});java.nio.file.Files.write(second.toPath(),new byte[]{4,5,6});UUID id=UUID.randomUUID();File completed=UrlDownload.publish(first,dir,"same title",id);
+   try{UrlDownload.publish(second,dir,"same title",id);fail("Existing download must be retained");}catch(java.nio.file.FileAlreadyExistsException expected){}
+   assertArrayEquals(new byte[]{1,2,3},java.nio.file.Files.readAllBytes(completed.toPath()));assertArrayEquals(new byte[]{4,5,6},java.nio.file.Files.readAllBytes(second.toPath()));assertFalse(first.exists());
+  }finally{File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();}
+ }
  @Test public void sunoShareDownloadsConvertsTagsAndDecodesWithoutYouTubeTools()throws Exception{
   Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();File original=File.createTempFile("suno-fixture-",".wav",c.getCacheDir());
   final String id="0724d5a4-1344-4426-8334-55046528a845",page="https://suno.com/song/"+id,audio="https://cdn1.suno.ai/"+id+".mp3";

@@ -50,13 +50,13 @@ final class UrlDownload {
         killGroup();
     }
     boolean cancelled(){return cancelled;}
-    static File publish(File source,File directory,String title,UUID identity)throws IOException{
+    static synchronized File publish(File source,File directory,String title,UUID identity)throws IOException{
         File completed=new File(directory,safeTitle(title)+"-"+identity+".mp3");
         try(RandomAccessFile durable=new RandomAccessFile(source,"rw")){durable.getFD().sync();}
-        // Both names live in app-private storage on the same filesystem. link(2)
-        // claims the final name atomically and cannot overwrite another download.
-        Files.createLink(completed.toPath(),source.toPath());
-        Files.delete(source.toPath());return completed;
+        // Both names live on the same private downloads filesystem. Android permits
+        // rename but SELinux denies hard links here. Serialize our import workers;
+        // move without REPLACE_EXISTING preserves any already completed download.
+        Files.move(source.toPath(),completed.toPath());return completed;
     }
     private synchronized void killGroup() {
         File pid=pidFile;
