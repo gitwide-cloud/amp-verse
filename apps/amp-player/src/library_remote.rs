@@ -782,10 +782,14 @@ impl Remote {
     }
     #[cfg(test)]
     pub(super) fn fixture_preview(&mut self, items: Vec<Item>) -> Preview {
-        crate::saved_servers::remember(crate::saved_servers::library(
-            "http://192.168.1.2:8787",
-            &serde_json::json!({"server_id":"fixture-server","library_id":"fixture-library"}),
-        ).unwrap()).unwrap();
+        crate::saved_servers::remember(
+            crate::saved_servers::library(
+                "http://192.168.1.2:8787",
+                &serde_json::json!({"server_id":"fixture-server","library_id":"fixture-library"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         self.authority = Some(Authority {
             base: "http://192.168.1.2:8787".into(),
             server: "fixture-server".into(),
