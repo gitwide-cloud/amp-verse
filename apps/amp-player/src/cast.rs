@@ -4,14 +4,14 @@ use serde::Deserialize;
 #[path = "cast_identity.rs"]
 mod identity;
 use identity::{RouteProbe, render_cast_route};
-use std::{sync::mpsc, time::Duration};
+use std::{sync::{mpsc, Arc, Mutex}, time::Duration};
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct Status {
     #[serde(default)]
     server_id: String,
     #[serde(default)]
-    library_id: String,
+    library_id: Option<String>,
     #[serde(default)]
     station_id: String,
     running: bool,
@@ -33,10 +33,11 @@ struct Track {
 struct Queue {
     tracks: Vec<Track>,
 }
+#[derive(Clone)]
 struct Snapshot {
     status: Status,
-    queue: Queue,
-    manifest: Option<serde_json::Value>,
+    queue: Arc<Queue>,
+    manifest: Option<Arc<serde_json::Value>>,
 }
 struct Client {
     agent: ureq::Agent,
@@ -90,6 +91,9 @@ impl Client {
             .body_mut()
             .read_json::<Status>()
             .map_err(failure)?;
+        self.with_status(status, None, true)
+    }
+    fn with_status(&self, status: Status, cached: Option<&Snapshot>, metadata_changed: bool) -> Result<Snapshot, String> {
         {
             let mut identity = self
                 .identity
@@ -113,12 +117,15 @@ impl Client {
                 .unwrap_or_else(|| "AMP Verse server".into()),
             alias: String::new(),
             kind: "library".into(),
-            library_id: status.library_id.clone(),
+            library_id: status.library_id.clone().unwrap_or_default(),
             station_id: status.station_id.clone(),
             capabilities: status.capabilities.clone(),
             password_required: status.password_required,
             online: true,
         })?;
+        if !metadata_changed && let Some(cached) = cached {
+            return Ok(Snapshot{status,queue:cached.queue.clone(),manifest:cached.manifest.clone()});
+        }
         let queue = self
             .agent
             .get(format!("{}/api/playlist", self.base))
@@ -143,8 +150,8 @@ impl Client {
         };
         Ok(Snapshot {
             status,
-            queue,
-            manifest,
+            queue: Arc::new(queue),
+            manifest: manifest.map(Arc::new),
         })
     }
     fn control(&self, action: &str) -> Result<(), String> {
@@ -217,7 +224,12 @@ enum Command {
     Refresh,
     Play(String),
     Share,
+    Pushed(u64, Arc<crate::cast_events::Latest<(serde_json::Value, bool)>>),
+    SubscriptionFailed(u64, String),
+    Shutdown,
 }
+struct WorkerGuard(mpsc::Sender<Command>);
+impl Drop for WorkerGuard {fn drop(&mut self){let _=self.0.send(Command::Shutdown);}}
 struct Update {
     generation: u64,
     snapshot: Result<Snapshot, String>,
@@ -245,6 +257,9 @@ pub struct Dashboard {
     connected_address: String,
     tx: Option<mpsc::Sender<Command>>,
     rx: Option<mpsc::Receiver<Update>>,
+    pending_updates: Option<(Arc<crate::cast_events::Latest<Update>>, mpsc::Receiver<()>)>,
+    worker_guard: Option<WorkerGuard>,
+    repaint: Arc<Mutex<Option<egui::Context>>>,
     snapshot: Option<Snapshot>,
     last_snapshot_at: Option<std::time::Instant>,
     station_routes: Vec<RouteProbe>,
@@ -351,6 +366,9 @@ impl Default for Dashboard {
             connected_address: String::new(),
             tx: None,
             rx: None,
+            pending_updates: None,
+            worker_guard: None,
+            repaint: Arc::new(Mutex::new(None)),
             snapshot: None,
             last_snapshot_at: None,
             station_routes: Vec::new(),
@@ -553,74 +571,106 @@ impl Dashboard {
             return;
         }
         let (tx, commands) = mpsc::channel();
-        let (updates, rx) = mpsc::channel();
+        let (wake, rx) = mpsc::sync_channel(1);
+        let pending = Arc::new(crate::cast_events::Latest::default());
+        let output = pending.clone();
+        let callback_tx = tx.clone();
+        let repaint = self.repaint.clone();
         std::thread::spawn(move || {
             let mut client: Option<Client> = None;
             let mut generation = 0;
-            loop {
-                let command = match commands.recv_timeout(Duration::from_secs(2)) {
-                    Ok(command) => command,
-                    Err(mpsc::RecvTimeoutError::Timeout) if client.is_some() => Command::Refresh,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                };
+            let mut subscription: Option<crate::cast_events::Subscription> = None;
+            let mut cached: Option<Snapshot> = None;
+            let emit = |update| {
+                if output.publish(update) { let _ = wake.try_send(()); }
+                if let Some(ctx) = repaint.lock().unwrap().as_ref() {ctx.request_repaint();}
+            };
+            while let Ok(command) = commands.recv() {
+                if matches!(command, Command::Shutdown) {break;}
                 let mut control_error = None;
-                if let Command::Connect(address, password, next_generation) = command {
-                    generation = next_generation;
-                    match Client::new(&address, password) {
-                        Ok(value) => client = Some(value),
-                        Err(error) => {
-                            client = None;
-                            if updates
-                                .send(Update {
-                                    generation,
-                                    snapshot: Err(error),
-                                    control_error: None,
-                                })
-                                .is_err()
-                            {
-                                break;
+                let connecting = matches!(&command,Command::Connect(..));
+                let pushed = match command {
+                    Command::Pushed(epoch, slot) => {
+                        let value = slot.take();
+                        if epoch != generation {continue;}
+                        value
+                    },
+                    Command::SubscriptionFailed(epoch,error) => {
+                        if epoch == generation {
+                            subscription = None;
+                            emit(Update{generation,snapshot:Err(error),control_error:None});
+                        }
+                        continue;
+                    },
+                    Command::Connect(address,password,next_generation) => {
+                        subscription = None;
+                        cached = None;
+                        generation = next_generation;
+                        match Client::new(&address,password) {
+                            Ok(value) => client = Some(value),
+                            Err(error) => {
+                                client = None;
+                                emit(Update{generation,snapshot:Err(error),control_error:None});
+                                continue;
                             }
-                            continue;
                         }
+                        None
+                    },
+                    action => {
+                        if let Some(client) = &client {
+                            control_error = match action {
+                                Command::Start => client.control("start"),
+                                Command::Stop => client.control("stop"),
+                                Command::Play(id) => {
+                                    let id = id.bytes().map(|b| {
+                                        if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {(b as char).to_string()} else {format!("%{b:02X}")}
+                                    }).collect::<String>();
+                                    client.control(&format!("smart/playlists/{id}/play"))
+                                },
+                                Command::Share => client.control("smart/enable"),
+                                _ => Ok(()),
+                            }.err();
+                        }
+                        None
+                    },
+                };
+                let Some(client) = &client else {continue;};
+                let snapshot = if let Some((value,metadata_changed)) = pushed {
+                    serde_json::from_value::<Status>(value).map_err(failure)
+                        .and_then(|status|client.with_status(status,cached.as_ref(),metadata_changed))
+                } else {client.read()};
+                let snapshot = snapshot.and_then(|snapshot| {
+                    if connecting {crate::saved_servers::select(amp_core::server_registry::Role::Listen,&snapshot.status.server_id)?;}
+                    if subscription.is_none() {
+                        if snapshot.status.capabilities["status_events"].as_u64() != Some(1) {
+                            return Err("Update this server to receive live status. Its saved address and playback were kept.".into());
+                        }
+                        let events = Arc::new(crate::cast_events::Latest::default());
+                        let notifications = callback_tx.clone();
+                        subscription = Some(crate::cast_events::Subscription::start(
+                            client.base.clone(),snapshot.status.server_id.clone(),snapshot.status.station_id.clone(),
+                            move |result| match result {
+                                Ok(value) => {if events.merge(value, |(_,previous),(next,current)| (next,previous||current)) {let _=notifications.send(Command::Pushed(generation,events.clone()));}},
+                                Err(error) => {let _=notifications.send(Command::SubscriptionFailed(generation,error));},
+                            }
+                        ));
                     }
-                } else if let Some(client) = &client {
-                    let outcome = match command {
-                        Command::Start => client.control("start"),
-                        Command::Stop => client.control("stop"),
-                        Command::Play(ref id) => {
-                            let id = id
-                                .bytes()
-                                .map(|b| {
-                                    if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
-                                        (b as char).to_string()
-                                    } else {
-                                        format!("%{b:02X}")
-                                    }
-                                })
-                                .collect::<String>();
-                            client.control(&format!("smart/playlists/{id}/play"))
-                        }
-                        Command::Share => client.control("smart/enable"),
-                        _ => Ok(()),
-                    };
-                    control_error = outcome.err();
-                }
-                if let Some(client) = &client
-                    && updates
-                        .send(Update {
-                            generation,
-                            snapshot: client.read(),
-                            control_error,
-                        })
-                        .is_err()
-                {
-                    break;
-                }
+                    cached = Some(snapshot.clone());
+                    Ok(snapshot)
+                });
+                emit(Update{generation,snapshot,control_error});
             }
+            drop(subscription);
         });
+        self.worker_guard = Some(WorkerGuard(tx.clone()));
         self.tx = Some(tx);
-        self.rx = Some(rx);
+        self.pending_updates = Some((pending, rx));
+    }
+    fn next_update(&self) -> Option<Update> {
+        if let Some(update) = self.rx.as_ref().and_then(|rx|rx.try_recv().ok()) {return Some(update);}
+        let (pending,wake) = self.pending_updates.as_ref()?;
+        wake.try_recv().ok()?;
+        pending.take()
     }
     fn send(&mut self, mut command: Command) {
         if let Command::Connect(address, password, generation) = &mut command {
@@ -693,7 +743,7 @@ impl Dashboard {
             self.discovery = None;
         }
 
-        while let Some(update) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        while let Some(update) = self.next_update() {
             if update.generation != self.connection_generation {
                 continue;
             }
@@ -717,12 +767,6 @@ impl Dashboard {
                         &self.connected_password,
                         &snapshot.status,
                     );
-                    if let Err(error) = crate::saved_servers::select(
-                        amp_core::server_registry::Role::Listen,
-                        &snapshot.status.server_id,
-                    ) {
-                        self.message = error;
-                    }
                     self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
@@ -844,6 +888,7 @@ impl Dashboard {
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
+        *self.repaint.lock().unwrap()=Some(ui.ctx().clone());
         let network = crate::saved_servers::network_version();
         if self.network_version != network {
             self.network_version = network;
@@ -1404,7 +1449,7 @@ mod tests {
                 running: true,
                 ..Default::default()
             },
-            queue: Queue::default(),
+            queue: Arc::new(Queue::default()),
             manifest: None,
         }
     }
@@ -1562,7 +1607,7 @@ mod tests {
                 capabilities: serde_json::json!({"live_dj":true}),
                 ..Default::default()
             },
-            queue: Queue::default(),
+            queue: Arc::new(Queue::default()),
             manifest: None,
         });
         dashboard.prepare_live(temp.path());

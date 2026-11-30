@@ -776,9 +776,7 @@ mod tests {
     }
     #[test]
     fn reopening_remote_restores_the_saved_connection_without_discovery() {
-        let mut dashboard = Dashboard::default();
-        dashboard.restore_pending = false;
-        dashboard.auto_reconnect = false;
+        let mut dashboard = Dashboard {restore_pending:false,auto_reconnect:false,..Default::default()};
         dashboard.deactivate();
         assert!(dashboard.restore_pending);
         assert!(dashboard.auto_reconnect);

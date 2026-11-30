@@ -10,6 +10,7 @@ mod addons;
 mod app_update;
 mod audio_output;
 mod cast;
+mod cast_events;
 mod catalog_export;
 mod control;
 mod controllers;

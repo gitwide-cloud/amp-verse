@@ -28,6 +28,7 @@ impl Default for Cancellation {
     }
 }
 impl Cancellation {
+    pub(crate) fn agent(&self) -> ureq::Agent {self.agent.clone()}
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.agent.clone().shutdown();
