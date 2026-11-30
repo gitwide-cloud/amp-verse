@@ -59,7 +59,7 @@ public final class ModuleProvider extends ContentProvider {
         if("playlist_sync_save".equals(action)){PlaylistSync.saveBound(context,args.getString("server_id"),args.getString("library_id"),args.getJSONObject("envelope"),args.getJSONObject("document"));return new JSONObject().put("message","Saved draft queued safely; conflicts require Library review");}
         if("playlist_sync_create".equals(action)){PlaylistSync.createBound(context,args.getString("server_id"),args.getString("library_id"),args.getBoolean("smart"),args.getString("name"));return new JSONObject().put("message","New playlist queued; refresh after synchronization");}
         if("player_private_prepare".equals(action))return PrivateLibraryPlayback.prepare(args);
-        if("player_private_saved_prepare".equals(action))return PrivateLibraryPlayback.prepareSaved(args);
+        if("player_private_saved_prepare".equals(action))return PrivateLibraryPlayback.prepareSaved(context,args);
         if("player_private_discard".equals(action))return new JSONObject().put("discarded",PrivateLibraryPlayback.discardPrepared(args.getString("token")));
         if("download_private".equals(action))return ModuleJobs.privateDownload(context,args);
         if("sync_cast".equals(action))return ModuleJobs.syncCast(context,args);

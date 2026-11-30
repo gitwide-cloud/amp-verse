@@ -20,7 +20,7 @@ final class PrivateLibraryPlayback {
   FutureTask<Set<String>> task=new FutureTask<>(read);new android.os.Handler(android.os.Looper.getMainLooper()).post(task);try{return task.get(3,TimeUnit.SECONDS);}catch(Exception error){task.cancel(false);throw new java.io.IOException("Playback is busy. Try opening the playlist again.",error);}
  }
  static boolean owns(MediaItem item){return item!=null&&item.mediaId.startsWith("amp-private:");}
- static JSONObject prepareSaved(JSONObject args)throws Exception{
+ static JSONObject prepareSaved(android.content.Context context,JSONObject args)throws Exception{
   CastClient client=new CastClient(args.getString("base"),args.getString("password"));JSONObject status=client.connect();
   String server=args.getString("server_id"),library=args.getString("library_id"),id=args.getString("playlist_id");
   if(!server.equals(status.optString("server_id"))||!library.equals(status.optString("library_id")))throw new IllegalStateException("Selected server/library changed");
@@ -33,6 +33,7 @@ final class PrivateLibraryPlayback {
   if(snapshot.paths.length()==0)throw new IllegalStateException("This playlist has no available songs. Its saved references were kept.");
   JSONObject input=new JSONObject(args.toString()).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations),document=envelope.getJSONObject("document"),rules=new JSONObject().put("smart",snapshot.smart);
   for(String key:new String[]{"style","energy","recent_repeat","fallback"})if(document.has(key))rules.put(key,document.get(key));
+  JSONArray saved=PhonePlaylists.read(context);for(int n=0;n<saved.length();n++){JSONObject row=saved.getJSONObject(n),known=row.optJSONObject("_sync_envelope");if(known==null||!id.equals(known.optString("document_id")))continue;JSONObject state=PlaylistSync.stateFor(context,row);if(server.equals(state.optString("server_id"))&&library.equals(state.optString("library_id"))){rules.put("id",row.getString("id")).put("_sync_binding",row.getString("_sync_binding")).put("_sync_envelope",known);break;}}
   return prepare(input).put("rules",rules).put("unavailable",snapshot.unavailable);
  }
  static JSONObject prepare(JSONObject args)throws Exception {

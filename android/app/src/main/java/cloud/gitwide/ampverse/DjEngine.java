@@ -170,6 +170,19 @@ final class DjEngine {
         setFader(mixFrom+(mixTo-mixFrom)*progress);
         if(progress>=1){decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
     }
+    void dislike(int deck){
+        MediaItem item=decks[deck].getCurrentMediaItem();
+        if(item==null){message="Load a song first.";return;}
+        if(mixing||(scratch!=null&&scratch.any())){message="Finish the current mix or scratch before using Dislike.";return;}
+        try{PhonePlaylistDislike.save(context,autoRules,item);}catch(Exception error){message=error.getMessage();return;}
+        String key=PhonePlaylistDislike.serverKey(item);
+        java.util.function.Predicate<MediaItem> rejected=value->item.mediaId.equals(value.mediaId)||!key.isEmpty()&&key.equals(PhonePlaylistDislike.serverKey(value));
+        int removedBefore=0;for(int n=0;n<nextAuto&&n<autoQueue.size();n++)if(rejected.test(autoQueue.get(n)))removedBefore++;
+        autoQueue.removeIf(rejected);autoSource.removeIf(rejected);nextAuto=Math.max(0,nextAuto-removedBefore);requests.remove(item.mediaId);
+        if(deck!=(fader<.5?0:1)){decks[deck].pause();decks[deck].clearMediaItems();checkpoint();message="Removed from this playlist.";return;}
+        if(!remoteMixNext()){decks[deck].pause();message="Removed from this playlist. No next song is ready.";}
+        else message="Removed from this playlist · mixing next.";
+    }
     void queue(List<MediaItem> items,JSONObject rules){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}queue(items);try{autoRules=rules==null?new JSONObject():new JSONObject(rules.toString());}catch(JSONException e){autoRules=new JSONObject();}}
     void queue(List<MediaItem> items){try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return;}autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";}
     void auto(boolean enabled){
