@@ -82,7 +82,7 @@ final class DjPanel extends LinearLayout {
         }
         LinearLayout vinyl=card(parent);boolean surround=getResources().getConfiguration().screenWidthDp>=360&&getResources().getConfiguration().fontScale<=1.25f;
         LinearLayout left=new LinearLayout(activity),right=new LinearLayout(activity);left.setOrientation(VERTICAL);right.setOrientation(VERTICAL);
-        Button cue=button("Hot cues",color,()->cues(index)),loop=button("Loop",color,()->{ExoPlayer deck=engine.decks[index];deck.setRepeatMode(deck.getRepeatMode()==Player.REPEAT_MODE_OFF?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);engine.message=deck.getRepeatMode()==Player.REPEAT_MODE_ONE?"Track loop enabled":"Track loop disabled";}),sync=button("Sync tempo",color,()->sync(index));
+        Button cue=button("Hot cues",color,()->cues(index)),loop=new SectionLoopButton(index,color),sync=button("Sync tempo",color,()->sync(index));
         Button staged=button("Seek & staged",color,()->seekAndStage(index)),settings=button("Deck settings",color,()->deckSettings(index)),eq=button("EQ",color,host::equalizer);
         Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");main.addView(dislike,new LayoutParams(-1,dp(48)));
         Jog jog=new Jog(activity,color,index);
@@ -167,7 +167,7 @@ final class DjPanel extends LinearLayout {
         }
         for(int i=0;i<2;i++)if(deckSelectors[i]!=null){deckSelectors[i].setText("DECK "+(i==0?"A":"B")+"\n"+engine.title(i));deckSelectors[i].setContentDescription("Select deck "+(i==0?"A":"B")+", "+engine.title(i));}
         if(secondaryInfo!=null){int other=1-visibleDeck;secondaryInfo.setText("DECK "+(other==0?"A":"B")+" · "+engine.title(other)+"\n"+(engine.staged[other]==null?"No replacement staged":"Staged: "+engine.staged[other].mediaMetadata.title));}
-        for(int deck=0;deck<4;deck++){View turntable=findViewWithTag("dj-turntable-"+deck);if(turntable!=null)turntable.invalidate();}if(status!=null)status.setText(engine.message);if(autoToggle!=null){updatingAuto=true;autoToggle.setChecked(engine.auto);updatingAuto=false;}if(fader!=null&&!fader.isPressed())fader.setProgress((int)(engine.fader*1000));if(mix!=null)mix.setText(engine.mixing()?"Cancel crossfade":"Mix next · "+engine.fadeSeconds+"s");
+        for(int deck=0;deck<4;deck++){Button loop=findViewWithTag("deck-section-loop-"+deck);if(loop!=null){loop.setText(engine.sectionLoopActive(deck)?"Loop · ON":"Loop");loop.setSelected(engine.sectionLoopActive(deck));}View turntable=findViewWithTag("dj-turntable-"+deck);if(turntable!=null)turntable.invalidate();}if(status!=null)status.setText(engine.message);if(autoToggle!=null){updatingAuto=true;autoToggle.setChecked(engine.auto);updatingAuto=false;}if(fader!=null&&!fader.isPressed())fader.setProgress((int)(engine.fader*1000));if(mix!=null)mix.setText(engine.mixing()?"Cancel crossfade":"Mix next · "+engine.fadeSeconds+"s");
     }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();timer.post(tick);}
     @Override protected void onDetachedFromWindow(){timer.removeCallbacks(tick);super.onDetachedFromWindow();}
@@ -176,6 +176,20 @@ final class DjPanel extends LinearLayout {
     private static final class SquarePad extends Button {
         SquarePad(Context context){super(context);}
         @Override protected void onMeasure(int widthSpec,int heightSpec){super.onMeasure(widthSpec,heightSpec);int width=getMeasuredWidth();if(width>0)setMeasuredDimension(width,width);}
+    }
+    @android.annotation.SuppressLint("AppCompatCustomView")
+    private final class SectionLoopButton extends Button {
+        final int deck;int pointer=-1;boolean touchClick;
+        SectionLoopButton(int deck,int color){super(activity);this.deck=deck;decorate(this,"Loop",color,()->{if(!touchClick)engine.clickLoop(deck);});setTag("deck-section-loop-"+deck);setContentDescription("Hold to mark loop; release to repeat; tap to exit. Keyboard: select start, then end.");}
+        @Override public boolean onTouchEvent(android.view.MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==android.view.MotionEvent.ACTION_DOWN){pointer=event.getPointerId(0);engine.holdLoop(deck);setPressed(true);getParent().requestDisallowInterceptTouchEvent(true);refresh();return true;}
+            if(action==android.view.MotionEvent.ACTION_UP){engine.releaseLoop(deck);finishTouch();touchClick=true;try{performClick();}finally{touchClick=false;}refresh();return true;}
+            if(action==android.view.MotionEvent.ACTION_CANCEL||(action==android.view.MotionEvent.ACTION_POINTER_UP&&event.getPointerId(event.getActionIndex())==pointer)){engine.cancelLoopMark(deck);finishTouch();refresh();return true;}
+            return true;
+        }
+        private void finishTouch(){pointer=-1;setPressed(false);if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);}
+        @Override protected void onDetachedFromWindow(){engine.cancelLoopMark(deck);finishTouch();super.onDetachedFromWindow();}
     }
     private final class Jog extends View {
         private long token;

@@ -41,7 +41,7 @@ public final class OwnedMixerSettingsDeviceTest {
     for (int i = 0; i < bytes; i++) output.writeByte(value >>> (i * 8));
   }
 
-  private static File input(Context context) throws Exception {
+  static File input(Context context) throws Exception {
     File file = new File(context.getCacheDir(), "qa-mixer-settings-input.wav");
     try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file))) {
       out.writeBytes("RIFF");
