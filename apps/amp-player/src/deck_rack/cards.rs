@@ -69,7 +69,8 @@ impl Player {
                         {
                             self.load_deck(deck, index, false);
                         }
-                        let response=ui.button("Loop");self.held_loop_button(ui,deck,response);
+                        let response = ui.button("Loop");
+                        self.held_loop_button(ui, deck, response);
                         if ui.button("Sync").clicked() {
                             self.sync_deck(deck);
                         }
@@ -572,7 +573,7 @@ impl Player {
                         }
                         let loop_button =
                             ui.add_sized([control_width, 32.], egui::Button::new("Loop"));
-                        self.held_loop_button(ui,deck,loop_button.clone());
+                        self.held_loop_button(ui, deck, loop_button.clone());
                         #[cfg(test)]
                         ui.ctx().data_mut(|data| {
                             for (name, rect) in [
@@ -672,8 +673,8 @@ impl Player {
             if skin::deck_button(ui, "SYNC", accent(d), button, false).clicked() {
                 self.sync_deck(d);
             }
-            let response=skin::deck_button(ui, "LOOP", accent(d), button, false);
-            self.held_loop_button(ui,d,response);
+            let response = skin::deck_button(ui, "LOOP", accent(d), button, false);
+            self.held_loop_button(ui, d, response);
             if phones {
                 self.deck_headphones_button(ui, d);
             }
