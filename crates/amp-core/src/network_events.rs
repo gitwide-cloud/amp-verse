@@ -44,3 +44,15 @@ fn platform()->Result<(),String>{
 }
 #[cfg(not(any(windows,target_os="linux")))]
 fn platform()->Result<(),String>{Err("Automatic network reconnection is unavailable on this platform; use Refresh".into())}
+
+#[cfg(all(test,any(windows,target_os="linux")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn registers_native_listener_and_delivers_an_event_without_a_timer(){
+        let count=Arc::new(std::sync::atomic::AtomicUsize::new(0));let received=count.clone();
+        subscribe(Arc::new(move||{received.fetch_add(1,std::sync::atomic::Ordering::SeqCst);})).expect("native network subscription");
+        let before=count.load(std::sync::atomic::Ordering::SeqCst);changed();
+        assert!(count.load(std::sync::atomic::Ordering::SeqCst)>before);
+    }
+}

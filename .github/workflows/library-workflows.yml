@@ -36,6 +36,8 @@ jobs:
           path: server-connections-format.patch
       - name: Verify saved server identity and role persistence
         run: cargo test --locked -p amp-core server_registry::tests
+      - name: Verify native network notification subscription
+        run: cargo test --locked -p amp-core network_events::tests
       - name: Linux desktop and audio dependencies
         if: runner.os == 'Linux'
         run: |
