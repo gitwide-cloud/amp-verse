@@ -4,7 +4,10 @@ use serde::Deserialize;
 #[path = "cast_identity.rs"]
 mod identity;
 use identity::{RouteProbe, render_cast_route};
-use std::{sync::{mpsc, Arc, Mutex}, time::Duration};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
 
 #[derive(Clone, Default, Deserialize)]
 struct Status {
@@ -98,7 +101,12 @@ impl Client {
             .map_err(failure)?;
         self.with_status(status, None, true)
     }
-    fn with_status(&self, status: Status, cached: Option<&Snapshot>, metadata_changed: bool) -> Result<Snapshot, String> {
+    fn with_status(
+        &self,
+        status: Status,
+        cached: Option<&Snapshot>,
+        metadata_changed: bool,
+    ) -> Result<Snapshot, String> {
         {
             let mut identity = self
                 .identity
@@ -129,7 +137,11 @@ impl Client {
             online: true,
         })?;
         if !metadata_changed && let Some(cached) = cached {
-            return Ok(Snapshot{status,queue:cached.queue.clone(),manifest:cached.manifest.clone()});
+            return Ok(Snapshot {
+                status,
+                queue: cached.queue.clone(),
+                manifest: cached.manifest.clone(),
+            });
         }
         let queue = self
             .agent
@@ -229,12 +241,19 @@ enum Command {
     Refresh,
     Play(String),
     Share,
-    Pushed(u64, Arc<crate::cast_events::Latest<(serde_json::Value, bool)>>),
+    Pushed(
+        u64,
+        Arc<crate::cast_events::Latest<(serde_json::Value, bool)>>,
+    ),
     SubscriptionFailed(u64, String),
     Shutdown,
 }
 struct WorkerGuard(mpsc::Sender<Command>);
-impl Drop for WorkerGuard {fn drop(&mut self){let _=self.0.send(Command::Shutdown);}}
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(Command::Shutdown);
+    }
+}
 struct Update {
     generation: u64,
     snapshot: Result<Snapshot, String>,
@@ -266,10 +285,8 @@ pub struct Dashboard {
     worker_guard: Option<WorkerGuard>,
     repaint: Arc<Mutex<Option<egui::Context>>>,
     snapshot: Option<Snapshot>,
-    last_snapshot_at: Option<std::time::Instant>,
     station_routes: Vec<RouteProbe>,
-    station_routes_rx: Option<mpsc::Receiver<RouteProbe>>,
-    last_route_poll: Option<std::time::Instant>,
+    route_watches: std::collections::BTreeMap<String,identity::RouteWatch>,
     receiver_sender_id: String,
     receiver_publisher: Option<identity::ReceiverPublisher>,
     source_contexts: Vec<identity::SourceContext>,
@@ -375,10 +392,8 @@ impl Default for Dashboard {
             worker_guard: None,
             repaint: Arc::new(Mutex::new(None)),
             snapshot: None,
-            last_snapshot_at: None,
             station_routes: Vec::new(),
-            station_routes_rx: None,
-            last_route_poll: None,
+            route_watches: Default::default(),
             receiver_sender_id: format!(
                 "desktop-{}-{}",
                 std::process::id(),
@@ -587,64 +602,97 @@ impl Dashboard {
             let mut subscription: Option<crate::cast_events::Subscription> = None;
             let mut cached: Option<Snapshot> = None;
             let emit = |update| {
-                if output.publish(update) { let _ = wake.try_send(()); }
-                if let Some(ctx) = repaint.lock().unwrap().as_ref() {ctx.request_repaint();}
+                if output.publish(update) {
+                    let _ = wake.try_send(());
+                }
+                if let Some(ctx) = repaint.lock().unwrap().as_ref() {
+                    ctx.request_repaint();
+                }
             };
             while let Ok(command) = commands.recv() {
-                if matches!(command, Command::Shutdown) {break;}
+                if matches!(command, Command::Shutdown) {
+                    break;
+                }
                 let mut control_error = None;
-                let connecting = matches!(&command,Command::Connect(..));
+                let connecting = matches!(&command, Command::Connect(..));
                 let pushed = match command {
                     Command::Pushed(epoch, slot) => {
                         let value = slot.take();
-                        if epoch != generation {continue;}
+                        if epoch != generation {
+                            continue;
+                        }
                         value
-                    },
-                    Command::SubscriptionFailed(epoch,error) => {
+                    }
+                    Command::SubscriptionFailed(epoch, error) => {
                         if epoch == generation {
                             subscription = None;
-                            if let Some(client) = &client {client.offline();}
-                            emit(Update{generation,snapshot:Err(error),control_error:None});
+                            if let Some(client) = &client {
+                                client.offline();
+                            }
+                            emit(Update {
+                                generation,
+                                snapshot: Err(error),
+                                control_error: None,
+                            });
                         }
                         continue;
-                    },
-                    Command::Connect(address,password,next_generation) => {
+                    }
+                    Command::Connect(address, password, next_generation) => {
                         subscription = None;
                         cached = None;
                         generation = next_generation;
-                        match Client::new(&address,password) {
+                        match Client::new(&address, password) {
                             Ok(value) => client = Some(value),
                             Err(error) => {
                                 client = None;
-                                emit(Update{generation,snapshot:Err(error),control_error:None});
+                                emit(Update {
+                                    generation,
+                                    snapshot: Err(error),
+                                    control_error: None,
+                                });
                                 continue;
                             }
                         }
                         None
-                    },
+                    }
                     action => {
                         if let Some(client) = &client {
                             control_error = match action {
                                 Command::Start => client.control("start"),
                                 Command::Stop => client.control("stop"),
                                 Command::Play(id) => {
-                                    let id = id.bytes().map(|b| {
-                                        if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {(b as char).to_string()} else {format!("%{b:02X}")}
-                                    }).collect::<String>();
+                                    let id = id
+                                        .bytes()
+                                        .map(|b| {
+                                            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
+                                                (b as char).to_string()
+                                            } else {
+                                                format!("%{b:02X}")
+                                            }
+                                        })
+                                        .collect::<String>();
                                     client.control(&format!("smart/playlists/{id}/play"))
-                                },
+                                }
                                 Command::Share => client.control("smart/enable"),
                                 _ => Ok(()),
-                            }.err();
+                            }
+                            .err();
                         }
                         None
-                    },
+                    }
                 };
-                let Some(client) = &client else {continue;};
-                let snapshot = if let Some((value,metadata_changed)) = pushed {
-                    serde_json::from_value::<Status>(value).map_err(failure)
-                        .and_then(|status|client.with_status(status,cached.as_ref(),metadata_changed))
-                } else {client.read()};
+                let Some(client) = &client else {
+                    continue;
+                };
+                let snapshot = if let Some((value, metadata_changed)) = pushed {
+                    serde_json::from_value::<Status>(value)
+                        .map_err(failure)
+                        .and_then(|status| {
+                            client.with_status(status, cached.as_ref(), metadata_changed)
+                        })
+                } else {
+                    client.read()
+                };
                 let snapshot = snapshot.and_then(|snapshot| {
                     if connecting {crate::saved_servers::select(amp_core::server_registry::Role::Listen,&snapshot.status.server_id)?;}
                     if subscription.is_none() {
@@ -664,8 +712,14 @@ impl Dashboard {
                     cached = Some(snapshot.clone());
                     Ok(snapshot)
                 });
-                if snapshot.is_err() {client.offline();}
-                emit(Update{generation,snapshot,control_error});
+                if snapshot.is_err() {
+                    client.offline();
+                }
+                emit(Update {
+                    generation,
+                    snapshot,
+                    control_error,
+                });
             }
             drop(subscription);
         });
@@ -674,8 +728,10 @@ impl Dashboard {
         self.pending_updates = Some((pending, rx));
     }
     fn next_update(&self) -> Option<Update> {
-        if let Some(update) = self.rx.as_ref().and_then(|rx|rx.try_recv().ok()) {return Some(update);}
-        let (pending,wake) = self.pending_updates.as_ref()?;
+        if let Some(update) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            return Some(update);
+        }
+        let (pending, wake) = self.pending_updates.as_ref()?;
         wake.try_recv().ok()?;
         pending.take()
     }
@@ -743,7 +799,7 @@ impl Dashboard {
                         }
                     }
                     self.station_routes.clear();
-                    self.last_route_poll = None;
+                    self.route_watches.clear();
                 }
                 Err(e) => self.message = e,
             }
@@ -774,7 +830,6 @@ impl Dashboard {
                         &self.connected_password,
                         &snapshot.status,
                     );
-                    self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
                 Err(error) => {
@@ -895,13 +950,13 @@ impl Dashboard {
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
-        *self.repaint.lock().unwrap()=Some(ui.ctx().clone());
+        *self.repaint.lock().unwrap() = Some(ui.ctx().clone());
         let network = crate::saved_servers::network_version();
         if self.network_version != network {
             self.network_version = network;
-            if self.snapshot.is_none() {
-                self.saved_reconnect_pending = true;
-            }
+            self.route_watches.clear();
+            self.station_routes.clear();
+            self.saved_reconnect_pending = true;
         }
         if self.saved_reconnect_pending {
             self.saved_reconnect_pending = false;
@@ -915,17 +970,7 @@ impl Dashboard {
             }
         }
         if let Ok(hosts) = saved_cast_hosts() {
-            for host in hosts {
-                if let Some(old) = self
-                    .servers
-                    .iter_mut()
-                    .find(|old| old.info.server_id == host.info.server_id)
-                {
-                    *old = host
-                } else {
-                    self.servers.push(host)
-                }
-            }
+            self.servers = hosts;
         }
         let size = ui.available_size();
         ui.horizontal_top(|ui| {
@@ -1085,7 +1130,6 @@ impl Dashboard {
                             route.address == server.address
                                 && route.server_id == server.info.server_id
                                 && route.station_id == server.info.station_id
-                                && route.checked_at.elapsed() <= Duration::from_secs(12)
                         }) && let Some(casting) = &route.casting
                         {
                             render_cast_route(
@@ -1102,8 +1146,7 @@ impl Dashboard {
                             && source == server.address
                             && !self.station_routes.iter().any(|route| {
                                 route.address == source
-                                    && route.checked_at.elapsed() <= Duration::from_secs(12)
-                                    && route.casting.as_ref().is_some_and(|casting| {
+                                        && route.casting.as_ref().is_some_and(|casting| {
                                         casting.outputs.iter().any(|output| {
                                             output.protocol == "dlna"
                                                 && output.receiver_name == receiver
@@ -1278,9 +1321,7 @@ impl Dashboard {
             ui.set_min_width(ui.available_width());
             ui.heading("Station Status");
             if let Some(snapshot) = &self.snapshot {
-                let fresh = self
-                    .last_snapshot_at
-                    .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(12));
+                let fresh = self.last_poll_error.is_none();
                 if let Some(casting) = &snapshot.status.casting {
                     render_cast_route(
                         ui,

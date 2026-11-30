@@ -142,105 +142,43 @@ pub(super) struct RouteProbe {
     pub(super) station_id: String,
     pub(super) casting: Option<Casting>,
     pub(super) running: bool,
-    pub(super) checked_at: std::time::Instant,
 }
-
-fn station_route(server: &amp_core::discovery::Found) -> RouteProbe {
-    use std::io::Read;
-    let casting = (|| {
-        let client = Client::new(&server.address, String::new()).ok()?;
-        let mut response = client
-            .agent
-            .get(format!("{}/api/status", client.base))
-            .call()
-            .ok()?;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(65537)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() > 65536 {
-            return None;
-        }
-        let status: Status = serde_json::from_slice(&bytes).ok()?;
-        if status.server_id != server.info.server_id || status.station_id != server.info.station_id
-        {
-            return None;
-        }
-        let casting = status.casting?;
-        if !casting.bound_to(&status.server_id, &status.station_id) {
-            return None;
-        }
-        Some((casting, status.running))
-    })();
-    let (casting, running) = casting.map_or((None, false), |(c, r)| (Some(c), r));
-    RouteProbe {
-        address: server.address.clone(),
-        server_id: server.info.server_id.clone(),
-        station_id: server.info.station_id.clone(),
-        casting,
-        running,
-        checked_at: std::time::Instant::now(),
-    }
+pub(super) struct RouteWatch {
+    latest: std::sync::Arc<crate::cast_events::Latest<RouteProbe>>,
+    _subscription: crate::cast_events::Subscription,
 }
-
+fn route_key(server: &amp_core::discovery::Found) -> String {
+    format!("{}|{}|{}",server.info.server_id,server.info.station_id,server.address)
+}
 impl Dashboard {
+    /// Drain local observations and maintain one push subscription per visible saved station.
     pub(super) fn poll_station_routes(&mut self) {
-        let mut disconnected = false;
-        if let Some(rx) = &self.station_routes_rx {
-            loop {
-                match rx.try_recv() {
-                    Ok(route) => {
-                        if self.servers.iter().any(|s| {
-                            s.address == route.address
-                                && s.info.server_id == route.server_id
-                                && s.info.station_id == route.station_id
-                        }) {
-                            self.station_routes
-                                .retain(|old| old.address != route.address);
-                            self.station_routes.push(route);
-                        }
+        let servers: Vec<_> = self.servers.iter().take(16).cloned().collect();
+        self.route_watches.retain(|key,_|servers.iter().any(|server|route_key(server)==*key));
+        self.station_routes.retain(|route|servers.iter().any(|server|server.address==route.address&&server.info.server_id==route.server_id&&server.info.station_id==route.station_id));
+        for server in servers {
+            let watch = self.route_watches.entry(route_key(&server)).or_insert_with(|| {
+                let latest=std::sync::Arc::new(crate::cast_events::Latest::default());
+                let pending=latest.clone();let repaint=self.repaint.clone();
+                let subscription=crate::cast_events::Subscription::start(
+                    format!("http://{}",server.address),server.info.server_id.clone(),server.info.station_id.clone(),
+                    move |result| {
+                        let status=result.ok().and_then(|(value,_)|serde_json::from_value::<Status>(value).ok());
+                        let (casting,running)=status.map_or((None,false),|status|{
+                            let casting=status.casting.filter(|value|value.bound_to(&status.server_id,&status.station_id));
+                            (casting,status.running)
+                        });
+                        pending.publish(RouteProbe{address:server.address.clone(),server_id:server.info.server_id.clone(),station_id:server.info.station_id.clone(),casting,running});
+                        if let Some(context)=repaint.lock().unwrap().as_ref(){context.request_repaint();}
                     }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                }
+                );
+                RouteWatch{latest,_subscription:subscription}
+            });
+            if let Some(route)=watch.latest.take(){
+                self.station_routes.retain(|old|old.server_id!=route.server_id);
+                self.station_routes.push(route);
             }
         }
-        if disconnected {
-            self.station_routes_rx = None;
-        }
-        if self.servers.is_empty()
-            || self.station_routes_rx.is_some()
-            || self
-                .last_route_poll
-                .is_some_and(|time| time.elapsed() < Duration::from_secs(8))
-        {
-            return;
-        }
-        let servers: Vec<_> = self.servers.iter().take(16).cloned().collect();
-        let (tx, rx) = mpsc::channel();
-        self.station_routes_rx = Some(rx);
-        self.last_route_poll = Some(std::time::Instant::now());
-        std::thread::spawn(move || {
-            std::thread::scope(|scope| {
-                for lane in 0..4 {
-                    let servers = &servers;
-                    let tx = tx.clone();
-                    scope.spawn(move || {
-                        for server in servers.iter().skip(lane).step_by(4) {
-                            if tx.send(station_route(server)).is_err() {
-                                break;
-                            }
-                        }
-                    });
-                }
-            });
-        });
     }
 }
 
