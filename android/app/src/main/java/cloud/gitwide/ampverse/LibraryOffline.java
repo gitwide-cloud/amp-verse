@@ -55,7 +55,7 @@ final class LibraryOffline {
                     next.put("pending_removals",remaining);JSONArray kept=next.getJSONArray("items");long bytes=0;int analyzed=0;Set<String> counted=new HashSet<>();
                     for(int n=0;n<kept.length();n++){JSONObject item=kept.getJSONObject(n);if(counted.add(item.getString("file")))bytes+=item.getLong("bytes");if(item.optBoolean("analysis_available"))analyzed++;}
                     record.put("count",kept.length()).put("bytes",bytes).put("analysis_count",analyzed).put("revision",confirmed.opt("revision"));
-                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());write(index(c,key),record);}
+                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;write(index(c,key),record);/* Keep the durable pending list until the summary is committed. */CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());}
                     REVISION.incrementAndGet();changed(key);
                 }
             }catch(Exception error){android.util.Log.w("AMPOffline","Downloaded song cleanup retained its pending work",error);}
