@@ -82,6 +82,7 @@ public final class PlaybackService extends MediaSessionService {
     private boolean djOwner;
     static Player player(){return instance==null||instance.session==null?null:instance.session.getPlayer();}
     static DjEngine existingDj(){return instance==null?null:instance.dj;}
+    static boolean djOwnsOutput(DjEngine source){return instance!=null&&instance.dj==source&&instance.djOwner;}
     static void pauseForLab(){if(instance!=null){instance.claimPlayer();if(instance.dj!=null)instance.dj.pauseForPlayer();if(instance.session!=null)instance.session.getPlayer().pause();}}
     private Runnable radioRetry;
     private int radioAttempts;
@@ -143,7 +144,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setRepeatMode(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("repeat", false) ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
         player.setShuffleModeEnabled(settings.getBoolean("shuffle",false));
         player.addListener(new Player.Listener(){
-            @Override public void onPlayWhenReadyChanged(boolean ready,int reason){phoneControlChanged();if(ready)claimPlayer();else{if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)suppressOwnedOutput(true);cancelRadioRetry();bufferingSince=0;hlsAttemptSince=0;}}
+            @Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(instance!=PlaybackService.this)return;phoneControlChanged();if(ready)claimPlayer();else{if(!djOwner&&(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY))suppressOwnedOutput(true);cancelRadioRetry();bufferingSince=0;hlsAttemptSince=0;}}
             @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item,int reason){
                 notePhoneSource();bufferingSince=0;lastLiveCatchup=0;
                 String selected=item!=null&&item.localConfiguration!=null?item.localConfiguration.uri.toString():"";
