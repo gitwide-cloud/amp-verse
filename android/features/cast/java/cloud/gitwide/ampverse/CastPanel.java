@@ -23,6 +23,7 @@ class CastPanel extends LinearLayout {
     final Listener listener;
     private final CastHostSession hostSession;
     private final ServerRegistryClient.Listener serversChanged=this::savedServersChanged;
+    private boolean registryWasOnline;
     private android.net.ConnectivityManager connectivity;
     private android.net.ConnectivityManager.NetworkCallback networkCallback;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -65,7 +66,7 @@ class CastPanel extends LinearLayout {
         closeStatusEvents();final StatusEventStream[] source=new StatusEventStream[1];
         source[0]=new StatusEventStream(selected.base,initial.optString("server_id"),initial.optString("station_id"),new StatusEventStream.Listener(){
             public void state(JSONObject snapshot){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;try{render(snapshot,new JSONObject().put("tracks",tracks));enabled(true);}catch(Exception error){report(error.getMessage());}});}
-            public void disconnected(String message){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;verified=false;pollFailed=true;enabled(true);status.setText(message);});}
+            public void disconnected(String message){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;verified=false;pollFailed=true;ServerRegistryClient.get(activity).disconnected(initial.optString("server_id"));enabled(true);status.setText(message);});}
         });statusEvents=source[0];source[0].start();
     }
     CastPanel(Activity activity,Appearance colors,Listener listener) {
@@ -138,6 +139,8 @@ class CastPanel extends LinearLayout {
     private void savedServersChanged(JSONObject snapshot,String error){
         if(closed)return;CastHostSelection.Host saved=hostSession.selection.selected();
         if(saved!=null){
+            boolean online=false;if(snapshot!=null){JSONArray rows=snapshot.optJSONArray("servers");if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&saved.server.equals(row.optString("id")))online="online".equals(row.optString("status"));}}
+            if(online&&!registryWasOnline&&pollFailed)restoredOnce=false;registryWasOnline=online;
             if(client!=null&&!client.base.equals(saved.base))restoredOnce=false;
             if(!restoredOnce){address.setText(saved.base);resumeConnection();}
         }

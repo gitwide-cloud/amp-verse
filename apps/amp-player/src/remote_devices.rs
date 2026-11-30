@@ -102,6 +102,7 @@ impl Lease {
 pub struct Dashboard {
     hosts: Vec<Host>,
     restore_pending: bool,
+    auto_reconnect: bool,
     network_version: u64,
     address: String,
     password: String,
@@ -122,6 +123,7 @@ impl Default for Dashboard {
         Self {
             hosts: saved_hosts().unwrap_or_default(),
             restore_pending: true,
+            auto_reconnect: true,
             network_version: 0,
             address: String::new(),
             password: String::new(),
@@ -358,8 +360,9 @@ fn execute(work: Work) -> Result<Reply, String> {
             let public = get(&host.base, "/api/v1/identity", "", "")?;
             let record = crate::saved_servers::control(&host.base, &public, &host.identity)?;
             host.identity = record.id.clone();
-            host.name = record.label().into();
-            crate::saved_servers::remember(record)?;
+            host.name = record.label().into();host.password_required=record.password_required;
+            crate::saved_servers::remember(record.clone())?;
+            let password=if password.is_empty()&&record.password_required{crate::playlist_sync_secret::server_password(&record.id)?.ok_or("Enter this saved player's control password in Connection settings")?}else{password};
             let info = get(&host.base, "/api/v1/info", &password, "")?;
             let session = control_info(&info, &host.identity)?;
             if !crate::remote_subscription::supported(&info) {
@@ -375,6 +378,7 @@ fn execute(work: Work) -> Result<Reply, String> {
                 &client.host.identity,
             )?;
             let playlists = lists(&client)?;
+            crate::playlist_sync_secret::remember_server(&client.host.identity,&client.password)?;
             Ok(Reply::Connected(client, playlists))
         }
         Work::Command(client, mut command) => {
@@ -472,6 +476,8 @@ impl Dashboard {
         self.status = "Disconnected. Source playback continues independently.".into();
     }
     pub fn deactivate(&mut self) {
+        self.restore_pending = true;
+        self.auto_reconnect = true;
         if self.selected.is_some()
             || self.subscription.is_some()
             || self.busy
@@ -545,8 +551,11 @@ impl Dashboard {
                 }
                 Err(error) => {
                     if let Some(client) = &self.selected
-                        && let Err(status_error) = crate::saved_servers::offline(&client.host.identity)
-                    {self.status = status_error;}
+                        && let Err(status_error) =
+                            crate::saved_servers::offline(&client.host.identity)
+                    {
+                        self.status = status_error;
+                    }
                     self.disconnect();
                     self.status = if error.starts_with("Unsupported") {
                         error
@@ -567,14 +576,12 @@ impl Dashboard {
         let network = crate::saved_servers::network_version();
         if self.network_version != network {
             self.network_version = network;
-            if self.selected.is_none() {
-                self.restore_pending = true;
-            }
+            if self.auto_reconnect {self.disconnect();self.restore_pending = true;}
         }
-        if self.restore_pending {
+        if self.restore_pending && self.auto_reconnect {
             self.restore_pending = false;
             match crate::saved_servers::selected(amp_core::server_registry::Role::Remote) {
-                Ok(Some(server)) if server.kind == "control" && !server.password_required => self
+                Ok(Some(server)) if server.kind == "control" => self
                     .start(
                         Work::Connect(
                             Host {
@@ -582,7 +589,7 @@ impl Dashboard {
                                 base: server.base,
                                 identity: server.id,
                                 server: false,
-                                password_required: false,
+                                password_required: server.password_required,
                             },
                             String::new(),
                         ),
@@ -606,6 +613,7 @@ impl Dashboard {
                 self.start(Work::Discover, ui.ctx());
             }
             if ui.button("Disconnect").clicked() {
+                self.auto_reconnect = false;
                 self.disconnect();
             }
         });
@@ -648,7 +656,9 @@ impl Dashboard {
                         )
                         .clicked()
                     {
-                        let password = self.password.clone();
+                        self.auto_reconnect=true;
+                        let password=if self.address==host.base{self.password.clone()}else{String::new()};
+                        if self.address!=host.base{self.password.clear();}self.address=host.base.clone();
                         self.disconnect();
                         self.status = format!("Verifying {}…", host.name);
                         self.start(
@@ -671,6 +681,7 @@ impl Dashboard {
             {
                 match origin(&self.address) {
                     Ok(base) => {
+                        self.auto_reconnect=true;
                         let password = self.password.clone();
                         self.disconnect();
                         self.status = "Verifying selected device…".into();
@@ -747,6 +758,11 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn reopening_remote_restores_the_saved_connection_without_discovery(){
+        let mut dashboard=Dashboard::default();dashboard.restore_pending=false;dashboard.auto_reconnect=false;
+        dashboard.deactivate();assert!(dashboard.restore_pending);assert!(dashboard.auto_reconnect);assert!(dashboard.tx.is_none());assert!(dashboard.selected.is_none());
     }
     #[test]
     fn advertised_identity_must_match_http_info_before_commands() {

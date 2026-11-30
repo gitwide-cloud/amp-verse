@@ -104,7 +104,7 @@ fn err(e: impl std::fmt::Display) -> String {
 fn config() -> Result<PathBuf, String> {
     Ok(amp_core::coordination::device_config_dir()?.join("playlist-sync"))
 }
-fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
     private_dir(path.parent().ok_or("Missing private directory")?)?;
     if serde_json::to_vec(value).map_err(err)?.len() as u64 > MAX * 4 {
         return Err("Private playlist state exceeds bound; existing data retained".into());

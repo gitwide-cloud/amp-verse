@@ -43,6 +43,7 @@ final class PlaylistSync {
         if(!file(c,key,".credential").exists())return "";
         return credential(c,key).getString("password");
     }
+    static void forgetServerCredential(Context c,String id)throws Exception{new AtomicFile(file(c,hash("server-registry\n"+id),".credential")).delete();}
     private static volatile LibraryEventStream push;
     private static volatile String pushKey="";
     private static final LibraryConnectionLifecycle.Requests CONNECTIONS=new LibraryConnectionLifecycle.Requests();
@@ -61,7 +62,8 @@ final class PlaylistSync {
         }
         requestConnection(c,false);
     }
-    static void onForeground(Context c){start(c);}
+    static void onForeground(Context c){start(c);try{ServerConnections.get(c).reconnectOffline();}catch(Exception error){android.util.Log.w("AMPServers","Could not resume saved connections",error);}registryChanged(c);}
+    static void registryChanged(Context context){Context c=context.getApplicationContext();WORK.execute(()->{try{JSONObject saved=ServerConnections.get(c).registry.selected("library");if(phase==Phase.DISCONNECTED&&saved!=null&&"online".equals(saved.optString("status"))&&enabled(c))requestConnection(c,false);}catch(Exception error){android.util.Log.w("AMPServers","Saved Library could not reconnect",error);}});}
     static void wake(Context context){Context c=context.getApplicationContext();start(c);if(!cycleQueued.compareAndSet(false,true))return;WORK.execute(()->{cycleQueued.set(false);cycle(c);});}
     private static void requestConnection(Context context,boolean networkEdge){
         Context c=context.getApplicationContext();if(!CONNECTIONS.request(networkEdge))return;
@@ -85,14 +87,15 @@ final class PlaylistSync {
         phase=Phase.CONNECTING;changed();
         LibraryDiscovery.Host verified;
         if(networkEdge){verified=null;for(LibraryDiscovery.Host candidate:LibraryDiscovery.find())if(candidate.matches(state.getString("server_id"),state.getString("library_id"))){verified=candidate;break;}if(verified==null)throw new IOException("The paired Library was not discovered on this network. Reconnect Library explicitly.");}
-        else verified=LibraryDiscovery.paired(access.getString("base"),state.getString("server_id"),state.getString("library_id"),LibraryDiscovery::probe);
+        else verified=LibraryDiscovery.paired(ServerConnections.get(c).registry.selected("library").getString("base"),state.getString("server_id"),state.getString("library_id"),LibraryDiscovery::probe);
         if(!verified.matches(state.getString("server_id"),state.getString("library_id")))throw new IOException("Selected Library identity changed. No saved password was sent.");
         ServerConnections.get(c).remember(verified);
+        final String boundServer=verified.server;
         final LibraryEventStream[] source=new LibraryEventStream[1];
         source[0]=new LibraryEventStream(verified.base,access.getString("password"),verified.server,verified.library,new LibraryEventStream.Listener(){
             public void ready(JSONObject event){WORK.execute(()->{if(push!=source[0])return;phase=Phase.CHECKING;status="Connected. Syncing saved playlists.";cycle(c);});}
             public void changed(JSONObject event,boolean definitions){if(push!=source[0])return;if(definitions)wake(c);else PlaylistSync.changed();}
-            public void disconnected(String message,boolean unsupported){WORK.execute(()->{if(push!=source[0])return;phase=unsupported?Phase.UNSUPPORTED:Phase.DISCONNECTED;status=message;PlaylistSyncMusic.cancel();PlaylistSync.changed();});}
+            public void disconnected(String message,boolean unsupported){WORK.execute(()->{if(push!=source[0])return;phase=unsupported?Phase.UNSUPPORTED:Phase.DISCONNECTED;status=message;try{ServerConnections.get(c).registry.state(boundServer,"offline");}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share Library status",invalid);}PlaylistSyncMusic.cancel();PlaylistSync.changed();});}
         });
         synchronized(LOCK){if(generation!=bindingGeneration||!key.equals(active(c))||!selected(c,key,read(c,key))){source[0].close();return;}closePush();access.put("base",verified.base);credential(c,key,access);state.put("base",verified.base).put("server_name",verified.name);write(c,key,state);c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();pushKey=key;push=source[0];}
         source[0].start();

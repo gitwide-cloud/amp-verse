@@ -154,6 +154,7 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
         }
         if ui.button("Remove saved server").clicked() {
             result = (|| {
+                crate::playlist_sync_secret::forget_server(&server.id)?;
                 registry()?
                     .lock()
                     .map_err(|_| "Saved server registry busy")?

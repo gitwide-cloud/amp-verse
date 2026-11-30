@@ -30,7 +30,7 @@ final class RemotePanel extends LinearLayout {
     private Switch autoMix; private boolean updatingAutoMix;
     private JSONObject latestState=new JSONObject();
     private JSONArray catalog=new JSONArray(),playlists=new JSONArray();
-    private String base="",secret="",session="",deck="a";private volatile boolean closed;private boolean connected;
+    private String base="",secret="",session="",deck="a",remoteStableId="";private volatile boolean closed;private boolean connected;
     private static String rememberedBase="",rememberedSecret="";
     private boolean restorePending=true,registryWasOnline,autoReconnect=true,registryRestoreInFlight;
     private final ServerRegistryClient.Listener registryListener=this::registryChanged;
@@ -208,7 +208,7 @@ final class RemotePanel extends LinearLayout {
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
         String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
         submit(()->handshake(endpoint,credential),value->{
-            registryRestoreInFlight=false;JSONObject info=value.optJSONObject("control");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
+            registryRestoreInFlight=false;JSONObject info=value.optJSONObject("control");remoteStableId=info.optString("source_id");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
             session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
             if(!info.optString("source_id").isEmpty())worker.execute(()->{try{ModuleRpc.call(activity,"servers_control",new JSONObject().put("base",endpoint).put("id",info.getString("source_id")).put("password",credential).put("select",true));}catch(Exception failure){activity.runOnUiThread(()->{if(!closed)status.setText("Connected, but server could not be saved. Open AMP Verse to save it.");});}});
             catalog=new JSONArray();playlists=new JSONArray();
@@ -225,7 +225,7 @@ final class RemotePanel extends LinearLayout {
     }
     private static boolean retryable(Throwable error){return error instanceof java.net.ConnectException||error instanceof java.net.UnknownHostException||error instanceof java.net.SocketTimeoutException||error instanceof java.net.SocketException||error.getMessage()!=null&&(error.getMessage().startsWith("HTTP 503")||error.getMessage().startsWith("HTTP 502")||error.getMessage().startsWith("HTTP 504")||error.getMessage().startsWith("Host restarted"));}
     private void lost(int expected,Throwable error){
-        if(closed||expected!=generation)return;generation++;connected=false;session="";
+        if(closed||expected!=generation)return;generation++;connected=false;session="";ServerRegistryClient.get(activity).disconnected(remoteStableId);
         if(socket!=null){socket.cancel();socket=null;}pendingConnection("Disconnected · "+connectedName);
         libraryCard.setVisibility(GONE);diagnosticDetails.setText(describe(error));status.setText("Disconnected · "+describe(error)+". Select Connect to subscribe again.");
     }

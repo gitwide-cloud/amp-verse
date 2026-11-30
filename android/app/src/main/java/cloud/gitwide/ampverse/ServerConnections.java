@@ -45,7 +45,7 @@ final class ServerConnections {
             }
             if(!prefs.edit().putBoolean("legacy-imported",true).commit())throw new IOException("Could not migrate saved servers");
         }
-        registry.listen(()->app.getContentResolver().notifyChange(URI,null));
+        registry.listen(()->{app.getContentResolver().notifyChange(URI,null);PlaylistSync.registryChanged(app);});
         android.net.ConnectivityManager network=app.getSystemService(android.net.ConnectivityManager.class);
         if(network!=null){
             LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
@@ -74,6 +74,7 @@ final class ServerConnections {
         }
     }
     /** A launch/network edge performs metadata reads only, never playback commands. */
+    void reconnectOffline()throws Exception{for(String role:new String[]{"listen","remote","library"}){JSONObject saved=registry.selected(role);if(saved!=null&&"offline".equals(saved.optString("status"))){reconnectSelected(true);return;}}}
     void reconnectSelected(){reconnectSelected(false);}
     void reconnectSelected(boolean networkChanged){
         if(!checking.compareAndSet(false,true)){if(networkChanged)pendingNetworkChange.set(true);return;}
@@ -104,7 +105,7 @@ final class ServerConnections {
             case "servers_remove":{
                 String id=args.getString("id");JSONObject library=registry.selected("library");
                 if(library!=null&&id.equals(library.getString("id"))){PlaylistSync.pause(app);if(!app.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",true).commit())throw new IOException("Could not save server removal");}
-                registry.remove(id);break;
+                PlaylistSync.forgetServerCredential(app,id);registry.remove(id);break;
             }
             case "servers_observed":{JSONObject status=args.getJSONObject("status");registry.observe(status.getString("server_id"),status);break;}
             case "servers_disconnected":registry.state(args.getString("id"),"offline");break;

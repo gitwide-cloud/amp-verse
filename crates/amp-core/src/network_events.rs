@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 type Callback = Arc<dyn Fn() + Send + Sync>;
 static CALLBACK: OnceLock<Callback> = OnceLock::new();
 static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
+#[cfg(any(windows,target_os="linux"))]
 fn changed() {
     if let Some(callback) = CALLBACK.get() {
         callback()

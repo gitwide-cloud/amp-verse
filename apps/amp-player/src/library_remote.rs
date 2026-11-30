@@ -502,21 +502,21 @@ impl Remote {
             if let Some(authority) = self.authority.clone()
                 && let Ok(records) = crate::saved_servers::all()
                 && let Some(server) = records.into_iter().find(|server| {
-                        server.id == authority.server
-                            && server.library_id == authority.library
-                            && server.online
-                    })
-                {
-                    self.password = authority.password.clone();
-                    self.password_for = Some((authority.server.clone(), authority.library.clone()));
-                    self.connect(Host {
-                        name: server.label().into(),
-                        password_required: server.password_required,
-                        authority: Authority {
-                            base: server.base,
-                            ..authority
-                        },
-                    });
+                    server.id == authority.server
+                        && server.library_id == authority.library
+                        && server.online
+                })
+            {
+                self.password = authority.password.clone();
+                self.password_for = Some((authority.server.clone(), authority.library.clone()));
+                self.connect(Host {
+                    name: server.label().into(),
+                    password_required: server.password_required,
+                    authority: Authority {
+                        base: server.base,
+                        ..authority
+                    },
+                });
             }
         }
 
