@@ -1684,11 +1684,13 @@ mod tests {
         );
         let (tx, rx) = mpsc::channel();
         let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let observed_requests = requests.clone();
         let thread = std::thread::spawn(move || {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 tx.send(listener.local_addr().unwrap()).unwrap();
-                axum_serve(server, listener, stop).await;
+                axum_serve(server, listener, stop, observed_requests).await;
             });
         });
         let address = rx.recv().unwrap().to_string();
@@ -1710,6 +1712,14 @@ mod tests {
             dashboard.snapshot.is_some(),
             "The first on-demand connection must work"
         );
+        std::thread::sleep(Duration::from_millis(2200));
+        dashboard.poll();
+        let observed = requests.lock().unwrap().clone();
+        assert_eq!(observed.iter().filter(|path| path.as_str()=="GET /api/status").count(),1,"Idle connection must not poll status");
+        assert_eq!(observed.iter().filter(|path| path.as_str()=="GET /api/status/events").count(),1,"Use one persistent push stream");
+        assert!(observed.iter().all(|path|path.starts_with("GET ")),"Connecting must never send playback commands");
+        assert!(!dashboard.snapshot.as_ref().unwrap().status.running);
+        assert_eq!(crate::saved_servers::selected(amp_core::server_registry::Role::Listen).unwrap().unwrap().id,dashboard.snapshot.as_ref().unwrap().status.server_id);
         drop(dashboard);
         let client = Client::new(&address, "wrong".into()).unwrap();
         let state = client.read().unwrap();
@@ -1734,9 +1744,14 @@ mod tests {
         server: std::sync::Arc<amp_cast::Cast>,
         listener: tokio::net::TcpListener,
         stop: tokio::sync::oneshot::Receiver<()>,
+        requests: Arc<Mutex<Vec<String>>>,
     ) {
         // Test through the actual TCP router, including HTTP framing and JSON schemas.
-        axum::serve(listener, amp_cast::router(server))
+        let router=amp_cast::router(server).layer(axum::middleware::from_fn(move |request:axum::extract::Request,next:axum::middleware::Next| {
+            requests.lock().unwrap().push(format!("{} {}",request.method(),request.uri().path()));
+            async move {next.run(request).await}
+        }));
+        axum::serve(listener, router)
             .with_graceful_shutdown(async {
                 let _ = stop.await;
             })
