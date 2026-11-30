@@ -22,8 +22,7 @@ final class ModuleDownloads {
     }
     String text(String url)throws Exception{try(InputStream in=open(url);ByteArrayOutputStream bytes=new ByteArrayOutputStream()){byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(bytes.size()+n>1048576)throw new IOException("Module catalog is too large");bytes.write(buffer,0,n);}return bytes.toString("UTF-8");}}
     JSONObject catalog()throws Exception{
-        JSONArray releases=new JSONArray(text("https://api.github.com/repos/gitwide-cloud/amp-verse/releases?per_page=20"));
-        JSONObject release=ReleaseCheck.newestWithAsset(releases,BuildConfig.VERSION_NAME,"amp-modules.json",false);
+        JSONObject release=ReleaseCheck.newestPaged(this::text,BuildConfig.VERSION_NAME,"amp-modules.json",false,20);
         if(release!=null){String tag=release.getString("tag_name");JSONArray assets=release.getJSONArray("assets");for(int j=0;j<assets.length();j++){JSONObject asset=assets.getJSONObject(j);if(asset.optString("name").equals("amp-modules.json")){String expected="https://github.com/gitwide-cloud/amp-verse/releases/download/"+tag+"/amp-modules.json";if(!asset.getString("browser_download_url").equals(expected))throw new IOException("Unexpected module catalog URL");return new JSONObject(text(expected));}}}
         throw new IOException("No compatible module catalog has been published on GitHub");
     }

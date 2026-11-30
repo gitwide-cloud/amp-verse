@@ -25,6 +25,19 @@ final class ReleaseCheck {
         }catch(Exception error){return "Could not check for updates. Check your connection or open GitHub Releases.";}
         finally{if(connection!=null)connection.disconnect();}
     }
+    interface PageReader {String read(String url)throws Exception;}
+    /** A finite user-requested lookup. Keep each GitHub response small; never retry errors. */
+    static JSONObject newestPaged(PageReader reader,String installed,String asset,boolean newerOnly,int maximum)throws Exception {
+        JSONObject selected=null;
+        for(int offset=0;offset<maximum;offset+=5){
+            JSONArray page=new JSONArray(reader.read("https://api.github.com/repos/gitwide-cloud/amp-verse/releases?per_page=5&page="+(offset/5+1)));
+            if(page.length()>5)throw new java.io.IOException("Unexpected release page size");
+            JSONObject candidate=newestWithAsset(page,installed,asset,newerOnly);
+            if(candidate!=null&&(selected==null||compare(candidate.getString("tag_name"),selected.getString("tag_name"))>0))selected=candidate;
+            if(page.length()<5)break;
+        }
+        return selected;
+    }
     static String describe(String json,String installed)throws Exception{
         JSONObject release=select(new JSONArray(json),installed);
         if(release==null)return "You have the latest compatible published update.";

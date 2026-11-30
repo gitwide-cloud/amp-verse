@@ -42,7 +42,7 @@ final class AppUpdate {
     }
     static void start(Context context){if(busy)return;Context app=context.getApplicationContext();busy=true;cancelled=false;status="Checking for updates…";
         new Thread(()->{File partial=null;try{
-            JSONObject release=ReleaseCheck.select(new JSONArray(text("https://api.github.com/repos/gitwide-cloud/amp-verse/releases?per_page=100",4*1048576)),BuildConfig.VERSION_NAME);
+            JSONObject release=ReleaseCheck.newestPaged(url->text(url,1048576),BuildConfig.VERSION_NAME,"amp-update.json",true,100);
             if(release==null){status="You have the latest compatible Android update.";return;}
             String tag=release.getString("tag_name");
             String base=GITHUB+"/releases/download/"+tag+"/";JSONObject manifest=json(base+"amp-update.json");
