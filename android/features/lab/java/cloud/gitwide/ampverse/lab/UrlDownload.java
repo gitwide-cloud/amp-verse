@@ -38,11 +38,14 @@ final class UrlDownload {
     private volatile Process process;
     private volatile File pidFile;
     private volatile long conversion = -1;
-    UrlDownload(Context context, Listener listener) { this.context=context.getApplicationContext();this.listener=listener; }
+    private final SunoImport suno;
+    UrlDownload(Context context, Listener listener) { this(context,listener,new SunoImport()); }
+    UrlDownload(Context context, Listener listener,SunoImport suno) { this.context=context.getApplicationContext();this.listener=listener;this.suno=suno; }
     void start(String url) { new Thread(()->run(url,false), "AMP Lab URL import").start(); }
     void inspect(String url) { new Thread(()->run(url,true), "AMP Lab URL inspection").start(); }
     void cancel() {
         cancelled=true;
+        suno.cancel();
         if(conversion>=0) FFmpegKit.cancel(conversion);
         killGroup();
     }
@@ -107,22 +110,25 @@ final class UrlDownload {
     private void run(String url,boolean inspectionOnly) {
         File work=null;
         try {
-            String video=YouTubeUrl.normalize(url);check();listener.progress("Preparing download tools…");
-            YoutubeDL.INSTANCE.init(context);check();
+            String video=ImportUrl.normalize(url);boolean isSuno=SunoImport.recognizes(video);check();
             File downloads=new File(context.getFilesDir(),"AMP Lab/downloads");
             if(!downloads.isDirectory()&&!downloads.mkdirs())throw new IOException("Cannot create AMP Lab downloads folder");
             work=Files.createTempDirectory(downloads.toPath(),".pending-").toFile();
-            listener.progress("Reading video information…");
-            JSONObject info=new JSONObject(execute(work,Arrays.asList("--dump-single-json","--skip-download","--",video),true));
+            JSONObject info;SunoImport.Song song=null;
+            if(isSuno){listener.progress("Reading Suno song…");song=suno.inspect(video);info=song.info();}
+            else{listener.progress("Preparing download tools…");YoutubeDL.INSTANCE.init(context);check();listener.progress("Reading video information…");info=new JSONObject(execute(work,Arrays.asList("--dump-single-json","--skip-download","--",video),true));}
             if(info.optBoolean("is_live")||info.has("entries"))throw new IOException("Choose one completed video, not a live stream or playlist.");
-            double duration=info.optDouble("duration",0);if(!Double.isFinite(duration)||duration<=0||duration>14400)throw new IOException("Choose audio up to four hours long.");
+            double duration=info.optDouble("duration",0);if(!Double.isFinite(duration)||(!isSuno&&duration<=0)||duration>14400)throw new IOException("Choose audio up to four hours long.");
             if(inspectionOnly){check();listener.inspected(info);return;}
             check();listener.progress("Downloading audio…");
-            execute(work,Arrays.asList("-f","bestaudio/best","--newline","--no-overwrites","--max-filesize","512M","-o",new File(work,"source.%(ext)s").toString(),"--",video),false);
+            if(isSuno)suno.download(song,new File(work,"source.audio"),listener::progress);
+            else execute(work,Arrays.asList("-f","bestaudio/best","--newline","--no-overwrites","--max-filesize","512M","-o",new File(work,"source.%(ext)s").toString(),"--",video),false);
             check();File[] sources=work.listFiles((dir,name)->name.startsWith("source.")&&!name.endsWith(".part")&&!name.endsWith(".ytdl"));
             if(sources==null||sources.length!=1||sources[0].length()==0)throw new IOException("No complete audio file was downloaded");
             File mp3=new File(work,"converted.mp3");listener.progress("Converting to MP3 · 256 kbps…");
-            FFmpegSession session=FFmpegKit.executeWithArgumentsAsync(new String[]{"-nostdin","-v","error","-i",sources[0].toString(),"-vn","-map","0:a:0","-c:a","libmp3lame","-b:a","256k",mp3.toString()},null);
+            List<String> convert=new ArrayList<>(Arrays.asList("-nostdin","-v","error","-i",sources[0].toString(),"-vn","-map","0:a:0","-c:a","libmp3lame","-b:a","256k","-metadata","title="+info.optString("title","Audio")));
+            if(isSuno)convert.addAll(Arrays.asList("-metadata","comment=Suno source: "+song.source,"-metadata","source_service=Suno"));
+            convert.add(mp3.toString());FFmpegSession session=FFmpegKit.executeWithArgumentsAsync(convert.toArray(new String[0]),null);
             conversion=session.getSessionId();
             if(cancelled)FFmpegKit.cancel(conversion);
             // FFmpegKit completes on its own executor; waiting never blocks the UI.
@@ -132,7 +138,7 @@ final class UrlDownload {
             check();File completed=publish(mp3,downloads,info.optString("title","YouTube audio"),UUID.randomUUID());
             if(cancelled){listener.failed("Download cancelled; the completed MP3 was kept in Downloaded audio.");return;}
             listener.ready(completed);
-        }catch(Exception error){listener.failed(cancelled?"Download cancelled. Your edit and completed downloads were kept.":readable(error.getMessage()==null?error.toString():error.getMessage()));}
+        }catch(Exception error){String message=error.getMessage()==null?error.toString():error.getMessage();listener.failed(cancelled?"Download cancelled. Your edit and completed downloads were kept.":SunoImport.recognizes(url)?message:readable(message));}
         finally{conversion=-1;killGroup();if(work!=null)cleanup(work);}
     }
     private static void cleanup(File directory){File[] entries=directory.listFiles();if(entries!=null)for(File file:entries){if(file.isDirectory())cleanup(file);else file.delete();}directory.delete();}

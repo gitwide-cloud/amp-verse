@@ -12,6 +12,24 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class UrlImportDeviceTest {
+ @Test public void sunoShareDownloadsConvertsTagsAndDecodesWithoutYouTubeTools()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();File original=File.createTempFile("suno-fixture-",".wav",c.getCacheDir());
+  final String id="0724d5a4-1344-4426-8334-55046528a845",page="https://suno.com/song/"+id,audio="https://cdn1.suno.ai/"+id+".mp3";
+  java.util.concurrent.atomic.AtomicReference<File> result=new java.util.concurrent.atomic.AtomicReference<>();java.util.concurrent.atomic.AtomicReference<String> error=new java.util.concurrent.atomic.AtomicReference<>();java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicInteger requests=new java.util.concurrent.atomic.AtomicInteger();
+  try{
+   assertTrue(com.arthenica.ffmpegkit.ReturnCode.isSuccess(com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(new String[]{"-y","-f","lavfi","-i","sine=frequency=440:duration=2","-c:a","pcm_s16le",original.toString()}).getReturnCode()));
+   byte[] bytes=java.nio.file.Files.readAllBytes(original.toPath());
+   okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().followRedirects(false).addInterceptor(chain->{String url=chain.request().url().toString();requests.incrementAndGet();byte[] body;String type;
+    if(url.contains("/s/")){body=("<meta property='og:url' content='"+page+"'>").getBytes(java.nio.charset.StandardCharsets.UTF_8);type="text/html";}
+    else if(url.equals(page)){body=("<script>{\"id\":\""+id+"\",\"status\":\"complete\",\"title\":\"Suno import fixture\",\"audio_url\":\""+audio+"\"}</script>").getBytes(java.nio.charset.StandardCharsets.UTF_8);type="text/html";}
+    else if(url.equals(audio)){body=bytes;type="audio/wav";}else throw new IOException("Unexpected provider request");
+    return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse(type),body)).build();}).build();
+   UrlDownload job=new UrlDownload(c,new UrlDownload.Listener(){public void progress(String s){}public void ready(File f){result.set(f);done.countDown();}public void failed(String s){error.set(s);done.countDown();}},new SunoImport(client));
+   job.start("https://suno.com/s/fC9zFVvfrx0temjq");assertTrue("Import must complete",done.await(30,java.util.concurrent.TimeUnit.SECONDS));assertNull(error.get(),error.get());assertNotNull(result.get());assertEquals(3,requests.get());
+   android.media.MediaMetadataRetriever verify=new android.media.MediaMetadataRetriever();try{verify.setDataSource(result.get().toString());assertTrue(Long.parseLong(verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION))>=1900);assertEquals("Suno import fixture",verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE));}finally{verify.release();}
+   assertArrayEquals(bytes,java.nio.file.Files.readAllBytes(original.toPath()));
+  }finally{original.delete();if(result.get()!=null)result.get().delete();}
+ }
  @Test public void cancellationKillsTheNativeDownloadGroupPromptly()throws Exception{
   Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();YoutubeDL.INSTANCE.init(c);
   java.net.ServerSocket server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"));java.util.concurrent.CountDownLatch connected=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);

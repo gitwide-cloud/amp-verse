@@ -59,3 +59,5 @@ Official export help: https://help.suno.com/en/articles/2409921
 item, real FFmpeg conversion, retained successful audio/M3U8 membership, result
 selection without automatic editor replacement, and existing process-tree Cancel
 tests passed. Live playlist downloading was not exercised in this pass.
+
+Android Lab uses the same hidden Suno URL routing: paste a Suno link into the existing URL field and its tab changes to Suno. Public song/share/CDN links are inspected and downloaded directly, without initializing the YouTube extractor. Downloads use the existing isolated temporary directory, cancellation, 256 kbps MP3 conversion, title/source metadata, decode verification, atomic publication and edit protection. Encoded/disabled/unavailable downloads show an explicit Suno explanation; they are never sent to YouTube or replaced with a guessed audio URL.

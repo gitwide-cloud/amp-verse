@@ -92,14 +92,19 @@ public class MainActivity extends Activity {
         localTab.setOnClickListener(v->{linkForm.setVisibility(View.GONE);localForm.setVisibility(View.VISIBLE);localTab.setSelected(true);linkTab.setSelected(false);localTab.setTextColor(Retro.CYAN);linkTab.setTextColor(Retro.appearance.muted);});
         EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a YouTube video URL");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("YouTube video URL");url.setMinHeight(dp(48));LinearLayout entry=new LinearLayout(this);entry.addView(url,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,entry);
         LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect link");Retro.button(paste);Retro.button(inspect);entry.addView(paste,new LinearLayout.LayoutParams(-2,-2));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,urlActions);
+        url.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence text,int start,int before,int count){boolean isSuno=SunoImport.recognizes(text.toString());linkTab.setText(isSuno?"Suno link":"YouTube link");url.setContentDescription(isSuno?"Suno song URL":"YouTube video URL");}
+            public void afterTextChanged(android.text.Editable text){}
+        });
         paste.setOnClickListener(v->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)url.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));});
-        inspect.setOnClickListener(v->{if(busy||urlDownload!=null)return;final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}inspectUrl(link);});
+        inspect.setOnClickListener(v->{if(busy||urlDownload!=null)return;final String link;try{link=ImportUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}inspectUrl(link);});
 
         downloadButton=button(linkForm,"Download MP3",v->{
             if(busy||urlDownload!=null)return;
-            final String link;try{link=YouTubeUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}
+            final String link;try{link=ImportUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}
             new android.app.AlertDialog.Builder(this).setTitle("Download into AMP Lab?")
-                .setMessage("Only download audio you own or have permission to use. One video will be downloaded, then opened for editing. The original MP3 is kept separately.")
+                .setMessage("Only download audio you own or have permission to use. One song will be downloaded, then opened for editing. The original MP3 is kept separately.")
                 .setPositiveButton("Download",(dialog,which)->beginDownload(link)).setNegativeButton("Cancel",null).show();
         });
         linkForm.removeView(downloadButton);urlActions.addView(downloadButton,new LinearLayout.LayoutParams(0,-2,1));add(form,label("MP3 · 256 kbps · One video per link. Conversion does not improve source quality.",14,Retro.appearance.muted));
@@ -121,7 +126,7 @@ public class MainActivity extends Activity {
         public void progress(String value){handler.post(()->{if(!isDestroyed())urlStatus.setText(value);});}
         public void ready(File file){}
         public void failed(String message){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(message);});}
-        public void inspected(org.json.JSONObject info){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(info.optString("title","YouTube audio")+" · "+time(info.optDouble("duration"))+"\nOne video · MP3 256 kbps · ready to download");});}
+        public void inspected(org.json.JSONObject info){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(info.optString("title","Audio")+(info.optDouble("duration",0)>0?" · "+time(info.optDouble("duration")):"")+"\nOne song · MP3 256 kbps · ready to download");});}
     });urlDownload.inspect(link);}
     volatile int previewGeneration;
     Retro.Wave waveformView;
