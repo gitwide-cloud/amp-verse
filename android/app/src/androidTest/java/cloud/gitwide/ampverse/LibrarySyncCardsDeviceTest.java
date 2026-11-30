@@ -95,9 +95,9 @@ public class LibrarySyncCardsDeviceTest {
             assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Choose genres")),3000));
             assertNotNull(device.findObject(androidx.test.uiautomator.By.text("+ Add filter")));
             assertNull("Never offer phone-only song IDs in server rules",device.findObject(androidx.test.uiautomator.By.textStartsWith("Exclude songs (")));
-            device.findObject(androidx.test.uiautomator.By.text("Cancel")).click();
+            device.findObject(androidx.test.uiautomator.By.res("android:id/button2")).click();
             assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Edit server playlist")),3000));
-            device.findObject(androidx.test.uiautomator.By.text("Cancel")).click();
+            device.findObject(androidx.test.uiautomator.By.res("android:id/button2")).click();
             assertEquals("Cancelling both editors must preserve the saved playlist",before,list.toString());
         }
     }

@@ -52,7 +52,7 @@ final class PlaylistSyncUi {
                 Spinner style=new Spinner(a);style.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"steady","hype","chill"}));style.setSelection(Arrays.asList("steady","hype","chill").indexOf(document.optString("style","steady")));form.addView(style);
                 EditText energy=new EditText(a);energy.setHint("Target energy 1–10; blank = Auto");energy.setInputType(8194);energy.setText(document.isNull("target_energy")?"":String.valueOf(document.optDouble("target_energy")));form.addView(energy);
                 form.setTag(new Object[]{style,energy});
-                Button rules=new Button(a);rules.setText("Genres & filters");rules.setOnClickListener(v->new PhoneSmartEditor(a,new Appearance(a),document).showFiltersOnly());form.addView(rules);
+                Button rules=new Button(a);rules.setText("Genres & filters");rules.setAllCaps(false);rules.setOnClickListener(v->new PhoneSmartEditor(a,new Appearance(a),document).showFiltersOnly());form.addView(rules);
                 Button map=new Button(a);map.setText("Match server catalog to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
             }
             AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Edit server playlist").setView(scroll).setPositiveButton("Save playlist",null).setNeutralButton("Review conflict",(d,n)->review(a,original)).setNegativeButton("Cancel",null).create();
