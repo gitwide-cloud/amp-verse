@@ -111,10 +111,8 @@ impl Subscription {
         let pending = cancel.clone();
         std::thread::spawn(move || {
             let result = stream(&base, &server, &station, &pending, &receive);
-            if !pending.is_cancelled() {
-                if let Err(error) = result {
-                    receive(Err(error));
-                }
+            if !pending.is_cancelled() && let Err(error) = result {
+                receive(Err(error));
             }
         });
         Self { cancel }
@@ -174,15 +172,13 @@ fn stream(
         }
         let text = line.trim_end_matches(['\r', '\n']);
         if text.is_empty() {
-            if !data.is_empty() {
-                if let Some(value) = cursor.accept(
+            if !data.is_empty()
+                && let Some(value) = cursor.accept(
                     &event,
                     serde_json::from_str(&data).map_err(|e| e.to_string())?,
-                )? {
-                    if !cancel.is_cancelled() {
-                        receive(Ok(value));
-                    }
-                }
+                )?
+                && !cancel.is_cancelled() {
+                receive(Ok(value));
             }
             event.clear();
             data.clear();
@@ -286,7 +282,10 @@ mod tests {
             closed
                 .send(match result {
                     Ok(n) => n == 0,
-                    Err(error) => !matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
+                    Err(error) => !matches!(
+                        error.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ),
                 })
                 .unwrap();
             listener.set_nonblocking(true).unwrap();

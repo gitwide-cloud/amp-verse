@@ -134,7 +134,9 @@ mod tests {
 
 use super::{Client, Dashboard, Status, failure};
 use eframe::egui;
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
+#[cfg(test)]
+use std::sync::mpsc;
 
 pub(super) struct RouteProbe {
     pub(super) address: String,
@@ -148,34 +150,66 @@ pub(super) struct RouteWatch {
     _subscription: crate::cast_events::Subscription,
 }
 fn route_key(server: &amp_core::discovery::Found) -> String {
-    format!("{}|{}|{}",server.info.server_id,server.info.station_id,server.address)
+    format!(
+        "{}|{}|{}",
+        server.info.server_id, server.info.station_id, server.address
+    )
 }
 impl Dashboard {
     /// Drain local observations and maintain one push subscription per visible saved station.
     pub(super) fn poll_station_routes(&mut self) {
         let servers: Vec<_> = self.servers.iter().take(16).cloned().collect();
-        self.route_watches.retain(|key,_|servers.iter().any(|server|route_key(server)==*key));
-        self.station_routes.retain(|route|servers.iter().any(|server|server.address==route.address&&server.info.server_id==route.server_id&&server.info.station_id==route.station_id));
+        self.route_watches
+            .retain(|key, _| servers.iter().any(|server| route_key(server) == *key));
+        self.station_routes.retain(|route| {
+            servers.iter().any(|server| {
+                server.address == route.address
+                    && server.info.server_id == route.server_id
+                    && server.info.station_id == route.station_id
+            })
+        });
         for server in servers {
-            let watch = self.route_watches.entry(route_key(&server)).or_insert_with(|| {
-                let latest=std::sync::Arc::new(crate::cast_events::Latest::default());
-                let pending=latest.clone();let repaint=self.repaint.clone();
-                let subscription=crate::cast_events::Subscription::start(
-                    format!("http://{}",server.address),server.info.server_id.clone(),server.info.station_id.clone(),
-                    move |result| {
-                        let status=result.ok().and_then(|(value,_)|serde_json::from_value::<Status>(value).ok());
-                        let (casting,running)=status.map_or((None,false),|status|{
-                            let casting=status.casting.filter(|value|value.bound_to(&status.server_id,&status.station_id));
-                            (casting,status.running)
-                        });
-                        pending.publish(RouteProbe{address:server.address.clone(),server_id:server.info.server_id.clone(),station_id:server.info.station_id.clone(),casting,running});
-                        if let Some(context)=repaint.lock().unwrap().as_ref(){context.request_repaint();}
+            let watch = self
+                .route_watches
+                .entry(route_key(&server))
+                .or_insert_with(|| {
+                    let latest = std::sync::Arc::new(crate::cast_events::Latest::default());
+                    let pending = latest.clone();
+                    let repaint = self.repaint.clone();
+                    let subscription = crate::cast_events::Subscription::start(
+                        format!("http://{}", server.address),
+                        server.info.server_id.clone(),
+                        server.info.station_id.clone(),
+                        move |result| {
+                            let status = result.ok().and_then(|(value, _)| {
+                                serde_json::from_value::<Status>(value).ok()
+                            });
+                            let (casting, running) = status.map_or((None, false), |status| {
+                                let casting = status.casting.filter(|value| {
+                                    value.bound_to(&status.server_id, &status.station_id)
+                                });
+                                (casting, status.running)
+                            });
+                            pending.publish(RouteProbe {
+                                address: server.address.clone(),
+                                server_id: server.info.server_id.clone(),
+                                station_id: server.info.station_id.clone(),
+                                casting,
+                                running,
+                            });
+                            if let Some(context) = repaint.lock().unwrap().as_ref() {
+                                context.request_repaint();
+                            }
+                        },
+                    );
+                    RouteWatch {
+                        latest,
+                        _subscription: subscription,
                     }
-                );
-                RouteWatch{latest,_subscription:subscription}
-            });
-            if let Some(route)=watch.latest.take(){
-                self.station_routes.retain(|old|old.server_id!=route.server_id);
+                });
+            if let Some(route) = watch.latest.take() {
+                self.station_routes
+                    .retain(|old| old.server_id != route.server_id);
                 self.station_routes.push(route);
             }
         }

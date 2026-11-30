@@ -51,7 +51,9 @@ struct Client {
 }
 impl Client {
     fn offline(&self) {
-        if let Ok(identity) = self.identity.lock() && let Some((id,_)) = identity.as_ref() {
+        if let Ok(identity) = self.identity.lock()
+            && let Some((id, _)) = identity.as_ref()
+        {
             let _ = crate::saved_servers::offline(id);
         }
     }
@@ -66,7 +68,9 @@ impl Client {
         {
             return Err("Enter a server host and port, for example 127.0.0.1:8787".into());
         }
-        let remembered=crate::saved_servers::all()?.into_iter().find(|server|server.kind=="library"&&server.base==format!("http://{address}"));
+        let remembered = crate::saved_servers::all()?
+            .into_iter()
+            .find(|server| server.kind == "library" && server.base == format!("http://{address}"));
         Ok(Self {
             agent: ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(3)))
@@ -76,7 +80,11 @@ impl Client {
                 .into(),
             base: format!("http://{address}"),
             password,
-            identity: std::sync::Mutex::new(remembered.as_ref().map(|server|(server.id.clone(),server.station_id.clone()))),
+            identity: std::sync::Mutex::new(
+                remembered
+                    .as_ref()
+                    .map(|server| (server.id.clone(), server.station_id.clone())),
+            ),
             registry_record: Mutex::new(remembered),
         })
     }
@@ -116,7 +124,7 @@ impl Client {
                 *identity = Some((status.server_id.clone(), status.station_id.clone()));
             }
         }
-        let record=amp_core::server_registry::Server {
+        let record = amp_core::server_registry::Server {
             id: status.server_id.clone(),
             base: self.base.clone(),
             name: status
@@ -132,12 +140,17 @@ impl Client {
             password_required: status.password_required,
             online: true,
         };
-        let mut remembered=self.registry_record.lock().map_err(|_|"Saved server state busy")?;
-        if let Some(previous)=remembered.as_ref() {
-            if crate::saved_servers::remember_current(previous,record.clone())? {*remembered=Some(record);}
+        let mut remembered = self
+            .registry_record
+            .lock()
+            .map_err(|_| "Saved server state busy")?;
+        if let Some(previous) = remembered.as_ref() {
+            if crate::saved_servers::remember_current(previous, record.clone())? {
+                *remembered = Some(record);
+            }
         } else {
             crate::saved_servers::remember(record.clone())?;
-            *remembered=Some(record);
+            *remembered = Some(record);
         }
         drop(remembered);
         if !metadata_changed && let Some(cached) = cached {
@@ -242,7 +255,6 @@ enum Command {
     Connect(String, String, u64),
     Start,
     Stop,
-    Refresh,
     Play(String),
     Share,
     Pushed(
@@ -290,7 +302,7 @@ pub struct Dashboard {
     repaint: Arc<Mutex<Option<egui::Context>>>,
     snapshot: Option<Snapshot>,
     station_routes: Vec<RouteProbe>,
-    route_watches: std::collections::BTreeMap<String,identity::RouteWatch>,
+    route_watches: std::collections::BTreeMap<String, identity::RouteWatch>,
     receiver_sender_id: String,
     receiver_publisher: Option<identity::ReceiverPublisher>,
     source_contexts: Vec<identity::SourceContext>,
@@ -755,7 +767,7 @@ impl Dashboard {
             self.connected_address = address.trim().into();
             self.connected_password = password.clone();
             self.snapshot = None;
-        } else if self.sending() && !matches!(command, Command::Refresh) {
+        } else if self.sending() {
             self.message = "Stop sending live audio before controlling another source.".into();
             return;
         }
@@ -1150,7 +1162,7 @@ impl Dashboard {
                             && source == server.address
                             && !self.station_routes.iter().any(|route| {
                                 route.address == source
-                                        && route.casting.as_ref().is_some_and(|casting| {
+                                    && route.casting.as_ref().is_some_and(|casting| {
                                         casting.outputs.iter().any(|output| {
                                             output.protocol == "dlna"
                                                 && output.receiver_name == receiver
@@ -1719,11 +1731,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2200));
         dashboard.poll();
         let observed = requests.lock().unwrap().clone();
-        assert_eq!(observed.iter().filter(|path| path.as_str()=="GET /api/status").count(),1,"Idle connection must not poll status");
-        assert_eq!(observed.iter().filter(|path| path.as_str()=="GET /api/status/events").count(),1,"Use one persistent push stream");
-        assert!(observed.iter().all(|path|path.starts_with("GET ")),"Connecting must never send playback commands");
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|path| path.as_str() == "GET /api/status")
+                .count(),
+            1,
+            "Idle connection must not poll status"
+        );
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|path| path.as_str() == "GET /api/status/events")
+                .count(),
+            1,
+            "Use one persistent push stream"
+        );
+        assert!(
+            observed.iter().all(|path| path.starts_with("GET ")),
+            "Connecting must never send playback commands"
+        );
         assert!(!dashboard.snapshot.as_ref().unwrap().status.running);
-        assert_eq!(crate::saved_servers::selected(amp_core::server_registry::Role::Listen).unwrap().unwrap().id,dashboard.snapshot.as_ref().unwrap().status.server_id);
+        assert_eq!(
+            crate::saved_servers::selected(amp_core::server_registry::Role::Listen)
+                .unwrap()
+                .unwrap()
+                .id,
+            dashboard.snapshot.as_ref().unwrap().status.server_id
+        );
         drop(dashboard);
         let client = Client::new(&address, "wrong".into()).unwrap();
         let state = client.read().unwrap();
@@ -1751,10 +1786,16 @@ mod tests {
         requests: Arc<Mutex<Vec<String>>>,
     ) {
         // Test through the actual TCP router, including HTTP framing and JSON schemas.
-        let router=amp_cast::router(server).layer(axum::middleware::from_fn(move |request:axum::extract::Request,next:axum::middleware::Next| {
-            requests.lock().unwrap().push(format!("{} {}",request.method(),request.uri().path()));
-            async move {next.run(request).await}
-        }));
+        let router = amp_cast::router(server).layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                requests.lock().unwrap().push(format!(
+                    "{} {}",
+                    request.method(),
+                    request.uri().path()
+                ));
+                async move { next.run(request).await }
+            },
+        ));
         axum::serve(listener, router)
             .with_graceful_shutdown(async {
                 let _ = stop.await;

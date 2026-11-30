@@ -93,9 +93,22 @@ impl Registry {
             .cloned()
     }
     /// A delayed background reply cannot undo a user's removal or address edit.
-    pub fn remember_if_current(&mut self, previous: &Server, verified: Server) -> Result<bool, String> {
-        if previous.id != verified.id {return Err("Server identity changed".into());}
-        if !self.document.servers.get(&previous.id).is_some_and(|current|current.base==previous.base) {return Ok(false);}
+    pub fn remember_if_current(
+        &mut self,
+        previous: &Server,
+        verified: Server,
+    ) -> Result<bool, String> {
+        if previous.id != verified.id {
+            return Err("Server identity changed".into());
+        }
+        if !self
+            .document
+            .servers
+            .get(&previous.id)
+            .is_some_and(|current| current.base == previous.base)
+        {
+            return Ok(false);
+        }
         self.remember(verified)?;
         Ok(true)
     }
@@ -259,14 +272,17 @@ mod tests {
     }
     #[test]
     fn background_reply_cannot_restore_removed_server_or_undo_address_edit() {
-        let temp=tempfile::tempdir().unwrap();
-        let mut registry=Registry::load(&temp.path().join("servers.json")).unwrap();
-        let old=server("office","http://old:8787");registry.remember(old.clone()).unwrap();
-        registry.remember(server("office","http://edited:8787")).unwrap();
-        assert!(!registry.remember_if_current(&old,old.clone()).unwrap());
-        assert_eq!(registry.all()[0].base,"http://edited:8787");
+        let temp = tempfile::tempdir().unwrap();
+        let mut registry = Registry::load(&temp.path().join("servers.json")).unwrap();
+        let old = server("office", "http://old:8787");
+        registry.remember(old.clone()).unwrap();
+        registry
+            .remember(server("office", "http://edited:8787"))
+            .unwrap();
+        assert!(!registry.remember_if_current(&old, old.clone()).unwrap());
+        assert_eq!(registry.all()[0].base, "http://edited:8787");
         registry.remove("office").unwrap();
-        assert!(!registry.remember_if_current(&old,old.clone()).unwrap());
+        assert!(!registry.remember_if_current(&old, old.clone()).unwrap());
         assert!(registry.all().is_empty());
     }
     #[test]
