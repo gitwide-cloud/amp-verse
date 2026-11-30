@@ -41,6 +41,7 @@ final class RemotePanel extends LinearLayout {
     RemotePanel(Activity a,Appearance c,boolean background){super(a);activity=a;colors=c;setOrientation(VERTICAL);setPadding(12,12,12,12);
         setBackground(Chrome.panel(colors,false));addView(label("Remote · your desktop",22));addView(label("Control its Player and DJ decks. Audio stays on the selected computer.",14));
         discoverButton=button("Discover devices",this::discover);discoverButton.setContentDescription("Discover AMP Verse devices");addView(discoverButton);
+        addView(new SavedServersView(a,c,"remote",this::chooseSaved));
         discoveryStatus=label("Find Player, DJ and Cast hosts on your Wi-Fi.",14);addView(discoveryStatus);
         nearbyDevices=new LinearLayout(a);nearbyDevices.setOrientation(VERTICAL);addView(nearbyDevices);
         int connectionStart=getChildCount();
@@ -77,7 +78,7 @@ final class RemotePanel extends LinearLayout {
         UiSections.fold(controls,colors,"More DJ controls",advancedStart);
         search=field("Search desktop songs",false);search.setContentDescription("Search desktop music");songs=new LinearLayout(a);songs.setOrientation(VERTICAL);addView(songs);search.setVisibility(GONE);songs.setVisibility(GONE);
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int s,int count,int after){}public void onTextChanged(CharSequence t,int s,int before,int count){searchSongs();}public void afterTextChanged(android.text.Editable e){}});
-        if(background){if(address.getText().toString().equals(rememberedBase)&&!rememberedBase.isEmpty())handler.post(this::connect);handler.post(this::discover);}
+        if(background)handler.post(this::restoreSaved);
         buildCards();
     }
     private void buildCards(){
@@ -194,6 +195,25 @@ final class RemotePanel extends LinearLayout {
             :"No hosts found. Use the same Wi-Fi, open desktop AMP Verse and enable Remote control in Library > Sources. You can also enter an address below.");
     }
     private static String describe(Throwable error){if(error instanceof java.net.ConnectException)return "Connection refused. Check desktop control is running on port 8790.";if(error instanceof java.net.UnknownHostException)return "Device unavailable: hostname not found.";if(error instanceof java.net.SocketTimeoutException)return "Device unavailable or connection lost (timeout).";return error.getMessage()==null?error.toString():error.getMessage();}
+    private void restoreSaved(){
+        submit(()->ModuleRpc.call(activity,"servers_read",null),value->{
+            String id=value.optJSONObject("selected")==null?"":value.optJSONObject("selected").optString("remote");
+            JSONArray saved=value.optJSONArray("servers");if(saved==null)return;
+            for(int i=0;i<saved.length();i++){JSONObject server=saved.optJSONObject(i);if(server!=null&&id.equals(server.optString("id"))&&"control".equals(server.optString("kind"))){chooseSaved(server);return;}}
+        },error->status.setText("Saved servers unavailable. Open AMP Verse to reconnect."));
+    }
+    private void chooseSaved(JSONObject server){
+        try{
+            if("library".equals(server.optString("kind"))){
+                submit(()->{ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));},access->{
+                    try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(access.getJSONObject("server").getString("base"))));}catch(Exception unavailable){status.setText("Could not open the server web interface.");}
+                });return;
+            }
+            submit(()->{JSONObject access=ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return access;},access->{
+                try{JSONObject verified=access.getJSONObject("server");address.setText(verified.getString("base"));hostSessions.remove(verified.getString("base"));password.setText(access.getString("password"));connect();}catch(Exception invalid){status.setText("Could not reconnect to this player.");}
+            });
+        }catch(Exception invalid){status.setText("Saved server unavailable.");}
+    }
     private void connect(){connect(false);}
     private void connect(boolean automatic){try{
         if(!automatic)reconnectAttempts=0;
@@ -203,6 +223,7 @@ final class RemotePanel extends LinearLayout {
         submit(()->handshake(endpoint,credential),value->{
             JSONObject info=value.optJSONObject("control");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
             session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
+            if(!info.optString("source_id").isEmpty())worker.execute(()->{try{ModuleRpc.call(activity,"servers_control",new JSONObject().put("base",endpoint).put("id",info.getString("source_id")).put("password",credential).put("select",true));}catch(Exception failure){activity.runOnUiThread(()->{if(!closed)status.setText("Connected, but server could not be saved. Open AMP Verse to save it.");});}});
             catalog=new JSONArray();playlists=new JSONArray();
             activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote?GONE:VISIBLE);songs.setVisibility(basicRemote?GONE:VISIBLE);libraryCard.setVisibility(basicRemote?GONE:VISIBLE);if(basicRemote)outputRoute.setText("Controls this phone’s Player/DJ source. Its live cast destinations are unchanged.");status.setText("Connected to "+connectedName);showState(value.optJSONObject("state"));renderSongs();connected=false;controls.setVisibility(GONE);basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);status.setText("Subscribing to source events…");openEvents(generation,endpoint,credential,session);
         },error->{if(automatic&&retryable(error))lost(generation,error);else problem("Could not connect.",error);});

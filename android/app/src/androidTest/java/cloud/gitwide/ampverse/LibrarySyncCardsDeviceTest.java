@@ -183,4 +183,25 @@ public class LibrarySyncCardsDeviceTest {
     }
     private static void touchTargets(View view,int minimum){if(view instanceof Button){assertTrue("Button touch width: "+((Button)view).getText(),view.getMeasuredWidth()>=minimum);assertTrue("Button touch height: "+((Button)view).getText(),view.getMeasuredHeight()>=minimum);}if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++)touchTargets(group.getChildAt(n),minimum);}}
 
+    @Test public void sharedRegistrySurvivesViewReplacementAndReconnectReadsNoAudio()throws Exception{
+        Context context=ApplicationProvider.getApplicationContext();
+        try(Fixture fixture=new Fixture()){
+            JSONObject added=ModuleRpc.call(context,"servers_add",new JSONObject().put("base",fixture.base()));
+            JSONObject saved=null;JSONArray servers=added.getJSONArray("servers");for(int i=0;i<servers.length();i++)if(fixture.identity.equals(servers.getJSONObject(i).getString("id")))saved=servers.getJSONObject(i);
+            assertNotNull(saved);
+            ModuleRpc.call(context,"servers_rename",new JSONObject().put("id",fixture.identity).put("name","Office fixture"));
+            ModuleRpc.call(context,"servers_add",new JSONObject().put("base",fixture.base()));
+            JSONObject shared=ModuleRpc.call(context,"servers_read",null);int matches=0;
+            for(int i=0;i<shared.getJSONArray("servers").length();i++){JSONObject row=shared.getJSONArray("servers").getJSONObject(i);if(fixture.identity.equals(row.getString("id"))){matches++;assertEquals("Office fixture",row.getString("alias"));}}
+            assertEquals(1,matches);
+            ServerRegistry reopened=new ServerRegistry(new ServerRegistry.Store(){public String read(){return context.getSharedPreferences("server-registry",0).getString("document","");}public void write(String value){fail("Reopening must not rewrite registry");}});
+            assertNotNull(reopened.server(fixture.identity));assertEquals("offline",reopened.server(fixture.identity).getString("status"));
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Cast"))){
+                screen.onActivity(activity->{SavedServersView view=new SavedServersView(activity,new Appearance(activity),"listen",record->fail("Attaching a server list must not select or play"));activity.addContentView(view,new android.view.ViewGroup.LayoutParams(-1,-2));});
+            }
+            assertEquals(0,fixture.audioReads.get());
+            for(String request:fixture.requests)assertFalse("Registry must never issue playback command: "+request,request.startsWith("POST"));
+            ModuleRpc.call(context,"servers_remove",new JSONObject().put("id",fixture.identity));
+        }
+    }
 }

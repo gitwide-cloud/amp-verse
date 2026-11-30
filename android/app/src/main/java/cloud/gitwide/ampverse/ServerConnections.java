@@ -1,0 +1,109 @@
+package cloud.gitwide.ampverse;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import java.io.IOException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.*;
+
+/** Host-owned registry. Add-ons access this owner through the signed module provider. */
+final class ServerConnections {
+    static final Uri URI=Uri.parse("content://cloud.gitwide.ampverse.modules/servers");
+    private static ServerConnections instance;
+    final ServerRegistry registry;
+    private final Context app;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final AtomicBoolean checking=new AtomicBoolean();
+    private static final okhttp3.OkHttpClient HTTP=new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).callTimeout(2,java.util.concurrent.TimeUnit.SECONDS).build();
+    static synchronized ServerConnections get(Context context)throws Exception{
+        if(instance==null)instance=new ServerConnections(context.getApplicationContext());
+        return instance;
+    }
+    private ServerConnections(Context context)throws Exception{
+        app=context;
+        SharedPreferences prefs=app.getSharedPreferences("server-registry",0);
+        registry=new ServerRegistry(new ServerRegistry.Store(){
+            public String read(){return prefs.getString("document","");}
+            public void write(String value)throws Exception{if(!prefs.edit().putString("document",value).commit())throw new IOException("Could not save servers");}
+        });
+        if(!prefs.getBoolean("legacy-imported",false)){
+            SharedPreferences cast=app.getSharedPreferences("settings",0);
+            String id=cast.getString("cast-server-id",""),base=cast.getString("cast-server","");
+            if(!id.isEmpty()&&!base.isEmpty()){
+                registry.remember(new JSONObject().put("id",id).put("base",base).put("kind","library").put("station_id",cast.getString("cast-station-id","")).put("name","AMP Verse server"));
+                registry.select("listen",id);registry.state(id,"offline");
+            }
+            String key=app.getSharedPreferences("playlist-sync-selection",0).getString("active","");
+            if(!key.isEmpty()){
+                JSONObject old=PlaylistSync.read(app,key);
+                registry.remember(new JSONObject().put("id",old.getString("server_id")).put("base",old.getString("base")).put("library_id",old.getString("library_id")).put("name",old.optString("server_name","Library server")).put("kind","library"));
+                registry.select("library",old.getString("server_id"));registry.state(old.getString("server_id"),"offline");
+            }
+            if(!prefs.edit().putBoolean("legacy-imported",true).commit())throw new IOException("Could not migrate saved servers");
+        }
+        registry.listen(()->app.getContentResolver().notifyChange(URI,null));
+    }
+    void remember(LibraryDiscovery.Host host)throws Exception{
+        registry.remember(new JSONObject().put("id",host.server).put("base",host.base).put("library_id",host.library).put("name",host.name).put("station_id",host.station).put("capabilities",host.capabilities).put("password_required",host.passwordRequired).put("kind","library"));
+    }
+    private JSONObject control(String address,String expected)throws Exception{
+        String base=ServerRegistry.base(address);
+        try(okhttp3.Response response=HTTP.newCall(new okhttp3.Request.Builder().url(base+"/api/v1/identity").build()).execute()){
+            if(response.code()!=200||response.body()==null)throw new IOException("Remote player unavailable");
+            String text=response.body().string();if(text.length()>65536)throw new IOException("Remote identity too large");
+            JSONObject info=new JSONObject(text);String id=info.optString("source_id");
+            if(info.optInt("protocol")!=1||!"amp-control".equals(info.optString("service"))||id.isEmpty()||!expected.isEmpty()&&!id.equals(expected))throw new IOException("Remote player identity changed or needs an update");
+            return new JSONObject().put("id",id).put("base",base).put("kind","control").put("name",info.optString("name","AMP Verse player")).put("capabilities",new JSONObject().put("remote",true).put("player",true).put("dj",true)).put("password_required",info.optBoolean("password_required"));
+        }
+    }
+    /** A launch/network edge performs metadata reads only, never playback commands. */
+    void reconnectSelected(){
+        if(!checking.compareAndSet(false,true))return;
+        worker.execute(()->{try{
+            java.util.Set<String> checked=new java.util.HashSet<>();
+            for(String role:new String[]{"listen","remote","library"}){
+                JSONObject saved=registry.selected(role);if(saved==null||!checked.add(saved.getString("id")))continue;
+                String id=saved.getString("id");
+                registry.state(id,"connecting");
+                try{if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),id));else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!id.equals(host.server))throw new IOException("Saved server identity changed");remember(host);}}
+                catch(Exception unavailable){registry.state(id,"offline");}
+            }
+        }catch(Exception unavailable){android.util.Log.w("AMPServers","Saved server check could not finish",unavailable);}finally{checking.set(false);}});
+    }
+    void offline()throws Exception{
+        JSONArray rows=registry.snapshot().getJSONArray("servers");
+        for(int i=0;i<rows.length();i++)registry.state(rows.getJSONObject(i).getString("id"),"offline");
+    }
+    JSONObject command(String action,JSONObject args)throws Exception{
+        switch(action){
+            case "servers_read":return registry.snapshot();
+            case "servers_select":registry.select(args.getString("role"),args.getString("id"));break;
+            case "servers_rename":registry.rename(args.getString("id"),args.getString("name"));break;
+            case "servers_remove":registry.remove(args.getString("id"));break;
+            case "servers_retry":reconnectSelected();break;
+            case "servers_control":{
+                JSONObject record=control(args.getString("base"),args.optString("id"));registry.remember(record);
+                if(args.has("password"))PlaylistSync.serverCredential(app,record.getString("id"),args.getString("password"));
+                if(args.optBoolean("select"))registry.select("remote",record.getString("id"));
+                break;
+            }
+            case "servers_access":{
+                JSONObject saved=registry.server(args.getString("id"));if(saved==null)throw new IOException("Saved server removed");
+                if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),saved.getString("id")));
+                else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!saved.getString("id").equals(host.server))throw new IOException("Saved server identity changed");remember(host);}
+                return new JSONObject().put("server",registry.server(saved.getString("id"))).put("password",PlaylistSync.serverCredential(app,saved.getString("id")));
+            }
+            case "servers_add":{
+                LibraryDiscovery.Host host=LibraryDiscovery.probe(args.getString("base"));
+                String expected=args.optString("id");if(!expected.isEmpty()&&!expected.equals(host.server))throw new IOException("This address belongs to a different server");
+                remember(host);if(args.has("role"))registry.select(args.getString("role"),host.server);break;
+            }
+            case "servers_refresh":for(LibraryDiscovery.Host host:LibraryDiscovery.find())remember(host);break;
+            default:throw new IllegalArgumentException("Unknown server action");
+        }
+        return registry.snapshot();
+    }
+}

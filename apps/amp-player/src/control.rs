@@ -337,6 +337,7 @@ struct Shared {
     ctx: eframe::egui::Context,
     shutdown: Arc<AtomicBool>,
     session: String,
+    source_id: String,
     discovery_ready: AtomicBool,
 }
 pub struct Control {
@@ -380,6 +381,7 @@ impl Control {
             ctx: ctx.clone(),
             shutdown: shutdown.clone(),
             session: amp_core::coordination::token(),
+            source_id: amp_core::coordination::device_id()?,
             discovery_ready: AtomicBool::new(false),
         });
         let discovery = shared.clone();
@@ -421,7 +423,7 @@ impl Control {
                             && &packet[..n] == b"AMPVERSE_CONTROL_DISCOVER_V1"
                             && replies < 20
                         {
-                            let reply = json!({"protocol":1,"service":"amp-control","name":std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME")).unwrap_or_else(|_|"AMP Verse".into()),"port":local.port(),"session":discovery.session,"password_required":discovery.password.is_some()});
+                            let reply = json!({"protocol":1,"service":"amp-control","name":std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME")).unwrap_or_else(|_|"AMP Verse".into()),"port":local.port(),"session":discovery.session,"source_id":discovery.source_id,"password_required":discovery.password.is_some()});
                             let _ = socket.send_to(reply.to_string().as_bytes(), peer);
                             replies += 1;
                         }
@@ -445,6 +447,7 @@ impl Control {
                     .route("/requests.js", get(request_script))
                     .route("/api/v1/request-songs", get(request_songs))
                     .route("/api/v1/info", get(info))
+                    .route("/api/v1/identity", get(identity))
                     .route("/api/v1/state", get(state))
                     .route("/api/v1/catalog", get(catalog))
                     .route("/api/v1/playlists", get(playlists))
@@ -505,7 +508,7 @@ impl Control {
     }
 }
 fn protocol(s: &Shared) -> Value {
-    json!({"protocol":1,"service":"amp-control","session":s.session,"password_required":s.password.is_some(),"discovery_available":s.discovery_ready.load(Ordering::Relaxed),"capabilities":["player","dj","catalog","websocket","energy","progression","song_requests","samplers","six_decks","master_clock","scoped_resources","state_events_v1"]})
+    json!({"protocol":1,"service":"amp-control","session":s.session,"source_id":s.source_id,"password_required":s.password.is_some(),"discovery_available":s.discovery_ready.load(Ordering::Relaxed),"capabilities":["player","dj","catalog","websocket","energy","progression","song_requests","samplers","six_decks","master_clock","scoped_resources","state_events_v1"]})
 }
 /// Natural elapsed clocks are local render anchors, not network source events.
 fn semantic_snapshot(value: &Value) -> Value {
@@ -562,6 +565,13 @@ fn snapshot(s: &Shared) -> Value {
 async fn info(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::response::Response {
     if !authorized(&s, &h) {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(protocol(&s)).into_response()
+}
+// Same public identity as LAN discovery; no state, library or control access.
+async fn identity(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::response::Response {
+    if h.contains_key("origin") || h.get("sec-fetch-site").is_some_and(|v| v != "none") {
+        return StatusCode::FORBIDDEN.into_response();
     }
     Json(protocol(&s)).into_response()
 }

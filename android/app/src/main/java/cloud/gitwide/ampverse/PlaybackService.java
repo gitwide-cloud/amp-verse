@@ -34,7 +34,7 @@ public final class PlaybackService extends MediaSessionService {
     private String reconcilePhoneRemote(){
         final long version=++phoneRemoteVersion;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
         if(!phoneRemotePolicy.shouldRun())return null;
-        try{phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,phoneRemotePolicy.password(),new PhoneRemotePlayback(this,()->instance==this&&phoneRemoteVersion==version&&phoneRemotePolicy.shouldRun()));return null;}catch(Exception unavailable){return "Live source remote controls could not start. Another service may be using the control port; broadcasting was kept.";}
+        try{phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,phoneRemotePolicy.password(),new PhoneRemotePlayback(this,()->instance==this&&phoneRemoteVersion==version&&phoneRemotePolicy.shouldRun()),remoteSourceId());return null;}catch(Exception unavailable){return "Live source remote controls could not start. Another service may be using the control port; broadcasting was kept.";}
     }
     private void phoneBroadcastAvailability(boolean onAir){if(instance==this&&phoneRemotePolicy.onAir(onAir))reconcilePhoneRemote();}
     private volatile boolean phoneSourceAllowed;
@@ -258,5 +258,11 @@ public final class PlaybackService extends MediaSessionService {
         if (session != null) { session.getPlayer().release(); session.release(); }
         if(ownedOutput!=null){ownedOutput.close();ownedOutput=null;}
         super.onDestroy();
+    }
+    private String remoteSourceId()throws java.io.IOException{
+        android.content.SharedPreferences saved=getSharedPreferences("device-identity",0);
+        String id=saved.getString("source-id","");
+        if(id.isEmpty()){id=java.util.UUID.randomUUID().toString();if(!saved.edit().putString("source-id",id).commit())throw new java.io.IOException("Could not save player identity");}
+        return id;
     }
 }

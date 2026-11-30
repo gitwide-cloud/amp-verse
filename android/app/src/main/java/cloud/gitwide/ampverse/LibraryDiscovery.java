@@ -9,7 +9,7 @@ import org.json.*;
 /** Read-only library discovery. Never selects a station, requests playback, or carries credentials. */
 final class LibraryDiscovery {
     static final class Host {
-        final String base,server,library,name;final boolean passwordRequired;
+        final String base,server,library,name;final boolean passwordRequired;String station="";JSONObject capabilities=new JSONObject();
         Host(String base,String server,String library,String name,boolean passwordRequired){this.base=base;this.server=server;this.library=library;this.name=name;this.passwordRequired=passwordRequired;}
         boolean matches(String server,String library){return this.server.equals(server)&&this.library.equals(library);}
     }
@@ -28,7 +28,7 @@ final class LibraryDiscovery {
         String server=status.optString("server_id"),library=status.optString("library_id");JSONObject caps=status.optJSONObject("capabilities");
         if(server.isEmpty()||library.isEmpty()||caps==null||!"library_path_v1".equals(caps.optString("player_track_refs"))||!"library_path_v1".equals(caps.optString("playlist_snapshot")))throw new IOException("This host does not offer the server library");
         JSONObject casting=status.optJSONObject("casting");String name=status.optString("host_label",casting==null?"":casting.optString("host_label"));
-        return new Host(base,server,library,CastDiscovery.displayLabel(name,"Library server"),status.optBoolean("password_required"));
+        Host host=new Host(base,server,library,CastDiscovery.displayLabel(name,"Library server"),status.optBoolean("password_required"));host.station=status.optString("station_id");host.capabilities=caps;return host;
     }
     static Host probe(String value)throws Exception{
         String base=normalize(value);

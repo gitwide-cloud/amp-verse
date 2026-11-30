@@ -21,14 +21,12 @@ final class PlaylistSyncUi {
     }
     static void libraryOpened(Activity a){PlaylistSync.onForeground(a);}
     static void chooseServer(Activity a){
-        LinearLayout body=new LinearLayout(a);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(20,12,20,12);
-        TextView note=new TextView(a);note.setText("Choose a Library server. Discovery does not join a station or change audio. Saved playlists remain available when a server is offline.");body.addView(note);
-        TextView status=new TextView(a);body.addView(status);LinearLayout hosts=new LinearLayout(a);hosts.setOrientation(LinearLayout.VERTICAL);body.addView(hosts);ScrollView scroll=new ScrollView(a);scroll.addView(body);
-        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Library servers").setView(scroll).setPositiveButton("Refresh",null).setNeutralButton("Connect by address",null).setNegativeButton("Close",null).create();
-        Runnable discover=()->{dialog.getButton(-1).setEnabled(false);status.setText("Finding Library servers…");hosts.removeAllViews();worker.execute(()->{try{List<LibraryDiscovery.Host> found=LibraryDiscovery.find();a.runOnUiThread(()->{if(!dialog.isShowing()||a.isFinishing())return;dialog.getButton(-1).setEnabled(true);status.setText(found.isEmpty()?"No Library servers replied. Check Wi-Fi or connect by address.":"Available Library servers");for(LibraryDiscovery.Host host:LibraryDiscovery.collections(found)){Button connect=new Button(a);connect.setAllCaps(false);connect.setMinHeight(Math.round(48*a.getResources().getDisplayMetrics().density));connect.setText(host.name+" · Connect Library"+(host.passwordRequired?" · Password required":""));connect.setOnClickListener(v->connectLibrary(a,host,dialog));hosts.addView(connect);}});}catch(Exception e){a.runOnUiThread(()->{if(dialog.isShowing()){dialog.getButton(-1).setEnabled(true);status.setText("Discovery unavailable. Check Wi-Fi or connect by address.");}});}});};
-        dialog.setOnShowListener(v->{for(int id:new int[]{-1,-2,-3}){dialog.getButton(id).setAllCaps(false);dialog.getButton(id).setMinHeight(Math.round(48*a.getResources().getDisplayMetrics().density));}dialog.getButton(-1).setOnClickListener(b->discover.run());dialog.getButton(-3).setOnClickListener(b->{EditText address=new EditText(a);address.setSingleLine(true);address.setHint("Library server address");new AlertDialog.Builder(a).setTitle("Connect Library by address").setView(address).setPositiveButton("Check server",(d,n)->{String value=address.getText().toString();status.setText("Checking Library server…");worker.execute(()->{try{LibraryDiscovery.Host host=LibraryDiscovery.probe(value);a.runOnUiThread(()->{if(dialog.isShowing())connectLibrary(a,host,dialog);});}catch(Exception e){a.runOnUiThread(()->{if(dialog.isShowing())error(a,e);});}});}).setNegativeButton("Cancel",null).show();});discover.run();});
-        dialog.setOnDismissListener(v->worker.shutdownNow());dialog.show();
+        ScrollView scroll=new ScrollView(a);
+        AlertDialog chooser=new AlertDialog.Builder(a).setTitle("Library servers").setView(scroll).setNegativeButton("Close",null).create();
+        scroll.addView(new SavedServersView(a,new Appearance(a),"library",record->{
+            java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+            worker.execute(()->{try{LibraryDiscovery.Host host=LibraryDiscovery.paired(record.getString("base"),record.getString("id"),record.getString("library_id"),LibraryDiscovery::probe);a.runOnUiThread(()->{if(chooser.isShowing())connectLibrary(a,host,chooser);});}catch(Exception failure){a.runOnUiThread(()->error(a,failure));}finally{worker.shutdown();}});
+        }));chooser.show();
     }
     private static void connectLibrary(Activity a,LibraryDiscovery.Host host,AlertDialog chooser){
         java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{

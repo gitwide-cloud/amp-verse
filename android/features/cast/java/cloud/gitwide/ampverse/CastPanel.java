@@ -22,6 +22,7 @@ class CastPanel extends LinearLayout {
     private final Appearance colors;
     final Listener listener;
     private final CastHostSession hostSession;
+    private final ServerRegistryClient.Listener serversChanged=this::savedServersChanged;
     private android.net.ConnectivityManager connectivity;
     private android.net.ConnectivityManager.NetworkCallback networkCallback;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -132,12 +133,18 @@ class CastPanel extends LinearLayout {
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int d){}public void onTextChanged(CharSequence t,int a,int b,int c){renderQueue();}public void afterTextChanged(android.text.Editable t){}});
         addView(action("Help",()->new android.app.AlertDialog.Builder(activity).setTitle("Radio help").setMessage("Station access selects a host without changing playback. Local listening plays its stream here. Server speakers play it on the host audio output. Remote desktop broadcast changes the host source to its desktop Player/DJ master. Google Cast asks a Google speaker to fetch the host stream. Full Player/DJ can send this phone’s master to the selected host. Server speakers are a separate explicit output action. Internet radio and offline playlists are separate listening choices.").setPositiveButton("Done",null).show()));enabled(false);
 
+        addView(new SavedServersView(activity,colors,"listen",record->{try{address.setText(record.getString("base"));password.setText("");connect(record.getString("id")+"/"+record.getString("station_id"));}catch(Exception invalid){status.setText("This server is unavailable for listening.");}}));
         buildDeviceCards();
         renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));
         CastHostSelection.Host saved=hostSession.selection.selected();
         if(saved!=null){address.setText(saved.base);status.setText("Reconnecting to selected host…");now.setText("Your selected server");}
         watchNetwork();
+        ServerRegistryClient.get(activity).listen(serversChanged);
         handler.post(this::resumeConnection);
+    }
+    private void savedServersChanged(JSONObject snapshot,String error){
+        if(closed||restoredOnce)return;CastHostSelection.Host saved=hostSession.selection.selected();
+        if(saved!=null){address.setText(saved.base);resumeConnection();}
     }
     /** Cards expose the common listening path; existing administrative tools stay intact below. */
     private void buildDeviceCards(){
@@ -314,8 +321,9 @@ class CastPanel extends LinearLayout {
     /** A screen can be replaced at any time. Reverify, never replay a command or auto-listen. */
     void resumeConnection(){
         if(closed||busy||polling||restoredOnce)return;
-        restoredOnce=true;final CastHostSelection.Host saved=hostSession.selection.selected();
+        final CastHostSelection.Host saved=hostSession.selection.selected();
         if(saved==null)return;
+        restoredOnce=true;
         if(client!=null&&verified)return;
         polling=true;verified=false;enabled(client!=null);
         final long generation=hostSession.selection.generation(),version=operationVersion;
@@ -432,5 +440,5 @@ class CastPanel extends LinearLayout {
         try{activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP Library").putExtra("library_tab",offline?"Offline":"Playlists"));}
         catch(android.content.ActivityNotFoundException missing){Toast.makeText(activity,"Open AMP Player to manage Library playlists and downloads.",Toast.LENGTH_LONG).show();}
     }
-    void close(){closeStatusEvents();invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
+    void close(){ServerRegistryClient.get(activity).unlisten(serversChanged);closeStatusEvents();invalidateDiscoveredBadges();discoveryStatusWorkers.shutdownNow();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
 }
