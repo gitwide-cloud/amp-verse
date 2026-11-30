@@ -317,4 +317,42 @@ public final class OwnedMixerSettingsDeviceTest {
       if (source.exists()) assertTrue(source.delete());
     }
   }
+
+  @Test(timeout = 45000)
+  public void playerDjFocusHandoffsKeepTheSharedHardwareClockMoving() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://10.0.2.2:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    prefs.edit().putBoolean("owned-pcm-master-candidate", true).commit();
+    File source = input(context);
+    ActivityScenario<MainActivity> home = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      assertNotNull(PlaybackService.ownedOutput());
+      MediaItem playerItem = new MediaItem.Builder().setMediaId("qa-focus-player").setUri(Uri.fromFile(source)).build();
+      MediaItem djItem = new MediaItem.Builder().setMediaId("qa-focus-dj").setUri(Uri.fromFile(source)).build();
+      for (int cycle = 0; cycle < 3; cycle++) {
+        main(() -> {Player player = PlaybackService.player();player.setMediaItem(playerItem);player.setRepeatMode(Player.REPEAT_MODE_ONE);player.prepare();player.play();});
+        await(() -> {main(() -> ready.set(PlaybackService.player().isPlaying() && PlaybackService.player().getCurrentPosition() > 200));return ready.get();});
+        long playerFrames = PlaybackService.ownedOutput().presentedFrames();
+        main(() -> {DjEngine dj = PlaybackService.dj();dj.queue(java.util.Collections.singletonList(djItem));dj.auto(true);});
+        await(() -> {main(() -> {DjEngine dj = PlaybackService.existingDj();assertNull(dj.decks[0].getPlayerError());ready.set("dj".equals(PlaybackService.owner()) && dj.decks[0].isPlaying() && dj.decks[0].getCurrentPosition() > 500 && PlaybackService.ownedOutput().presentedFrames() > playerFrames + 9600);});return ready.get();});
+        long djFrames = PlaybackService.ownedOutput().presentedFrames();
+        main(PlaybackService::switchToPlayer);
+        await(() -> {main(() -> {Player player = PlaybackService.player();assertNull(player.getPlayerError());ready.set("player".equals(PlaybackService.owner()) && player.isPlaying() && PlaybackService.ownedOutput().presentedFrames() > djFrames + 9600);});return ready.get();});
+      }
+    } finally {
+      main(() -> {if(PlaybackService.existingDj()!=null)PlaybackService.existingDj().pauseForPlayer();if(PlaybackService.player()!=null){PlaybackService.player().stop();PlaybackService.player().clearMediaItems();}});
+      if(home!=null)home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit();
+    }
+  }
 }
