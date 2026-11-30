@@ -7,6 +7,7 @@ import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.MediaSession;
 import java.util.*;
+import java.io.File;
 import org.json.*;
 
 /** Service-owned decks. Views never own or release live playback. */
@@ -127,6 +128,20 @@ final class DjEngine {
         for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)if(inside.test(deck.getMediaItemAt(n)))return true;
         for(MediaItem item:staged)if(inside.test(item))return true;
         return autoQueue.stream().anyMatch(inside)||autoSource.stream().anyMatch(inside);
+    }
+    /** Retire rejected downloaded files without interrupting an audible deck. Main thread only. */
+    Set<String> retireOfflineFiles(Set<String> uris){
+        java.util.function.Predicate<MediaItem> rejected=item->item!=null&&item.localConfiguration!=null&&uris.contains(item.localConfiguration.uri.toString());
+        Set<String> busy=new HashSet<>();int before=0;
+        for(int n=0;n<Math.min(nextAuto,autoQueue.size());n++)if(rejected.test(autoQueue.get(n)))before++;
+        autoQueue.removeIf(rejected);autoSource.removeIf(rejected);nextAuto=Math.max(0,nextAuto-before);
+        for(int n=0;n<decks.length;n++){
+            MediaItem item=decks[n].getCurrentMediaItem();
+            if(rejected.test(item)){if(active(n)||mixing&&n<2)busy.add(item.localConfiguration.uri.toString());else{decks[n].stop();decks[n].clearMediaItems();}}
+            if(rejected.test(staged[n]))staged[n]=null;
+        }
+        for(String[] side:samples)for(String path:side)if(path!=null&&!path.isEmpty()){String uri=path.startsWith("file:")?path:android.net.Uri.fromFile(new File(path)).toString();if(uris.contains(uri))busy.add(uri);}
+        checkpoint();return busy;
     }
     static long cueIn(MediaItem item){return DjLogic.cueIn(item);}
     static long cueOut(MediaItem item,long duration){return DjLogic.cueOut(item,duration);}

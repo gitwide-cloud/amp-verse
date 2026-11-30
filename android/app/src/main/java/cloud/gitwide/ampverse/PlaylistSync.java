@@ -175,6 +175,9 @@ final class PlaylistSync {
                 if(reply.code==401||reply.code==403)throw new IOException("Access code rejected; saved edits retained");
                 if(reply.code==200&&"applied".equals(reply.body.optString("status")))wake(c);
             }
+            // Only acknowledged server documents retire downloaded playlist copies.
+            JSONObject offlineState;synchronized(LOCK){offlineState=PlaylistSyncModel.copy(read(c,key));}
+            LibraryOffline.synchronize(c,key,offlineState);
             // Server references are learned from canonical documents, explicit search and verified content receipts. No whole-catalog refresh loop.
             final JSONObject musicCapture; final JSONObject musicAccess=sealed;
             synchronized(LOCK){if(authorityGeneration!=selectionGeneration||!deliveryCurrent(c,key,read(c,key)))return;musicCapture=PlaylistSyncModel.copy(read(c,key)).put("_publication_generation",authorityGeneration);}

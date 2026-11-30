@@ -25,6 +25,42 @@ final class LibraryOffline {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static boolean stagesCleaned;private static final java.util.concurrent.atomic.AtomicLong REVISION=new java.util.concurrent.atomic.AtomicLong();
     static long revision(){return REVISION.get();}
+    /** One finite cleanup pass per actual sync event. No discovery, downloads, or retry timer. */
+    static void synchronize(Context context,String binding,JSONObject state){
+        Context c=context.getApplicationContext();WORK.execute(()->{
+            try{
+                JSONObject documents=state.getJSONObject("documents");Iterator<String> ids=documents.keys();
+                while(ids.hasNext()){
+                    String id=ids.next();JSONObject entry=documents.getJSONObject(id),confirmed=entry.optJSONObject("baseline");
+                    if(confirmed==null)continue;String key=PlaylistSync.hash(binding+"\n"+id);JSONObject record=read(index(c,key));if(record==null)continue;
+                    File dir=folder(c,record);if(!dir.isDirectory())continue;
+                    JSONObject album=RadioOffline.album(dir),source=album.getJSONObject("source");
+                    if(!state.getString("server_id").equals(source.optString("server_id"))||!state.getString("library_id").equals(source.optString("library_id"))||!id.equals(album.getJSONObject("playlist").optString("id")))throw new IOException("Offline playlist identity changed; files retained");
+                    JSONObject next=OfflinePlaylistPrune.plan(album,confirmed);JSONArray pending=next.getJSONArray("pending_removals");if(pending.length()==0)continue;
+                    Map<String,File> files=new LinkedHashMap<>();Set<String> uris=new HashSet<>();
+                    for(int n=0;n<pending.length();n++){
+                        JSONObject item=pending.getJSONObject(n);String name=item.getString("file");
+                        if(item.has("uri")||!name.matches("track-[0-9a-f]{64}\\.[A-Za-z0-9]{1,8}"))throw new IOException("Invalid downloaded song path; files retained");
+                        File audio=new File(dir,name);if(Files.isSymbolicLink(audio.toPath())||!audio.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()))throw new IOException("Downloaded song left app storage; files retained");
+                        files.put(name,audio);uris.add(android.net.Uri.fromFile(audio).toString());
+                    }
+                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());}
+                    Set<String> busy=onMain(()->{
+                        Set<String> retained=new HashSet<>();Player player=PlaybackService.player();
+                        if(player!=null)for(int n=player.getMediaItemCount()-1;n>=0;n--){MediaItem item=player.getMediaItemAt(n);String uri=item.localConfiguration==null?"":item.localConfiguration.uri.toString();if(!uris.contains(uri))continue;if(n==player.getCurrentMediaItemIndex()&&player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_ENDED)retained.add(uri);else player.removeMediaItem(n);}
+                        DjEngine dj=PlaybackService.existingDj();if(dj!=null)retained.addAll(dj.retireOfflineFiles(uris));return retained;
+                    });
+                    JSONArray remaining=new JSONArray();
+                    for(int n=0;n<pending.length();n++){JSONObject item=pending.getJSONObject(n);File audio=files.get(item.getString("file"));if(busy.contains(android.net.Uri.fromFile(audio).toString())||audio.exists()&&!audio.delete())remaining.put(item);}
+                    next.put("pending_removals",remaining);JSONArray kept=next.getJSONArray("items");long bytes=0;int analyzed=0;Set<String> counted=new HashSet<>();
+                    for(int n=0;n<kept.length();n++){JSONObject item=kept.getJSONObject(n);if(counted.add(item.getString("file")))bytes+=item.getLong("bytes");if(item.optBoolean("analysis_available"))analyzed++;}
+                    record.put("count",kept.length()).put("bytes",bytes).put("analysis_count",analyzed).put("revision",confirmed.opt("revision"));
+                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());write(index(c,key),record);}
+                    REVISION.incrementAndGet();changed(key);
+                }
+            }catch(Exception error){android.util.Log.w("AMPOffline","Downloaded song cleanup retained its pending work",error);}
+        });
+    }
     static void listen(Runnable r){LISTENERS.add(r);}static void unlisten(Runnable r){LISTENERS.remove(r);}
     private static final Set<String> DIRTY=new HashSet<>();private static boolean posted;private static volatile Set<String> changedKeys=Collections.emptySet();
     static Set<String> changedKeys(){return changedKeys;}
@@ -49,8 +85,11 @@ final class LibraryOffline {
     static boolean isPublished(Context c,File candidate){String name=candidate.getName();if(!name.startsWith("library-"))return true;try{if(!name.matches("library-[0-9a-f]{64}-[0-9a-f-]{36}"))return false;JSONObject record=read(index(c,name.substring(8,72)));return record!=null&&folder(c,record).equals(candidate);}catch(Exception absent){return false;}}
     /** Called immediately before publishing a prepared selection on the main thread. */
     static void requireCurrent(Context c,List<MediaItem> items)throws IOException{
-        File base=root(c);Set<File> checked=new HashSet<>();
-        for(MediaItem item:items){if(item==null||item.localConfiguration==null)continue;android.net.Uri uri=item.localConfiguration.uri;if(!"file".equals(uri.getScheme())||uri.getPath()==null)continue;File folder=new File(uri.getPath()).getParentFile();if(folder!=null&&folder.getName().startsWith("library-")&&base.equals(folder.getParentFile())&&checked.add(folder)&&!isPublished(c,folder))throw new IOException("Offline copy changed. Tap Play again; current audio was kept.");}
+        File base=root(c);Map<File,Set<String>> checked=new HashMap<>();
+        for(MediaItem item:items){if(item==null||item.localConfiguration==null)continue;android.net.Uri uri=item.localConfiguration.uri;if(!"file".equals(uri.getScheme())||uri.getPath()==null)continue;File audio=new File(uri.getPath()),folder=audio.getParentFile();if(folder==null||!folder.getName().startsWith("library-")||!base.equals(folder.getParentFile()))continue;
+            if(!checked.containsKey(folder)){if(!isPublished(c,folder))throw new IOException("Offline copy changed. Tap Play again; current audio was kept.");try{Set<String> files=new HashSet<>();JSONArray saved=RadioOffline.album(folder).getJSONArray("items");for(int n=0;n<saved.length();n++)files.add(saved.getJSONObject(n).getString("file"));checked.put(folder,files);}catch(Exception error){throw new IOException("Offline playlist changed. Tap Play again.",error);}}
+            if(!audio.isFile()||!checked.get(folder).contains(audio.getName()))throw new IOException("This song was removed from the offline playlist. Choose another song.");
+        }
     }
     private static boolean references(MediaItem item,String prefix){return item!=null&&item.localConfiguration!=null&&item.localConfiguration.uri.toString().startsWith(prefix);}
     private static boolean inUse(Context c,File folder)throws Exception{return onMain(()->{

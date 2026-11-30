@@ -156,6 +156,30 @@ public class LibrarySyncCardsDeviceTest {
             assertTrue(fixture.requests.stream().noneMatch(request->request.startsWith("DELETE ")));
         }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();if(previousDrafts==null)local.edit().remove("lists").commit();else local.edit().putString("lists",previousDrafts).commit();}
     }
+    @Test public void offlineDislikeRemovesOnlyDownloadedCopyOnNextSyncAndDefersPlayingFile()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences locals=c.getSharedPreferences("phone-playlists",0);String drafts=locals.getString("lists",null);locals.edit().putString("lists","[]").commit();
+        JSONObject[] lists=new JSONObject[2];File original=new File(c.getCacheDir(),"qa-original-kept.wav");
+        try(Fixture fixture=new Fixture(30)){
+            try(FileOutputStream out=new FileOutputStream(original)){out.write(fixture.wave);}
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);lists[0]=list(c,"Office mix");lists[1]=list(c,"edm");
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP DJ"))){
+                await(()->PlaylistSync.connectionLabel(c).equals("Connected")&&!fixture.subscribers.isEmpty());
+                for(JSONObject selected:lists){screen.onActivity(a->{try{LibraryOffline.start(a,selected);}catch(Exception error){throw new AssertionError(error);}});finish(c,selected);assertTrue(LibraryOffline.job(selected).error,LibraryOffline.job(selected).error.isEmpty());}
+                List<MediaItem> office=LibraryOffline.items(c,lists[0]),edm=LibraryOffline.items(c,lists[1]);File rejected=new File(office.get(0).localConfiguration.uri.getPath()),shared=new File(edm.get(0).localConfiguration.uri.getPath());
+                PlaylistSync.pause(c);
+                screen.onActivity(a->{DjEngine e=PlaybackService.dj();e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}assertTrue(e.queue(office,lists[0]));e.load(1,office.get(0),0);e.dislike(1);assertFalse(e.message,e.decks[1].getCurrentMediaItem().mediaId.equals(office.get(0).mediaId));});
+                assertTrue("Dislike must wait for sync before deleting audio",rejected.isFile());assertEquals(3,LibraryOffline.saved(c,lists[0]).getInt("count"));
+                PlaylistSync.resume(c);await(()->LibraryOffline.saved(c,lists[0]).getInt("count")==1&&!rejected.exists());
+                assertTrue("Another offline playlist keeps its own copy",shared.isFile());assertEquals(2,LibraryOffline.items(c,lists[1]).size());assertTrue("Phone original kept",original.isFile());
+                screen.onActivity(a->{try{LibraryOffline.requireCurrent(c,office);fail("Removed offline selections must not load deleted files");}catch(IOException expected){}DjEngine e=PlaybackService.dj();e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}Player player=PlaybackService.player();player.setMediaItem(edm.get(0));player.prepare();player.play();});
+                await(()->{AtomicBoolean playing=new AtomicBoolean();screen.onActivity(a->playing.set(PlaybackService.player().isPlaying()));return playing.get();});
+                PlaylistSync.pause(c);PhonePlaylistDislike.save(c,lists[1],edm.get(0));assertTrue(shared.isFile());PlaylistSync.resume(c);
+                await(()->LibraryOffline.saved(c,lists[1]).getInt("count")==1);assertTrue("A currently playing file waits for a later sync",shared.isFile());
+                screen.onActivity(a->{Player player=PlaybackService.player();player.pause();player.clearMediaItems();});PlaylistSync.checkNow(c);await(()->!shared.exists());assertTrue(original.isFile());assertEquals(1,LibraryOffline.items(c,lists[0]).size());
+                screen.onActivity(a->{DjEngine e=PlaybackService.dj();e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}PlaybackService.player().clearMediaItems();});
+            }
+        }finally{PlaylistSync.pause(c);for(JSONObject selected:lists)if(selected!=null)LibraryOffline.remove(c,selected);if(drafts==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",drafts).commit();original.delete();}
+    }
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
         locals.edit().putString("lists","[]").commit();
