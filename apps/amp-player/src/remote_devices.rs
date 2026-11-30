@@ -101,6 +101,7 @@ impl Lease {
 }
 pub struct Dashboard {
     hosts: Vec<Host>,
+    restore_pending: bool,
     address: String,
     password: String,
     selected: Option<Connected>,
@@ -118,7 +119,8 @@ pub struct Dashboard {
 impl Default for Dashboard {
     fn default() -> Self {
         Self {
-            hosts: vec![],
+            hosts: saved_hosts().unwrap_or_default(),
+            restore_pending: true,
             address: String::new(),
             password: String::new(),
             selected: None,
@@ -195,7 +197,7 @@ fn control_info(info: &Value, expected: &str) -> Result<String, String> {
         || info["service"] != "amp-control"
         || session.is_empty()
         || session.len() > 256
-        || (!expected.is_empty() && session != expected)
+        || (!expected.is_empty() && info["source_id"].as_str() != Some(expected))
     {
         return Err(
             "Device identity changed or Remote protocol is unavailable. Discover again.".into(),
@@ -238,7 +240,7 @@ fn control_reply(bytes: &[u8], peer: SocketAddr) -> Option<Host> {
     }
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let port = u16::try_from(value["port"].as_u64()?).ok()?;
-    let identity = value["session"].as_str()?;
+    let identity = value["source_id"].as_str()?;
     if value["protocol"] != 1
         || value["service"] != "amp-control"
         || port == 0
@@ -292,17 +294,29 @@ fn discover() -> Result<Vec<Host>, String> {
         hosts.push(Host {
             name: label(&found.info.host_label, &found.info.name),
             base: format!("http://{}", found.address),
-            identity: format!("{}/{}", found.info.server_id, found.info.station_id),
+            identity: found.info.server_id.clone(),
             server: true,
             password_required: false,
         });
     }
     Ok(hosts)
 }
+fn saved_hosts()->Result<Vec<Host>,String>{Ok(crate::saved_servers::all()?.into_iter().map(|server|Host{name:server.label().into(),base:server.base,identity:server.id,server:server.kind=="library",password_required:server.password_required}).collect())}
 fn execute(work: Work) -> Result<Reply, String> {
     match work {
-        Work::Discover => Ok(Reply::Hosts(discover()?)),
-        Work::Connect(host, password) => {
+        Work::Discover => {
+            let found=discover()?;
+            for host in &found {
+                let record=if host.server{let status=get(&host.base,"/api/status","","")?;let record=crate::saved_servers::library(&host.base,&status)?;if record.id!=host.identity{return Err("Discovered server identity changed".into())}record}else{crate::saved_servers::control(&host.base,&get(&host.base,"/api/v1/identity","","")?,&host.identity)?};
+                crate::saved_servers::remember(record)?;
+            }
+            Ok(Reply::Hosts(saved_hosts()?))
+        },
+        Work::Connect(mut host, password) => {
+            let public=get(&host.base,"/api/v1/identity","","")?;
+            let record=crate::saved_servers::control(&host.base,&public,&host.identity)?;
+            host.identity=record.id.clone();host.name=record.label().into();
+            crate::saved_servers::remember(record)?;
             let info = get(&host.base, "/api/v1/info", &password, "")?;
             let session = control_info(&info, &host.identity)?;
             if !crate::remote_subscription::supported(&info) {
@@ -313,6 +327,7 @@ fn execute(work: Work) -> Result<Reply, String> {
                 password,
                 session,
             };
+            crate::saved_servers::select(amp_core::server_registry::Role::Remote,&client.host.identity)?;
             let playlists = lists(&client)?;
             Ok(Reply::Connected(client, playlists))
         }
@@ -342,11 +357,7 @@ fn execute(work: Work) -> Result<Reply, String> {
         }
         Work::Open(host) => {
             let status = get(&host.base, "/api/status", "", "")?;
-            if format!(
-                "{}/{}",
-                status["server_id"].as_str().unwrap_or_default(),
-                status["station_id"].as_str().unwrap_or_default()
-            ) != host.identity
+            if status["server_id"].as_str()!=Some(host.identity.as_str())
             {
                 return Err("Server identity changed. Discover again before opening it.".into());
             }
@@ -359,6 +370,8 @@ fn execute(work: Work) -> Result<Reply, String> {
                         .into(),
                 );
             }
+            crate::saved_servers::remember(crate::saved_servers::library(&host.base,&status)?)?;
+            crate::saved_servers::select(amp_core::server_registry::Role::Remote,&host.identity)?;
             let path = "/";
             Ok(Reply::Open(format!("{}{path}", host.base)))
         }
@@ -503,6 +516,14 @@ impl Dashboard {
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.drain_events(ui.ctx());
+        if self.restore_pending {
+            self.restore_pending=false;
+            match crate::saved_servers::selected(amp_core::server_registry::Role::Remote){
+                Ok(Some(server)) if server.kind=="control"&&!server.password_required=>self.start(Work::Connect(Host{name:server.label().into(),base:server.base,identity:server.id,server:false,password_required:false},String::new()),ui.ctx()),
+                Ok(Some(_))=>self.status="Your saved server is listed below. Choose Control or Open server.".into(),
+                Ok(None)=>{},Err(error)=>self.status=error,
+            }
+        }
         ui.heading("Remote source controls");
         ui.weak("Control another device’s live Player/DJ source. Audio and Library editing stay on that device.");
         ui.horizontal(|ui| {
@@ -521,10 +542,12 @@ impl Dashboard {
             ui.label("Optional source password");
             ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
         });
+        if let Ok(hosts)=saved_hosts(){self.hosts=hosts;}
         for host in self.hosts.clone() {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&host.name);
+                    if let Ok(records)=crate::saved_servers::all(){if let Some(record)=records.iter().find(|record|record.id==host.identity){ui.weak(if record.online{"Online"}else{"Offline"});if let Err(error)=crate::saved_servers::manage(ui,record){self.status=error;}}}
                     ui.weak(if host.server {
                         "Server web interface"
                     } else if host.password_required {
@@ -628,7 +651,7 @@ mod tests {
     }
     #[test]
     fn discovered_control_origin_is_derived_from_reply_peer() {
-        let value = json!({"protocol":1,"service":"amp-control","session":"phone-session","port":8790,"name":"Phone","url":"http://evil.example"});
+        let value = json!({"protocol":1,"service":"amp-control","session":"phone-session","source_id":"phone-id","port":8790,"name":"Phone","url":"http://evil.example"});
         let host = control_reply(
             &serde_json::to_vec(&value).unwrap(),
             "192.168.1.30:18790".parse().unwrap(),
@@ -645,7 +668,9 @@ mod tests {
     }
     #[test]
     fn advertised_identity_must_match_http_info_before_commands() {
-        let value = json!({"protocol":1,"service":"amp-control","session":"replacement"});
+        let restarted=json!({"protocol":1,"service":"amp-control","source_id":"stable-player","session":"new-session"});
+        assert_eq!(control_info(&restarted,"stable-player").unwrap(),"new-session");
+        let value = json!({"protocol":1,"service":"amp-control","session":"replacement","source_id":"replacement"});
         assert!(control_info(&value, "original").is_err());
         assert_eq!(control_info(&value, "replacement").unwrap(), "replacement");
     }

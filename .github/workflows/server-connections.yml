@@ -1,0 +1,39 @@
+name: Verify shared server connections
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+      - name: Format candidate and capture reviewable patch
+        shell: bash
+        run: |
+          cargo fmt --all
+          git diff --binary > server-connections-format.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-connections-format-${{ runner.os }}
+          path: server-connections-format.patch
+      - name: Registry restart, address and role tests
+        run: cargo test --locked -p amp-core server_registry::tests
+      - name: Check desktop integration
+        run: cargo check --locked -p amp-player --all-targets
+      - name: Remote identity tests
+        run: cargo test --locked -p amp-player remote_devices::tests

@@ -55,7 +55,7 @@ final class PlaylistSync {
         android.net.ConnectivityManager network=c.getSystemService(android.net.ConnectivityManager.class);
         if(network!=null){LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
             network.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
-                @Override public void onAvailable(android.net.Network available){if(networks.available(available)){try{ServerConnections.get(c).reconnectSelected();}catch(Exception failure){android.util.Log.w("AMPServers","Server reconnect unavailable",failure);}requestConnection(c,true);}}
+                @Override public void onAvailable(android.net.Network available){if(networks.available(available)){try{ServerConnections.get(c).reconnectSelected(true);}catch(Exception failure){android.util.Log.w("AMPServers","Server reconnect unavailable",failure);}requestConnection(c,true);}}
                 @Override public void onLost(android.net.Network lost){if(!networks.lost(lost))return;WORK.execute(()->{closePush();try{ServerConnections.get(c).offline();}catch(Exception failure){android.util.Log.w("AMPServers","Server status unavailable",failure);}phase=Phase.DISCONNECTED;status="Library network disconnected. Saved data and current audio were kept.";PlaylistSyncMusic.cancel();changed();});}
             });
         }
@@ -77,7 +77,7 @@ final class PlaylistSync {
     private static void connectPush(Context c,boolean networkEdge)throws Exception{
         String key=active(c);
         if(key.isEmpty()){
-            List<LibraryDiscovery.Host> hosts=LibraryDiscovery.find();LibraryDiscovery.Host automatic=LibraryDiscovery.automatic(hosts);
+            List<LibraryDiscovery.Host> hosts=LibraryDiscovery.find();for(LibraryDiscovery.Host host:hosts)ServerConnections.get(c).remember(host);LibraryDiscovery.Host automatic=LibraryDiscovery.automatic(hosts);
             if(automatic!=null){enableInitial(c,automatic);}else{phase=hosts.isEmpty()?Phase.DISCONNECTED:Phase.REVIEW;status=hosts.isEmpty()?"No Library server discovered. Choose Library servers to connect.":"Choose your Library collection.";changed();}return;
         }
         JSONObject state,access;long generation;
@@ -87,6 +87,7 @@ final class PlaylistSync {
         if(networkEdge){verified=null;for(LibraryDiscovery.Host candidate:LibraryDiscovery.find())if(candidate.matches(state.getString("server_id"),state.getString("library_id"))){verified=candidate;break;}if(verified==null)throw new IOException("The paired Library was not discovered on this network. Reconnect Library explicitly.");}
         else verified=LibraryDiscovery.paired(access.getString("base"),state.getString("server_id"),state.getString("library_id"),LibraryDiscovery::probe);
         if(!verified.matches(state.getString("server_id"),state.getString("library_id")))throw new IOException("Selected Library identity changed. No saved password was sent.");
+        ServerConnections.get(c).remember(verified);
         final LibraryEventStream[] source=new LibraryEventStream[1];
         source[0]=new LibraryEventStream(verified.base,access.getString("password"),verified.server,verified.library,new LibraryEventStream.Listener(){
             public void ready(JSONObject event){WORK.execute(()->{if(push!=source[0])return;phase=Phase.CHECKING;status="Connected. Syncing saved playlists.";cycle(c);});}

@@ -11,6 +11,8 @@ struct Status {
     #[serde(default)]
     server_id: String,
     #[serde(default)]
+    library_id: String,
+    #[serde(default)]
     station_id: String,
     running: bool,
     now_playing: Option<String>,
@@ -63,7 +65,7 @@ impl Client {
                 .into(),
             base: format!("http://{address}"),
             password,
-            identity: std::sync::Mutex::new(None),
+            identity: std::sync::Mutex::new(crate::saved_servers::all()?.into_iter().find(|server|server.kind=="library"&&server.base==format!("http://{address}")).map(|server|(server.id,server.station_id))),
         })
     }
     fn read(&self) -> Result<Snapshot, String> {
@@ -94,6 +96,9 @@ impl Client {
                 *identity = Some((status.server_id.clone(), status.station_id.clone()));
             }
         }
+        crate::saved_servers::remember(amp_core::server_registry::Server{
+            id:status.server_id.clone(),base:self.base.clone(),name:status.casting.as_ref().map(|casting|casting.host_label.clone()).unwrap_or_else(||"AMP Verse server".into()),alias:String::new(),kind:"library".into(),library_id:status.library_id.clone(),station_id:status.station_id.clone(),capabilities:status.capabilities.clone(),password_required:status.password_required,online:true,
+        })?;
         let queue = self
             .agent
             .get(format!("{}/api/playlist", self.base))
@@ -207,6 +212,7 @@ pub struct Dashboard {
     connection_generation: u64,
     connected_password: String,
     attempted_host: bool,
+    saved_reconnect_pending: bool,
     pub(super) google: crate::google_cast::Output,
     pub open_library: bool,
     pub live_action: Option<bool>,
@@ -242,6 +248,15 @@ pub struct Dashboard {
     pub local_playback_active: bool,
     pub output_gate: std::sync::Arc<crate::output_admission::Gate>,
 }
+fn saved_cast_hosts()->Result<Vec<amp_core::discovery::Found>,String>{
+    let mut hosts=Vec::new();
+    for server in crate::saved_servers::all()?{
+        if server.kind!="library"||server.station_id.is_empty(){continue}
+        let url=url::Url::parse(&server.base).map_err(|e|e.to_string())?;
+        let port=url.port_or_known_default().ok_or("Saved server port missing")?;
+        hosts.push(amp_core::discovery::Found{address:server.base.trim_start_matches("http://").into(),info:amp_core::discovery::Advertisement{protocol:1,service:"amp-cast".into(),server_id:server.id,station_id:server.station_id,name:server.name.clone(),host_label:server.name,server_role:"library_server".into(),port,paths:Vec::new()}});
+    }Ok(hosts)
+}
 impl Default for Dashboard {
     fn default() -> Self {
         let mut dashboard = Self {
@@ -264,6 +279,7 @@ impl Default for Dashboard {
             connection_generation: 0,
             connected_password: String::new(),
             attempted_host: false,
+            saved_reconnect_pending: true,
             google: Default::default(),
             open_library: false,
             live_action: None,
@@ -298,7 +314,7 @@ impl Default for Dashboard {
             section: 0,
             search: String::new(),
             discovery: None,
-            servers: Vec::new(),
+            servers: saved_cast_hosts().unwrap_or_default(),
             host: None,
             host_broadcast: false,
             hosting: String::new(),
@@ -598,7 +614,7 @@ impl Dashboard {
                     } else {
                         format!("Found {} servers. Choose one to connect.", servers.len())
                     };
-                    self.servers = servers;
+                    for server in servers{if let Some(old)=self.servers.iter_mut().find(|old|old.info.server_id==server.info.server_id){*old=server}else{self.servers.push(server)}}
                     self.station_routes.clear();
                     self.last_route_poll = None;
                 }
@@ -631,6 +647,7 @@ impl Dashboard {
                         &self.connected_password,
                         &snapshot.status,
                     );
+                    if let Err(error)=crate::saved_servers::select(amp_core::server_registry::Role::Listen,&snapshot.status.server_id){self.message=error;}
                     self.last_snapshot_at = Some(std::time::Instant::now());
                     self.snapshot = Some(snapshot);
                 }
@@ -752,6 +769,14 @@ impl Dashboard {
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
+        if self.saved_reconnect_pending {
+            self.saved_reconnect_pending=false;
+            match crate::saved_servers::selected(amp_core::server_registry::Role::Listen){
+                Ok(Some(server))=>{self.address=server.base.trim_start_matches("http://").into();self.send(Command::Connect(self.address.clone(),String::new(),0));},
+                Ok(None)=>{},Err(error)=>self.message=error,
+            }
+        }
+        if let Ok(hosts)=saved_cast_hosts(){for host in hosts{if let Some(old)=self.servers.iter_mut().find(|old|old.info.server_id==host.info.server_id){*old=host}else{self.servers.push(host)}}}
         let size = ui.available_size();
         ui.horizontal_top(|ui| {
             if size.x > 850. {

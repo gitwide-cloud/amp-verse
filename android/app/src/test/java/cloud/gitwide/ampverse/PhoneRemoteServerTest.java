@@ -15,4 +15,13 @@ public class PhoneRemoteServerTest {
   PhoneRemoteServer server=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),0,0,"Phone","",source);
   try{String session=request(server,"GET","/api/v1/info",null,null,null,"").body.getString("session");long before=System.nanoTime();assertEquals(200,request(server,"POST","/api/v1/command",null,session,command("bounded","player_next"),"").code);assertTrue(deadline.get()>before);assertTrue(deadline.get()-before<=java.util.concurrent.TimeUnit.SECONDS.toNanos(4));}finally{server.close();}assertTrue(closed.get());
  }
+ @Test public void stablePublicIdentitySurvivesListenerRestartWithoutExposingControls()throws Exception{
+  Source source=new Source();String oldSession;
+  try(PhoneRemoteServer first=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),0,0,"Phone","local-code",source,"permanent-phone-id")){
+   Reply identity=request(first,"GET","/api/v1/identity",null,null,null,"");assertEquals(200,identity.code);assertEquals("permanent-phone-id",identity.body.getString("source_id"));oldSession=identity.body.getString("session");assertEquals(401,request(first,"GET","/api/v1/state",null,oldSession,null,"").code);
+  }
+  try(PhoneRemoteServer next=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),0,0,"Phone","local-code",source,"permanent-phone-id")){
+   Reply identity=request(next,"GET","/api/v1/identity",null,null,null,"");assertEquals("permanent-phone-id",identity.body.getString("source_id"));assertNotEquals(oldSession,identity.body.getString("session"));assertEquals(0,source.commands);
+  }
+ }
 }

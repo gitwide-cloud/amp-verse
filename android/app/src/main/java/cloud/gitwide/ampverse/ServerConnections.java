@@ -60,7 +60,8 @@ final class ServerConnections {
         }
     }
     /** A launch/network edge performs metadata reads only, never playback commands. */
-    void reconnectSelected(){
+    void reconnectSelected(){reconnectSelected(false);}
+    void reconnectSelected(boolean networkChanged){
         if(!checking.compareAndSet(false,true))return;
         worker.execute(()->{try{
             java.util.Set<String> checked=new java.util.HashSet<>();
@@ -69,7 +70,11 @@ final class ServerConnections {
                 String id=saved.getString("id");
                 registry.state(id,"connecting");
                 try{if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),id));else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!id.equals(host.server))throw new IOException("Saved server identity changed");remember(host);}}
-                catch(Exception unavailable){registry.state(id,"offline");}
+                catch(Exception unavailable){
+                    registry.state(id,"offline");
+                    if(networkChanged&&"library".equals(saved.optString("kind")))for(LibraryDiscovery.Host host:LibraryDiscovery.find())if(id.equals(host.server)){remember(host);break;}
+                    if(networkChanged&&"control".equals(saved.optString("kind")))for(ControlDiscovery.Server host:ControlDiscovery.find())try{JSONObject record=control(host.url,id);registry.remember(record);break;}catch(IOException differentOrUnavailable){/* Only the same verified device may repair its address. */}
+                }
             }
         }catch(Exception unavailable){android.util.Log.w("AMPServers","Saved server check could not finish",unavailable);}finally{checking.set(false);}});
     }
@@ -83,7 +88,11 @@ final class ServerConnections {
             case "servers_select":registry.select(args.getString("role"),args.getString("id"));break;
             case "servers_rename":registry.rename(args.getString("id"),args.getString("name"));break;
             case "servers_remove":registry.remove(args.getString("id"));break;
-            case "servers_retry":reconnectSelected();break;
+            case "servers_retry":{
+                JSONObject saved=registry.server(args.getString("id"));if(saved==null)throw new IOException("Saved server removed");
+                try{if("control".equals(saved.optString("kind")))registry.remember(control(saved.getString("base"),saved.getString("id")));else{LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));if(!saved.getString("id").equals(host.server))throw new IOException("Saved server identity changed");remember(host);}}
+                catch(Exception unavailable){registry.state(saved.getString("id"),"offline");throw unavailable;}break;
+            }
             case "servers_control":{
                 JSONObject record=control(args.getString("base"),args.optString("id"));registry.remember(record);
                 if(args.has("password"))PlaylistSync.serverCredential(app,record.getString("id"),args.getString("password"));
@@ -101,7 +110,10 @@ final class ServerConnections {
                 String expected=args.optString("id");if(!expected.isEmpty()&&!expected.equals(host.server))throw new IOException("This address belongs to a different server");
                 remember(host);if(args.has("role"))registry.select(args.getString("role"),host.server);break;
             }
-            case "servers_refresh":for(LibraryDiscovery.Host host:LibraryDiscovery.find())remember(host);break;
+            case "servers_refresh":
+                for(LibraryDiscovery.Host host:LibraryDiscovery.find())remember(host);
+                for(ControlDiscovery.Server host:ControlDiscovery.find())registry.remember(control(host.url,""));
+                break;
             default:throw new IllegalArgumentException("Unknown server action");
         }
         return registry.snapshot();

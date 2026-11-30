@@ -1,0 +1,72 @@
+//! Local connection identity shared by Library, Cast and Remote. Contains no audio or secrets.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, path::{Path,PathBuf}, sync::{Mutex,OnceLock}};
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub struct Server {
+    pub id:String,
+    pub base:String,
+    pub name:String,
+    #[serde(default)] pub alias:String,
+    pub kind:String,
+    #[serde(default)] pub library_id:String,
+    #[serde(default)] pub station_id:String,
+    #[serde(default)] pub capabilities:Value,
+    #[serde(default)] pub password_required:bool,
+    #[serde(skip)] pub online:bool,
+}
+impl Server {
+    pub fn label(&self)->&str {if self.alias.is_empty(){&self.name}else{&self.alias}}
+}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
+#[serde(rename_all="lowercase")]
+pub enum Role {Listen,Remote,Library}
+#[derive(Clone,Serialize,Deserialize)]
+struct Document {version:u32,servers:BTreeMap<String,Server>,selected:BTreeMap<Role,String>}
+pub struct Registry {path:PathBuf,document:Document,revision:u64}
+impl Registry {
+    pub fn load(path:&Path)->Result<Self,String>{
+        let document=match std::fs::read(path){
+            Ok(bytes)=>{if bytes.len()>4*1024*1024{return Err("Saved server list exceeds its limit".into())}let value:Document=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;if value.version!=1||value.servers.len()>1000{return Err("Unsupported saved server list".into())}value},
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Document{version:1,servers:BTreeMap::new(),selected:BTreeMap::new()},
+            Err(e)=>return Err(e.to_string()),
+        };
+        Ok(Self{path:path.into(),document,revision:0})
+    }
+    pub fn all(&self)->Vec<Server>{self.document.servers.values().cloned().collect()}
+    pub fn revision(&self)->u64{self.revision}
+    pub fn selected(&self,role:Role)->Option<Server>{self.document.selected.get(&role).and_then(|id|self.document.servers.get(id)).cloned()}
+    fn commit(&mut self,next:Document)->Result<(),String>{
+        let parent=self.path.parent().ok_or("Server registry directory unavailable")?;
+        crate::coordination::directory(parent)?;
+        crate::coordination::atomic_write(&self.path,&next)?;
+        self.document=next;self.revision=self.revision.wrapping_add(1);Ok(())
+    }
+    /// Call only after checking this stable identity against the public endpoint.
+    pub fn remember(&mut self,mut server:Server)->Result<(),String>{
+        let url=url::Url::parse(&server.base).map_err(|_|"Invalid server address")?;
+        if server.id.is_empty()||server.id.len()>256||server.id.chars().any(char::is_control)||!matches!(url.scheme(),"http"|"https")||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||url.path()!="/"{return Err("Verified server identity and address required".into())}
+        server.base=url.as_str().trim_end_matches('/').into();
+        if let Some(old)=self.document.servers.get(&server.id){server.alias=old.alias.clone();if server.library_id.is_empty(){server.library_id=old.library_id.clone()}if server.station_id.is_empty(){server.station_id=old.station_id.clone()}}
+        if !self.document.servers.contains_key(&server.id)&&self.document.servers.len()>=1000{return Err("Saved server list is full".into())}
+        if serde_json::to_vec(&server).map_err(|e|e.to_string())?.len()>16384{return Err("Server description too large".into())}
+        let mut next=self.document.clone();next.servers.insert(server.id.clone(),server);self.commit(next)
+    }
+    pub fn select(&mut self,role:Role,id:&str)->Result<(),String>{if !self.document.servers.contains_key(id){return Err("Choose a saved server first".into())}let mut next=self.document.clone();next.selected.insert(role,id.into());self.commit(next)}
+    pub fn rename(&mut self,id:&str,name:&str)->Result<(),String>{if name.len()>200{return Err("Server name too long".into())}let mut next=self.document.clone();next.servers.get_mut(id).ok_or("Saved server unavailable")?.alias=name.trim().into();self.commit(next)}
+    pub fn remove(&mut self,id:&str)->Result<(),String>{let mut next=self.document.clone();next.servers.remove(id);next.selected.retain(|_,value|value!=id);self.commit(next)}
+    pub fn offline(&mut self,id:&str){if let Some(server)=self.document.servers.get_mut(id){server.online=false;self.revision=self.revision.wrapping_add(1)}}
+}
+pub fn shared()->Result<&'static Mutex<Registry>,String>{
+    static REGISTRY:OnceLock<Result<Mutex<Registry>,String>>=OnceLock::new();
+    REGISTRY.get_or_init(||Registry::load(&crate::coordination::device_config_dir()?.join("servers.json")).map(Mutex::new)).as_ref().map_err(Clone::clone)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn server(id:&str,base:&str)->Server{Server{id:id.into(),base:base.into(),name:id.into(),alias:String::new(),kind:"library".into(),library_id:"shared-music".into(),station_id:"radio".into(),capabilities:serde_json::json!({"library":true}),password_required:false,online:true}}
+    #[test] fn restart_retains_history_and_separate_roles_without_assuming_online(){let temp=tempfile::tempdir().unwrap();let path=temp.path().join("servers.json");let mut first=Registry::load(&path).unwrap();first.remember(server("office","http://office:8787")).unwrap();first.remember(server("sager","http://sager:8790")).unwrap();first.select(Role::Library,"office").unwrap();first.select(Role::Listen,"office").unwrap();first.select(Role::Remote,"sager").unwrap();let next=Registry::load(&path).unwrap();assert_eq!(next.all().len(),2);assert_eq!(next.selected(Role::Library).unwrap().id,"office");assert_eq!(next.selected(Role::Remote).unwrap().id,"sager");assert!(!next.selected(Role::Listen).unwrap().online);}
+    #[test] fn duplicate_discovery_and_ip_change_keep_alias_and_offline_rows(){let temp=tempfile::tempdir().unwrap();let mut registry=Registry::load(&temp.path().join("servers.json")).unwrap();registry.remember(server("office","http://192.168.1.10:8787")).unwrap();registry.rename("office","Office music").unwrap();registry.offline("office");assert_eq!(registry.all().len(),1);registry.remember(server("office","http://192.168.1.20:8787")).unwrap();assert_eq!(registry.all().len(),1);assert_eq!(registry.all()[0].label(),"Office music");assert_eq!(registry.all()[0].base,"http://192.168.1.20:8787");}
+    #[test] fn removing_one_server_preserves_other_role_and_music_is_not_in_registry(){let temp=tempfile::tempdir().unwrap();let mut registry=Registry::load(&temp.path().join("servers.json")).unwrap();registry.remember(server("office","http://office:8787")).unwrap();registry.remember(server("sager","http://sager:8790")).unwrap();registry.select(Role::Library,"office").unwrap();registry.select(Role::Remote,"sager").unwrap();registry.remove("office").unwrap();assert!(registry.selected(Role::Library).is_none());assert_eq!(registry.selected(Role::Remote).unwrap().id,"sager");}
+}

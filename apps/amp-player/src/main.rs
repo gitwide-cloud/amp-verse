@@ -79,6 +79,7 @@ mod preparer;
 mod remote_access;
 mod remote_catalog;
 mod remote_devices;
+mod saved_servers;
 mod remote_subscription;
 mod resources;
 mod sample_editor;
