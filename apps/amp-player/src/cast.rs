@@ -46,6 +46,11 @@ struct Client {
     identity: std::sync::Mutex<Option<(String, String)>>,
 }
 impl Client {
+    fn offline(&self) {
+        if let Ok(identity) = self.identity.lock() && let Some((id,_)) = identity.as_ref() {
+            let _ = crate::saved_servers::offline(id);
+        }
+    }
     fn new(address: &str, password: String) -> Result<Self, String> {
         let address = address.trim();
         // Only an authority is accepted: no URL paths, credentials or query parameters.
@@ -598,6 +603,7 @@ impl Dashboard {
                     Command::SubscriptionFailed(epoch,error) => {
                         if epoch == generation {
                             subscription = None;
+                            if let Some(client) = &client {client.offline();}
                             emit(Update{generation,snapshot:Err(error),control_error:None});
                         }
                         continue;
@@ -658,6 +664,7 @@ impl Dashboard {
                     cached = Some(snapshot.clone());
                     Ok(snapshot)
                 });
+                if snapshot.is_err() {client.offline();}
                 emit(Update{generation,snapshot,control_error});
             }
             drop(subscription);

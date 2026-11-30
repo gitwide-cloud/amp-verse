@@ -80,7 +80,7 @@ mod tests{
             loop{let mut line=String::new();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}request.push_str(&line);}
             requests.send(request).unwrap();
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: {}\n\nevent: changed\ndata: {}\n\n",frame(1,0),frame(2,1)).unwrap();socket.flush().unwrap();
-            let mut byte=[0];let result=reader.read(&mut byte);closed.send(result.is_ok_and(|n|n==0)||result.is_err()).unwrap();
+            let mut byte=[0];let result=reader.read(&mut byte);closed.send(match result {Ok(n)=>n==0,Err(error)=>!matches!(error.kind(),std::io::ErrorKind::TimedOut|std::io::ErrorKind::WouldBlock)}).unwrap();
             listener.set_nonblocking(true).unwrap();assert!(listener.accept().is_err(),"No idle polling/retry requests permitted");
         });
         let (events,event_rx)=mpsc::channel();
