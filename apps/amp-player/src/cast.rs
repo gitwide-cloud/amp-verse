@@ -233,6 +233,7 @@ pub struct Dashboard {
     connected_password: String,
     attempted_host: bool,
     saved_reconnect_pending: bool,
+    network_version:u64,
     pub(super) google: crate::google_cast::Output,
     pub open_library: bool,
     pub live_action: Option<bool>,
@@ -267,6 +268,17 @@ pub struct Dashboard {
     radio: Option<crate::station_receiver::Receiver>,
     pub local_playback_active: bool,
     pub output_gate: std::sync::Arc<crate::output_admission::Gate>,
+}
+fn discover_saved_hosts() -> Result<Vec<amp_core::discovery::Found>, String> {
+    let found=amp_core::discovery::discover()?;
+    for host in &found {
+        let client=Client::new(&host.address,String::new())?;
+        let status=client.agent.get(format!("{}/api/status",client.base)).call().map_err(failure)?.body_mut().read_json::<serde_json::Value>().map_err(failure)?;
+        let record=crate::saved_servers::library(&client.base,&status)?;
+        if record.id!=host.info.server_id||record.station_id!=host.info.station_id{return Err("Discovered station identity changed".into())}
+        crate::saved_servers::remember(record)?;
+    }
+    Ok(found)
 }
 fn saved_cast_hosts() -> Result<Vec<amp_core::discovery::Found>, String> {
     let mut hosts = Vec::new();
@@ -318,6 +330,7 @@ impl Default for Dashboard {
             connected_password: String::new(),
             attempted_host: false,
             saved_reconnect_pending: true,
+            network_version:0,
             google: Default::default(),
             open_library: false,
             live_action: None,
@@ -822,6 +835,8 @@ impl Dashboard {
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
+        let network=crate::saved_servers::network_version();
+        if self.network_version!=network{self.network_version=network;if self.snapshot.is_none(){self.saved_reconnect_pending=true;}}
         if self.saved_reconnect_pending {
             self.saved_reconnect_pending = false;
             match crate::saved_servers::selected(amp_core::server_registry::Role::Listen) {
@@ -968,7 +983,7 @@ impl Dashboard {
                         let (tx, rx) = mpsc::channel();
                         self.discovery = Some(rx);
                         std::thread::spawn(move || {
-                            let _ = tx.send(amp_core::discovery::discover());
+                            let _ = tx.send(discover_saved_hosts());
                         });
                     }
                     ui.add(

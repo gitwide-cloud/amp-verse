@@ -68,6 +68,7 @@ pub struct Remote {
     password_for: Option<(String, String)>,
     settings_open: bool,
     sought: bool,
+    network_version:u64,
     definitions_changed: bool,
     prefetch_preview: bool,
     cache_directory: Option<PathBuf>,
@@ -103,6 +104,7 @@ impl Default for Remote {
             password_for: None,
             settings_open: false,
             sought: false,
+            network_version:0,
             definitions_changed: false,
             prefetch_preview: false,
             cache_directory: None,
@@ -494,6 +496,19 @@ impl Remote {
         action
     }
     pub fn poll(&mut self) -> Option<Preview> {
+        let network=crate::saved_servers::network_version();
+        if self.network_version!=network&&!self.busy{
+            self.network_version=network;
+            if let Some(authority)=self.authority.clone(){
+                if let Ok(records)=crate::saved_servers::all()
+                    && let Some(server)=records.into_iter().find(|server|server.id==authority.server&&server.library_id==authority.library&&server.online)
+                {
+                    self.password=authority.password.clone();self.password_for=Some((authority.server.clone(),authority.library.clone()));
+                    self.connect(Host{name:server.label().into(),password_required:server.password_required,authority:Authority{base:server.base,..authority}});
+                }
+            }
+        }
+
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Offline(result) => {

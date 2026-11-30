@@ -1,6 +1,7 @@
 //! Common native connection registry adapter. No playback or automatic station commands.
 use amp_core::server_registry::{self, Role, Server};
 use serde_json::Value;
+use std::io::Read;
 fn registry() -> Result<&'static std::sync::Mutex<server_registry::Registry>, String> {
     #[cfg(not(test))]
     {
@@ -43,6 +44,10 @@ pub fn remember(server: Server) -> Result<(), String> {
         .lock()
         .map_err(|_| "Saved server registry busy")?
         .remember(server)
+}
+pub fn offline(id: &str) -> Result<(), String> {
+    registry()?.lock().map_err(|_| "Saved server registry busy")?.offline(id);
+    Ok(())
 }
 pub fn select(role: Role, id: &str) -> Result<(), String> {
     registry()?
@@ -100,7 +105,7 @@ pub fn control(base: &str, info: &Value, expected: &str) -> Result<Server, Strin
 pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> {
     let mut result = Ok(());
     ui.menu_button("Manage", |ui| {
-        let key = eframe::egui::Id::new(("server-alias", &server.id));
+        let key = eframe::egui::Id::unique(("server-alias", &server.id));
         let mut name = ui
             .data_mut(|data| data.get_temp::<String>(key))
             .unwrap_or_else(|| server.label().into());
@@ -116,6 +121,20 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
             })();
             ui.close();
         }
+        let address_key=eframe::egui::Id::unique(("server-edit-address",&server.id));
+        let status_key=eframe::egui::Id::unique(("server-edit-status",&server.id));
+        let mut address=ui.data_mut(|data|data.get_temp::<String>(address_key)).unwrap_or_else(||server.base.clone());
+        ui.label("Server address");ui.text_edit_singleline(&mut address);ui.data_mut(|data|data.insert_temp(address_key,address.clone()));
+        if ui.button("Verify and save address").clicked(){
+            let id=server.id.clone();let kind=server.kind.clone();let context=ui.ctx().clone();
+            ui.data_mut(|data|data.insert_temp(status_key,"Checking the same server identity…".to_owned()));
+            std::thread::spawn(move ||{
+                let checked=verify_address(&id,&kind,&address).and_then(remember);
+                let message=match checked{Ok(())=>"Saved server address updated. Playback is unchanged.".to_owned(),Err(error)=>error};
+                context.data_mut(|data|data.insert_temp(status_key,message));context.request_repaint();
+            });
+        }
+        if let Some(message)=ui.data_mut(|data|data.get_temp::<String>(status_key)){ui.label(message);}
         if ui.button("Remove saved server").clicked() {
             result = (|| {
                 registry()?
@@ -127,4 +146,57 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
         }
     });
     result
+}
+
+fn verify_address(id:&str,kind:&str,base:&str)->Result<Server,String>{
+    let url=url::Url::parse(base).map_err(|_|"Enter a server address")?;
+    if !matches!(url.scheme(),"http"|"https")||!url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||url.path()!="/"{return Err("Enter a server address without passwords or page paths".into())}
+    let agent:ureq::Agent=ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).max_redirects(0).proxy(None).build().into();
+    let path=if kind=="control"{"/api/v1/identity"}else{"/api/status"};
+    let mut response=agent.get(format!("{}{path}",base.trim_end_matches('/'))).call().map_err(|_|"Saved server unavailable at this address")?;
+    let mut bytes=Vec::new();response.body_mut().as_reader().take(65537).read_to_end(&mut bytes).map_err(|_|"Server identity could not be read")?;if bytes.len()>65536{return Err("Server identity is too large".into())}
+    let info:Value=serde_json::from_slice(&bytes).map_err(|_|"Server identity was invalid")?;
+    let record=if kind=="control"{control(base,&info,id)?}else{library(base,&info)?};
+    if record.id!=id{return Err("This address belongs to a different server. Saved address was kept.".into())}
+    Ok(record)
+}
+
+static NETWORK_VERSION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static RECHECKING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+static PENDING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+pub fn network_version()->u64{NETWORK_VERSION.load(std::sync::atomic::Ordering::Acquire)}
+pub fn start(context:&eframe::egui::Context)->Result<(),String>{
+    let context=context.clone();
+    let callback=std::sync::Arc::new(move||network_changed(context.clone()));
+    amp_core::network_events::subscribe(callback.clone())?;
+    callback();Ok(())
+}
+fn network_changed(context:eframe::egui::Context){
+    use std::sync::atomic::Ordering;
+    PENDING.store(true,Ordering::Release);
+    if RECHECKING.swap(true,Ordering::AcqRel){return}
+    std::thread::spawn(move||loop{
+        PENDING.store(false,Ordering::Release);
+        let checked=reconnect_metadata();
+        if let Err(error)=checked{context.data_mut(|data|data.insert_temp(eframe::egui::Id::unique("server-network-error"),error));}
+        NETWORK_VERSION.fetch_add(1,Ordering::Release);context.request_repaint();
+        RECHECKING.store(false,Ordering::Release);
+        if !PENDING.load(Ordering::Acquire)||RECHECKING.swap(true,Ordering::AcqRel){break}
+    });
+}
+fn reconnect_metadata()->Result<(),String>{
+    let selected=[Role::Listen,Role::Remote,Role::Library].into_iter().map(selected).collect::<Result<Vec<_>,_>>()?;
+    for server in all()?{offline(&server.id)?}
+    let mut seen=std::collections::BTreeSet::new();let mut missing=Vec::new();
+    for server in selected.into_iter().flatten(){
+        if !seen.insert(server.id.clone()){continue}
+        match verify_address(&server.id,&server.kind,&server.base){Ok(verified)=>remember(verified)?,Err(_)=>missing.push(server)}
+    }
+    if !missing.is_empty(){
+        let paths=crate::remote_devices::identity_paths()?;
+        for saved in missing{
+            if let Some((_,base,kind))=paths.iter().find(|(id,_,kind)|id==&saved.id&&kind==&saved.kind){remember(verify_address(&saved.id,kind,base)?)?;}
+        }
+    }
+    Ok(())
 }

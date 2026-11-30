@@ -25,6 +25,7 @@ pub mod music_annotations;
 pub mod playlist_sync_contract;
 pub mod podcast_feed;
 pub mod server_registry;
+pub mod network_events;
 pub mod show;
 pub mod smart;
 pub mod smart_cycle;
