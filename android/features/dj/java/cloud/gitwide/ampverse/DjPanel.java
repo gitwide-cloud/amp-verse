@@ -29,6 +29,9 @@ final class DjPanel extends LinearLayout {
     private Button mix;
     private Switch autoToggle;
     private boolean updatingAuto;
+    static final int STREAM_BLUE=0xff4da6ff;
+    private Button playlistSource;
+    private int playlistSourceTint=Integer.MIN_VALUE;
     private int visibleDeck;
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,250);}};
@@ -48,7 +51,7 @@ final class DjPanel extends LinearLayout {
         boolean wide=getResources().getConfiguration().screenWidthDp>=700;
         LinearLayout toolbar=card(this);toolbar.setBackground(Chrome.highlighted(colors,colors.accent));
         LinearLayout quick=new LinearLayout(activity);quick.setGravity(Gravity.CENTER_VERTICAL);toolbar.addView(quick);
-        Button source=button("Choose playlist  ›",colors.accent,this::chooseAutoSource);source.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"folder",colors.accent),null,null,null);source.setTag("dj-choose-playlist");quick.addView(source,new LayoutParams(0,dp(wide?48:56),1));
+        playlistSource=button("Choose playlist  ›",colors.accent,this::chooseAutoSource);playlistSource.setTag("dj-choose-playlist");playlistSource.setMaxLines(2);playlistSource.setEllipsize(android.text.TextUtils.TruncateAt.END);playlistSourceTint=Integer.MIN_VALUE;refreshPlaylistSource();quick.addView(playlistSource,new LayoutParams(0,dp(wide?48:56),1));
         autoToggle=new Switch(activity);autoToggle.setText("Auto Mix");autoToggle.setTextColor(colors.text);Chrome.toggle(autoToggle,colors);autoToggle.setMinHeight(dp(48));autoToggle.setPadding(dp(8),0,dp(4),0);autoToggle.setContentDescription("Phone Auto Mix");autoToggle.setChecked(engine.auto);autoToggle.setOnCheckedChangeListener((v,on)->{if(updatingAuto)return;if(on&&engine.autoQueue.isEmpty()){updatingAuto=true;autoToggle.setChecked(false);updatingAuto=false;chooseAutoSource(true);return;}if(on)host.beforeMainPlay();engine.auto(on);refresh();});quick.addView(autoToggle,new LayoutParams(-2,dp(wide?48:56)));
         status=label(engine.message,13);status.setTextColor(colors.muted);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);if(wide){toolbar.setOrientation(HORIZONTAL);toolbar.setPadding(dp(8),dp(4),dp(8),dp(4));quick.setLayoutParams(new LayoutParams(0,-2,2));status.setMaxLines(2);toolbar.addView(status,new LayoutParams(0,-2,1));}else toolbar.addView(status);
         LinearLayout mains=new LinearLayout(activity);mains.setOrientation(wide?HORIZONTAL:VERTICAL);addView(mains);
@@ -84,7 +87,7 @@ final class DjPanel extends LinearLayout {
         LinearLayout left=new LinearLayout(activity),right=new LinearLayout(activity);left.setOrientation(VERTICAL);right.setOrientation(VERTICAL);
         Button cue=button("Hot cues",color,()->cues(index)),loop=new SectionLoopButton(index,color),sync=button("Sync tempo",color,()->sync(index));
         Button staged=button("Seek & staged",color,()->seekAndStage(index)),settings=button("Deck settings",color,()->deckSettings(index)),eq=button("EQ",color,host::equalizer);
-        Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");main.addView(dislike,new LayoutParams(-1,dp(48)));
+        Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();Toast.makeText(activity,engine.message,Toast.LENGTH_LONG).show();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");main.addView(dislike,new LayoutParams(-1,dp(48)));
         Jog jog=new Jog(activity,color,index);
         if(surround){vinyl.setOrientation(HORIZONTAL);vinyl.setGravity(Gravity.CENTER_VERTICAL);for(Button control:new Button[]{cue,loop,sync}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));left.addView(control,slot);}for(Button control:new Button[]{staged,settings,eq}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));right.addView(control,slot);}vinyl.addView(left,new LayoutParams(0,-2,1));LayoutParams disc=new LayoutParams(0,dp(190),1.4f);disc.setMargins(dp(5),0,dp(5),0);vinyl.addView(jog,disc);vinyl.addView(right,new LayoutParams(0,-2,1));}
         else{vinyl.addView(jog,new LayoutParams(-1,dp(190)));row(vinyl,cue,loop,sync);row(vinyl,staged,settings,eq);}
@@ -142,7 +145,7 @@ final class DjPanel extends LinearLayout {
         new AlertDialog.Builder(activity).setTitle("Auto DJ music source").setItems(names.toArray(new String[0]),(d,index)->{java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{
             org.json.JSONObject rules;List<MediaItem> items;
             if(index<lists.length()){rules=lists.getJSONObject(index);items=PhonePlaylists.tracks(activity,rules);}
-            else{java.io.File folder=offline.get(index-lists.length());items=RadioOffline.items(folder);rules=RadioOffline.album(folder).getJSONObject("playlist").optJSONObject("rules");if(rules==null)rules=new org.json.JSONObject();else rules.put("smart",true);}
+            else{java.io.File folder=offline.get(index-lists.length());items=RadioOffline.items(folder);rules=RadioOffline.album(folder).getJSONObject("playlist").optJSONObject("rules");if(rules==null)rules=new org.json.JSONObject();else rules.put("smart",true);rules.put("name",RadioOffline.album(folder).optString("name","Offline playlist"));}
             final org.json.JSONObject selectedRules=rules;
             activity.runOnUiThread(()->{if(startAfterLoad)engine.startPlaylist(items,selectedRules);else engine.queue(items,selectedRules);draw();});
         }catch(Exception error){activity.runOnUiThread(()->{engine.message=error.getMessage();refresh();});}finally{worker.shutdown();}});}).setNegativeButton("Cancel",null).show();
@@ -158,7 +161,16 @@ final class DjPanel extends LinearLayout {
     private java.util.List<MediaItem> stationAndPhoneSongs(){java.util.LinkedHashMap<String,MediaItem> items=new java.util.LinkedHashMap<>();for(MediaItem item:LibraryStore.read(activity))items.put(item.mediaId,item);for(MediaItem item:RadioOffline.all(activity))items.putIfAbsent(item.mediaId,item);for(MediaItem item:engine.autoQueue)items.putIfAbsent(item.mediaId,item);return new java.util.ArrayList<>(items.values());}
     private void cues(int deck){MediaItem item=engine.decks[deck].getCurrentMediaItem();if(item==null)return;String[] options=new String[9];for(int n=0;n<8;n++){long value=PhoneCues.seconds(activity,item,n);options[n]="Cue "+(n+1)+" · "+(value>=0?MainActivity.time(value):"empty");}options[8]="Save current position to cue…";new AlertDialog.Builder(activity).setTitle("Hot cues · phone edits stay local").setItems(options,(d,n)->{if(n<8){long value=PhoneCues.seconds(activity,item,n);if(value>=0)engine.seek(deck,value);}else new AlertDialog.Builder(activity).setTitle("Save cue slot").setItems(new String[]{"1","2","3","4","5","6","7","8"},(a,slot)->PhoneCues.save(activity,item,slot,engine.decks[deck].getCurrentPosition())).show();}).setNegativeButton("Close",null).show();}
     private void sync(int deck){MediaItem own=engine.decks[deck].getCurrentMediaItem(),other=engine.decks[1-deck].getCurrentMediaItem();if(own==null||other==null){engine.message="Load both tracks first.";return;}double a=PhonePlaylists.bpm(activity,own),b=PhonePlaylists.bpm(activity,other);if(a<=0||b<=0){engine.message="Set BPM in Library track details before tempo sync.";return;}engine.decks[deck].setPlaybackSpeed((float)SharedDjLogic.tempoRate(b,engine.decks[1-deck].getPlaybackParameters().speed,a,.16));engine.message="Tempo matched within ±16%; beat phase is manual.";}
+    private void refreshPlaylistSource(){
+        if(playlistSource==null)return;
+        String name=engine.playlistName(),caption=name.isEmpty()?"Choose playlist  ›":name+"  ›";
+        if(!caption.contentEquals(playlistSource.getText()))playlistSource.setText(caption);
+        int tint=engine.playlistStreamed()?STREAM_BLUE:colors.accent;
+        if(tint!=playlistSourceTint){playlistSourceTint=tint;playlistSource.setTextColor(tint);playlistSource.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"folder",tint),null,null,null);}
+        playlistSource.setContentDescription(name.isEmpty()?"Choose playlist":"Choose playlist, current: "+name+(engine.playlistStreamed()?", streamed":", local"));
+    }
     void refresh(){
+        refreshPlaylistSource();
         engine.prepareScratch();
         for(int i=0;i<4;i++)if(info[i]!=null){ExoPlayer deck=engine.decks[i];long duration=deck.getDuration();MediaItem item=deck.getCurrentMediaItem();String id=item==null?"":item.mediaId;if(!Objects.equals(coverIds[i],id)||!Arrays.equals(coverData[i],item==null?null:item.mediaMetadata.artworkData)){coverIds[i]=id;coverData[i]=item==null?null:item.mediaMetadata.artworkData;Chrome.artwork(covers[i],item,i%2==0?DjEngine.AMBER:DjEngine.CYAN);}
             double bpm=item==null?0:PhonePlaylists.bpm(activity,item);String key=item==null?"":activity.getSharedPreferences("phone-track-details",0).getString(item.mediaId+":key","");

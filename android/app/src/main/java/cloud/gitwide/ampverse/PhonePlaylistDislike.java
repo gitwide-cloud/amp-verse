@@ -29,7 +29,11 @@ final class PhonePlaylistDislike {
             if(binding!=null&&(!binding.server.equals(state.getString("server_id"))||!binding.library.equals(state.getString("library_id"))))throw new IllegalStateException("This deck belongs to a different server playlist.");
             LibraryOffline.requireCurrent(context,java.util.Collections.singletonList(item));
             if(key.isEmpty()){JSONObject maps=state.getJSONObject("mappings");Iterator<String> ids=maps.keys();while(ids.hasNext()){String id=ids.next();if(item.mediaId.equals(maps.optString(id))){key=id;break;}}}
-            if(key.isEmpty()||!state.getJSONObject("catalog").has(key))throw new IllegalStateException("This song cannot be matched to the playlist's server.");
+            JSONObject streamed=PrivateLibraryPlayback.reference(item);
+            if(streamed!=null&&!streamed.getString("track_key").equals(key))throw new IllegalStateException("This song does not match its server reference.");
+            boolean matched=streamed!=null||state.getJSONObject("catalog").has(key);
+            if(!matched&&!key.isEmpty()&&LibraryOffline.saved(context,current)!=null)for(MediaItem known:LibraryOffline.items(context,current))if(known.mediaId.equals(item.mediaId)&&known.localConfiguration!=null&&item.localConfiguration!=null&&known.localConfiguration.uri.equals(item.localConfiguration.uri)){matched=true;break;}
+            if(key.isEmpty()||!matched)throw new IllegalStateException("This song cannot be matched to the playlist's server.");
             JSONObject envelope=current.getJSONObject("_sync_envelope");
             PlaylistSync.saved(context,current,edit(envelope.getJSONObject("document"),"smart".equals(envelope.getString("kind")),key));
         }else PhonePlaylists.save(context,edit(current,current.optBoolean("smart"),item.mediaId));

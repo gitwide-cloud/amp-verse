@@ -30,8 +30,9 @@ public class LibrarySyncCardsDeviceTest {
         final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
-        Fixture()throws Exception{
-            ByteBuffer bytes=ByteBuffer.allocate(44+44100*2).order(ByteOrder.LITTLE_ENDIAN);bytes.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+44100*2).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(44100).putInt(88200).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(88200);wave=bytes.array();
+        Fixture()throws Exception{this(1);}
+        Fixture(int seconds)throws Exception{
+            ByteBuffer bytes=ByteBuffer.allocate(44+44100*2*seconds).order(ByteOrder.LITTLE_ENDIAN);bytes.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+44100*2*seconds).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(44100).putInt(88200).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(88200*seconds);wave=bytes.array();
             accept=new Thread(()->{while(!server.isClosed())try{Socket socket=server.accept();clients.execute(()->serve(socket));}catch(Exception error){if(!server.isClosed())failure.compareAndSet(null,error);}},"library-download-fixture");accept.start();
         }
         String base(){return "http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort();}
@@ -54,7 +55,7 @@ public class LibrarySyncCardsDeviceTest {
                 body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
             }
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
-            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
+            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
@@ -126,6 +127,30 @@ public class LibrarySyncCardsDeviceTest {
             screen.onActivity(a->{PlaybackService.dj().auto(false);PlaybackService.dj().pauseAll();PlaybackService.dj().queue(Collections.emptyList());PlaybackService.player().clearMediaItems();view.get().close();});
             assertTrue("DJ streaming must not start a server radio: "+fixture.requests,fixture.requests.stream().noneMatch(x->x.startsWith("POST /api/station/play/")||x.startsWith("POST /api/player/play ")||x.startsWith("POST /api/start ")));
         }
+    }
+    @Test public void streamedDislikeReplacesWaitingDeckAndMixesLiveWithoutLocalCatalogEntry()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
+        try(Fixture fixture=new Fixture(30)){
+            JSONObject envelope=fixture.envelope("smart_dislike",true,"Replacement radio");fixture.published.put("smart_dislike",envelope);
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject source=list(c,"Replacement radio");
+            String rejected=PlaylistSyncModel.trackKey("unseen-reject.wav"),live=PlaylistSyncModel.trackKey("unseen-live.wav");
+            assertFalse("Streamed songs need not be in the phone lookup table",PlaylistSync.stateFor(c,source).getJSONObject("catalog").has(rejected));
+            JSONObject prepared=PrivateLibraryPlayback.prepareSaved(c,new JSONObject().put("base",fixture.base()).put("password","fixture-secret").put("server_id",fixture.identity).put("library_id",fixture.library).put("playlist_id","smart_dislike").put("revision","revision-1"));
+            List<MediaItem> songs=PrivateLibraryPlayback.take(prepared.getString("token"));JSONObject rules=prepared.getJSONObject("rules");
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP DJ"))){
+                screen.onActivity(a->{try{DjEngine e=PlaybackService.dj();e.pauseAll();assertTrue(e.startPlaylist(songs,rules));assertEquals("Replacement radio",e.playlistName());assertTrue(e.playlistStreamed());e.load(1,songs.get(1),0);DjPanel panel=new DjPanel(a,new Appearance(a),e,new DjPanel.Host(){public void effect(int side,int pad){}public void beforeMainPlay(){}public void equalizer(){}});a.setContentView(panel);TextView title=panel.findViewWithTag("dj-choose-playlist");assertTrue(title.getText().toString().contains("Replacement radio"));assertEquals(DjPanel.STREAM_BLUE,title.getCurrentTextColor());e.auto(false);panel.refresh();assertTrue(title.getText().toString().contains("Replacement radio"));e.auto(true);panel.refresh();assertEquals(DjPanel.STREAM_BLUE,title.getCurrentTextColor());
+                    MediaItem forged=songs.get(1).buildUpon().setUri(android.net.Uri.parse(fixture.base()+"/api/player/audio?library_id="+fixture.library+"&path=other.wav")).build();try{PrivateLibraryPlayback.reference(forged);fail("A copied ID with another URL must not authorize a playlist edit");}catch(IllegalStateException expected){}
+                    View dislike=panel.findViewWithTag("deck-dislike-1");if(dislike==null){View select=panel.findViewWithTag("deck-select-b");assertNotNull(select);select.performClick();dislike=panel.findViewWithTag("deck-dislike-1");}assertNotNull(dislike);dislike.performClick();assertEquals(e.message,songs.get(3).mediaId,e.decks[1].getCurrentMediaItem().mediaId);assertFalse("Waiting replacement must stay paused",e.active(1));assertTrue("Live A keeps playing",e.active(0));assertEquals(0f,e.fader,0f);
+                }catch(Exception error){throw new AssertionError(error);}});
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("dj-current-streamed-playlist.png");
+                await(()->{JSONObject saved=fixture.published.get("smart_dislike");return PhoneSmartRules.contains(saved.getJSONObject("document").optJSONArray("excluded"),rejected);});
+                screen.onActivity(a->{DjEngine e=PlaybackService.dj();e.dislike(0);assertTrue(e.message,e.mixing());assertTrue(e.active(0));assertTrue(e.active(1));});
+                await(()->{AtomicBoolean done=new AtomicBoolean();screen.onActivity(a->{DjEngine e=PlaybackService.dj();done.set(!e.mixing()&&e.fader>.99&&e.active(1)&&!e.active(0));});return done.get();});
+                await(()->{JSONObject saved=fixture.published.get("smart_dislike");JSONArray excluded=saved.getJSONObject("document").optJSONArray("excluded");return PhoneSmartRules.contains(excluded,rejected)&&PhoneSmartRules.contains(excluded,live);});
+                screen.onActivity(a->{DjEngine e=PlaybackService.dj();assertEquals(songs.get(3).mediaId,e.decks[1].getCurrentMediaItem().mediaId);assertEquals("Replacement radio",e.playlistName());assertTrue(e.playlistStreamed());e.pauseAll();for(androidx.media3.exoplayer.ExoPlayer deck:e.decks){deck.stop();deck.clearMediaItems();}});
+            }
+            assertTrue(fixture.requests.stream().noneMatch(request->request.startsWith("DELETE ")));
+        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
     }
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);

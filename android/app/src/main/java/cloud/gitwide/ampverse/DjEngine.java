@@ -64,6 +64,9 @@ final class DjEngine {
     private final Set<String> requests=new LinkedHashSet<>();
     private int nextAuto;
     private JSONObject autoRules=new JSONObject();
+    private boolean autoStreamed;
+    String playlistName(){if(autoSource.isEmpty())return "";String name=autoRules.optString("name","").trim();JSONObject envelope=autoRules.optJSONObject("_sync_envelope");if(name.isEmpty()&&envelope!=null){JSONObject document=envelope.optJSONObject("document");if(document!=null)name=document.optString("name","").trim();}return name.isEmpty()?"Playlist":name;}
+    boolean playlistStreamed(){return !autoSource.isEmpty()&&autoStreamed;}
     private final List<MediaItem> autoSource=new ArrayList<>();
     private final Deque<String> recentAuto=new ArrayDeque<>();
     private void rememberAuto(MediaItem item){if(item==null)return;recentAuto.addLast(item.mediaId);while(recentAuto.size()>Math.max(1,autoRules.optInt("recent_repeat",5)))recentAuto.removeFirst();}
@@ -167,6 +170,10 @@ final class DjEngine {
             if(!active(next)&&(loaded==null||!queued.mediaId.equals(loaded.mediaId)))load(next,queued,DjLogic.entry(queued,autoRules));
         }
         if(decks[next].getCurrentMediaItem()==null){message="Load the other deck before mixing.";return;}
+        beginMixTo(mixOutgoing,next);
+    }
+    private void beginMixTo(int outgoing,int next){
+        mixOutgoing=outgoing;
         if(auto)decks[next].setPlaybackParameters(new PlaybackParameters(DjLogic.tempoRatio(decks[mixOutgoing].getCurrentMediaItem(),decks[next].getCurrentMediaItem(),decks[mixOutgoing].getPlaybackParameters().speed),1));
         play(next);if(!active(next))return;mixFrom=fader;mixTo=next;mixStarted=0;mixWaitingSince=SystemClock.uptimeMillis();mixing=true;
         if(auto&&nextAuto<autoQueue.size()&&autoQueue.get(nextAuto).mediaId.equals(decks[next].getCurrentMediaItem().mediaId)){requests.remove(autoQueue.get(nextAuto).mediaId);rememberAuto(autoQueue.get(nextAuto));nextAuto++;}
@@ -200,9 +207,23 @@ final class DjEngine {
         java.util.function.Predicate<MediaItem> rejected=value->item.mediaId.equals(value.mediaId)||!key.isEmpty()&&key.equals(PhonePlaylistDislike.serverKey(value));
         int removedBefore=0;for(int n=0;n<nextAuto&&n<autoQueue.size();n++)if(rejected.test(autoQueue.get(n)))removedBefore++;
         autoQueue.removeIf(rejected);autoSource.removeIf(rejected);nextAuto=Math.max(0,nextAuto-removedBefore);requests.remove(item.mediaId);
-        if(deck!=(fader<.5?0:1)){decks[deck].pause();decks[deck].clearMediaItems();checkpoint();message="Removed from this playlist.";return;}
-        if(!remoteMixNext()){decks[deck].pause();message="Removed from this playlist. No next song is ready.";}
-        else message="Removed from this playlist · mixing next.";
+        int other=1-deck;
+        boolean live=active(deck)&&(!active(other)||deck==(fader<.5?0:1));
+        int target=live?other:deck;MediaItem outgoing=live?item:decks[other].getCurrentMediaItem();
+        if(!live||!active(other)){
+            if(nextAuto>=autoQueue.size())refillAuto();
+            List<MediaItem> pending=new ArrayList<>(autoQueue.subList(Math.min(nextAuto,autoQueue.size()),autoQueue.size()));
+            MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAuto);
+            if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList());
+            if(replacement==null){if(!live){pause(target);decks[target].clearMediaItems();checkpoint();}message="Removed from this playlist. No eligible replacement is available.";return;}
+            int index=autoQueue.indexOf(replacement);autoQueue.remove(index);autoQueue.add(nextAuto,replacement);
+            pause(target);load(target,replacement,DjLogic.entry(replacement,autoRules));
+            if(decks[target].getCurrentMediaItem()==null||!replacement.mediaId.equals(decks[target].getCurrentMediaItem().mediaId)){message="Removed from this playlist; the replacement could not be loaded.";return;}
+        }
+        if(!live){message="Removed from this playlist · replacement ready.";return;}
+        if(!active(other)){setFader(deck);if(!remoteMixNext()){message="Removed from this playlist; current audio kept because the replacement could not start.";return;}}
+        else{beginMixTo(deck,other);if(!mixing){message="Removed from this playlist; the next mix could not start.";return;}}
+        message="Removed from this playlist · mixing next.";
     }
     boolean queue(List<MediaItem> items,JSONObject rules){
         final JSONObject copied;
@@ -213,7 +234,7 @@ final class DjEngine {
     }
     boolean queue(List<MediaItem> items){
         try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
-        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
+        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
     }
     /** Explicit playlist playback, unlike staging a queue or loading a manual deck. */
     boolean startPlaylist(List<MediaItem> items,JSONObject rules){

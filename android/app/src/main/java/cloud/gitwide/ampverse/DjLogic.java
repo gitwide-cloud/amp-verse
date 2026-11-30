@@ -10,6 +10,25 @@ final class DjLogic {
     static long cueOut(MediaItem item,long duration){double seconds=DjEngine.preparation(item).optDouble("cue_out",-1);long end=Double.isFinite(seconds)?(long)(seconds*1000):-1;return end>cueIn(item)?(duration>0?Math.min(duration,end):end):duration;}
     static long entry(MediaItem item,JSONObject rules){return PhoneSmartRules.entry(item,rules);}
     static List<MediaItem> repeatCandidates(List<MediaItem> source,Collection<String> recent,String current,int avoid){return PhoneSmartRules.repeatCandidates(source,recent,current,avoid);}
+    /** One pass over already eligible songs, using the shared tempo/key/energy scoring. */
+    static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<String> recent){
+        MediaItem best=null;double bestCost=Double.POSITIVE_INFINITY;
+        android.content.SharedPreferences details=context.getSharedPreferences("phone-track-details",0);
+        double fromTempo=outgoing==null?0:PhonePlaylists.bpm(context,outgoing),fromEnergy=outgoing==null?.5:PhonePlaylists.energy(context,outgoing);
+        String fromKey=outgoing==null?"":details.getString(outgoing.mediaId+":key",DjEngine.preparation(outgoing).optString("harmonic_key",""));
+        double target=rules.optDouble("energy",-1);if(!Double.isFinite(target)||target<0||target>1)target=fromEnergy;
+        String style=rules.optString("style","steady");
+        for(MediaItem item:candidates){
+            if(outgoing!=null&&(item.mediaId.equals(outgoing.mediaId)||!PhonePlaylistDislike.serverKey(outgoing).isEmpty()&&PhonePlaylistDislike.serverKey(outgoing).equals(PhonePlaylistDislike.serverKey(item))))continue;
+            if(recent.contains(item.mediaId))continue;
+            double energy=PhonePlaylists.energy(context,item);
+            double cost=SharedDjLogic.pairCost(fromTempo,PhonePlaylists.bpm(context,item),fromEnergy,energy,target,SharedDjLogic.keyCode(fromKey),SharedDjLogic.keyCode(details.getString(item.mediaId+":key",DjEngine.preparation(item).optString("harmonic_key",""))));
+            if(style.equalsIgnoreCase("hype"))cost+=Math.max(0,fromEnergy-energy);if(style.equalsIgnoreCase("chill"))cost+=Math.max(0,energy-fromEnergy);
+            if(PhoneSmartRules.contains(rules.optJSONArray("preferred"),item.mediaId))cost-=.15;
+            if(cost<bestCost){bestCost=cost;best=item;}
+        }
+        return best;
+    }
     static float tempoRatio(MediaItem outgoing,MediaItem incoming,float outgoingSpeed){
         double a=DjEngine.preparation(outgoing).optDouble("bpm",0),b=DjEngine.preparation(incoming).optDouble("bpm",0);
         return (float)SharedDjLogic.tempoRate(a,outgoingSpeed,b,.08);

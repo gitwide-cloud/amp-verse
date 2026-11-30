@@ -12,10 +12,15 @@ on:
         description: Build unsigned Android beta artifacts for local signing (no release publication)
         type: boolean
         default: false
+      android_only:
+        description: Build Android only when native platform inputs are unchanged
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   desktop:
+    if: ${{ !inputs.android_only }}
     strategy:
       fail-fast: false
       matrix:

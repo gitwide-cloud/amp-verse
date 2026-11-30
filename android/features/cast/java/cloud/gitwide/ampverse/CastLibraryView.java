@@ -59,7 +59,7 @@ final class CastLibraryView extends LinearLayout {
                 JSONObject prepared=ModuleRpc.call(a,"player_private_saved_prepare",args);
                 if(!current(c)||v!=epoch||outputChoice!=0){ModuleRpc.call(a,"player_private_discard",prepared);throw new IllegalStateException("Selected playlist output changed");}
                 ModuleRpc.call(a,dj?"player_private_dj":"player_private_play",prepared);
-                return dj?"Playlist loaded in DJ. Press Start Auto DJ when ready.":"Streaming playlist through Player.";});return;
+                return dj?"Auto Mix started in DJ.":"Streaming playlist through Player.";});return;
         }
         if(!supported){status.setText("Update server for saved Player playlist support");return;}
         work((c,v)->{c.status();if(!current(c)||v!=epoch||outputChoice!=1)throw new IllegalStateException("Selected output changed");c.post("/api/player/play",CastLibraryModel.savedPlay(captured.getString("library_id"),envelope,true));return "Saved playlist requested on server speakers; unavailable occurrences are reported by server status.";});

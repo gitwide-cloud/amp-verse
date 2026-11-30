@@ -13,6 +13,14 @@ final class PrivateLibraryPlayback {
  private static final Map<String,Binding> bindings=new LinkedHashMap<>();
  private static final Set<String> prepared=new HashSet<>();
  static synchronized Binding binding(MediaItem item){if(item==null||!item.mediaId.startsWith("amp-private:"))return null;return bindings.get(token(item));}
+ static JSONObject reference(MediaItem item)throws Exception{
+  Binding binding=binding(item);if(binding==null||item.localConfiguration==null)return null;
+  boolean owned=false;for(MediaItem known:binding.items)if(known.mediaId.equals(item.mediaId)&&known.localConfiguration!=null&&known.localConfiguration.uri.equals(item.localConfiguration.uri)){owned=true;break;}
+  if(!owned)throw new IllegalStateException("This song does not match its streaming session.");
+  Uri uri=item.localConfiguration.uri;String path=CastLibraryModel.catalogPath(uri.getQueryParameter("path"));
+  if(!binding.library.equals(uri.getQueryParameter("library_id")))throw new IllegalStateException("This song belongs to a different server library.");
+  return new JSONObject().put("library_id",binding.library).put("relative_path",path).put("track_key",PlaylistSyncModel.trackKey(path));
+ }
  static String token(MediaItem item){return owns(item)?item.mediaId.substring(12).split(":",2)[0]:"";}
  static Set<String> activeTokens()throws Exception{
   java.util.concurrent.Callable<Set<String>> read=()->{Set<String> active=new HashSet<>();Player player=PlaybackService.player();if(player!=null)for(int n=0;n<player.getMediaItemCount();n++)active.add(token(player.getMediaItemAt(n)));DjEngine dj=PlaybackService.existingDj();if(dj!=null)dj.usedPrivateTokens(active);return active;};
@@ -31,7 +39,7 @@ final class PrivateLibraryPlayback {
   if(envelope==null||!args.getString("revision").equals(envelope.optString("revision")))throw new IllegalStateException("Playlist changed. Refresh playlists and select it again.");
   JSONObject data=client.get("/api/player/playlist?library_id="+Uri.encode(library)+"&playlist_id="+Uri.encode(id));CastLibraryModel.Snapshot snapshot=CastLibraryModel.savedSnapshot(library,envelope,data);
   if(snapshot.paths.length()==0)throw new IllegalStateException("This playlist has no available songs. Its saved references were kept.");
-  JSONObject input=new JSONObject(args.toString()).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations),document=envelope.getJSONObject("document"),rules=new JSONObject().put("smart",snapshot.smart);
+  JSONObject input=new JSONObject(args.toString()).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations),document=envelope.getJSONObject("document"),rules=new JSONObject().put("smart",snapshot.smart).put("name",document.getString("name"));
   for(String key:new String[]{"style","energy","recent_repeat","fallback"})if(document.has(key))rules.put(key,document.get(key));
   JSONArray saved=PhonePlaylists.read(context);for(int n=0;n<saved.length();n++){JSONObject row=saved.getJSONObject(n),known=row.optJSONObject("_sync_envelope");if(known==null||!id.equals(known.optString("document_id")))continue;JSONObject state=PlaylistSync.stateFor(context,row);if(server.equals(state.optString("server_id"))&&library.equals(state.optString("library_id"))){rules.put("id",row.getString("id")).put("_sync_binding",row.getString("_sync_binding")).put("_sync_envelope",known);break;}}
   return prepare(input).put("rules",rules).put("unavailable",snapshot.unavailable);
