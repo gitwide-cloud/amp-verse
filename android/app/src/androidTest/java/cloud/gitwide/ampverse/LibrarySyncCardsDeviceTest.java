@@ -29,7 +29,7 @@ public class LibrarySyncCardsDeviceTest {
         final CountDownLatch eventsClosed=new CountDownLatch(1);
         final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
-        final byte[] wave;volatile boolean slowSecond,failSecond;volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
+        final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{
             ByteBuffer bytes=ByteBuffer.allocate(44+44100*2).order(ByteOrder.LITTLE_ENDIAN);bytes.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+44100*2).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(44100).putInt(88200).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(88200);wave=bytes.array();
             accept=new Thread(()->{while(!server.isClosed())try{Socket socket=server.accept();clients.execute(()->serve(socket));}catch(Exception error){if(!server.isClosed())failure.compareAndSet(null,error);}},"library-download-fixture");accept.start();
@@ -54,7 +54,7 @@ public class LibrarySyncCardsDeviceTest {
                 body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
             }
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
-            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
+            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
@@ -64,6 +64,7 @@ public class LibrarySyncCardsDeviceTest {
                     .put("preparation",new JSONObject().put("bpm",128).put("key","8A").put("cues",new JSONArray()));
             }
             else if(path.startsWith("/api/player/audio?")){
+                if(first.startsWith("GET ")&&failAfter>=0&&audioReads.getAndIncrement()>=failAfter)return;
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
                 boolean second="b.wav".equals(android.net.Uri.parse(base()+path).getQueryParameter("path"));if(second&&failSecond){code=503;body=new JSONObject().put("error","Fixture song unavailable");}else{audio=wave;if(second&&slowSecond){OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "+wave.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();blocked.countDown();release.await(12,TimeUnit.SECONDS);try{out.write(wave);out.flush();}catch(IOException cancelled){}return;}}
             }else{failure.compareAndSet(null,new AssertionError("Unexpected request "+first));code=404;body=new JSONObject();}
@@ -81,6 +82,32 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
+        try(Fixture fixture=new Fixture()){
+            // Six distinct sources; break the transport only after four complete files.
+            JSONObject envelope=fixture.envelope("normal_six",false,"Six-song resume");JSONArray refs=new JSONArray();for(int n=0;n<6;n++)refs.put(fixture.ref("song"+n+".wav"));envelope.getJSONObject("document").put("tracks",refs);fixture.published.put("normal_six",envelope);
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject list=list(c,"Six-song resume");fixture.failAfter=4;
+            LibraryOffline.start(c,list);finish(c,list);assertEquals(4,LibraryOffline.job(list).completed);assertFalse(LibraryOffline.job(list).error.isEmpty());assertNull("A partial playlist must not appear fully downloaded",LibraryOffline.saved(c,list));
+            fixture.failAfter=-1;LibraryOffline.start(c,list);finish(c,list);assertTrue(LibraryOffline.job(list).error,LibraryOffline.job(list).error.isEmpty());assertEquals(6,LibraryOffline.saved(c,list).getInt("count"));
+            for(int n=0;n<4;n++){final String path="song"+n+".wav";assertEquals("Resume must reuse the verified completed song "+path,1,fixture.requests.stream().filter(x->x.startsWith("GET /api/player/audio?")&&path.equals(android.net.Uri.parse(fixture.base()+x.split(" ")[1]).getQueryParameter("path"))).count());}
+            assertEquals(6,LibraryOffline.items(c,list).size());LibraryOffline.remove(c,list);
+        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void castPlaylistCanBeSentOnlyToDjAndPrivateDeckAudioActuallyAdvances()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();
+        try(Fixture fixture=new Fixture();ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Cast"))){
+            await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.player()!=null&&PlaybackService.dj()!=null));return ready.get();});
+            CastClient client=new CastClient(fixture.base(),"fixture-secret");JSONObject identity=client.connect();AtomicReference<CastLibraryView> view=new AtomicReference<>();
+            screen.onActivity(a->{try{PlaybackService.player().stop();PlaybackService.player().setMediaItem(new MediaItem.Builder().setMediaId("unchanged-player-queue").setUri("file:///not-started.wav").build());java.lang.reflect.Field f=MainActivity.class.getDeclaredField("appearance");f.setAccessible(true);CastLibraryView panel=new CastLibraryView(a,(Appearance)f.get(a),new CastPanel.Listener(){public void listen(String url,String name){throw new AssertionError("Must not start station listening");}public void stopListening(){}},()->client,id->{});a.setContentView(panel);view.set(panel);panel.bind(client,identity);}catch(Exception e){throw new AssertionError(e);}});
+            await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(described(a.getWindow().getDecorView(),"Stream R&B to DJ")!=null));return ready.get();});click(screen,"Stream R&B to DJ");
+            await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->{DjEngine dj=PlaybackService.dj();ready.set(dj!=null&&dj.autoQueue.size()==2);});return ready.get();});
+            screen.onActivity(a->{assertEquals("unchanged-player-queue",PlaybackService.player().getCurrentMediaItem().mediaId);assertFalse(PlaybackService.player().getPlayWhenReady());DjEngine dj=PlaybackService.dj();assertNotNull(PrivateLibraryPlayback.binding(dj.autoQueue.get(0)));assertNotNull(PrivateLibraryPlayback.binding(dj.autoQueue.get(1)));dj.auto(true);});
+            await(()->{AtomicBoolean advanced=new AtomicBoolean();screen.onActivity(a->{Player deck=PlaybackService.dj().decks[0];assertNull(deck.getPlayerError());advanced.set(deck.getDuration()>0&&(deck.getCurrentPosition()>0||deck.getPlaybackState()==Player.STATE_ENDED));});return advanced.get();});
+            screen.onActivity(a->{PlaybackService.dj().auto(false);PlaybackService.dj().pauseAll();PlaybackService.dj().queue(Collections.emptyList());PlaybackService.player().clearMediaItems();view.get().close();});
+            assertTrue("DJ streaming must not start a server radio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/player/play")));
+        }
+    }
     @Test public void libraryDownloadsRealAudioShowsProgressCancelsKeepsOldCopyAndPlaysOffline()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
         locals.edit().putString("lists","[]").commit();
