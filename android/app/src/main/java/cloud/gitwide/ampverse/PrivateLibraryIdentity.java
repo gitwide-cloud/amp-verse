@@ -6,7 +6,7 @@ import okhttp3.*;
 import org.json.*;
 /** A saved credential is never sent before a fresh anonymous identity response. */
 final class PrivateLibraryIdentity {
- private static final OkHttpClient PUBLIC=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).callTimeout(10,TimeUnit.SECONDS).build();
+ private static final OkHttpClient PUBLIC=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).callTimeout(10,TimeUnit.SECONDS).build();
  static void verify(HttpUrl base,String server,String library)throws IOException {
   HttpUrl identity=base.newBuilder().encodedPath("/api/status").query(null).build();
   try(Response response=PUBLIC.newCall(new Request.Builder().url(identity).get().build()).execute()){

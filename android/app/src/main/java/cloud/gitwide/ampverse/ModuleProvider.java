@@ -27,7 +27,7 @@ public final class ModuleProvider extends ContentProvider {
             return result;
         });
         // Catalog reads, settings and queue construction never occupy the audio/UI thread.
-        if(Arrays.asList("hello","library","playlists","module_read","module_write","sync_cast","podcast_download","podcast_downloads","job","offline_lists","sampler_slots","playlist_sync_enable","playlist_sync_save","playlist_sync_create","player_private_prepare","playlist_sync_access","download_private").contains(argument)){task.run();try{return task.get();}catch(Exception error){throw new IllegalStateException(error);}}
+        if(Arrays.asList("hello","library","playlists","module_read","module_write","sync_cast","podcast_download","podcast_downloads","job","offline_lists","sampler_slots","playlist_sync_enable","playlist_sync_save","playlist_sync_create","player_private_prepare","player_private_saved_prepare","player_private_discard","playlist_sync_access","download_private").contains(argument)){task.run();try{return task.get();}catch(Exception error){throw new IllegalStateException(error);}}
         new Handler(Looper.getMainLooper()).post(task);
         try{return task.get(5,TimeUnit.SECONDS);}catch(Exception error){task.cancel(false);throw new IllegalStateException("AMP Player is busy; retry the command",error);}
     }
@@ -58,6 +58,8 @@ public final class ModuleProvider extends ContentProvider {
         if("playlist_sync_save".equals(action)){PlaylistSync.saveBound(context,args.getString("server_id"),args.getString("library_id"),args.getJSONObject("envelope"),args.getJSONObject("document"));return new JSONObject().put("message","Saved draft queued safely; conflicts require Library review");}
         if("playlist_sync_create".equals(action)){PlaylistSync.createBound(context,args.getString("server_id"),args.getString("library_id"),args.getBoolean("smart"),args.getString("name"));return new JSONObject().put("message","New playlist queued; refresh after synchronization");}
         if("player_private_prepare".equals(action))return PrivateLibraryPlayback.prepare(args);
+        if("player_private_saved_prepare".equals(action))return PrivateLibraryPlayback.prepareSaved(args);
+        if("player_private_discard".equals(action))return new JSONObject().put("discarded",PrivateLibraryPlayback.discardPrepared(args.getString("token")));
         if("download_private".equals(action))return ModuleJobs.privateDownload(context,args);
         if("sync_cast".equals(action))return ModuleJobs.syncCast(context,args);
         if("podcast_download".equals(action))return ModuleJobs.podcast(context,args);
@@ -73,6 +75,7 @@ public final class ModuleProvider extends ContentProvider {
         if("player_pause".equals(action)){PlaybackService.pauseForLab();return new JSONObject();}
         Player player=PlaybackService.player();
         if(player==null)throw new IllegalStateException("Open AMP Player to connect its audio service.");
+        if("player_private_dj".equals(action)){DjEngine dj=PlaybackService.dj();if(dj==null)throw new IllegalStateException("DJ is starting. Open AMP DJ, then send this playlist again.");List<MediaItem> items=PrivateLibraryPlayback.take(args.getString("token"));dj.queue(items,args.optJSONObject("rules"));context.startActivity(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP DJ"));return new JSONObject().put("message","Playlist loaded into DJ. Player queue was kept; press Start Auto DJ when ready.");}
         if("player_private_play".equals(action)){List<MediaItem> items=PrivateLibraryPlayback.take(args.getString("token"));PlaybackService.switchToPlayer();player.setMediaItems(items);player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.prepare();player.play();return new JSONObject().put("message","Streaming private library through AMP Player");}
         if("player_stop_radio".equals(action)){if(player.getCurrentMediaItem()!=null&&("amp-radio".equals(player.getCurrentMediaItem().mediaId)||PrivateLibraryPlayback.owns(player.getCurrentMediaItem())))player.stop();return new JSONObject().put("message","Phone radio stopped; server and other playback unchanged");}
         if("podcast_offline".equals(action)){

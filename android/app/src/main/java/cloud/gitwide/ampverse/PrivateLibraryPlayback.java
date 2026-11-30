@@ -20,6 +20,21 @@ final class PrivateLibraryPlayback {
   FutureTask<Set<String>> task=new FutureTask<>(read);new android.os.Handler(android.os.Looper.getMainLooper()).post(task);try{return task.get(3,TimeUnit.SECONDS);}catch(Exception error){task.cancel(false);throw new java.io.IOException("Playback is busy. Try opening the playlist again.",error);}
  }
  static boolean owns(MediaItem item){return item!=null&&item.mediaId.startsWith("amp-private:");}
+ static JSONObject prepareSaved(JSONObject args)throws Exception{
+  CastClient client=new CastClient(args.getString("base"),args.getString("password"));JSONObject status=client.connect();
+  String server=args.getString("server_id"),library=args.getString("library_id"),id=args.getString("playlist_id");
+  if(!server.equals(status.optString("server_id"))||!library.equals(status.optString("library_id")))throw new IllegalStateException("Selected server/library changed");
+  JSONObject collection=client.get("/api/sync/v1/playlists");
+  if(!server.equals(collection.optString("server_id"))||!library.equals(collection.optString("library_id")))throw new IllegalStateException("Selected playlist authority changed");
+  JSONObject envelope=null;JSONArray documents=collection.getJSONArray("documents");if(documents.length()>1000)throw new IllegalStateException("Server returned too many playlists");
+  for(int n=0;n<documents.length();n++){JSONObject candidate=documents.getJSONObject(n);if(id.equals(candidate.optString("document_id"))){if(envelope!=null)throw new IllegalStateException("Server returned duplicate playlist identities");envelope=candidate;}}
+  if(envelope==null||!args.getString("revision").equals(envelope.optString("revision")))throw new IllegalStateException("Playlist changed. Refresh playlists and select it again.");
+  JSONObject data=client.get("/api/player/playlist?library_id="+Uri.encode(library)+"&playlist_id="+Uri.encode(id));CastLibraryModel.Snapshot snapshot=CastLibraryModel.savedSnapshot(library,envelope,data);
+  if(snapshot.paths.length()==0)throw new IllegalStateException("This playlist has no available songs. Its saved references were kept.");
+  JSONObject input=new JSONObject(args.toString()).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations),document=envelope.getJSONObject("document"),rules=new JSONObject().put("smart",snapshot.smart);
+  for(String key:new String[]{"style","energy","recent_repeat","fallback"})if(document.has(key))rules.put(key,document.get(key));
+  return prepare(input).put("rules",rules).put("unavailable",snapshot.unavailable);
+ }
  static JSONObject prepare(JSONObject args)throws Exception {
   String password=args.getString("password");
   CastClient c=new CastClient(args.getString("base"),password);JSONObject status=c.connect();
@@ -44,5 +59,6 @@ final class PrivateLibraryPlayback {
   JSONObject prep=preparations==null?null:preparations.optJSONObject(path);android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-private-cue-identity","server:"+args.optString("server_id")+":"+args.optString("library_id")+":"+path);if(prep!=null)extras.putString("amp-preparation",prep.toString());metadata.setExtras(extras);return metadata.build();
  }
  static synchronized void discard(String token){bindings.remove(token);prepared.remove(token);}
+ static synchronized boolean discardPrepared(String token){if(!prepared.remove(token))return false;bindings.remove(token);return true;}
  static synchronized List<MediaItem> take(String token){Binding b=bindings.get(token);if(b==null||!prepared.remove(token)||android.os.SystemClock.elapsedRealtime()-b.created>60000)throw new IllegalStateException("Reopen the selected server song before playing");return b.items;}
 }

@@ -5,10 +5,12 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 /** Exact-resource credentials: no redirects, proxies, or headers on ordinary internet audio. */
 final class PrivateLibraryHttp {
+ private static final OkHttpClient TRANSPORT=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+  .retryOnConnectionFailure(false).connectionPool(new ConnectionPool(4,30,TimeUnit.SECONDS))
+  .connectTimeout(5,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).build();
  static OkHttpClient create(String baseAddress,String password,String server,String library,String targetAddress){
   HttpUrl base=HttpUrl.get(baseAddress),target=HttpUrl.get(targetAddress);
-  return new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
-   .connectTimeout(5,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS)
+  return TRANSPORT.newBuilder()
    .addInterceptor(chain->{
     if(server.isEmpty()||library.isEmpty()||!base.scheme().equals(target.scheme())
      ||!base.host().equals(target.host())||base.port()!=target.port()||!target.username().isEmpty()||!target.password().isEmpty()

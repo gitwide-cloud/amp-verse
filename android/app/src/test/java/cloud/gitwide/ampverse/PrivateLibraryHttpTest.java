@@ -9,6 +9,13 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.TimeUnit;
 public class PrivateLibraryHttpTest {
+ @Test public void songsShareBoundedTransportWithoutAutomaticRetries(){
+  String base="http://127.0.0.1:1";
+  OkHttpClient first=PrivateLibraryHttp.create(base,"one","server-A","library-A",base+"/api/player/audio?library_id=library-A&path=one.mp3");
+  OkHttpClient second=PrivateLibraryHttp.create(base,"two","server-A","library-A",base+"/api/player/metadata?library_id=library-A&path=two.mp3");
+  assertSame("Each song must reuse the transport rather than allocate another socket pool",first.connectionPool(),second.connectionPool());
+  assertSame(first.dispatcher(),second.dispatcher());assertFalse("A failed selected route must be surfaced, not retried silently",first.retryOnConnectionFailure());
+ }
  private static final class Fixture implements AutoCloseable {
   final ServerSocket server;final List<String> requests=Collections.synchronizedList(new ArrayList<>());final ExecutorService worker=Executors.newSingleThreadExecutor();final Future<?> done;
   Fixture(boolean matching)throws Exception{
