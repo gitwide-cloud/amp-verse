@@ -71,6 +71,7 @@ struct State {
 #[derive(Default)]
 pub struct Client {
     binding: Option<Binding>,
+    active: Option<crate::library_assets::Authority>,
     initialized: bool,
     pending: Option<mpsc::Receiver<Result<Completed, String>>>,
     dirty: bool,
@@ -780,6 +781,33 @@ fn run_binding(binding: Binding, pair: bool) -> Result<Completed, String> {
         saved,
     })
 }
+fn selected_authority(
+    selected:Option<amp_core::server_registry::Server>,
+    password:impl FnOnce(&str)->Result<Option<String>,String>,
+) -> Result<Option<crate::library_assets::Authority>,String> {
+    let Some(server)=selected.filter(|server|server.kind=="library"&&!server.library_id.is_empty()) else {return Ok(None);};
+    let secret=if server.password_required {password(&server.id)?.unwrap_or_default()} else {String::new()};
+    Ok(Some(crate::library_assets::Authority{base:server.base,server:server.id,library:server.library_id,password:secret}))
+}
+fn follow_selection(mut binding:Binding, authority:&crate::library_assets::Authority) -> Result<Binding,String> {
+    if binding.library_id!=authority.library {return Err("Choose the paired music library before syncing; existing edits were kept".into());}
+    binding.base=authority.base.clone();binding.server_id=authority.server.clone();
+    binding.password_required=!authority.password.is_empty();
+    binding.secret=if authority.password.is_empty(){Vec::new()}else{crate::playlist_sync_secret::seal(authority.password.as_bytes())?};
+    Ok(binding)
+}
+fn import_legacy_binding(binding:Option<&Binding>) -> Result<(),String> {
+    let server=binding.map(|binding|amp_core::server_registry::Server{
+        id:binding.server_id.clone(),base:binding.base.clone(),name:"AMP Verse server".into(),alias:String::new(),kind:"library".into(),
+        library_id:binding.library_id.clone(),station_id:String::new(),capabilities:Value::Null,password_required:binding.password_required,online:false,
+    });
+    if crate::saved_servers::import_legacy_library(server)? && let Some(binding)=binding
+        && crate::saved_servers::all()?.iter().any(|server|server.id==binding.server_id) {
+        let transport=Transport::new(binding)?;
+        crate::playlist_sync_secret::remember_server(&binding.server_id,&transport.password)?;
+    }
+    Ok(())
+}
 impl Client {
     fn spawn(&mut self, work: impl FnOnce() -> Result<Completed, String> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
@@ -789,26 +817,24 @@ impl Client {
         });
     }
     pub fn connection(&mut self, authority: Option<&crate::library_assets::Authority>) {
-        self.online = authority.is_some_and(|a| {
-            self.binding
-                .as_ref()
-                .is_some_and(|b| b.server_id == a.server && b.library_id == a.library)
-        });
+        let active=match crate::saved_servers::selected(amp_core::server_registry::Role::Library) {
+            Ok(selected)=>authority.filter(|authority|selected.as_ref().is_some_and(|server|server.id==authority.server&&server.library_id==authority.library&&server.base==authority.base)).cloned(),
+            Err(error)=>{self.status=error;None},
+        };
+        let changed=match (&self.active,&active) {
+            (Some(old),Some(next))=>old.base!=next.base||old.server!=next.server||old.library!=next.library||old.password!=next.password,
+            (None,None)=>false,
+            _=>true,
+        };
+        self.active=active;
+        self.online=self.active.as_ref().is_some_and(|authority|self.binding.as_ref().is_some_and(|binding|binding.library_id==authority.library));
+        if self.online && changed {self.dirty=true;}
     }
     pub fn library_authority(
         &self,
-        root: &Path,
+        _root: &Path,
     ) -> Result<Option<crate::library_assets::Authority>, String> {
-        let Some(binding) = self.binding.as_ref().filter(|b| matches_root(b, root)) else {
-            return Ok(None);
-        };
-        let transport = Transport::new(binding)?;
-        Ok(Some(crate::library_assets::Authority {
-            base: binding.base.clone(),
-            server: binding.server_id.clone(),
-            library: binding.library_id.clone(),
-            password: transport.password,
-        }))
+        selected_authority(crate::saved_servers::selected(amp_core::server_registry::Role::Library)?,crate::playlist_sync_secret::server_password)
     }
     pub fn changed(&mut self, authority: &crate::library_assets::Authority) {
         if self
@@ -832,6 +858,7 @@ impl Client {
                     }
                     _ => None,
                 };
+                import_legacy_binding(binding.as_ref())?;
                 Ok(Completed {
                     binding,
                     status: String::new(),
@@ -864,10 +891,11 @@ impl Client {
             && self.online
             && self.dirty
             && let Some(binding) = self.binding.clone()
+            && let Some(authority) = self.active.clone()
         {
             if matches_root(&binding, root) {
                 self.dirty = false;
-                self.spawn(move || run_binding(binding, false));
+                self.spawn(move || run_binding(follow_selection(binding,&authority)?, true));
             } else {
                 self.status = "Playlist sync paused: choose the paired music library".into();
             }
@@ -939,6 +967,25 @@ fn snapshot_failure(status: u16, body: &serde_json::Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browsing_restores_the_shared_library_without_enabling_sync_or_using_an_old_binding() {
+        let server=amp_core::server_registry::Server{id:"selected-server".into(),base:"http://new-office:8787".into(),name:"Office".into(),alias:String::new(),kind:"library".into(),library_id:"collection".into(),station_id:"station".into(),capabilities:Value::Null,password_required:true,online:false};
+        let authority=selected_authority(Some(server),|id|{assert_eq!(id,"selected-server");Ok(Some("selected-secret".into()))}).unwrap().unwrap();
+        assert_eq!(authority.base,"http://new-office:8787");assert_eq!(authority.password,"selected-secret");
+        assert!(selected_authority(None,|_|panic!("No removed/old server credential may be reused")).unwrap().is_none());
+        let client=Client::default();assert!(client.binding.is_none(),"Metadata reconnection never enables playlist sync");
+    }
+    #[test]
+    fn enabled_sync_uses_verified_shared_selection_and_keeps_the_paired_music_root() {
+        let (_dir,binding)=fixture();
+        let authority=crate::library_assets::Authority{base:"http://new-address:8790".into(),server:"selected-sager".into(),library:binding.library_id.clone(),password:"new-server-secret".into()};
+        let followed=follow_selection(binding.clone(),&authority).unwrap();
+        assert_eq!(followed.root,binding.root);assert_eq!(followed.ui_root,binding.ui_root);
+        assert_eq!(followed.server_id,"selected-sager");assert_eq!(followed.base,authority.base);
+        assert_eq!(Transport::new(&followed).unwrap().password,"new-server-secret");
+        let other=crate::library_assets::Authority{library:"different-collection".into(),..authority};
+        assert!(follow_selection(binding,&other).is_err());
+    }
     #[test]
     fn idle_connection_never_schedules_network_work() {
         let mut client = Client {
