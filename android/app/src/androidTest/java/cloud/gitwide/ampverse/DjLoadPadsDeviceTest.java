@@ -15,23 +15,37 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
-    @Test public void heldSectionReturnsToStartRepeatsAndTapReleases()throws Exception {
+    @Test(timeout=60000) public void heldSectionReturnsToStartRepeatsAndTapReleases()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();java.io.File source=OwnedMixerSettingsDeviceTest.input(context);
         // ActivityScenario waits for a UI turn; a two-second clip can end before
         // a busy emulator reaches the hold action. Keep real playback available.
         try(java.io.RandomAccessFile wave=new java.io.RandomAccessFile(source,"rw")){int bytes=96000*30;wave.setLength(44L+bytes);wave.seek(4);wave.writeInt(Integer.reverseBytes(36+bytes));wave.seek(40);wave.writeInt(Integer.reverseBytes(bytes));}
 
         Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP DJ").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        final long[] position={0};final boolean[] playing={false};
+        final long[] position={0};final boolean[] playing={false};final androidx.media3.common.Player.Listener[] observerRef={null};
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
             long ready=android.os.SystemClock.elapsedRealtime()+6000;while(PlaybackService.dj()==null&&android.os.SystemClock.elapsedRealtime()<ready)Thread.sleep(30);
             scenario.onActivity(a->{DjEngine e=PlaybackService.dj();assertNotNull(e);e.auto(false);e.pauseAll();e.stop(0);e.setFader(0);e.load(0,new MediaItem.Builder().setMediaId("qa-section-loop").setUri(android.net.Uri.fromFile(source)).build(),0);e.play(0);});
             long deadline=android.os.SystemClock.elapsedRealtime()+6000;do{scenario.onActivity(a->position[0]=PlaybackService.dj().decks[0].getCurrentPosition());if(position[0]>200)break;Thread.sleep(20);}while(android.os.SystemClock.elapsedRealtime()<deadline);assertTrue(position[0]>200);
-            final long[] loopStart={0},loopSpan={0};scenario.onActivity(a->{loopStart[0]=PlaybackService.dj().decks[0].getCurrentPosition();PlaybackService.dj().holdLoop(0);});Thread.sleep(450);scenario.onActivity(a->{loopSpan[0]=PlaybackService.dj().decks[0].getCurrentPosition()-loopStart[0];PlaybackService.dj().releaseLoop(0);assertTrue(PlaybackService.dj().message+" position="+PlaybackService.dj().decks[0].getCurrentPosition(),PlaybackService.dj().sectionLoopActive(0));});
-            int wraps=0;long previous=Long.MAX_VALUE;deadline=android.os.SystemClock.elapsedRealtime()+3*loopSpan[0]+3000;
-            while(wraps<3&&android.os.SystemClock.elapsedRealtime()<deadline){scenario.onActivity(a->{position[0]=PlaybackService.dj().decks[0].getCurrentPosition();playing[0]=PlaybackService.dj().decks[0].getPlayWhenReady()&&PlaybackService.dj().decks[0].getPlayerError()==null;});if(previous!=Long.MAX_VALUE&&position[0]+100<previous)wraps++;previous=position[0];Thread.sleep(25);}
-            assertEquals("Actual player crosses loop end repeatedly",3,wraps);assertTrue("Loop keeps play intent and has no decoder error",playing[0]);scenario.onActivity(a->{PlaybackService.dj().holdLoop(0);assertFalse(PlaybackService.dj().sectionLoopActive(0));});deadline=android.os.SystemClock.elapsedRealtime()+3000;do{scenario.onActivity(a->position[0]=PlaybackService.dj().decks[0].getCurrentPosition());if(position[0]>loopStart[0]+loopSpan[0]+50)break;Thread.sleep(25);}while(android.os.SystemClock.elapsedRealtime()<deadline);assertTrue("After tap playback passes the captured loop end",position[0]>loopStart[0]+loopSpan[0]+50);
-        }finally{InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{DjEngine e=PlaybackService.existingDj();if(e!=null){e.cancelSectionLoop(0);e.pauseAll();e.decks[0].clearMediaItems();}});assertTrue(source.delete());}
+            final long[] loopStart={0},loopSpan={0};
+            java.util.concurrent.atomic.AtomicInteger returns=new java.util.concurrent.atomic.AtomicInteger();
+            androidx.media3.common.Player.Listener loopObserver=new androidx.media3.common.Player.Listener(){
+                @Override public void onPositionDiscontinuity(androidx.media3.common.Player.PositionInfo oldPosition,androidx.media3.common.Player.PositionInfo newPosition,int reason){
+                    if(reason==androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK&&newPosition.positionMs<=loopStart[0]+50&&oldPosition.positionMs>=loopStart[0]+loopSpan[0]-100&&oldPosition.positionMs>newPosition.positionMs+100)returns.incrementAndGet();
+                }
+            };
+            scenario.onActivity(a->{loopStart[0]=PlaybackService.dj().decks[0].getCurrentPosition();PlaybackService.dj().holdLoop(0);});Thread.sleep(450);
+            scenario.onActivity(a->{DjEngine e=PlaybackService.dj();loopSpan[0]=e.decks[0].getCurrentPosition()-loopStart[0];observerRef[0]=loopObserver;e.decks[0].addListener(loopObserver);e.releaseLoop(0);assertTrue(e.message+" position="+e.decks[0].getCurrentPosition(),e.sectionLoopActive(0));});
+            // Observe the actual seek events: sampling UI turns can repeatedly
+            // land at the same point of a short loop on a loaded emulator.
+            deadline=android.os.SystemClock.elapsedRealtime()+3*loopSpan[0]+6000;
+            while(returns.get()<4&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(25);
+            assertTrue("Initial return plus three real loop-end seeks: "+returns.get(),returns.get()>=4);
+            scenario.onActivity(a->{DjEngine e=PlaybackService.dj();playing[0]=e.decks[0].getPlayWhenReady()&&e.decks[0].getPlayerError()==null;e.decks[0].removeListener(loopObserver);e.holdLoop(0);assertFalse(e.sectionLoopActive(0));});
+            assertTrue("Loop keeps play intent and has no decoder error",playing[0]);deadline=android.os.SystemClock.elapsedRealtime()+3000;
+            do{scenario.onActivity(a->position[0]=PlaybackService.dj().decks[0].getCurrentPosition());if(position[0]>loopStart[0]+loopSpan[0]+50)break;Thread.sleep(25);}while(android.os.SystemClock.elapsedRealtime()<deadline);
+            assertTrue("After tap playback passes the captured loop end",position[0]>loopStart[0]+loopSpan[0]+50);
+        }finally{InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{DjEngine e=PlaybackService.existingDj();if(e!=null){if(observerRef[0]!=null)e.decks[0].removeListener(observerRef[0]);e.cancelSectionLoop(0);e.pauseAll();e.decks[0].clearMediaItems();}});assertTrue(source.delete());}
     }
     @Test public void dislikeButtonSavesSmartExclusionWithoutDeletingTheSong()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();

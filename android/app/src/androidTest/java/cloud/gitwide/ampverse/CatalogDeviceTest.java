@@ -49,9 +49,9 @@ public class CatalogDeviceTest {
         } finally {file.delete();}
     }
     @Test public void freshInstallContainsOnlyDemo()throws Exception {
-        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();String token="demo-test-"+UUID.randomUUID();
-        Context isolated=new ContextWrapper(target){@Override public SharedPreferences getSharedPreferences(String name,int mode){return target.getSharedPreferences(token+name,mode);}};
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();String token="demo-test-"+UUID.randomUUID();File sandbox=new File(target.getCacheDir(),token);assertTrue(sandbox.mkdir());String syncStatus=PlaylistSync.status;
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}@Override public File getNoBackupFilesDir(){return new File(sandbox,"no-backup");}@Override public SharedPreferences getSharedPreferences(String name,int mode){return target.getSharedPreferences(token+name,mode);}};
         try {JSONArray lists=PhonePlaylists.read(isolated);assertEquals(1,lists.length());assertEquals("Demo",lists.getJSONObject(0).getString("name"));assertEquals(0,lists.getJSONObject(0).getJSONArray("songs").length());}
-        finally{target.deleteSharedPreferences(token+"phone-playlists");}
+        finally{PlaylistSync.status=syncStatus;target.deleteSharedPreferences(token+"phone-playlists");try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());}}
     }
 }
