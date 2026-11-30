@@ -91,8 +91,11 @@ pub fn select(role: Role, id: &str) -> Result<(), String> {
         .map_err(|_| "Saved server registry busy")?
         .select(role, id)
 }
-pub fn import_legacy_library(server:Option<Server>) -> Result<bool,String> {
-    registry()?.lock().map_err(|_|"Saved server registry busy")?.import_legacy_library(server)
+pub fn import_legacy_library(server: Option<Server>) -> Result<bool, String> {
+    registry()?
+        .lock()
+        .map_err(|_| "Saved server registry busy")?
+        .import_legacy_library(server)
 }
 pub fn library(base: &str, status: &Value) -> Result<Server, String> {
     let id = status["server_id"]
@@ -189,7 +192,7 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
                 });
                 if checked.is_ok() {
                     // A user address edit is a connection event, not a playback command.
-                    NETWORK_VERSION.fetch_add(1,std::sync::atomic::Ordering::Release);
+                    NETWORK_VERSION.fetch_add(1, std::sync::atomic::Ordering::Release);
                 }
                 let message = match checked {
                     Ok(()) => "Saved server address updated. Playback is unchanged.".to_owned(),

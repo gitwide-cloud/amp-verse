@@ -165,7 +165,7 @@ fn saved_hosts() -> Result<Vec<Host>, String> {
         })
         .collect())
 }
-fn probe_record(base: &str) -> Result<(Host,amp_core::server_registry::Server), String> {
+fn probe_record(base: &str) -> Result<(Host, amp_core::server_registry::Server), String> {
     let mut url = url::Url::parse(if base.contains("://") {
         base
     } else {
@@ -191,10 +191,10 @@ fn probe_record(base: &str) -> Result<(Host,amp_core::server_registry::Server), 
     };
     let status = Http::default().json(&public, "/api/status", false)?;
     let found = host(base.clone(), status.clone())?;
-    Ok((found,crate::saved_servers::library(&base, &status)?))
+    Ok((found, crate::saved_servers::library(&base, &status)?))
 }
-fn probe(base:&str) -> Result<Host,String> {
-    let (found,record)=probe_record(base)?;
+fn probe(base: &str) -> Result<Host, String> {
+    let (found, record) = probe_record(base)?;
     crate::saved_servers::remember(record)?;
     Ok(found)
 }
@@ -204,11 +204,13 @@ fn reconnect(authority: &Authority) -> Result<Authority, String> {
         .find(|server| server.id == authority.server && server.library_id == authority.library)
         .ok_or("Saved server was removed; choose a Library server")?;
     let base = selected.base.clone();
-    let (found,record) = probe_record(&base)?;
+    let (found, record) = probe_record(&base)?;
     if found.authority.server != authority.server || found.authority.library != authority.library {
         return Err("Library identity changed; password was not sent".into());
     }
-    if !crate::saved_servers::remember_current(&selected,record)? {return Err("Saved server changed while reconnecting; your latest choice was kept".into());}
+    if !crate::saved_servers::remember_current(&selected, record)? {
+        return Err("Saved server changed while reconnecting; your latest choice was kept".into());
+    }
     let mut repaired = authority.clone();
     repaired.base = base;
     Ok(repaired)
@@ -285,7 +287,7 @@ impl Remote {
         std::thread::spawn(move || {
             let result = (|| {
                 let verified = reconnect(&selected.authority)?;
-                let mut credential_saved=false;
+                let mut credential_saved = false;
                 crate::library_events::subscribe(&verified, cancel.clone(), |update| {
                     if cancel.is_cancelled() {
                         return;
@@ -293,10 +295,15 @@ impl Remote {
                     match update {
                         crate::library_events::Update::Documents(lists) => {
                             if !credential_saved {
-                                if let Err(error)=crate::playlist_sync_secret::remember_server(&verified.server,&verified.password) {
-                                    let _=tx.send(Event::Connected(epoch,Err(error)));cancel.cancel();return;
+                                if let Err(error) = crate::playlist_sync_secret::remember_server(
+                                    &verified.server,
+                                    &verified.password,
+                                ) {
+                                    let _ = tx.send(Event::Connected(epoch, Err(error)));
+                                    cancel.cancel();
+                                    return;
                                 }
-                                credential_saved=true;
+                                credential_saved = true;
                             }
                             online.store(true, Ordering::Release);
                             let _ = tx.send(Event::Connected(epoch, Ok((verified.clone(), lists))));
@@ -521,11 +528,18 @@ impl Remote {
         action
     }
     pub fn poll(&mut self) -> Option<Preview> {
-        if let Some(authority)=self.authority.as_ref()
-            && crate::saved_servers::all().is_ok_and(|servers|!servers.iter().any(|server|server.id==authority.server)) {
-            self.stream_cancel.cancel();self.online.store(false,Ordering::Release);
-            self.connection_epoch=self.connection_epoch.wrapping_add(1);self.authority=None;self.lists.clear();self.busy=false;
-            self.status="Saved server removed. Playing music and offline copies were kept.".into();
+        if let Some(authority) = self.authority.as_ref()
+            && crate::saved_servers::all()
+                .is_ok_and(|servers| !servers.iter().any(|server| server.id == authority.server))
+        {
+            self.stream_cancel.cancel();
+            self.online.store(false, Ordering::Release);
+            self.connection_epoch = self.connection_epoch.wrapping_add(1);
+            self.authority = None;
+            self.lists.clear();
+            self.busy = false;
+            self.status =
+                "Saved server removed. Playing music and offline copies were kept.".into();
         }
         let network = crate::saved_servers::network_version();
         if self.network_version != network && !self.busy {
@@ -768,6 +782,10 @@ impl Remote {
     }
     #[cfg(test)]
     pub(super) fn fixture_preview(&mut self, items: Vec<Item>) -> Preview {
+        crate::saved_servers::remember(crate::saved_servers::library(
+            "http://192.168.1.2:8787",
+            &serde_json::json!({"server_id":"fixture-server","library_id":"fixture-library"}),
+        ).unwrap()).unwrap();
         self.authority = Some(Authority {
             base: "http://192.168.1.2:8787".into(),
             server: "fixture-server".into(),
@@ -960,10 +978,21 @@ mod tests {
     use super::*;
     #[test]
     fn removed_server_never_reconnects_using_the_old_screen_address() {
-        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
-        let authority=Authority{base:format!("http://{}",listener.local_addr().unwrap()),server:"removed-library-regression".into(),library:"removed-collection".into(),password:"old-secret".into()};
-        let error=reconnect(&authority).err().expect("Removed server must not reconnect");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let authority = Authority {
+            base: format!("http://{}", listener.local_addr().unwrap()),
+            server: "removed-library-regression".into(),
+            library: "removed-collection".into(),
+            password: "old-secret".into(),
+        };
+        let error = reconnect(&authority)
+            .err()
+            .expect("Removed server must not reconnect");
         assert!(error.contains("removed"));
-        assert!(listener.accept().is_err(),"Do not probe an old per-screen address or send its password");
+        assert!(
+            listener.accept().is_err(),
+            "Do not probe an old per-screen address or send its password"
+        );
     }
 }

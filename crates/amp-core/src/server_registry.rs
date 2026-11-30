@@ -50,7 +50,9 @@ struct Document {
     servers: BTreeMap<String, Server>,
     selected: BTreeMap<Role, String>,
 }
-fn existing_registry_is_authoritative()->bool {true}
+fn existing_registry_is_authoritative() -> bool {
+    true
+}
 pub struct Registry {
     path: PathBuf,
     document: Document,
@@ -97,14 +99,22 @@ impl Registry {
             .cloned()
     }
     /// Import old Library pairing once. Removal must remain authoritative after restart.
-    pub fn import_legacy_library(&mut self, server: Option<Server>) -> Result<bool,String> {
-        if self.document.legacy_library_imported {return Ok(false);}
-        if let Some(server)=server && !self.document.selected.contains_key(&Role::Library) {
-            let id=server.id.clone();
-            if !self.document.servers.contains_key(&id) {self.remember(server)?;}
-            self.select(Role::Library,&id)?;
+    pub fn import_legacy_library(&mut self, server: Option<Server>) -> Result<bool, String> {
+        if self.document.legacy_library_imported {
+            return Ok(false);
         }
-        let mut next=self.document.clone();next.legacy_library_imported=true;self.commit(next)?;
+        if let Some(server) = server
+            && !self.document.selected.contains_key(&Role::Library)
+        {
+            let id = server.id.clone();
+            if !self.document.servers.contains_key(&id) {
+                self.remember(server)?;
+            }
+            self.select(Role::Library, &id)?;
+        }
+        let mut next = self.document.clone();
+        next.legacy_library_imported = true;
+        self.commit(next)?;
         Ok(true)
     }
     /// A delayed background reply cannot undo a user's removal or address edit.
@@ -318,28 +328,47 @@ mod tests {
     }
     #[test]
     fn old_library_pairing_imports_once_and_cannot_restore_removed_server_after_restart() {
-        let temp=tempfile::tempdir().unwrap();let path=temp.path().join("servers.json");
-        let mut registry=Registry::load(&path).unwrap();let legacy=server("office","http://office:8787");
-        assert!(registry.import_legacy_library(Some(legacy.clone())).unwrap());
-        assert_eq!(registry.selected(Role::Library).unwrap().id,"office");
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("servers.json");
+        let mut registry = Registry::load(&path).unwrap();
+        let legacy = server("office", "http://office:8787");
+        assert!(
+            registry
+                .import_legacy_library(Some(legacy.clone()))
+                .unwrap()
+        );
+        assert_eq!(registry.selected(Role::Library).unwrap().id, "office");
         registry.remove("office").unwrap();
-        let mut restarted=Registry::load(&path).unwrap();
+        let mut restarted = Registry::load(&path).unwrap();
         assert!(!restarted.import_legacy_library(Some(legacy)).unwrap());
-        assert!(restarted.all().is_empty());assert!(restarted.selected(Role::Library).is_none());
+        assert!(restarted.all().is_empty());
+        assert!(restarted.selected(Role::Library).is_none());
     }
     #[test]
     fn legacy_import_never_overrides_a_new_selected_library() {
-        let temp=tempfile::tempdir().unwrap();let mut registry=Registry::load(&temp.path().join("servers.json")).unwrap();
-        registry.remember(server("sager","http://sager:8790")).unwrap();registry.select(Role::Library,"sager").unwrap();
-        registry.import_legacy_library(Some(server("office","http://office:8787"))).unwrap();
-        assert_eq!(registry.selected(Role::Library).unwrap().id,"sager");assert_eq!(registry.all().len(),1);
+        let temp = tempfile::tempdir().unwrap();
+        let mut registry = Registry::load(&temp.path().join("servers.json")).unwrap();
+        registry
+            .remember(server("sager", "http://sager:8790"))
+            .unwrap();
+        registry.select(Role::Library, "sager").unwrap();
+        registry
+            .import_legacy_library(Some(server("office", "http://office:8787")))
+            .unwrap();
+        assert_eq!(registry.selected(Role::Library).unwrap().id, "sager");
+        assert_eq!(registry.all().len(), 1);
     }
     #[test]
     fn existing_registry_without_migration_marker_cannot_revive_old_pairing() {
-        let temp=tempfile::tempdir().unwrap();let path=temp.path().join("servers.json");
-        std::fs::write(&path,r#"{"version":1,"servers":{},"selected":{}}"#).unwrap();
-        let mut registry=Registry::load(&path).unwrap();
-        assert!(!registry.import_legacy_library(Some(server("office","http://office:8787"))).unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("servers.json");
+        std::fs::write(&path, r#"{"version":1,"servers":{},"selected":{}}"#).unwrap();
+        let mut registry = Registry::load(&path).unwrap();
+        assert!(
+            !registry
+                .import_legacy_library(Some(server("office", "http://office:8787")))
+                .unwrap()
+        );
         assert!(registry.all().is_empty());
     }
 }
