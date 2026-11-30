@@ -8,6 +8,26 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void largeOfflinePlaylistKeepsAllSongsAndAnalysisWithoutCursorWindowLimit()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File folder=new File(context.getCacheDir(),"large-offline-"+UUID.randomUUID());assertTrue(folder.mkdir());
+        File audio=new File(folder,"kept.wav");java.nio.file.Files.write(audio.toPath(),new byte[]{1,2,3,4});
+        char[] waveform=new char[6144];Arrays.fill(waveform,'x');String data=new String(waveform)+" 🎧 Música 日本語";
+        JSONArray entries=new JSONArray();
+        for(int i=0;i<497;i++)entries.put(new JSONObject().put("file","kept.wav").put("media_id","song-"+i).put("title","Track "+i).put("preparation",new JSONObject().put("waveform",data).put("cue_in",i)));
+        String document=new JSONObject().put("items",entries).toString();assertTrue(document.length()>3_000_000);
+        File db=new File(folder,"ampdj/catalog.ampdb");
+        try {
+            CatalogStore.put(db,"offline-playlist",document);
+            assertEquals(document,CatalogStore.get(db,"offline-playlist"));
+            assertNull(CatalogStore.get(db,"absent"));
+            List<MediaItem> songs=RadioOffline.items(folder);assertEquals(497,songs.size());
+            assertEquals("song-496",songs.get(496).mediaId);
+            assertEquals(data,new JSONObject(songs.get(496).mediaMetadata.extras.getString("amp-preparation")).getString("waveform"));
+            assertArrayEquals(new byte[]{1,2,3,4},java.nio.file.Files.readAllBytes(audio.toPath()));
+            CatalogStore.put(db,"empty","");assertEquals("",CatalogStore.get(db,"empty"));
+        } finally {try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(folder.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());}}
+    }
     @Test public void oldJsonIsRetiredOnlyAfterVerifiedLocalCopy()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File folder=new File(context.getCacheDir(),"migration-"+UUID.randomUUID());File track=new File(folder,"ampdj/tracks/song.wav.json");track.getParentFile().mkdirs();
