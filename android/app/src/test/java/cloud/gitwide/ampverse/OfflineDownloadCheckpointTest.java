@@ -27,7 +27,7 @@ public class OfflineDownloadCheckpointTest {
   OfflineDownloadCheckpoint complete=OfflineDownloadCheckpoint.open(root,pointer,SELECTION,1);add(complete,0);File published=new File(root,"library-completed");Files.move(complete.stage.toPath(),published.toPath());complete.finish(published);assertFalse(pointer.exists());assertFalse(new File(published,".resume").exists());assertEquals(1,published.listFiles((d,n)->n.startsWith("track-")).length);assertTrue(retained.exists());
  }
  @Test public void pointerCannotEscapeTheDownloadRoot()throws Exception{
-  File root=Files.createTempDirectory("offline-path-").toFile(),pointer=new File(root,"index.json");Files.writeString(pointer.toPath(),new JSONObject().put("folder","../other-audio").put("count",4).put("total",6).toString());
+  File root=Files.createTempDirectory("offline-path-").toFile(),pointer=new File(root,"index.json");Files.write(pointer.toPath(),new JSONObject().put("folder","../other-audio").put("count",4).put("total",6).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
   try{OfflineDownloadCheckpoint.discard(root,pointer);fail();}catch(IOException expected){assertTrue(expected.getMessage().contains("folder is invalid"));}
  }
 }
