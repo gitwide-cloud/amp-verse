@@ -186,7 +186,7 @@ impl Player {
         ui.horizontal_top(|ui| {
              cards::panel(ui, |ui| {ui.set_width(nav_width);ui.set_min_height((height-66.).max(220.));
                 egui::ScrollArea::vertical().id_salt("library-navigation").max_height((height-180.).max(160.)).show(ui,|ui|{
-                for (page,icon,title) in [(0,icons::Icon::Folder,"Library"),(1,icons::Icon::Layers,"Smart Playlists"),(2,icons::Icon::List,"Playlists"),(3,icons::Icon::Device,"Devices"),(4,icons::Icon::History,"History"),(5,icons::Icon::Folder,"Sources"),(6,icons::Icon::Analyze,"Analyze Music"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(8,icons::Icon::Folder,"Organise library"),(9,icons::Icon::List,"Tags & artwork")] {
+                for (page,icon,title) in [(0,icons::Icon::Folder,"Library"),(1,icons::Icon::Layers,"Smart Playlists"),(2,icons::Icon::List,"Playlists"),(12,icons::Icon::Device,"Server playlists"),(3,icons::Icon::Device,"Devices"),(4,icons::Icon::History,"History"),(5,icons::Icon::Folder,"Sources"),(6,icons::Icon::Analyze,"Analyze Music"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(8,icons::Icon::Folder,"Organise library"),(9,icons::Icon::List,"Tags & artwork")] {
                     if cards::navigation(ui,icon,title,self.library_page==page,nav_width).clicked(){self.library_page=page;}
                 }
                 });
@@ -204,7 +204,8 @@ impl Player {
                 match self.library_page {
                     0 => self.organized_music(ui,height),
                     1 => self.organized_smart(ui,height),
-                    2 => {if ui.button("Server Library · online playlists & offline copies").clicked(){self.server_library_window=true;}self.organized_playlists(ui,(height-40.).max(180.));},
+                    2 => {self.playlist_locations(ui);self.organized_playlists(ui,(height-48.).max(180.));},
+                    12 => self.organized_server_playlists(ui,height),
                     3 => {egui::ScrollArea::vertical().max_height(height-50.).show(ui,|ui| {self.remote_access_button(ui);ui.weak("Control Player / DJ from Android or a web browser; open Cast and song requests.");ui.separator();if self.outputs.show(ui,blocked) {
                         let prepared=self.loaded;
                         self.audio=None;self.right_sample_audio=None;
@@ -213,7 +214,7 @@ impl Player {
                     }
                     ui.separator();self.controllers.show(ui);ui.separator();ui.heading("AMP Cast devices");self.cast.show(ui, &self.root, self.library.is_some());});},
                     4 => {ui.heading("Playback history");ui.weak("Tracks started by this desktop session. A start does not mean the full track was played.");egui::ScrollArea::vertical().max_height(height-80.).show(ui,|ui|{for (deck,title) in self.playback_history.iter().rev(){ui.label(format!("Deck {}    {title}",deck+1));}if self.playback_history.is_empty(){ui.weak("Play a song to begin your session history.");}});},
-                    5 => {egui::ScrollArea::vertical().id_salt("library-sources").max_height((height-50.).max(180.)).show(ui,|ui|{self.remote_library_ui(ui);ui.separator();self.playlist_sync.show(ui,self.server_library.sync_candidate(),&self.root);ui.separator();ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);});},
+                    5 => {egui::ScrollArea::vertical().id_salt("library-sources").max_height((height-50.).max(180.)).show(ui,|ui|{if ui.button("Server playlists & sync").clicked(){self.library_page=12;}ui.weak("Browse server music, stream playlists and manage sync in Server playlists.");ui.separator();ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);});},
                     7 => self.library_equalizer(ui),
                     9 => {if self.selected.is_none() && self.library.as_ref().is_some_and(|l|!l.tracks.is_empty()){self.selected=Some(0);}egui::ScrollArea::vertical().id_salt("tags-artwork-page").max_height((height-60.).max(180.)).show(ui,|ui|{
                         self.lookup.batch_controls(ui,&self.root,self.library.as_ref());
@@ -340,9 +341,50 @@ impl Player {
         }
         ui.label(&self.status);
     }
+    fn playlist_locations(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(self.library_page == 2, "On this computer")
+                .clicked()
+            {
+                self.library_page = 2;
+            }
+            if ui
+                .selectable_label(self.library_page == 12, "Server playlists & sync")
+                .clicked()
+            {
+                self.library_page = 12;
+            }
+        });
+        ui.add_space(10.);
+    }
+    fn organized_server_playlists(&mut self, ui: &mut egui::Ui, height: f32) {
+        self.playlist_locations(ui);
+        ui.heading("Server playlists & sync");
+        ui.weak("Browse your home servers. Play or mix here, or save music for offline use.");
+        ui.add_space(12.);
+        egui::ScrollArea::vertical()
+            .id_salt("library-server-playlists")
+            .max_height((height - 100.).max(160.))
+            .show(ui, |ui| {
+                cards::panel(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.playlist_sync
+                        .show(ui, self.server_library.sync_candidate(), &self.root);
+                });
+                ui.add_space(12.);
+                cards::panel(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.remote_library_ui(ui);
+                });
+            });
+    }
     fn organized_smart(&mut self, ui: &mut egui::Ui, height: f32) {
         ui.heading("Smart Playlists");
-        ui.weak("Choose music. Choose a style. Save.");
+        ui.weak("Create a playlist from your music and saved rules.");
+        if ui.button("Browse server playlists & sync").clicked() {
+            self.library_page = 12;
+        }
         let selected_prep = self.show_editor.selected_id().map(str::to_owned);
         if ui
             .add_enabled(
@@ -1268,7 +1310,8 @@ impl Player {
     }
     fn organized_analysis(&mut self, ui: &mut egui::Ui) {
         ui.heading("Analyze Music");
-        ui.weak("Prepare BPM, key, beatgrids, waveforms and cue suggestions.");
+        ui.weak("Prepare your music for mixing: tempo, key, waveforms and suggested cues.");
+        ui.weak(format!("Music folder: {}", self.root.display()));
         ui.add_space(18.);
         let (total, analyzed, excluded) = self
             .preparer
@@ -1306,11 +1349,11 @@ impl Player {
             if total > 0 {
                 ui.add(
                     egui::ProgressBar::new(done as f32 / total as f32)
-                        .text(format!("{done} / {total} jobs finished")),
+                        .text(format!("{done} / {total} songs processed")),
                 );
             }
             ui.weak(format!(
-                "{} failed jobs. Deferred claims do not count as finished.",
+                "{} songs need another attempt. Songs waiting on another device stay pending.",
                 self.preparer.failed()
             ));
             ui.label(if self.preparer.status.is_empty() {

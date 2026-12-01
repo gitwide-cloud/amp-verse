@@ -51,6 +51,7 @@ pub struct Remote {
     hosts: Vec<Host>,
     authority: Option<Authority>,
     lists: Vec<Value>,
+    query: String,
     preview: Option<Preview>,
     pub status: String,
     busy: bool,
@@ -87,6 +88,7 @@ impl Default for Remote {
             hosts: saved_hosts().unwrap_or_default(),
             authority: None,
             lists: Vec::new(),
+            query: String::new(),
             preview: None,
             status: String::new(),
             busy: false,
@@ -385,7 +387,7 @@ impl Remote {
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
-        ui.heading("Server Library");
+        ui.heading("Your servers");
         if self.authority.is_some()
             && !self.online.load(Ordering::Acquire)
             && !self.busy
@@ -400,9 +402,9 @@ impl Remote {
                 name: String::new(),
             });
         }
-        ui.weak("Saved playlists and original songs play or mix on this device. Browsing never starts a server station.");
+        ui.weak("Choose a server to browse its playlists. Playback happens on this computer.");
         if ui
-            .add_enabled(!self.busy, egui::Button::new("Find Library servers"))
+            .add_enabled(!self.busy, egui::Button::new("Find servers"))
             .clicked()
         {
             self.discover();
@@ -429,14 +431,14 @@ impl Remote {
                     "Open Library"
                 });
                 if ui
-                    .add_enabled(!self.busy, egui::Button::new("Connect Library"))
+                    .add_enabled(!self.busy, egui::Button::new("Browse playlists"))
                     .clicked()
                 {
                     self.connect(h);
                 }
             });
         }
-        egui::CollapsingHeader::new("Library connection settings")
+        egui::CollapsingHeader::new("Connect by address")
             .open(self.settings_open.then_some(true))
             .show(ui, |ui| {
                 ui.text_edit_singleline(&mut self.address);
@@ -457,45 +459,82 @@ impl Remote {
                     });
                 }
             });
+        ui.add_space(12.);
+        ui.separator();
+        ui.heading("Server playlists");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text("Search server playlists…")
+                .desired_width(ui.available_width().min(420.)),
+        );
+        let query = self.query.trim().to_lowercase();
+        if self.lists.is_empty() {
+            ui.weak(if self.busy {
+                "Loading playlists…"
+            } else if self.authority.is_none() {
+                "Choose a server above to see its playlists."
+            } else {
+                "No shared playlists yet. Save a playlist on your server to see it here."
+            });
+        }
+        let mut visible = 0;
         for list in self.lists.clone() {
             let name = list["document"]["name"]
                 .as_str()
                 .unwrap_or("Saved playlist");
+            if !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            visible += 1;
             let id = list["document_id"].as_str().unwrap_or("");
-            ui.horizontal_wrapped(|ui| {
-                ui.label(name);
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new("Preview"))
-                    .clicked()
-                {
-                    self.request_preview(id.into(), name.into());
-                }
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new("Download offline…"))
-                    .clicked()
-                    && let Some(destination) = rfd::FileDialog::new()
-                        .set_title("Save an independent offline Library playlist")
-                        .pick_folder()
-                    && let Some(a) = self.authority.clone()
-                {
-                    self.busy = true;
-                    let tx = self.tx.clone();
-                    let id = id.to_owned();
-                    let name = name.to_owned();
-                    std::thread::spawn(move || {
-                        let result =
-                            Cache::save_offline(&Http::default(), &a, &id, &name, &destination);
-                        let _ = tx.send(Event::Offline(result));
-                    });
-                }
+            crate::organized_library::cards::panel(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(egui::RichText::new(name).size(19.).strong());
+                ui.weak("SERVER · stream to Player or DJ, or keep an offline copy");
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.busy,
+                            egui::Button::new("Open playlist").min_size(egui::vec2(120., 36.)),
+                        )
+                        .clicked()
+                    {
+                        self.request_preview(id.into(), name.into());
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.busy,
+                            egui::Button::new("Download offline…").min_size(egui::vec2(140., 36.)),
+                        )
+                        .clicked()
+                        && let Some(destination) = rfd::FileDialog::new()
+                            .set_title("Save an independent offline Library playlist")
+                            .pick_folder()
+                        && let Some(a) = self.authority.clone()
+                    {
+                        self.busy = true;
+                        let tx = self.tx.clone();
+                        let id = id.to_owned();
+                        let name = name.to_owned();
+                        std::thread::spawn(move || {
+                            let result =
+                                Cache::save_offline(&Http::default(), &a, &id, &name, &destination);
+                            let _ = tx.send(Event::Offline(result));
+                        });
+                    }
+                });
             });
+            ui.add_space(8.);
+        }
+        if visible == 0 && !self.lists.is_empty() {
+            ui.weak("No playlists match your search.");
         }
         let mut action = None;
         if let Some(preview) = &self.preview {
             ui.separator();
             ui.strong(&preview.name);
             ui.label(format!(
-                "{} song occurrences · local playback",
+                "{} songs · play on this computer",
                 preview.paths.len()
             ));
             egui::ScrollArea::vertical()
@@ -516,7 +555,7 @@ impl Remote {
                     action = Some(Destination::Dj);
                 }
             });
-            ui.weak("Loads the selected playlist ready on this device. Press Play when ready; current audio is kept while songs buffer.");
+            ui.weak("Choose Player for normal listening or DJ for mixing. Press Play when you are ready.");
         }
         if !self.failures.is_empty() && ui.button("Retry unavailable Library songs").clicked() {
             self.failures.clear();
@@ -524,7 +563,9 @@ impl Remote {
         if self.busy || !self.pending.is_empty() {
             ui.spinner();
         }
-        ui.label(&self.status);
+        if !self.status.is_empty() {
+            ui.weak(&self.status);
+        }
         action
     }
     pub fn poll(&mut self) -> Option<Preview> {
@@ -980,6 +1021,60 @@ impl Drop for Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn server_cards_search_and_empty_states_fit_without_starting_playback() {
+        fn collect(shape: &egui::Shape, text: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(s) => text.push(s.galley.text().into()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, text)),
+                _ => {}
+            }
+        }
+        for width in [380., 760., 1200.] {
+            let ctx = egui::Context::default();
+            let mut remote = Remote::default();
+            remote.lists = vec![
+                serde_json::json!({"document_id":"edm","document":{"name":"EDM evening mix"}}),
+                serde_json::json!({"document_id":"chill","document":{"name":"Quiet Sunday"}}),
+            ];
+            for query in ["", "eDm", "not present"] {
+                remote.query = query.into();
+                let mut right = 0.;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 1500.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        assert!(remote.show(ui).is_none());
+                        right = ui.min_rect().right();
+                    },
+                );
+                output.textures_delta.clear();
+                assert!(right <= width + 1., "overflow {right} at {width}");
+                assert!(
+                    !remote.busy,
+                    "Rendering must not start downloads or connections"
+                );
+                assert!(remote.preview.is_none());
+                let mut text = Vec::new();
+                for shape in output.shapes {
+                    collect(&shape.shape, &mut text);
+                }
+                let has = |label: &str| text.iter().any(|s| s == label);
+                assert!(has("Server playlists"));
+                assert_eq!(has("EDM evening mix"), query != "not present");
+                assert_eq!(has("Quiet Sunday"), query.is_empty());
+                assert_eq!(
+                    has("No playlists match your search."),
+                    query == "not present"
+                );
+            }
+        }
+    }
     #[test]
     fn removed_server_never_reconnects_using_the_old_screen_address() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

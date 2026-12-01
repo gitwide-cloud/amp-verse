@@ -1019,15 +1019,17 @@ impl Client {
                 self.dirty = false;
                 self.spawn(move || run_binding(follow_selection(binding, &authority)?, true));
             } else {
-                self.status = "Playlist sync paused: choose the paired music library".into();
+                self.status =
+                    "Sync paused: select the same music library used by this server in Sources."
+                        .into();
             }
         }
         refreshed
     }
     pub fn show(&mut self, ui: &mut eframe::egui::Ui, candidate: Option<Candidate>, root: &Path) {
         ui.separator();
-        ui.strong("Live saved-playlist sync");
-        ui.label("Uses the Library server selected in Sources. Keeps playback and unsaved edits unchanged. Deletions are not synchronized.");
+        ui.strong("Playlist sync");
+        ui.label("Keep saved playlists in step with the selected server. Your current music and unsaved edits stay as they are. Deleted playlists are not removed from other devices.");
         if self.binding.is_some() {
             if ui
                 .add_enabled(
@@ -1049,7 +1051,7 @@ impl Client {
             if ui
                 .add_enabled(
                     self.pending.is_none() && !root.as_os_str().is_empty(),
-                    eframe::egui::Button::new("Enable sync with this Library server"),
+                    eframe::egui::Button::new("Enable playlist sync"),
                 )
                 .clicked()
             {

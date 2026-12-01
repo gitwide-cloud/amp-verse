@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-pub(super) fn panel<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(crate) fn panel<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = theme::current(ui.ctx()).palette();
     egui::Frame::new()
         .fill(p.surface)

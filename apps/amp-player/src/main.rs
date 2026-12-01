@@ -4321,6 +4321,9 @@ fn main() -> eframe::Result {
     if player.screenshot_view == "v1-playlists" {
         player.library_page = 2;
     }
+    if player.screenshot_view == "v1-server-playlists" {
+        player.library_page = 12;
+    }
     if player.screenshot_view.is_empty() {
         player.recovery = session::Recovery::open(&player.root);
     }
