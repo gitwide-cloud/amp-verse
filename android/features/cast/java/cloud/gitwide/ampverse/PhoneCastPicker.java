@@ -36,7 +36,7 @@ public final class PhoneCastPicker {
     }
     private String stream()throws Exception{return PlaybackService.startPhoneSpeakerStream(address(activity));}
     private void google(){try{
-        String url=stream();activity.startActivity(new Intent(activity,GoogleCastActivity.class).putExtra("stream",url).putExtra("title","AMP Verse · "+(PlaybackService.owner().equals("dj")?"Phone DJ mix":"Phone Player")).putExtra("phone_master",true));dialog.dismiss();
+        String url=stream();activity.startActivity(new Intent(activity,GoogleCastActivity.class).putExtra("stream",url).putExtra("title","AMP Verse · "+(PlaybackService.owner().equals("dj")?"Phone DJ mix":"Phone Player")).putExtra("phone_master",true).putExtra("phone_master_stop",new android.os.ResultReceiver(new android.os.Handler(android.os.Looper.getMainLooper())){@Override protected void onReceiveResult(int code,android.os.Bundle data){PlaybackService.stopPhoneBroadcast();}}));dialog.dismiss();
     }catch(Exception error){fail(error);}}
     private void dlna(){status.setText("Looking for DLNA speakers and TVs…");final long request=++generation;
         work(()->{List<DlnaOutput.Receiver> found=DlnaOutput.discover();activity.runOnUiThread(()->{

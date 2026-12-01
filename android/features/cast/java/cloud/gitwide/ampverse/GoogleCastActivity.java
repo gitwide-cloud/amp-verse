@@ -40,7 +40,7 @@ public final class GoogleCastActivity extends AppCompatActivity {
         public void onSessionStarted(CastSession s,String id){play();}
         public void onSessionStartFailed(CastSession s,int code){status.setText("Speaker connection failed: "+code);}
         public void onSessionEnding(CastSession s){}
-        public void onSessionEnded(CastSession s,int code){observe(null);if(getIntent().getBooleanExtra("phone_master",false))PlaybackService.stopPhoneBroadcast();status.setText("Casting stopped");}
+        public void onSessionEnded(CastSession s,int code){observe(null);if(getIntent().getBooleanExtra("phone_master",false))stopPhoneMaster();status.setText("Casting stopped");}
         public void onSessionResuming(CastSession s,String id){status.setText("Reconnecting to speaker...");}
         public void onSessionResumed(CastSession s,boolean suspended){observe(s);showPlayback();}
         public void onSessionResumeFailed(CastSession s,int code){status.setText("Speaker reconnect failed: "+code);}
@@ -63,10 +63,11 @@ public final class GoogleCastActivity extends AppCompatActivity {
             android.content.Context pickerContext=new android.view.ContextThemeWrapper(this,light?androidx.appcompat.R.style.Theme_AppCompat_Light:androidx.appcompat.R.style.Theme_AppCompat);
             MediaRouteButton route=new MediaRouteButton(pickerContext);route.setContentDescription("Choose Google Cast speaker");content.addView(route,new LinearLayout.LayoutParams(pad*3,pad*3));CastButtonFactory.setUpMediaRouteButton(this,route);
             Button play=button();play.setText("Play on speaker");content.addView(play);play.setOnClickListener(v->play());
-            Button stop=button();stop.setText("Stop casting");content.addView(stop);stop.setOnClickListener(v->{if(getIntent().getBooleanExtra("phone_master",false))PlaybackService.stopPhoneBroadcast();SessionManager manager=CastContext.getSharedInstance(this).getSessionManager();if(manager.getCurrentCastSession()==null){status.setText("No Google Cast session is active.");return;}manager.endCurrentSession(true);status.setText("Stopping Google Cast session…");});
+            Button stop=button();stop.setText("Stop casting");content.addView(stop);stop.setOnClickListener(v->{if(getIntent().getBooleanExtra("phone_master",false))stopPhoneMaster();SessionManager manager=CastContext.getSharedInstance(this).getSessionManager();if(manager.getCurrentCastSession()==null){status.setText("No Google Cast session is active.");return;}manager.endCurrentSession(true);status.setText("Stopping Google Cast session…");});
         } catch(Exception error){status.setText("Google Cast is unavailable: "+error.getMessage());}
         Button back=button();back.setText("Back to AMP Verse");content.addView(back);back.setOnClickListener(v->finish());
     }
+    private void stopPhoneMaster(){android.os.ResultReceiver source=getIntent().getParcelableExtra("phone_master_stop");if(source!=null)source.send(0,null);}
     private Button button(){Button button=new Button(this);button.setAllCaps(false);button.setMinHeight((int)(48*getResources().getDisplayMetrics().density));button.setTextColor(colors.text);button.setBackground(Chrome.button(colors,false));return button;}
     private void play(){
         try {
