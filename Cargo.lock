@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "amp-cast"
-version = "1.1.0-rc.29"
+version = "1.1.0-rc.30"
 dependencies = [
  "amp-core",
  "amp-updater",
@@ -125,10 +125,11 @@ dependencies = [
 
 [[package]]
 name = "amp-player"
-version = "1.1.0-rc.29"
+version = "1.1.0-rc.30"
 dependencies = [
  "amp-cast",
  "amp-core",
+ "amp-plugin",
  "amp-updater",
  "axum",
  "cc",
@@ -160,6 +161,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "amp-plugin"
+version = "1.1.0-rc.30"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "amp-stem-worker"
 version = "0.1.0"
 dependencies = [
@@ -179,7 +188,7 @@ version = "1.0.22"
 
 [[package]]
 name = "amp-updater"
-version = "1.1.0-rc.29"
+version = "1.1.0-rc.30"
 dependencies = [
  "libc",
  "serde",

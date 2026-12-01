@@ -2,7 +2,7 @@
 
 Added 2026-11-30 from the user-supplied design.
 
-**Design status:** supplied as decided. **Implementation status:** specification only; no general third-party runtime, sandbox, dynamic navigation, or sideloading implementation is introduced by this document. The source sketches below are not compiling SDK code. Existing packaged components continue to use their current installers and activation rules.
+**Design status:** supplied as decided. **Implementation status:** the first Windows/Linux process host is implemented in source, with local package installation, reviewed grants, declarative UI, module navigation, bounded replies and separate persisted state. See [the implemented protocol and limits](PLUGIN_DEVELOPMENT.md). WebAssembly, Android loading, independent docking nodes and the wider broker capability vocabulary remain unimplemented. The original sketches below remain design history, not a complete SDK reference.
 
 The supplied contract follows. Its target architecture supersedes the older catalog-only design; it does not describe capabilities already shipped in the application. The implementation review at the end records issues that must be resolved before treating its security and compatibility claims as guarantees.
 

@@ -12,14 +12,10 @@ pub fn path() -> Option<PathBuf> {
     std::env::var_os("AMP_ENGINE_EXE")
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::current_exe().ok().and_then(|p| {
-                p.parent().map(|p| {
-                    p.join("addons").join(if cfg!(windows) {
-                        "amp-engine.exe"
-                    } else {
-                        "amp-engine"
-                    })
-                })
+            crate::addon_root::winner(if cfg!(windows) {
+                "amp-engine.exe"
+            } else {
+                "amp-engine"
             })
         })
         .filter(|p| p.is_file())

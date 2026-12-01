@@ -106,9 +106,7 @@ fn verified_cuda_module(directory: &std::path::Path) -> bool {
 }
 impl Config {
     fn environment() -> Result<Self, String> {
-        let module = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|p| p.join("addons").join("stems-live")));
+        let module = crate::addon_root::winner("stems-live");
         let bundled_worker = module
             .as_ref()
             .map(|p| {
@@ -139,10 +137,7 @@ impl Config {
             .or_else(|| module.as_ref().map(|p| p.join("scnet.int8.onnx")))
             .filter(|p| p.is_absolute() && p.is_file())
             .ok_or("The live stem model is not installed")?;
-        let gpu_module = module
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(|p| p.join("stems-cuda"));
+        let gpu_module = crate::addon_root::winner("stems-cuda");
         let verified_gpu = gpu_module.as_ref().filter(|p| verified_cuda_module(p));
         let provider = std::env::var("AMP_ONNX_PROVIDER").unwrap_or_else(|_| {
             if native {

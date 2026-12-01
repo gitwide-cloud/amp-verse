@@ -1,0 +1,12 @@
+{
+  "id": "amp-community-tuner",
+  "name": "Community module example",
+  "version": "0.1.0",
+  "publisher": {"name": "AMP Verse contributors", "key": null},
+  "host_api": {"min": 2, "max": 2},
+  "kind": "optional",
+  "entry": {"title": "Community example", "icon": "tuner", "order": 60},
+  "capabilities": [],
+  "runtime": {"type": "process", "exec": "bin/tuner", "args": []},
+  "state_schema": 1
+}

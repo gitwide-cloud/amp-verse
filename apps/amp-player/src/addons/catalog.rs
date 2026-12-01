@@ -1,5 +1,5 @@
 use super::ENTRIES;
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
 pub(super) struct Local {
@@ -12,9 +12,9 @@ pub(super) struct Release {
     pub notes: String,
     pub url: String,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Catalog {
-    pub releases: [Option<Release>; 8],
+    pub releases: Vec<Option<Release>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -44,13 +44,13 @@ impl Filter {
             Self::Available => "Available",
         }
     }
-    pub fn matches(self, index: usize, local: &Local, update: bool, new: bool) -> bool {
+    pub fn matches(self, kind: amp_plugin::Kind, local: &Local, update: bool, new: bool) -> bool {
         match self {
             Self::All => true,
             Self::Installed => local.installed,
             Self::Updates => update,
             Self::New => new,
-            Self::Optional => index >= 5,
+            Self::Optional => kind == amp_plugin::Kind::Optional,
             Self::Available => !local.installed,
         }
     }
@@ -72,34 +72,44 @@ pub(super) fn update(local: &Local, release: Option<&Release>) -> bool {
             .zip(release)
             .is_some_and(|(v, r)| newer(&r.version, v))
 }
-pub(super) fn inventory() -> [Local; 8] {
-    let mut local = std::array::from_fn(|_| Local::default());
-    for i in [0, 1, 2, 4] {
+pub(super) struct Snapshot {
+    pub local: Vec<Local>,
+    pub podcast: Result<Option<crate::podcast_plugin::Package>, String>,
+    pub podcast_enabled: bool,
+}
+pub(super) fn inventory() -> Snapshot {
+    let mut local = vec![Local::default(); ENTRIES.len()];
+    for (i, _) in ENTRIES
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == amp_plugin::Kind::Included)
+    {
         local[i] = Local {
             installed: true,
             version: Some(env!("CARGO_PKG_VERSION").into()),
         };
     }
-    let root = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    local[3].installed = root.as_ref().is_some_and(|r| {
-        r.join(if cfg!(windows) {
-            "amp-cast.exe"
-        } else {
-            "amp-cast"
-        })
-        .is_file()
-    });
+    local[3].installed = crate::addon_root::beside_exe(if cfg!(windows) {
+        "amp-cast.exe"
+    } else {
+        "amp-cast"
+    })
+    .is_some_and(|p| p.is_file());
     local[5].installed = crate::engine::path().is_some();
     local[6].installed = crate::onnx_stem_worker::configured();
-    local[7].installed = crate::podcast_plugin::installed();
-    local[7].version = root
+    let podcast = crate::podcast_plugin::package().map_err(|e| e.to_string());
+    local[7].installed = matches!(&podcast, Ok(Some(_)));
+    local[7].version = podcast
         .as_ref()
-        .and_then(|r| std::fs::read(r.join("addons/amp-podcasts.ampplugin")).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v["version"].as_str().map(str::to_owned));
-    local
+        .ok()
+        .and_then(|p| p.as_ref())
+        .map(|p| p.version.clone());
+    let podcast_enabled = local[7].installed && crate::podcast_plugin::preference_enabled();
+    Snapshot {
+        local,
+        podcast,
+        podcast_enabled,
+    }
 }
 pub(super) fn seen() -> BTreeSet<String> {
     let all = ENTRIES.iter().map(|e| e.id.to_owned()).collect();
@@ -136,10 +146,13 @@ pub(super) fn save_seen(seen: &BTreeSet<String>) {
 const DOWNLOADS: &str = "https://github.com/gitwide-cloud/amp-verse/releases/download/";
 fn asset<'a>(r: &'a serde_json::Value, name: &str) -> Option<&'a str> {
     let tag = r["tag_name"].as_str()?;
-    r["assets"]
-        .as_array()?
-        .iter()
-        .find(|a| a["name"] == name && a["state"] == "uploaded")
+    let mut matching = r["assets"].as_array()?.iter().filter(|a| a["name"] == name);
+    let first = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    Some(first)
+        .filter(|a| a["state"] == "uploaded")
         .and_then(|a| a["browser_download_url"].as_str())
         .filter(|u| *u == format!("{DOWNLOADS}{tag}/{name}"))
 }
@@ -165,7 +178,11 @@ pub(super) fn fetch() -> Result<Catalog, String> {
         })
         .collect::<Vec<_>>();
     releases.sort_by_key(|r| {
-        std::cmp::Reverse(amp_updater::release::version(r["tag_name"].as_str().unwrap()).unwrap())
+        std::cmp::Reverse(
+            r["tag_name"]
+                .as_str()
+                .and_then(|t| amp_updater::release::version(t).ok()),
+        )
     });
     let mut result = Catalog::default();
     for r in releases {
@@ -204,7 +221,11 @@ pub(super) fn fetch() -> Result<Catalog, String> {
                     ))
                     .is_some_and(crate::update_package::valid_package)
             {
-                for i in [0, 1, 2, 4] {
+                for (i, _) in ENTRIES
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.kind == amp_plugin::Kind::Included)
+                {
                     result.releases[i] = Some(info.clone());
                 }
             }
@@ -239,6 +260,14 @@ pub(super) fn fetch() -> Result<Catalog, String> {
     }
     Ok(result)
 }
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            releases: vec![None; ENTRIES.len()],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,11 +302,11 @@ mod tests {
             installed: true,
             version: None,
         };
-        assert!(Filter::Installed.matches(5, &l, false, false));
-        assert!(!Filter::Updates.matches(5, &l, false, false));
-        assert!(!Filter::New.matches(5, &l, false, false));
-        assert!(!Filter::Available.matches(5, &l, false, false));
-        assert!(Filter::Optional.matches(5, &l, false, false));
+        assert!(Filter::Installed.matches(amp_plugin::Kind::Optional, &l, false, false));
+        assert!(!Filter::Updates.matches(amp_plugin::Kind::Optional, &l, false, false));
+        assert!(!Filter::New.matches(amp_plugin::Kind::Optional, &l, false, false));
+        assert!(!Filter::Available.matches(amp_plugin::Kind::Optional, &l, false, false));
+        assert!(Filter::Optional.matches(amp_plugin::Kind::Optional, &l, false, false));
     }
     #[test]
     fn release_asset_must_be_uploaded_and_from_this_repository() {

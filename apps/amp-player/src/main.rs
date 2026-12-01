@@ -6,6 +6,7 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+mod addon_root;
 mod addons;
 mod app_update;
 mod audio_output;
@@ -53,6 +54,7 @@ mod receiver_process;
 mod startup_index;
 mod station_receiver;
 mod stem_capability;
+mod third_party;
 use dj_engine as mixer;
 #[path = "performance.rs"]
 mod dj_logic;
@@ -439,6 +441,13 @@ impl Player {
         if self.workspace.rendering {
             return;
         }
+        let plugin_entries = self.addons.plugins.entries();
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique("third-party-module-entries"),
+                plugin_entries,
+            )
+        });
         let action = skin::heading(ui, title, purple);
         self.activate(ui, action);
         self.remote_access_window(ui.ctx());
@@ -466,6 +475,9 @@ impl Player {
         }
     }
     fn activate(&mut self, ui: &mut egui::Ui, module: Option<skin::Module>) {
+        if module.is_some() && !matches!(&module, Some(skin::Module::Addons)) {
+            self.addons.plugins.close();
+        }
         if matches!(module, Some(skin::Module::Podcasts)) {
             self.workspace.enabled = true;
             self.workspace.pane = 6;
@@ -3741,7 +3753,34 @@ impl Player {
         skin::panel(ui, false, |ui| {
             ui.set_min_size(ui.available_size());
             self.header(ui, "Plugin Manager", false);
+            if self.addons.plugins.needs_context(self.library_generation) {
+                let context = serde_json::json!({"tracks":self.library.as_ref().map(|l|l.tracks.iter().take(500).map(|t|serde_json::json!({"title":t.title.chars().take(512).collect::<String>(),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or("").chars().take(256).collect::<String>()})).collect::<Vec<_>>()).unwrap_or_default()});
+                self.addons
+                    .plugins
+                    .set_context(self.library_generation, context);
+            }
             let action = self.addons.show(ui);
+            for call in std::mem::take(&mut self.addons.plugins.calls) {
+                if self.playback_owner != playback_owner::Owner::Player {
+                    self.addons.plugins.status =
+                        "Switch to Player before using this plug-in's Player controls.".into();
+                    continue;
+                }
+                match call {
+                    amp_plugin::Call::PlayerPlay => {
+                        if !self.playing[0] {
+                            self.toggle_player();
+                        }
+                    }
+                    amp_plugin::Call::PlayerPause => {
+                        if self.playing[0] && self.playback_owner == playback_owner::Owner::Player {
+                            self.toggle_player();
+                        }
+                    }
+                    amp_plugin::Call::PlayerStop => self.stop_player(),
+                    amp_plugin::Call::PlayerNext => self.next(),
+                }
+            }
             self.activate(ui, action);
         });
     }
@@ -4172,7 +4211,10 @@ impl eframe::App for Player {
                             2 => self.dj_open = false,
                             3 => self.lab_open = false,
                             4 => self.cast_open = false,
-                            _ => self.addons_open = false,
+                            _ => {
+                                self.addons_open = false;
+                                self.addons.plugins.close();
+                            }
                         }
                     }
                     self.group_ui(ui, pane);

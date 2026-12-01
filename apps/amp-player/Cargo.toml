@@ -10,6 +10,7 @@ name = "amp-update"
 path = "src/update_helper.rs"
 
 [dependencies]
+amp-plugin = {path="../../crates/amp-plugin"}
 amp-updater = { path = "../../crates/amp-updater" }
 url = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }

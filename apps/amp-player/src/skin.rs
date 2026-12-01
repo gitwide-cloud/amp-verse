@@ -406,6 +406,23 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
                         ui.close();
                     }
                 }
+                for (id, title) in ui
+                    .ctx()
+                    .data(|d| {
+                        d.get_temp::<Vec<(String, String)>>(egui::Id::unique(
+                            "third-party-module-entries",
+                        ))
+                    })
+                    .unwrap_or_default()
+                {
+                    if ui.button(title).clicked() {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique("open-third-party-module"), id)
+                        });
+                        selected = Some(Module::Addons);
+                        ui.close();
+                    }
+                }
                 ui.separator();
                 ui.label("Appearance");
                 crate::theme::selector(ui);

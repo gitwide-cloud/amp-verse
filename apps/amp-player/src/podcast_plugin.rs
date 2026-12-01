@@ -1,34 +1,67 @@
 //! Optional source plugin package. Host supplies UI and the existing audio engine.
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::PathBuf};
-#[derive(Serialize, Deserialize)]
-struct Package {
-    id: String,
-    version: String,
-    host_api: u32,
+
+pub const FILE: &str = "amp-podcasts.ampplugin";
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Package {
+    pub id: String,
+    pub version: String,
+    pub host_api: u32,
 }
-fn file() -> Result<PathBuf, String> {
-    Ok(std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .parent()
-        .ok_or("Application folder unavailable")?
-        .join("addons/amp-podcasts.ampplugin"))
+
+#[derive(Debug)]
+pub enum PackageError {
+    Unreadable(String),
+    Invalid(String),
 }
+impl std::fmt::Display for PackageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(e) => write!(f, "Installed package could not be read: {e}"),
+            Self::Invalid(e) => write!(f, "Installed package is invalid: {e}"),
+        }
+    }
+}
+
+/// First readable copy wins. A damaged copy is an error and never falls
+/// through to the other location.
+fn package_in(paths: &[PathBuf]) -> Result<Option<Package>, PackageError> {
+    for path in paths {
+        match path.try_exists() {
+            Ok(false) => continue,
+            Err(e) => return Err(PackageError::Unreadable(e.to_string())),
+            Ok(true) => {}
+        }
+        let bytes =
+            crate::addon_root::bounded_read(path, 65536).map_err(PackageError::Unreadable)?;
+        return validate(&bytes).map(Some).map_err(PackageError::Invalid);
+    }
+    Ok(None)
+}
+
+pub fn package() -> Result<Option<Package>, PackageError> {
+    match crate::addon_root::winner(FILE) {
+        Some(path) => package_in(&[path]),
+        None => Ok(None),
+    }
+}
+
 pub fn installed() -> bool {
-    file()
-        .ok()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<Package>(&b).ok())
-        .is_some_and(|p| p.id == "amp-podcasts" && p.host_api == 1)
+    matches!(package(), Ok(Some(_)))
 }
+
 fn preferences() -> Option<PathBuf> {
     crate::theme::settings_path().map(|p| p.with_file_name("podcast-plugin-enabled.txt"))
 }
 pub fn enabled() -> bool {
-    installed()
-        && preferences()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_none_or(|s| s.trim() != "disabled")
+    installed() && preference_enabled()
+}
+pub fn preference_enabled() -> bool {
+    preferences()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_none_or(|s| s.trim() != "disabled")
 }
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     let p = preferences().ok_or("Settings unavailable")?;
@@ -41,40 +74,108 @@ fn validate(bytes: &[u8]) -> Result<Package, String> {
         return Err("Podcast package exceeds the supported size".into());
     }
     let package: Package = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if package.id != "amp-podcasts" || package.host_api != 1 || package.version.is_empty() {
+    if package.id != "amp-podcasts"
+        || package.host_api != 1
+        || amp_updater::release::version(&package.version).is_err()
+    {
         return Err("Unsupported AMP Podcasts package. Update AMP Verse first.".into());
     }
     Ok(package)
 }
 pub fn install(bytes: &[u8]) -> Result<(), String> {
-    install_file(&file()?, bytes)?;
+    install_file(&crate::addon_root::write(FILE)?, bytes)?;
+    crate::addon_root::reactivate(FILE)?;
     set_enabled(true)
 }
 fn install_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     validate(bytes)?;
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let mut temp =
-        tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let directory = path.parent().ok_or("Missing add-on directory")?;
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
     temp.write_all(bytes).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// Removes only the copy that reads resolve to. A package that remains in the
+/// other location stays installed, which is what the user sees.
 pub fn uninstall() -> Result<(), String> {
-    if let Ok(path) = file()
-        && path.is_file()
-    {
-        std::fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    set_enabled(false)?;
+    crate::addon_root::roots().remove(FILE)
 }
+
+const RELEASES: &str = "https://api.github.com/repos/gitwide-cloud/amp-verse/releases?per_page=20";
+const DOWNLOADS: &str = "https://github.com/gitwide-cloud/amp-verse/releases/download/";
+
+/// Exact, tag-pinned URL for one asset. `None` for a duplicate name, an
+/// unpublished asset, or a URL outside this repository and tag.
+fn release_asset(release: &serde_json::Value, name: &str) -> Option<String> {
+    let tag = release["tag_name"].as_str()?;
+    let mut matching = release["assets"]
+        .as_array()?
+        .iter()
+        .filter(|a| a["name"].as_str() == Some(name));
+    let asset = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    if asset["state"].as_str() != Some("uploaded") {
+        return None;
+    }
+    let expected = format!("{DOWNLOADS}{tag}/{name}");
+    (asset["browser_download_url"].as_str() == Some(expected.as_str())).then_some(expected)
+}
+
+/// The newest release that publishes a package is authoritative. Defects in it
+/// are fatal; only releases publishing nothing are skipped.
+fn select(releases: &[&serde_json::Value]) -> Result<(String, String), String> {
+    for release in releases {
+        let tag = release["tag_name"].as_str().unwrap_or("unknown release");
+        let Some(name) = release["assets"].as_array().and_then(|assets| {
+            assets
+                .iter()
+                .filter_map(|a| a["name"].as_str())
+                .find(|n| n.starts_with("amp-podcasts-") && n.ends_with(".ampplugin"))
+        }) else {
+            continue;
+        };
+        if release["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with("amp-podcasts-") && n.ends_with(".ampplugin"))
+            })
+            .count()
+            != 1
+        {
+            return Err(format!(
+                "Release {tag} publishes ambiguous podcast packages including {name}; installation cancelled."
+            ));
+        }
+        let Some(asset) = release_asset(release, name) else {
+            return Err(format!(
+                "Release {tag} publishes {name} as a duplicate, unpublished or mis-sourced asset; installation cancelled."
+            ));
+        };
+        let checksum = format!("{name}.sha256");
+        let Some(checksum_url) = release_asset(release, &checksum) else {
+            return Err(format!(
+                "Release {tag} publishes {name} without {checksum}; installation cancelled."
+            ));
+        };
+        return Ok((asset, checksum_url));
+    }
+    Err("No AMP Podcasts package has been published. Use Install downloaded package or open GitHub Releases.".into())
+}
+
 pub fn download() -> Result<(), String> {
     use sha2::{Digest, Sha256};
-    let release = crate::media_lookup::bytes(
-        "https://api.github.com/repos/gitwide-cloud/amp-verse/releases?per_page=20",
-        2 * 1024 * 1024,
-    )?;
-    let value: serde_json::Value = serde_json::from_slice(&release).map_err(|e| e.to_string())?;
+    let listing = crate::media_lookup::bytes(RELEASES, 2 * 1024 * 1024)?;
+    let value: serde_json::Value = serde_json::from_slice(&listing).map_err(|e| e.to_string())?;
     let mut releases = value
         .as_array()
         .ok_or("Invalid GitHub release response")?
@@ -90,25 +191,13 @@ pub fn download() -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     releases.sort_by_key(|r| {
-        std::cmp::Reverse(amp_updater::release::version(r["tag_name"].as_str().unwrap()).unwrap())
+        std::cmp::Reverse(
+            amp_updater::release::version(r["tag_name"].as_str().unwrap_or_default()).ok(),
+        )
     });
-    let (assets,asset)=releases.iter().filter(|r|r["draft"].as_bool()!=Some(true)).filter_map(|r|r["assets"].as_array()).find_map(|assets|assets.iter().find(|a|a["name"].as_str().is_some_and(|s|s.starts_with("amp-podcasts-")&&s.ends_with(".ampplugin"))).map(|asset|(assets,asset))).ok_or("No AMP Podcasts package has been published. Use Install downloaded package or open GitHub Releases.")?;
-    let name = asset["name"].as_str().ok_or("Missing package name")?;
-    let checksum = assets
-        .iter()
-        .find(|a| a["name"].as_str() == Some(&format!("{name}.sha256")))
-        .ok_or("Package checksum missing; installation cancelled")?;
-    let read = |asset: &serde_json::Value, limit| -> Result<Vec<u8>, String> {
-        let u = asset["browser_download_url"]
-            .as_str()
-            .ok_or("Invalid GitHub asset")?;
-        if !u.starts_with("https://github.com/gitwide-cloud/amp-verse/releases/download/") {
-            return Err("Untrusted package source".into());
-        }
-        crate::media_lookup::bytes(u, limit)
-    };
-    let data = read(asset, 65536)?;
-    let sum = read(checksum, 1024)?;
+    let (asset, checksum) = select(&releases)?;
+    let data = crate::media_lookup::bytes(&asset, 65536)?;
+    let sum = crate::media_lookup::bytes(&checksum, 1024)?;
     let text = std::str::from_utf8(&sum).map_err(|e| e.to_string())?;
     if text.split_whitespace().next() != Some(&format!("{:x}", Sha256::digest(&data))) {
         return Err("Podcast package checksum mismatch; previous installation retained".into());
@@ -119,40 +208,177 @@ pub fn download() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn package_update_and_removal_preserve_user_data() {
-        let directory = tempfile::tempdir().unwrap();
-        let addon = directory.path().join("addons/amp-podcasts.ampplugin");
-        let data = directory.path().join("media.ampdb");
-        let download = directory.path().join("episode.mp3");
-        std::fs::write(&data, b"subscriptions and progress").unwrap();
-        std::fs::write(&download, b"completed audio").unwrap();
-        install_file(
-            &addon,
-            br#"{"id":"amp-podcasts","version":"1.0.16","host_api":1}"#,
+    use std::path::Path;
+
+    fn write(dir: &Path, version: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(
+            &path,
+            format!(r#"{{"id":"amp-podcasts","version":"{version}","host_api":1}}"#),
         )
         .unwrap();
+        path
+    }
+
+    #[test]
+    fn user_copy_wins_even_when_the_shared_copy_is_newer() {
+        let local = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let local_file = write(local.path(), "1.0.16");
+        let shared_file = write(shared.path(), "1.0.17");
+        let paths = vec![local_file, shared_file];
+        let package = package_in(&paths).unwrap().unwrap();
+        assert_eq!(package.version, "1.0.16");
+    }
+
+    #[test]
+    fn damaged_user_copy_is_an_error_not_a_fallback() {
+        let local = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let local_file = local.path().join(FILE);
+        std::fs::write(&local_file, b"{not json").unwrap();
+        let shared_file = write(shared.path(), "1.0.17");
+        assert!(package_in(&[local_file.clone(), shared_file.clone()]).is_err());
+        assert!(package_in(&[local_file]).is_err());
+        assert!(package_in(&[shared_file]).unwrap().is_some());
+    }
+
+    #[test]
+    fn absent_everywhere_is_none() {
+        let empty = tempfile::tempdir().unwrap();
+        assert!(package_in(&[]).unwrap().is_none());
+        assert!(package_in(&[empty.path().join(FILE)]).unwrap().is_none());
+    }
+
+    #[test]
+    fn wrong_id_and_wrong_api_are_invalid_not_absent() {
+        let directory = tempfile::tempdir().unwrap();
+        for body in [
+            br#"{"id":"other","version":"1","host_api":1}"#.as_slice(),
+            br#"{"id":"amp-podcasts","version":"1","host_api":2}"#,
+            br#"{"id":"amp-podcasts","version":"","host_api":1}"#,
+        ] {
+            let path = directory.path().join(FILE);
+            std::fs::write(&path, body).unwrap();
+            assert!(matches!(package_in(&[path]), Err(PackageError::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn failed_install_preserves_the_existing_package() {
+        let directory = tempfile::tempdir().unwrap();
+        let addon = write(directory.path(), "1.0.16");
         let prior = std::fs::read(&addon).unwrap();
         assert!(install_file(&addon, b"broken package").is_err());
         assert_eq!(std::fs::read(&addon).unwrap(), prior);
-        install_file(
-            &addon,
-            br#"{"id":"amp-podcasts","version":"1.0.17","host_api":1}"#,
-        )
-        .unwrap();
-        std::fs::remove_file(addon).unwrap();
-        assert_eq!(std::fs::read(data).unwrap(), b"subscriptions and progress");
-        assert_eq!(std::fs::read(download).unwrap(), b"completed audio");
+        assert!(install_file(&addon, br#"{"id":"other","version":"1","host_api":1}"#).is_err());
+        assert_eq!(std::fs::read(&addon).unwrap(), prior);
+        assert!(
+            install_file(
+                &addon,
+                br#"{"id":"amp-podcasts","version":"1.0.17","host_api":1}"#
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            std::fs::read(&addon).unwrap(),
+            br#"{"id":"amp-podcasts","version":"1.0.17","host_api":1}"#
+        );
     }
+
+    const NAME: &str = "amp-podcasts-1.0.17.ampplugin";
+    const SUM: &str = "amp-podcasts-1.0.17.ampplugin.sha256";
+    fn url(tag: &str, name: &str) -> String {
+        format!("{DOWNLOADS}{tag}/{name}")
+    }
+    fn release(tag: &str, assets: &[(&str, &str, String)]) -> serde_json::Value {
+        serde_json::json!({
+            "tag_name": tag,
+            "draft": false,
+            "prerelease": true,
+            "assets": assets.iter().map(|(name, state, url)| serde_json::json!({
+                "name": name, "state": state, "browser_download_url": url
+            })).collect::<Vec<_>>(),
+        })
+    }
+    fn complete(tag: &str) -> serde_json::Value {
+        release(
+            tag,
+            &[
+                (NAME, "uploaded", url(tag, NAME)),
+                (SUM, "uploaded", url(tag, SUM)),
+            ],
+        )
+    }
+
     #[test]
-    fn package_validation_rejects_wrong_plugin_and_incompatible_api() {
-        assert!(validate(br#"{"id":"amp-podcasts","version":"1.0.16","host_api":1}"#).is_ok());
-        for bytes in [
-            br#"{"id":"other","version":"1","host_api":1}"#.as_slice(),
-            br#"{"id":"amp-podcasts","version":"1","host_api":2}"#,
-            b"invalid",
-        ] {
-            assert!(validate(bytes).is_err());
-        }
+    fn selection_rejects_duplicates_and_tag_mismatched_urls() {
+        let duplicate = release(
+            "v1.1.0-rc.22",
+            &[
+                (NAME, "uploaded", url("v1.1.0-rc.22", NAME)),
+                (NAME, "uploaded", url("v1.1.0-rc.22", NAME)),
+                (SUM, "uploaded", url("v1.1.0-rc.22", SUM)),
+            ],
+        );
+        assert!(release_asset(&duplicate, NAME).is_none());
+        let mismatched = release(
+            "v1.1.0-rc.22",
+            &[
+                (NAME, "uploaded", url("v0.3.1", NAME)),
+                (SUM, "uploaded", url("v1.1.0-rc.22", SUM)),
+            ],
+        );
+        assert!(release_asset(&mismatched, NAME).is_none());
+        let unpublished = release("v1.1.0-rc.22", &[(NAME, "new", url("v1.1.0-rc.22", NAME))]);
+        assert!(release_asset(&unpublished, NAME).is_none());
+        assert_eq!(
+            release_asset(&complete("v1.1.0-rc.22"), NAME).as_deref(),
+            Some(url("v1.1.0-rc.22", NAME).as_str())
+        );
+    }
+
+    #[test]
+    fn newest_release_with_a_defect_stops_instead_of_falling_back() {
+        let newest = release(
+            "v1.1.0-rc.22",
+            &[
+                (NAME, "uploaded", url("v1.1.0-rc.22", NAME)),
+                (NAME, "uploaded", url("v1.1.0-rc.22", NAME)),
+            ],
+        );
+        let older = complete("v1.1.0-rc.21");
+        let error = select(&[&newest, &older]).unwrap_err();
+        assert!(error.contains("v1.1.0-rc.22"), "{error}");
+        assert!(error.contains(NAME), "{error}");
+    }
+
+    #[test]
+    fn missing_checksum_names_release_and_asset_and_stops() {
+        let newest = release(
+            "v1.1.0-rc.22",
+            &[(NAME, "uploaded", url("v1.1.0-rc.22", NAME))],
+        );
+        let older = complete("v1.1.0-rc.21");
+        let error = select(&[&newest, &older]).unwrap_err();
+        assert!(error.contains("v1.1.0-rc.22"), "{error}");
+        assert!(error.contains(NAME), "{error}");
+        assert!(error.contains("without"), "{error}");
+    }
+
+    #[test]
+    fn release_publishing_nothing_is_skipped() {
+        let android_only = release("v0.3.1", &[]);
+        let older = complete("v1.1.0-rc.21");
+        let (asset, checksum) = select(&[&android_only, &older]).unwrap();
+        assert!(asset.contains("v1.1.0-rc.21"), "{asset}");
+        assert!(checksum.contains("v1.1.0-rc.21"), "{checksum}");
+    }
+
+    #[test]
+    fn no_published_package_reports_that_rather_than_a_defect() {
+        let error = select(&[&release("v0.3.1", &[])]).unwrap_err();
+        assert!(error.contains("has been published"), "{error}");
     }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "amp-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "amp-plugin-conformance"
+path = "src/main.rs"
+
+[[example]]
+name = "community-tuner"
+path = "examples/community_tuner.rs"

@@ -82,6 +82,8 @@ jobs:
           node-version: '20'
       - name: Verify Studio browser session flow
         run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs
+      - name: Validate open third-party module contract
+        run: cargo run -p amp-plugin --bin amp-plugin-conformance -- plugins/amp-community-tuner/plugin.json
       - run: cargo fmt --all --check
       - name: Verify canonical desktop update and rollback
         if: runner.os == 'Windows'
@@ -265,6 +267,16 @@ jobs:
           name: stem-qualification-${{ runner.os }}-${{ github.sha }}
           path: stem-qualification/
           if-no-files-found: ignore
+      - name: Build third-party SDK example
+        run: cargo build -p amp-plugin --example community-tuner --release --locked
+      - name: Package third-party module example
+        shell: bash
+        run: |
+          python tools/package_module.py --manifest plugins/amp-community-tuner/plugin.json --executable target/release/examples/community-tuner${{ matrix.suffix }} --output plugin-dist/community-tuner-${{ runner.os }}.ampplugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amp-plugin-example-${{ runner.os }}-${{ github.sha }}
+          path: plugin-dist/
       - name: Package official AMP Lab YouTube tools
         shell: bash
         run: |

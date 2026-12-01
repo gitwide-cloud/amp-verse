@@ -8,7 +8,7 @@ Put on an album while you work. Make a playlist for a road trip. Mix music for a
 
 Ordinary local playback needs no cloud account or music subscription. Your music can stay on your computer, shared storage, or home server.
 
-**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC23](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.23)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
+**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC29](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.29)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
 
 ## Find your way in
 
@@ -47,7 +47,7 @@ These tools are still improving. They are a starting point for making a mix your
 
 **[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.23/amp-verse-linux-v1.1.0-rc.23.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.23/amp-verse-server-windows-v1.1.0-rc.23.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.23/amp-verse-server-linux-v1.1.0-rc.23.zip)**
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.23) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.29) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
 
 Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
 
@@ -95,3 +95,7 @@ AMP Verse's project code is MIT licensed. Bundled tools, codecs and other depend
 AMP Lab builds on work from the separate [MP3 Lab project](https://github.com/gitwide-cloud/mp3-lab).
 
 Development candidate: RC25 / Android build 69 is undergoing validation. Published download links above remain on RC23 until the next complete release is verified.
+
+## Third-party plug-in development
+
+The desktop process plug-in host is implemented in source. Install reviewed local `.ampplugin` packages, open their tabs, and retain their settings between sessions. See the [developer guide](docs/PLUGIN_DEVELOPMENT.md) for the MIT-licensed SDK, example, package format, permissions, and current platform limits. Process plug-ins are trusted programs, not sandboxed programs. This source feature is not part of the RC29 downloads.

@@ -171,12 +171,9 @@ fn install(directory: &Path, bytes: &[u8], checksum: &str) -> Result<(), String>
 }
 
 pub fn download() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    download_to(
-        &exe.parent()
-            .ok_or("Missing application directory")?
-            .join("addons"),
-    )
+    let target = crate::addon_root::write(engine_name())?;
+    download_to(target.parent().ok_or("Missing add-on directory")?)?;
+    crate::addon_root::reactivate(engine_name())
 }
 
 fn download_to(directory: &Path) -> Result<(), String> {
@@ -203,6 +200,24 @@ fn download_to(directory: &Path) -> Result<(), String> {
         &format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
         read,
     )
+}
+
+pub fn engine_name() -> &'static str {
+    if cfg!(windows) {
+        "amp-engine.exe"
+    } else {
+        "amp-engine"
+    }
+}
+pub fn install_local(source: &Path) -> Result<(), String> {
+    let bytes = crate::addon_root::bounded_read(source, 32 * 1024 * 1024)?;
+    let target = crate::addon_root::write(engine_name())?;
+    install(
+        target.parent().ok_or("Missing add-on directory")?,
+        &bytes,
+        &format!("{:x}", Sha256::digest(&bytes)),
+    )?;
+    crate::addon_root::reactivate(engine_name())
 }
 
 #[cfg(test)]

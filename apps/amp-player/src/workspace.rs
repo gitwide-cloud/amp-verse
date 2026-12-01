@@ -328,8 +328,17 @@ impl Player {
                     && tab.contains_pointer()
                     && egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
                 if tab.clicked() || drag_to_dj {
+                    if pane != 5 {
+                        self.addons.plugins.close();
+                    }
                     self.workspace.pane = pane;
                     self.lab_open = pane == 3;
+                }
+            }
+            for (id, title) in self.addons.plugins.entries() {
+                if ui.button(title).clicked() {
+                    self.addons.plugins.open(&id);
+                    self.workspace.pane = 5;
                 }
             }
             ui.weak(env!("CARGO_PKG_VERSION"));

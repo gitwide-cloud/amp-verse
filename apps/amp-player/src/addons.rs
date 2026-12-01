@@ -1,5 +1,5 @@
 mod catalog;
-// Built-in add-on catalog; no remote code loading.
+// Built-in components and explicitly installed third-party modules.
 use crate::skin::{self, GOLD, Module};
 use eframe::egui::{self, RichText};
 use std::{
@@ -10,15 +10,15 @@ use std::{
 struct Entry {
     id: &'static str,
     name: &'static str,
-    kind: &'static str,
+    kind: amp_plugin::Kind,
     summary: &'static str,
     features: &'static [&'static str],
 }
-const ENTRIES: [Entry; 8] = [
+const ENTRIES: &[Entry] = &[
     Entry {
         id: "player",
         name: "AMP VERSE",
-        kind: "Included",
+        kind: amp_plugin::Kind::Included,
         summary: "Compact base player and module launcher.",
         features: &[
             "Local playback and network library access",
@@ -29,7 +29,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "library",
         name: "AMP Library",
-        kind: "Included",
+        kind: amp_plugin::Kind::Included,
         summary: "Music folders, preparation data and playlists.",
         features: &[
             "Folder tree and file search",
@@ -40,7 +40,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "dj",
         name: "AMP DJ",
-        kind: "Included",
+        kind: amp_plugin::Kind::Included,
         summary: "Six quick tracks, two control decks, manual mixing and Auto DJ.",
         features: &[
             "Two independent local playback decks",
@@ -52,7 +52,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "cast",
         name: "AMP Cast",
-        kind: "Companion",
+        kind: amp_plugin::Kind::Companion,
         summary: "Native Cast dashboard and independent headless server.",
         features: &[
             "Native dashboard: connect, queue, listeners, start/stop",
@@ -64,7 +64,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "lab",
         name: "AMP Lab",
-        kind: "Included",
+        kind: amp_plugin::Kind::Included,
         summary: "Waveform editing, samples and multitrack mix arrangements.",
         features: &[
             "Waveform trim handles, fades, gain and normalization",
@@ -76,7 +76,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "analysis",
         name: "AMP Library Engine",
-        kind: "Optional",
+        kind: amp_plugin::Kind::Optional,
         summary: "Installable BPM, key, energy, waveform and cue analysis.",
         features: &[
             "Separate executable; absent from base playback",
@@ -88,7 +88,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "stems",
         name: "AMP Stem Separator",
-        kind: "Optional",
+        kind: amp_plugin::Kind::Optional,
         summary: "Separate active DJ tracks in memory, without saved stem audio.",
         features: &[
             "Local native separation; music is never uploaded",
@@ -100,7 +100,7 @@ const ENTRIES: [Entry; 8] = [
     Entry {
         id: "podcasts",
         name: "AMP Podcasts",
-        kind: "Optional",
+        kind: amp_plugin::Kind::Optional,
         summary: "Discover, browse, follow and download public podcasts.",
         features: &[
             "Listen before subscribing through AMP Player",
@@ -112,12 +112,20 @@ const ENTRIES: [Entry; 8] = [
 
 pub struct Manager {
     updater: crate::app_update::Updater,
+    pub plugins: crate::third_party::Manager,
     pub selected: usize,
     download: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     podcast_download: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     search: String,
     filter: catalog::Filter,
-    local: [catalog::Local; 8],
+    local: Vec<catalog::Local>,
+    local_dirty: bool,
+    #[cfg(test)]
+    refreshes: usize,
+    podcast: Result<Option<crate::podcast_plugin::Package>, String>,
+    podcast_enabled: bool,
+    engine_path: Option<PathBuf>,
+    engine_managed: bool,
     catalog: Option<catalog::Catalog>,
     catalog_job: Option<std::sync::mpsc::Receiver<Result<catalog::Catalog, String>>>,
     catalog_status: String,
@@ -132,12 +140,20 @@ impl Default for Manager {
     fn default() -> Self {
         Self {
             updater: Default::default(),
+            plugins: Default::default(),
             selected: 5,
             download: None,
             search: String::new(),
             podcast_download: None,
             filter: catalog::Filter::All,
-            local: std::array::from_fn(|_| Default::default()),
+            local: vec![Default::default(); ENTRIES.len()],
+            local_dirty: true,
+            #[cfg(test)]
+            refreshes: 0,
+            podcast: Ok(None),
+            podcast_enabled: false,
+            engine_path: None,
+            engine_managed: false,
             catalog: None,
             catalog_job: None,
             catalog_status: "Not checked".into(),
@@ -153,6 +169,21 @@ impl Default for Manager {
     }
 }
 impl Manager {
+    fn refresh(&mut self) {
+        #[cfg(test)]
+        {
+            self.refreshes += 1;
+        }
+        let snapshot = catalog::inventory();
+        self.local = snapshot.local;
+        self.podcast = snapshot.podcast;
+        self.podcast_enabled = snapshot.podcast_enabled;
+        self.engine_path = crate::engine::path();
+        self.engine_managed = self.engine_path.is_some()
+            && crate::addon_root::winner(crate::engine_download::engine_name()).as_ref()
+                == self.engine_path.as_ref();
+        self.local_dirty = false;
+    }
     fn launch_lab(&mut self) {
         let Some(path) = &self.lab else { return };
         let mut command = Command::new(path);
@@ -167,11 +198,36 @@ impl Manager {
         };
     }
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Module> {
+        if let Some(id) = ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<String>(egui::Id::unique("open-third-party-module")))
+        {
+            self.plugins.open(&id);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(!self.plugins.active(), "Add-ons & Updates")
+                .clicked()
+            {
+                self.plugins.close();
+            }
+            for (id, title) in self.plugins.entries() {
+                if ui.button(title).clicked() {
+                    self.plugins.open(&id);
+                }
+            }
+        });
+        if self.plugins.active() {
+            self.plugins.show(ui);
+            return None;
+        }
+        egui::CollapsingHeader::new("Third-party plug-ins")
+            .show(ui, |ui| self.plugins.install_ui(ui));
         if !self.initialized {
             self.initialized = true;
-            self.local = catalog::inventory();
+            self.refresh();
             self.seen = catalog::seen();
-            self.check_catalog();
+            self.check_catalog(ui.ctx());
         }
         if let Some(rx) = &self.catalog_job {
             match rx.try_recv() {
@@ -179,6 +235,7 @@ impl Manager {
                     self.catalog = Some(c);
                     self.catalog_job = None;
                     self.catalog_status = "Checked published releases".into();
+                    self.local_dirty = true;
                 }
                 Ok(Err(e)) => {
                     self.catalog_job = None;
@@ -188,25 +245,28 @@ impl Manager {
                     self.catalog_job = None;
                     self.catalog_status = "Check interrupted · Retry".into();
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => ui
-                    .ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // Presence changes immediately after an install/remove, without losing selection.
-        let fresh = catalog::inventory();
-        self.local = fresh;
+        if self.local_dirty {
+            self.refresh();
+        }
 
         if let Some(rx) = &self.podcast_download {
-            if let Ok(result) = rx.try_recv() {
-                self.status = result.map_or_else(
-                    |e| e,
-                    |_| "AMP Podcasts installed; user data preserved.".into(),
-                );
-                self.podcast_download = None;
-            } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100));
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.status = result.map_or_else(
+                        |e| e,
+                        |_| "AMP Podcasts installed; user data preserved.".into(),
+                    );
+                    self.podcast_download = None;
+                    self.local_dirty = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Podcast installation interrupted".into();
+                    self.podcast_download = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
 
@@ -220,16 +280,18 @@ impl Manager {
                         Err(e) => format!("Download failed: {e}"),
                     };
                     self.download = None;
+                    self.local_dirty = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.status = "Download stopped unexpectedly. Please retry.".into();
                     self.download = None;
+                    self.local_dirty = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if self.local_dirty {
+            self.refresh();
         }
         if self.icon.is_none() {
             let icon = crate::app_icon();
@@ -317,7 +379,7 @@ impl Manager {
                     )
                     .clicked()
                 {
-                    self.check_catalog();
+                    self.check_catalog(ui.ctx());
                 }
             });
             egui::ScrollArea::vertical()
@@ -361,15 +423,17 @@ impl Manager {
         }
         action
     }
-    fn check_catalog(&mut self) {
+    fn check_catalog(&mut self, ctx: &egui::Context) {
         if self.catalog_job.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.catalog_job = Some(rx);
         self.catalog_status = "Checking published releases…".into();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(catalog::fetch());
+            ctx.request_repaint();
         });
     }
     fn release(&self, i: usize) -> Option<&catalog::Release> {
@@ -385,7 +449,7 @@ impl Manager {
         let mut result = [0; 6];
         for (i, l) in self.local.iter().enumerate() {
             for (n, f) in catalog::Filter::ALL.iter().enumerate() {
-                if f.matches(i, l, self.is_update(i), self.is_new(i)) {
+                if f.matches(ENTRIES[i].kind, l, self.is_update(i), self.is_new(i)) {
                     result[n] += 1;
                 }
             }
@@ -435,7 +499,7 @@ impl Manager {
             )
             .clicked()
         {
-            self.check_catalog();
+            self.check_catalog(ui.ctx());
         }
         ui.add_space(12.);
         egui::CollapsingHeader::new("Desktop app update").show(ui, |ui| {
@@ -457,12 +521,14 @@ impl Manager {
             .max_height((height - 65.).max(120.))
             .show(ui, |ui| {
                 for (i, entry) in ENTRIES.iter().enumerate() {
-                    if !self
-                        .filter
-                        .matches(i, &self.local[i], self.is_update(i), self.is_new(i))
-                        || !format!("{} {}", entry.name, entry.summary)
-                            .to_lowercase()
-                            .contains(&search)
+                    if !self.filter.matches(
+                        ENTRIES[i].kind,
+                        &self.local[i],
+                        self.is_update(i),
+                        self.is_new(i),
+                    ) || !format!("{} {}", entry.name, entry.summary)
+                        .to_lowercase()
+                        .contains(&search)
                     {
                         continue;
                     }
@@ -517,12 +583,12 @@ impl Manager {
                                                 self.local[i]
                                                     .version
                                                     .as_deref()
-                                                    .map(|v| format!("v{v} · {}", entry.kind))
+                                                    .map(|v| format!("v{v} · {:?}", entry.kind))
                                                     .unwrap_or_else(|| {
                                                         if self.local[i].installed {
                                                             "Version not recorded".into()
                                                         } else {
-                                                            entry.kind.into()
+                                                            format!("{:?}", entry.kind)
                                                         }
                                                     }),
                                             )
@@ -610,7 +676,7 @@ impl Manager {
                 self.badges(ui, self.selected);
             });
         });
-        ui.label(entry.kind);
+        ui.label(format!("{:?}", entry.kind));
         ui.add_space(8.);
         ui.label(entry.summary);
         ui.add_space(10.);
@@ -769,13 +835,26 @@ impl Manager {
                 ui.weak("The connected executable stays separate. Use AMP_LAB_EXE to configure it at startup; picker connections last for this session.");
             }
             7 => {
-                ui.label(if crate::podcast_plugin::installed() {
-                    "AMP Podcasts installed"
-                } else {
-                    "Not installed"
-                });
-                let mut enabled = crate::podcast_plugin::enabled();
-                if ui.checkbox(&mut enabled, "Enable AMP Podcasts").changed() {
+                match &self.podcast {
+                    Ok(Some(p)) => {
+                        ui.label(format!("AMP Podcasts installed · v{}", p.version));
+                    }
+                    Ok(None) => {
+                        ui.label("Not installed");
+                    }
+                    Err(e) => {
+                        ui.colored_label(status_color(1, ui), e);
+                    }
+                }
+                let mut enabled = self.podcast_enabled;
+                if ui
+                    .add_enabled(
+                        self.local[7].installed,
+                        egui::Checkbox::new(&mut enabled, "Enable AMP Podcasts"),
+                    )
+                    .changed()
+                {
+                    self.local_dirty = true;
                     self.status = crate::podcast_plugin::set_enabled(enabled)
                         .err()
                         .unwrap_or_default();
@@ -789,8 +868,10 @@ impl Manager {
                 {
                     let (tx, rx) = std::sync::mpsc::channel();
                     self.podcast_download = Some(rx);
+                    let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
                         let _ = tx.send(crate::podcast_plugin::download());
+                        ctx.request_repaint();
                     });
                 }
                 if ui.button("Install downloaded podcast package...").clicked()
@@ -798,21 +879,20 @@ impl Manager {
                         .add_filter("AMP Podcasts", &["ampplugin"])
                         .pick_file()
                 {
+                    self.local_dirty = true;
                     self.status = std::fs::read(path)
                         .map_err(|e| e.to_string())
                         .and_then(|b| crate::podcast_plugin::install(&b))
                         .map_or_else(|e| e, |_| "AMP Podcasts installed".into());
                 }
                 if ui
-                    .add_enabled(
-                        crate::podcast_plugin::enabled(),
-                        egui::Button::new("Open AMP Podcasts"),
-                    )
+                    .add_enabled(self.podcast_enabled, egui::Button::new("Open AMP Podcasts"))
                     .clicked()
                 {
                     *action = Some(Module::Podcasts);
                 }
                 if ui.button("Uninstall (keep all podcast data)").clicked() {
+                    self.local_dirty = true;
                     self.status = crate::podcast_plugin::uninstall().map_or_else(
                         |e| e,
                         |_| "Uninstalled; subscriptions and downloads retained".into(),
@@ -824,7 +904,7 @@ impl Manager {
                 );
             }
             6 => {
-                ui.label(if crate::onnx_stem_worker::configured() {
+                ui.label(if self.local[6].installed {
                     "Live stem engine installed"
                 } else {
                     "Live stem engine not installed"
@@ -836,7 +916,7 @@ impl Manager {
                 ui.hyperlink_to("Live stem setup guide", "https://github.com/gitwide-cloud/amp-verse/blob/feature/on-demand-stems-20261122/docs/LIVE-STEMS.md");
             }
             _ => {
-                let installed = crate::engine::path();
+                let installed = self.engine_path.clone();
                 ui.label(if installed.is_some() {
                     "Analysis add-on installed"
                 } else {
@@ -856,8 +936,10 @@ impl Manager {
                     let (sender, receiver) = std::sync::mpsc::channel();
                     self.download = Some(receiver);
                     self.status = "Downloading the engine from GitHub Releases...".into();
+                    let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
                         let _ = sender.send(crate::engine_download::download());
+                        ctx.request_repaint();
                     });
                 }
                 ui.hyperlink_to(
@@ -867,56 +949,18 @@ impl Manager {
                 if ui.button("Install downloaded engine...").clicked()
                     && let Some(source) = rfd::FileDialog::new().pick_file()
                 {
-                    self.status =
-                        match std::env::current_exe()
-                            .map_err(|e| e.to_string())
-                            .and_then(|exe| {
-                                let directory = exe
-                                    .parent()
-                                    .ok_or("Missing application directory")?
-                                    .join("addons");
-                                std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-                                let target = directory.join(if cfg!(windows) {
-                                    "amp-engine.exe"
-                                } else {
-                                    "amp-engine"
-                                });
-                                if source.canonicalize().ok() != target.canonicalize().ok() {
-                                    std::fs::copy(source, &target).map_err(|e| e.to_string())?;
-                                }
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::PermissionsExt;
-                                    std::fs::set_permissions(
-                                        directory.join("amp-engine"),
-                                        std::fs::Permissions::from_mode(0o755),
-                                    )
-                                    .map_err(|e| e.to_string())?;
-                                }
-                                Ok(())
-                            }) {
-                            Ok(()) => {
-                                "Analysis add-on installed. Library analysis is available.".into()
-                            }
-                            Err(e) => format!("Could not install analysis add-on: {e}"),
-                        };
+                    self.status = crate::engine_download::install_local(&source)
+                        .map_or_else(|e| e, |_| "Analysis add-on installed".into());
+                    self.local_dirty = true;
                 }
                 if let Some(path) = installed {
                     ui.add(egui::Label::new(path.display().to_string()).truncate());
-                    let local = std::env::current_exe()
-                        .ok()
-                        .and_then(|p| {
-                            p.parent().map(|p| {
-                                p.join("addons").join(if cfg!(windows) {
-                                    "amp-engine.exe"
-                                } else {
-                                    "amp-engine"
-                                })
-                            })
-                        })
-                        .is_some_and(|p| p == path);
+                    let local = self.engine_managed;
                     if local && ui.button("Remove analysis add-on").clicked() {
-                        self.status=match std::fs::remove_file(path) {Ok(())=>"Analysis add-on removed. Prepared playback and manual editing remain available.".into(),Err(e)=>format!("Could not remove add-on: {e}")};
+                        self.status = crate::addon_root::roots()
+                            .remove(crate::engine_download::engine_name())
+                            .map_or_else(|e| e, |_| "Analysis add-on removed".into());
+                        self.local_dirty = true;
                     }
                 }
                 ui.weak("Downloads start only when requested. SHA-256 is checked before installation. Analysis starts separately.");
@@ -1001,6 +1045,27 @@ fn badge(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 #[cfg(test)]
 mod manager_tests {
     use super::*;
+    #[test]
+    fn unchanged_redraws_reuse_inventory_until_an_explicit_change() {
+        let ctx = egui::Context::default();
+        let mut manager = Manager {
+            initialized: true,
+            ..Default::default()
+        };
+        for _ in 0..12 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                manager.show(ui);
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(manager.refreshes, 1);
+        manager.local_dirty = true;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            manager.show(ui);
+        });
+        output.textures_delta.clear();
+        assert_eq!(manager.refreshes, 2);
+    }
     #[test]
     fn existing_catalog_renders_status_and_actions_without_horizontal_overflow() {
         for width in [900., 1280., 1600.] {

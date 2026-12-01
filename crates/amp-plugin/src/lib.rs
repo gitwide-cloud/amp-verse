@@ -1,0 +1,317 @@
+//! Open, host-independent contract for AMP Verse process modules.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    path::{Component, Path},
+};
+pub const HOST_API: u32 = 2;
+pub const MAX_MESSAGE: usize = 1024 * 1024;
+pub const MAX_MANIFEST: usize = 65536;
+pub const MAX_NODES: usize = 1024;
+pub const MAX_DEPTH: usize = 24;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub publisher: Publisher,
+    pub host_api: HostApiRange,
+    pub kind: Kind,
+    pub entry: Entry,
+    #[serde(default)]
+    pub capabilities: Vec<Capability>,
+    pub runtime: Runtime,
+    pub state_schema: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publisher {
+    pub name: String,
+    pub key: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostApiRange {
+    pub min: u32,
+    pub max: u32,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Included,
+    Companion,
+    Optional,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub title: String,
+    pub icon: Icon,
+    pub order: u16,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    Tuner,
+    Music,
+    Library,
+    Tools,
+    Puzzle,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Runtime {
+    Process {
+        exec: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    Wasm {
+        module: String,
+    },
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Capability {
+    #[serde(rename = "library.read")]
+    LibraryRead,
+    #[serde(rename = "player.control")]
+    PlayerControl,
+}
+impl Capability {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LibraryRead => "Read the current library's track information",
+            Self::PlayerControl => "Control Player playback",
+        }
+    }
+}
+pub fn relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\\', ':'])
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+pub fn validate(bytes: &[u8]) -> Result<Manifest, String> {
+    if bytes.len() > MAX_MANIFEST {
+        return Err("Manifest exceeds 64 KiB".into());
+    }
+    let m: Manifest = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if m.id.len() > 80
+        || !m.id.starts_with("amp-")
+        || m.id.len() < 5
+        || !m
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("Invalid module id".into());
+    }
+    if [
+        "amp-podcasts",
+        "amp-player",
+        "amp-library",
+        "amp-dj",
+        "amp-cast",
+        "amp-lab",
+        "amp-engine",
+        "amp-stems",
+    ]
+    .contains(&m.id.as_str())
+    {
+        return Err("Reserved built-in module id".into());
+    }
+    for s in [&m.name, &m.version, &m.publisher.name, &m.entry.title] {
+        if s.trim().is_empty() || s.len() > 256 {
+            return Err("Invalid module text".into());
+        }
+    }
+    if m.host_api.min > HOST_API || m.host_api.max < HOST_API || m.host_api.min > m.host_api.max {
+        return Err("Incompatible host API".into());
+    }
+    if m.capabilities
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .len()
+        != m.capabilities.len()
+    {
+        return Err("Duplicate capability".into());
+    }
+    match &m.runtime {
+        Runtime::Process { exec, args }
+            if relative(exec) && args.len() <= 32 && args.iter().all(|a| a.len() <= 4096) => {}
+        Runtime::Wasm { .. } => {
+            return Err("WebAssembly modules are not supported by this host yet".into());
+        }
+        _ => return Err("Invalid executable path or arguments".into()),
+    }
+    Ok(m)
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Action {
+    pub name: String,
+    #[serde(default)]
+    pub args: Value,
+}
+/// Unknown presentation kinds remain visible placeholders. Authority fields are strict.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Node {
+    pub kind: String,
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub children: Vec<Node>,
+    #[serde(default)]
+    pub action: Option<Action>,
+    #[serde(default)]
+    pub value: Value,
+    #[serde(default)]
+    pub min: f64,
+    #[serde(default = "one")]
+    pub max: f64,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub rows: Vec<Vec<String>>,
+}
+fn one() -> f64 {
+    1.
+}
+pub fn validate_tree(node: &Node) -> Result<(), String> {
+    fn visit(n: &Node, depth: usize, ids: &mut BTreeSet<String>) -> Result<(), String> {
+        if depth > MAX_DEPTH
+            || ids.len() >= MAX_NODES
+            || n.id.is_empty()
+            || n.id.len() > 128
+            || !ids.insert(n.id.clone())
+        {
+            return Err("UI exceeds limits or has duplicate/empty node ids".into());
+        }
+        if n.text.len() > 16384
+            || n.options.len() > 256
+            || n.rows.len() > 1000
+            || n.columns.len() > 32
+            || !n.min.is_finite()
+            || !n.max.is_finite()
+            || n.min > n.max
+        {
+            return Err("Invalid UI values".into());
+        }
+        if let Some(a) = &n.action
+            && (a.name.is_empty() || a.name.len() > 128)
+        {
+            return Err("Invalid action".into());
+        }
+        for c in &n.children {
+            visit(c, depth + 1, ids)?;
+        }
+        Ok(())
+    }
+    visit(node, 0, &mut BTreeSet::new())
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Request {
+    pub request_id: u64,
+    pub deadline_ms: u64,
+    pub host_api: u32,
+    #[serde(flatten)]
+    pub message: HostMessage,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HostMessage {
+    Render {
+        state: Value,
+        viewport: Viewport,
+        grants: Vec<Capability>,
+        context: Value,
+    },
+    Action {
+        action: Action,
+        state: Value,
+        context: Value,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Viewport {
+    pub w: f32,
+    pub h: f32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub request_id: u64,
+    pub tree: Node,
+    #[serde(default)]
+    pub state: Value,
+    #[serde(default)]
+    pub calls: Vec<Call>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Call {
+    PlayerPlay,
+    PlayerPause,
+    PlayerStop,
+    PlayerNext,
+}
+impl Call {
+    pub fn capability(&self) -> Capability {
+        Capability::PlayerControl
+    }
+}
+pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(), String> {
+    if reply.request_id != id {
+        return Err("Reply does not match the pending request".into());
+    }
+    if reply.calls.len() > 1 {
+        return Err("Only one transport operation per action is permitted".into());
+    }
+    if reply
+        .calls
+        .iter()
+        .any(|c| !grants.contains(&c.capability()))
+    {
+        return Err("Module requested an ungranted capability".into());
+    }
+    validate_tree(&reply.tree)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn manifest() -> Value {
+        serde_json::json!({"id":"amp-community-tuner","name":"Tuner","version":"0.1.0","publisher":{"name":"Community"},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Tuner","icon":"tuner","order":60},"capabilities":[],"runtime":{"type":"process","exec":"bin/tuner","args":[]},"state_schema":1})
+    }
+    #[test]
+    fn manifest_contract_and_legacy_are_separate() {
+        assert!(validate(&serde_json::to_vec(&manifest()).unwrap()).is_ok());
+        assert!(validate(br#"{"id":"amp-podcasts","version":"1.0.17","host_api":1}"#).is_err());
+        for path in ["../evil", "/evil", "C:/evil", "bin/../../evil", "bin\\evil"] {
+            let mut m = manifest();
+            m["runtime"]["exec"] = path.into();
+            assert!(validate(&serde_json::to_vec(&m).unwrap()).is_err());
+        }
+        let mut m = manifest();
+        m["capabilities"] = serde_json::json!(["unknown.access"]);
+        assert!(validate(&serde_json::to_vec(&m).unwrap()).is_err());
+        let mut m = manifest();
+        m["host_api"]["min"] = 3.into();
+        assert!(validate(&serde_json::to_vec(&m).unwrap()).is_err());
+    }
+    #[test]
+    fn unknown_presentation_is_allowed_but_unauthorized_calls_are_not() {
+        let mut reply:Reply=serde_json::from_value(serde_json::json!({"request_id":1,"tree":{"kind":"future_widget","id":"root"},"calls":[{"method":"player_pause"}]})).unwrap();
+        assert!(validate_reply(&reply, 1, &[]).is_err());
+        assert!(validate_reply(&reply, 1, &[Capability::PlayerControl]).is_ok());
+        assert!(validate_reply(&reply, 2, &[Capability::PlayerControl]).is_err());
+        reply.tree.children.push(reply.tree.clone());
+        assert!(validate_tree(&reply.tree).is_err());
+    }
+}
