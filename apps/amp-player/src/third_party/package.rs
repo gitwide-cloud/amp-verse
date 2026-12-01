@@ -278,12 +278,7 @@ fn state_path(id: &str) -> Result<PathBuf, String> {
         .with_file_name("module-state")
         .join(format!("{id}.json")))
 }
-pub(super) fn save_state(id: &str, state: &Value) -> Result<(), String> {
-    let schema = load_registry()?
-        .iter()
-        .find(|r| r.manifest.id == id)
-        .map(|r| r.manifest.state_schema)
-        .ok_or("Module no longer installed")?;
+pub(super) fn save_state(id: &str, schema: u32, state: &Value) -> Result<(), String> {
     let bytes =
         serde_json::to_vec(&json!({"schema":schema,"state":state})).map_err(|e| e.to_string())?;
     if bytes.len() > amp_plugin::MAX_MESSAGE {
@@ -297,7 +292,10 @@ pub(super) fn load_state(id: &str, schema: u32) -> Result<Value, String> {
         return Ok(json!({}));
     }
     let bytes = crate::addon_root::bounded_read(&path, amp_plugin::MAX_MESSAGE as u64)?;
-    let v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    decode_state(&bytes, schema)
+}
+fn decode_state(bytes: &[u8], schema: u32) -> Result<Value, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if v["schema"].as_u64() != Some(schema as u64) {
         return Err(
             "Plug-in settings require migration by its developer; existing settings were kept"
@@ -310,6 +308,13 @@ pub(super) fn load_state(id: &str, schema: u32) -> Result<Value, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn a_running_old_module_cannot_relabel_its_state_as_a_new_schema() {
+        let bytes = serde_json::to_vec(&json!({"schema":1,"state":{"query":"kept"}})).unwrap();
+        assert_eq!(decode_state(&bytes, 1).unwrap()["query"], "kept");
+        assert!(decode_state(&bytes, 2).is_err());
+        assert_eq!(decode_state(&bytes, 1).unwrap()["query"], "kept");
+    }
     fn zip_files(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, bytes) in files {

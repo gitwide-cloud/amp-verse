@@ -198,8 +198,10 @@ impl Manager {
         if let Some(id) = &self.active
             && !self.failed
             && self.tree.is_some()
+            && let Some(p) = self.installed.iter().find(|p| &p.manifest.id == id)
+            && let Err(e) = package::save_state(id, p.manifest.state_schema, &self.state)
         {
-            let _ = package::save_state(id, &self.state);
+            self.status = e;
         }
         self.process = None;
         self.active = None;
@@ -342,7 +344,9 @@ impl Manager {
                     self.state = reply.state;
                     self.calls.extend(reply.calls);
                     self.busy = false;
-                    if let Err(e) = package::save_state(&id, &self.state) {
+                    if let Err(e) =
+                        package::save_state(&id, installed.manifest.state_schema, &self.state)
+                    {
                         self.status = e;
                     }
                 }
