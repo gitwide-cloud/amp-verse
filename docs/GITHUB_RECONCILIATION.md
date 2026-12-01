@@ -40,3 +40,14 @@ docking nodes. They are not described as delivered by this source update.
 
 Release binaries, physical devices and household servers require their own exact
 build/runtime verification; updating source does not update an installed app.
+
+## RC30 delivery
+
+Application source: 91b11175ddce170872c763bbdc9aa1cd9e9cc9a0.
+[RC30 downloads and verification](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.30)
+include matching Windows/Linux desktop and server packages, signed Android build 74,
+the Windows setup and both desktop example modules. All five final-source CI
+workflows passed. Fresh Windows setup/server fixtures and the packaged Windows
+module were exercised; 53 Android interaction cases passed without skips.
+Publication does not install an update on household devices or establish physical
+hardware qualification. The release verification asset records exact evidence.

@@ -81,9 +81,10 @@ This preview has sequential queue playback and optional repeat; prepared cue ove
 
 - Application-wide themes share screens and behavior: Classic is metallic grey with beveled controls and green displays; Modern Light is bright/minimal; Modern Dark is charcoal with subtle accents. Earlier purple-first references are superseded by this Classic direction.
 - The browser Cast surface stays minimal. Its Open App / Downloads action opens `https://github.com/gitwide-cloud/amp-verse/releases`.
-- Desktop Add-ons Manager lists a fixed set of components and includes background catalog checks and component download/install actions. The podcast `.ampplugin` remains metadata that enables host-compiled functionality; this is not a general third-party module runtime. Android has integrated features and separate companion packages. The proposed successor is specified in [Third-party module contract](THIRD_PARTY_MODULE_CONTRACT.md); its runtime, sandbox, dynamic navigation, and compatibility guarantees remain unimplemented and subject to the review notes in that document.
+- Desktop Add-ons Manager uses an extensible component catalog and event-driven inventory updates. The legacy API1 podcast package enables host-compiled functionality. RC30 adds a separate API2 trusted process module host on Windows/Linux: reviewed local packages, default-denied host permissions, declarative native UI, bounded replies and persisted module state. Modules run outside the host process, without an OS sandbox. See [the implemented developer guide](PLUGIN_DEVELOPMENT.md). Android module loading, WebAssembly, wider brokers and independent module docking remain future work; the [original contract](THIRD_PARTY_MODULE_CONTRACT.md) records those design targets.
 - AMP Lab must extend/reuse the existing MP3 Lab editor foundation. Do not create a second independent editor implementation. Current integration launches an explicitly selected MP3 Lab installation; deeper editor integration/branding is future work. This does not authorize modifying the separate mp3-lab repository in this AMP Verse task.
 - Use the Pixel 7 for real-device Android development/testing and leave AMP Verse installed once installation succeeds. A reported commit/local pass is not proof that CI or device tests passed; report actual results separately.
+
 
 
 ## Android audio processing
