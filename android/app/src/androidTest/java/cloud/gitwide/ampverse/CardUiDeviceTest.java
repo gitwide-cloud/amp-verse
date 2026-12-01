@@ -46,6 +46,9 @@ public final class CardUiDeviceTest {
     @Test public void djCastButtonOffersPhoneMasterReceiversWithoutChangingPlayback(){
         try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
             awaitService(screen);screen.onActivity(activity->{String owner=PlaybackService.owner();tagged(activity.getWindow().getDecorView(),"nav-dj").performClick();View cast=tagged(activity.getWindow().getDecorView(),"cast-phone-master");assertNotNull("DJ must expose Cast directly, not an Audio settings detour",cast);cast.performClick();assertEquals(owner,PlaybackService.owner());});
+            androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation());
+            for(String label:new String[]{"Cast your audio","Google Cast","DLNA speakers & TVs","AMP Verse receivers"})assertTrue("Missing destination: "+label,device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(label)),2000));
+            capture("phone-cast-picker.png");device.pressBack();
         }
     }
 }
