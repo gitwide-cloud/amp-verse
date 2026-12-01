@@ -13,7 +13,8 @@ env("AMP_CONTROL_BIND") = "0.0.0.0:8790"
 env("AMP_CAST_ADDRESS") = "127.0.0.1:8787"
 env("AMP_CAST_BIND") = "0.0.0.0:8787"
 env("AMP_CAST_CONFIG_DIR") = profile & "\settings\cast-host"
-env("AMP_ENGINE_EXE") = app & "\addons\amp-engine.exe"
+' Retire the old launcher's generated default; preserve deliberate external overrides.
+If StrComp(env("AMP_ENGINE_EXE"), app & "\addons\amp-engine.exe", vbTextCompare) = 0 Then env.Remove "AMP_ENGINE_EXE"
 env("AMP_STEM_PYTHON") = app & "\addons\stems\Scripts\python.exe"
 app = Replace(app, "/", "\")
 profile = Replace(profile, "/", "\")

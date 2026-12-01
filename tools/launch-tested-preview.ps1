@@ -38,7 +38,6 @@ $values = @{
     AMP_DOCUMENTS_DIR=(Join-Path $profile 'Documents');
     AMP_CONTROL_BIND='127.0.0.1:8790'; AMP_CAST_ADDRESS='127.0.0.1:8787';
     AMP_CAST_BIND='127.0.0.1:8787'; AMP_CAST_CONFIG_DIR=(Join-Path $profile 'settings\cast-host');
-    AMP_ENGINE_EXE=(Join-Path $app 'addons\amp-engine.exe');
     AMP_LAB_TOOLS=(Join-Path $app 'tools\lab-youtube');
     AMP_STEM_PYTHON=(Join-Path $app 'addons\stems\Scripts\python.exe')
 }
@@ -47,6 +46,7 @@ $values = @{
 $values['USERPROFILE'] = $profile
 $values['HOME'] = $profile
 foreach ($key in $values.Keys) { $start.EnvironmentVariables[$key] = $values[$key] }
+if($start.EnvironmentVariables['AMP_ENGINE_EXE'] -eq (Join-Path $app 'addons\amp-engine.exe')){$start.EnvironmentVariables.Remove('AMP_ENGINE_EXE')}
 $start.EnvironmentVariables.Remove('AMP_CAST_SOURCE_LOCATIONS')
 $start.EnvironmentVariables.Remove('AMP_LAB_EXE')
 $start.EnvironmentVariables['PATH'] = $app + ';' + $env:PATH

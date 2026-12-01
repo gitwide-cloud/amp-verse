@@ -190,8 +190,19 @@ impl Manager {
     pub fn open(&mut self, id: &str) {
         self.load();
         self.close();
+        // Re-read grants on an explicit open; another window may have updated or
+        // removed this module since navigation was built. Never use stale grants.
+        match package::load_registry() {
+            Ok(records) => self.installed = records,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        }
         if self.installed.iter().any(|p| p.manifest.id == id) {
             self.active = Some(id.into());
+        } else {
+            self.status = "This plug-in is no longer installed.".into();
         }
     }
     pub fn close(&mut self) {

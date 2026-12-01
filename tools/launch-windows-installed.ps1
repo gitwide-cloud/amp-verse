@@ -24,7 +24,9 @@ if($l.role -eq 'Desktop'){
  $info.EnvironmentVariables['APPDATA']=Join-Path $stateRoot 'AppData'
  $info.EnvironmentVariables['AMP_DOCUMENTS_DIR']=Join-Path $stateRoot 'Documents'
  $info.EnvironmentVariables['AMP_DEVICE_CONFIG_DIR']=Join-Path $stateRoot 'device'
- $info.EnvironmentVariables['AMP_ENGINE_EXE']=Join-Path $installRoot 'addons\amp-engine.exe'
+ # An inherited generated default must not hide a user-installed engine update.
+ # Explicit overrides pointing elsewhere remain authoritative.
+ if($info.EnvironmentVariables['AMP_ENGINE_EXE'] -eq (Join-Path $installRoot 'addons\amp-engine.exe')){$info.EnvironmentVariables.Remove('AMP_ENGINE_EXE')}
  $info.EnvironmentVariables.Remove('AMP_CAST_PASSWORD')
  [void][Diagnostics.Process]::Start($info)
  return

@@ -90,6 +90,9 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -File tools/test_install-tested-desktop.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -File tools/test_addon_launcher.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -File tools/test_install-tested-desktop-cache.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -File tools/test_install-tested-desktop-transaction.ps1
