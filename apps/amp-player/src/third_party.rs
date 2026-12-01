@@ -35,6 +35,8 @@ pub struct Manager {
     pub calls: Vec<amp_plugin::Call>,
     context: Value,
     context_generation: Option<u64>,
+    drafts: std::collections::BTreeMap<String, Value>,
+    queued: std::collections::VecDeque<Action>,
 }
 struct Process {
     child: Arc<Mutex<crate::receiver_process::Decoder>>,
@@ -217,6 +219,8 @@ impl Manager {
         self.process = None;
         self.active = None;
         self.tree = None;
+        self.drafts.clear();
+        self.queued.clear();
         self.busy = false;
         self.failed = false;
     }
@@ -351,6 +355,7 @@ impl Manager {
         if let Some(process) = &self.process {
             match process.receive.try_recv() {
                 Ok(Ok(reply)) => {
+                    self.drafts.clear();
                     self.tree = Some(reply.tree);
                     self.state = reply.state;
                     self.calls.extend(reply.calls);
@@ -384,6 +389,7 @@ impl Manager {
             }
         }
         if self.failed {
+            self.queued.clear();
             ui.label(format!("Plug-in unavailable: {}", self.status));
             if ui.button("Retry opening plug-in").clicked() {
                 self.failed = false;
@@ -391,23 +397,45 @@ impl Manager {
             }
             return;
         }
+        self.send_next(&installed);
         if self.busy {
             ui.spinner();
         }
         if let Some(tree) = &self.tree {
-            let mut action = None;
+            let mut actions = Vec::new();
             ui.add_enabled_ui(!self.busy, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| render(ui, tree, &mut action));
-            });
-            if let Some(action) = action {
-                self.submit(HostMessage::Action {
-                    action,
-                    state: self.state.clone(),
-                    context: self.context_for(&installed),
+                ui.push_id(&installed.manifest.id, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| render(ui, tree, &mut self.drafts, &mut actions));
                 });
+            });
+            // Commit edits before a button pressed in the same frame. Each queued
+            // user action receives the state returned by the previous action.
+            order_actions(tree, &self.drafts, &mut actions);
+            if self.queued.len() + actions.len() > 32 {
+                self.status = "Too many pending plug-in actions".into();
+                self.failed = true;
+                self.process = None;
+                self.queued.clear();
+            } else {
+                self.queued.extend(actions.into_iter().map(|(_, a)| a));
+                self.send_next(&installed);
             }
         }
     }
+    fn send_next(&mut self, installed: &Installed) {
+        if !self.busy
+            && !self.failed
+            && let Some(action) = self.queued.pop_front()
+        {
+            self.submit(HostMessage::Action {
+                action,
+                state: self.state.clone(),
+                context: self.context_for(installed),
+            });
+        }
+    }
+
     fn context_for(&self, p: &Installed) -> Value {
         if p.grants.contains(&Capability::LibraryRead) {
             self.context.clone()
@@ -434,26 +462,65 @@ impl Manager {
         }
     }
 }
-fn render(ui: &mut egui::Ui, n: &Node, action: &mut Option<Action>) {
+fn emit(actions: &mut Vec<(bool, Action)>, action: Option<Action>, command: bool) {
+    if let Some(a) = action {
+        actions.push((command, a));
+    }
+}
+fn order_actions(
+    tree: &Node,
+    drafts: &std::collections::BTreeMap<String, Value>,
+    actions: &mut Vec<(bool, Action)>,
+) {
+    fn commit(
+        n: &Node,
+        drafts: &std::collections::BTreeMap<String, Value>,
+        actions: &mut Vec<(bool, Action)>,
+    ) {
+        if n.kind == "text_input"
+            && let Some(value) = drafts.get(&n.id)
+            && value.as_str().unwrap_or("") != n.value.as_str().unwrap_or("")
+            && let Some(action) = changed(n, value.clone())
+            && !actions
+                .iter()
+                .any(|(_, a)| a.name == action.name && a.args == action.args)
+        {
+            actions.push((false, action));
+        }
+        for child in &n.children {
+            commit(child, drafts, actions);
+        }
+    }
+    if actions.iter().any(|(command, _)| *command) {
+        commit(tree, drafts, actions);
+    }
+    actions.sort_by_key(|(command, _)| *command);
+}
+fn render(
+    ui: &mut egui::Ui,
+    n: &Node,
+    drafts: &mut std::collections::BTreeMap<String, Value>,
+    actions: &mut Vec<(bool, Action)>,
+) {
     ui.push_id(&n.id, |ui| match n.kind.as_str() {
         "column" | "list" => {
             ui.vertical(|ui| {
                 for c in &n.children {
-                    render(ui, c, action)
+                    render(ui, c, drafts, actions);
                 }
             });
         }
         "row" => {
             ui.horizontal_wrapped(|ui| {
                 for c in &n.children {
-                    render(ui, c, action)
+                    render(ui, c, drafts, actions);
                 }
             });
         }
         "grid" => {
             egui::Grid::new(&n.id).show(ui, |ui| {
                 for c in &n.children {
-                    render(ui, c, action);
+                    render(ui, c, drafts, actions);
                     ui.end_row();
                 }
             });
@@ -469,33 +536,60 @@ fn render(ui: &mut egui::Ui, n: &Node, action: &mut Option<Action>) {
         }
         "spacer" => ui.add_space(n.value.as_f64().unwrap_or(8.).clamp(0., 200.) as f32),
         "button" => {
-            if ui.button(&n.text).clicked() {
-                *action = n.action.clone()
+            let r = ui.add_enabled(n.action.is_some(), egui::Button::new(&n.text));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique(("plugin-widget", &n.id)), (r.id, r.rect))
+            });
+            if r.clicked() {
+                emit(actions, n.action.clone(), true);
             }
         }
         "toggle" => {
-            let mut v = n.value.as_bool().unwrap_or(false);
+            let value = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value.clone());
+            let mut v = value.as_bool().unwrap_or(false);
             if ui.checkbox(&mut v, &n.text).changed() {
-                *action = changed(n, json!(v))
+                *value = json!(v);
+                emit(actions, changed(n, json!(v)), false);
             }
         }
         "slider" => {
-            let mut v = n.value.as_f64().unwrap_or(n.min).clamp(n.min, n.max);
-            if ui
-                .add(egui::Slider::new(&mut v, n.min..=n.max).text(&n.text))
-                .drag_stopped()
-            {
-                *action = changed(n, json!(v))
+            let value = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value.clone());
+            let mut v = value.as_f64().unwrap_or(n.min).clamp(n.min, n.max);
+            let r = ui.add(egui::Slider::new(&mut v, n.min..=n.max).text(&n.text));
+            if r.changed() {
+                *value = json!(v);
+            }
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                emit(actions, changed(n, json!(v)), false);
             }
         }
         "text_input" => {
-            let mut v = n.value.as_str().unwrap_or("").to_owned();
-            if ui.text_edit_singleline(&mut v).lost_focus() {
-                *action = changed(n, json!(v))
+            let value = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value.clone());
+            let mut v = value.as_str().unwrap_or("").to_owned();
+            let r = ui.add(egui::TextEdit::singleline(&mut v).char_limit(16384));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique(("plugin-widget", &n.id)), (r.id, r.rect))
+            });
+            if r.changed() {
+                *value = json!(v);
+            }
+            if r.lost_focus() && v != n.value.as_str().unwrap_or("") {
+                emit(actions, changed(n, json!(v)), false);
             }
         }
         "select" => {
-            let mut selected = n.value.as_str().unwrap_or("").to_owned();
+            let value = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value.clone());
+            let mut selected = value.as_str().unwrap_or("").to_owned();
             egui::ComboBox::from_id_salt(&n.id)
                 .selected_text(&selected)
                 .show_ui(ui, |ui| {
@@ -504,7 +598,8 @@ fn render(ui: &mut egui::Ui, n: &Node, action: &mut Option<Action>) {
                             .selectable_value(&mut selected, option.clone(), option)
                             .changed()
                         {
-                            *action = changed(n, json!(selected))
+                            *value = json!(selected);
+                            emit(actions, changed(n, json!(selected)), false);
                         }
                     }
                 });
@@ -524,7 +619,7 @@ fn render(ui: &mut egui::Ui, n: &Node, action: &mut Option<Action>) {
                 for (i, row) in n.rows.iter().enumerate() {
                     for cell in row {
                         if ui.selectable_label(false, cell).clicked() {
-                            *action = changed(n, json!(i));
+                            emit(actions, changed(n, json!(i)), false);
                         }
                     }
                     ui.end_row();
@@ -536,6 +631,7 @@ fn render(ui: &mut egui::Ui, n: &Node, action: &mut Option<Action>) {
         }
     });
 }
+
 fn changed(n: &Node, value: Value) -> Option<Action> {
     n.action.clone().map(|mut a| {
         a.args = json!({"args":a.args,"value":value});
@@ -546,6 +642,64 @@ fn changed(n: &Node, value: Value) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_text_survives_redraw_and_is_committed_before_a_button() {
+        let ctx = egui::Context::default();
+        let tree:Node=serde_json::from_value(json!({"kind":"column","id":"root","children":[{"kind":"text_input","id":"query","value":"","action":{"name":"query_changed","args":{}}},{"kind":"button","id":"submit","text":"Submit","action":{"name":"submit","args":{}}}]})).unwrap();
+        let mut drafts = std::collections::BTreeMap::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640., 480.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| render(ui, &tree, &mut drafts, &mut actions),
+            );
+            output.textures_delta.clear();
+            order_actions(&tree, &drafts, &mut actions);
+            actions
+        };
+        frame(Vec::new());
+        let (input_id, _) = ctx
+            .data(|d| {
+                d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique(("plugin-widget", "query")))
+            })
+            .unwrap();
+        ctx.memory_mut(|m| m.request_focus(input_id));
+        assert!(frame(vec![egui::Event::Text("a real query".into())]).is_empty());
+        assert!(frame(Vec::new()).is_empty());
+        let (_, button) = ctx
+            .data(|d| {
+                d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique(("plugin-widget", "submit")))
+            })
+            .unwrap();
+        let at = button.center();
+        let actions = frame(vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ]);
+        assert_eq!(drafts["query"], "a real query");
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].1.name, "query_changed");
+        assert_eq!(actions[0].1.args["value"], "a real query");
+        assert_eq!(actions[1].1.name, "submit");
+    }
     fn fixture() -> &'static std::path::Path {
         static FIXTURE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
         FIXTURE

@@ -54,7 +54,7 @@ Reply:
 A button produces an `action` request with an `action` object, the last complete
 `state`, and permitted `context`. Reply with a complete updated tree and state.
 Input changes supply `args: {"args": <declared args>, "value": <new value>}`.
-Slider changes commit on release; text inputs commit when focus leaves them.
+Slider changes commit on release or keyboard adjustment; text inputs retain local edits across redraws and commit when focus leaves them. A button first commits any edited fields, then runs with their updated state. Up to 32 explicit user actions can wait in order; failures cancel the remaining actions without replay.
 There is no timer-based rendering, status polling, automatic restart or replay.
 Timeout, malformed/oversized reply, wrong correlation, crash or denied host call
 marks the module unavailable. **Retry opening plug-in** is an explicit user action.
