@@ -43,4 +43,9 @@ public final class CardUiDeviceTest {
         }
     }
 
+    @Test public void djCastButtonOffersPhoneMasterReceiversWithoutChangingPlayback(){
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+            awaitService(screen);screen.onActivity(activity->{String owner=PlaybackService.owner();tagged(activity.getWindow().getDecorView(),"nav-dj").performClick();View cast=tagged(activity.getWindow().getDecorView(),"cast-phone-master");assertNotNull("DJ must expose Cast directly, not an Audio settings detour",cast);cast.performClick();assertEquals(owner,PlaybackService.owner());});
+        }
+    }
 }

@@ -20,4 +20,14 @@ public class LibraryStoreDeviceTest {
    CatalogStore.put(c,"library",new JSONArray().put(new JSONObject().put("uri","content://media/external/audio/media/123").put("id","legacy-content").put("artist","Content artist")).toString());restored=LibraryStore.read(c).get(0);assertEquals("Audio track",restored.mediaMetadata.title.toString());assertEquals("Content artist",restored.mediaMetadata.artist.toString());assertEquals("legacy-content",restored.mediaId);
   }finally{CatalogStore.put(c,"library",previous==null?"[]":previous);file.delete();}
  }
+ @Test public void localPlaylistTenSavedFilesKeepTheirSongIdentitiesAfterReload()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();String previous=CatalogStore.get(c,"library");java.util.List<File> files=new ArrayList<>();
+  try{
+   File audio=new File(c.getFilesDir(),"audio");audio.mkdirs();List<MediaItem> items=new ArrayList<>();JSONArray ids=new JSONArray();
+   for(int n=0;n<10;n++){File file=new File(audio,"playlist-identity-fixture-"+n+".wav");assertFalse(file.exists());files.add(file);java.nio.file.Files.write(file.toPath(),new byte[]{1,2,3});String id="imported-song-"+n;ids.put(id);items.add(new MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(file)).build());}
+   LibraryStore.write(c,items);JSONObject playlist=new JSONObject().put("id","ten-songs").put("songs",ids);
+   assertEquals("A card with ten saved references must resolve its ten existing songs",10,PhonePlaylists.tracks(c,playlist).size());
+   assertEquals("imported-song-0",LibraryStore.read(c).get(0).mediaId);
+  }finally{CatalogStore.put(c,"library",previous==null?"[]":previous);for(File file:files)file.delete();}
+ }
 }
