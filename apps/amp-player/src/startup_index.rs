@@ -1,4 +1,4 @@
-//! Device-local library identity, independent of the preview profile and analysis queue.
+//! Profile-local library selection and sources, independent of the analysis queue.
 use amp_core::music_sources::Source;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -8,14 +8,30 @@ struct MainLibrary {
     root: PathBuf,
 }
 fn file() -> Option<PathBuf> {
-    if cfg!(windows)
-        && let Some(home) = std::env::var_os("USERPROFILE")
-    {
-        return Some(
-            PathBuf::from(home).join("AppData/Roaming/AMPVerse/ampdj/library-index.ampdb"),
-        );
+    let config = std::env::var_os("AMP_VERSE_CONFIG_DIR")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    let home = cfg!(windows)
+        .then(|| std::env::var_os("USERPROFILE"))
+        .flatten()
+        .map(PathBuf::from);
+    let settings = crate::theme::settings_path();
+    file_for(config.as_deref(), home.as_deref(), settings.as_deref())
+}
+fn file_for(
+    config: Option<&Path>,
+    home: Option<&Path>,
+    settings: Option<&Path>,
+) -> Option<PathBuf> {
+    // Explicit profiles include install fixtures and must never share mutable
+    // startup selections with the user's ordinary Windows installation.
+    if let Some(config) = config {
+        return Some(config.join("ampdj/library-index.ampdb"));
     }
-    crate::theme::settings_path()?
+    if let Some(home) = home {
+        return Some(home.join("AppData/Roaming/AMPVerse/ampdj/library-index.ampdb"));
+    }
+    settings?
         .parent()
         .map(|p| p.join("ampdj/library-index.ampdb"))
 }
@@ -81,6 +97,42 @@ pub fn remember(root: &Path, sources: Option<&[Source]>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixture_selection_cannot_replace_the_normal_profiles_library_or_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let normal = file_for(
+            Some(&dir.path().join("normal/settings")),
+            Some(dir.path()),
+            None,
+        )
+        .unwrap();
+        let fixture = file_for(
+            Some(&dir.path().join("fixture/settings")),
+            Some(dir.path()),
+            None,
+        )
+        .unwrap();
+        let library = Path::new(r"\\nas\music");
+        let sources = vec![Source {
+            id: "extra".into(),
+            root: "another-folder".into(),
+            library_id: "lib-id".into(),
+            locations: Default::default(),
+        }];
+        remember_at(&normal, library, Some(&sources)).unwrap();
+        let before = std::fs::read(&normal).unwrap();
+        remember_at(&fixture, Path::new("fixture/Music"), Some(&[])).unwrap();
+        assert_eq!(std::fs::read(&normal).unwrap(), before);
+        assert_eq!(root_at(&normal).as_deref(), Some(library));
+        assert_eq!(
+            root_at(&fixture).as_deref(),
+            Some(Path::new("fixture/Music"))
+        );
+        assert_eq!(
+            amp_core::catalog_db::local_record(&normal, &source_key(library)).unwrap(),
+            Some(serde_json::to_value(sources).unwrap())
+        );
+    }
     #[test]
     fn offline_root_and_sources_survive_reopen_and_empty_choices_cannot_erase_them() {
         let dir = tempfile::tempdir().unwrap();

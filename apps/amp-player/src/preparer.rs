@@ -686,6 +686,15 @@ impl Preparer {
         if self.queue_init.is_some() || self.queue_discovery.is_some() {
             return;
         }
+        if self.queue_root != root {
+            // Until this library's saved queue opens, never display the previous
+            // library's completed/failed counts as this library's progress.
+            self.queue = None;
+            self.total = 0;
+            self.done = 0;
+            self.failures = 0;
+            self.skipped = 0;
+        }
         let queue = if self.queue_root == root {
             self.queue.clone()
         } else {
@@ -1333,6 +1342,22 @@ ui.add(egui::TextEdit::singleline(&mut cue.label).desired_width(220.));ui.add(eg
 #[cfg(test)]
 mod workflow_tests {
     use super::*;
+    #[test]
+    fn opening_another_library_does_not_display_the_previous_failure_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut preparer = Preparer {
+            queue_root: dir.path().join("old"),
+            total: 1,
+            done: 1,
+            failures: 1,
+            ..Default::default()
+        };
+        preparer.resume_cached(dir.path().join("new"), &[]);
+        assert_eq!(preparer.progress(), (0, 0));
+        assert_eq!(preparer.failed(), 0);
+        assert!(preparer.queue.is_none());
+        assert!(preparer.status.starts_with("Opening the saved queue"));
+    }
     #[test]
     fn stop_analysis_preserves_completed_work_selection_and_saved_folder_options() {
         let dir = tempfile::tempdir().unwrap();
