@@ -9,15 +9,14 @@ use std::{
     process::{Command, Stdio},
 };
 pub fn path() -> Option<PathBuf> {
-    std::env::var_os("AMP_ENGINE_EXE")
-        .map(PathBuf::from)
-        .or_else(|| {
-            crate::addon_root::winner(if cfg!(windows) {
-                "amp-engine.exe"
-            } else {
-                "amp-engine"
-            })
-        })
+    path_in(
+        crate::addon_root::roots(),
+        std::env::var_os("AMP_ENGINE_EXE").map(PathBuf::from),
+    )
+}
+fn path_in(roots: &crate::addon_root::Roots, explicit: Option<PathBuf>) -> Option<PathBuf> {
+    explicit
+        .or_else(|| roots.winner(crate::engine_download::engine_name()))
         .filter(|p| p.is_file())
 }
 pub fn analyze(
@@ -206,6 +205,27 @@ fn run_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installed_lookup_preserves_portable_migration_and_explicit_overrides() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join("app");
+        let user = temp.path().join("user");
+        std::fs::create_dir_all(exe.join("addons")).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        let name = crate::engine_download::engine_name();
+        let portable = exe.join("addons").join(name);
+        std::fs::write(&portable, b"portable").unwrap();
+        let roots = crate::addon_root::Roots::new(Some(exe), Some(user.clone()));
+        assert_eq!(path_in(&roots, None), Some(portable.clone()));
+        let local = roots.write(name).unwrap();
+        crate::addon_root::atomic_write(&local, b"local").unwrap();
+        assert_eq!(path_in(&roots, None), Some(local.clone()));
+        assert_eq!(path_in(&roots, Some(portable.clone())), Some(portable));
+        assert_eq!(path_in(&roots, Some(user.join("missing"))), None);
+        roots.remove(name).unwrap();
+        assert_eq!(path_in(&roots, None), None);
+        assert_eq!(path_in(&roots, Some(local)), None);
+    }
     #[test]
     #[ignore = "requires AMP_ENGINE_TEST_EXE and ffmpeg"]
     fn real_installed_engine_round_trip() {

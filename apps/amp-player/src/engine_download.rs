@@ -210,19 +210,69 @@ pub fn engine_name() -> &'static str {
     }
 }
 pub fn install_local(source: &Path) -> Result<(), String> {
-    let bytes = crate::addon_root::bounded_read(source, 32 * 1024 * 1024)?;
     let target = crate::addon_root::write(engine_name())?;
+    install_picked(source, &target)?;
+    crate::addon_root::reactivate(engine_name())
+}
+
+fn install_picked(source: &Path, target: &Path) -> Result<(), String> {
+    let bytes = crate::addon_root::bounded_read(source, 32 * 1024 * 1024)?;
     install(
         target.parent().ok_or("Missing add-on directory")?,
         &bytes,
         &format!("{:x}", Sha256::digest(&bytes)),
-    )?;
-    crate::addon_root::reactivate(engine_name())
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_final_body_with_matching_checksum_preserves_existing_engine() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(engine_name());
+        std::fs::write(&target, b"existing").unwrap();
+        let mut stage = 0;
+        let result = download_with(
+            directory.path(),
+            "amp-engine-windows-x86_64.exe",
+            "windows-x86_64",
+            |_, _| {
+                let current = stage;
+                stage += 1;
+                Ok(match current {
+                    0 => serde_json::to_vec(&serde_json::json!([fixture("v0.3.0")])).unwrap(),
+                    1 => serde_json::to_vec(&metadata("v0.3.0")).unwrap(),
+                    2 => format!("{:x}", Sha256::digest(b"MZ")).into_bytes(),
+                    _ => b"MZ".to_vec(),
+                })
+            },
+        );
+        assert!(result.unwrap_err().contains("not an executable"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn picked_install_rejects_invalid_missing_and_oversized_files_without_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(engine_name());
+        let picked = tempfile::tempdir().unwrap();
+        let source = picked.path().join("selected");
+        std::fs::write(&target, b"existing").unwrap();
+        assert!(install_picked(&source, &target).is_err());
+        std::fs::write(&source, b"html").unwrap();
+        assert!(install_picked(&source, &target).is_err());
+        let file = std::fs::File::create(&source).unwrap();
+        file.set_len(32 * 1024 * 1024 + 1).unwrap();
+        drop(file);
+        assert!(install_picked(&source, &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        std::fs::write(&source, b"MZnew").unwrap();
+        install_picked(&source, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"MZnew");
+    }
     #[test]
     fn complete_fixture_installs_only_selected_verified_bytes() {
         let directory = tempfile::tempdir().unwrap();

@@ -10,6 +10,10 @@ pub struct Roots {
     read: Vec<PathBuf>,
 }
 impl Roots {
+    /// `exe` is the executable's parent; `user` is the complete user add-on
+    /// directory. Portable reads may use `exe/addons` until a user copy exists.
+    /// Writes always use the first configured directory, or return an error;
+    /// writability never changes which installation takes precedence.
     pub fn new(exe: Option<PathBuf>, user: Option<PathBuf>) -> Self {
         let mut read = Vec::new();
         for path in [user, exe.as_ref().map(|p| p.join("addons"))]

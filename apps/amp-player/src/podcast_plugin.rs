@@ -25,27 +25,18 @@ impl std::fmt::Display for PackageError {
     }
 }
 
-/// First readable copy wins. A damaged copy is an error and never falls
-/// through to the other location.
-fn package_in(paths: &[PathBuf]) -> Result<Option<Package>, PackageError> {
-    for path in paths {
-        match path.try_exists() {
-            Ok(false) => continue,
-            Err(e) => return Err(PackageError::Unreadable(e.to_string())),
-            Ok(true) => {}
-        }
-        let bytes =
-            crate::addon_root::bounded_read(path, 65536).map_err(PackageError::Unreadable)?;
-        return validate(&bytes).map(Some).map_err(PackageError::Invalid);
-    }
-    Ok(None)
+/// Read the selected installation once. Invalid or unreadable user packages
+/// are reported without selecting a different portable copy.
+fn package_in(roots: &crate::addon_root::Roots) -> Result<Option<Package>, PackageError> {
+    let Some(path) = roots.winner(FILE) else {
+        return Ok(None);
+    };
+    let bytes = crate::addon_root::bounded_read(&path, 65536).map_err(PackageError::Unreadable)?;
+    validate(&bytes).map(Some).map_err(PackageError::Invalid)
 }
 
 pub fn package() -> Result<Option<Package>, PackageError> {
-    match crate::addon_root::winner(FILE) {
-        Some(path) => package_in(&[path]),
-        None => Ok(None),
-    }
+    package_in(crate::addon_root::roots())
 }
 
 pub fn installed() -> bool {
@@ -98,8 +89,8 @@ fn install_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes only the copy that reads resolve to. A package that remains in the
-/// other location stays installed, which is what the user sees.
+/// Disable the package and hide any portable copy with a persistent user marker.
+/// Removal does not require writing into a shared, possibly read-only installation.
 pub fn uninstall() -> Result<(), String> {
     set_enabled(false)?;
     crate::addon_root::roots().remove(FILE)
@@ -132,30 +123,23 @@ fn release_asset(release: &serde_json::Value, name: &str) -> Option<String> {
 fn select(releases: &[&serde_json::Value]) -> Result<(String, String), String> {
     for release in releases {
         let tag = release["tag_name"].as_str().unwrap_or("unknown release");
-        let Some(name) = release["assets"].as_array().and_then(|assets| {
-            assets
-                .iter()
-                .filter_map(|a| a["name"].as_str())
-                .find(|n| n.starts_with("amp-podcasts-") && n.ends_with(".ampplugin"))
-        }) else {
-            continue;
-        };
-        if release["assets"]
+        let names: Vec<&str> = release["assets"]
             .as_array()
-            .unwrap()
-            .iter()
-            .filter(|a| {
-                a["name"]
-                    .as_str()
-                    .is_some_and(|n| n.starts_with("amp-podcasts-") && n.ends_with(".ampplugin"))
-            })
-            .count()
-            != 1
-        {
-            return Err(format!(
-                "Release {tag} publishes ambiguous podcast packages including {name}; installation cancelled."
-            ));
-        }
+            .into_iter()
+            .flatten()
+            .filter_map(|asset| asset["name"].as_str())
+            .filter(|name| name.starts_with("amp-podcasts-") && name.ends_with(".ampplugin"))
+            .collect();
+        let name = match names.as_slice() {
+            [] => continue,
+            [name] => *name,
+            _ => {
+                return Err(format!(
+                    "Release {tag} publishes ambiguous podcast packages ({}); installation cancelled.",
+                    names.join(", ")
+                ));
+            }
+        };
         let Some(asset) = release_asset(release, name) else {
             return Err(format!(
                 "Release {tag} publishes {name} as a duplicate, unpublished or mis-sourced asset; installation cancelled."
@@ -225,43 +209,64 @@ mod tests {
     fn user_copy_wins_even_when_the_shared_copy_is_newer() {
         let local = tempfile::tempdir().unwrap();
         let shared = tempfile::tempdir().unwrap();
-        let local_file = write(local.path(), "1.0.16");
-        let shared_file = write(shared.path(), "1.0.17");
-        let paths = vec![local_file, shared_file];
-        let package = package_in(&paths).unwrap().unwrap();
-        assert_eq!(package.version, "1.0.16");
+        write(local.path(), "1.0.16");
+        write(&shared.path().join("addons"), "1.0.17");
+        let roots =
+            crate::addon_root::Roots::new(Some(shared.path().into()), Some(local.path().into()));
+        assert_eq!(package_in(&roots).unwrap().unwrap().version, "1.0.16");
     }
 
     #[test]
     fn damaged_user_copy_is_an_error_not_a_fallback() {
         let local = tempfile::tempdir().unwrap();
         let shared = tempfile::tempdir().unwrap();
-        let local_file = local.path().join(FILE);
-        std::fs::write(&local_file, b"{not json").unwrap();
-        let shared_file = write(shared.path(), "1.0.17");
-        assert!(package_in(&[local_file.clone(), shared_file.clone()]).is_err());
-        assert!(package_in(&[local_file]).is_err());
-        assert!(package_in(&[shared_file]).unwrap().is_some());
+        std::fs::write(local.path().join(FILE), b"{not json").unwrap();
+        write(&shared.path().join("addons"), "1.0.17");
+        let roots =
+            crate::addon_root::Roots::new(Some(shared.path().into()), Some(local.path().into()));
+        assert!(matches!(package_in(&roots), Err(PackageError::Invalid(_))));
+    }
+
+    #[test]
+    fn absent_user_copy_reads_portable_until_removed_and_reinstalled() {
+        let local = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let portable = write(&shared.path().join("addons"), "1.0.17");
+        let roots =
+            crate::addon_root::Roots::new(Some(shared.path().into()), Some(local.path().into()));
+        assert_eq!(package_in(&roots).unwrap().unwrap().version, "1.0.17");
+        roots.remove(FILE).unwrap();
+        assert!(package_in(&roots).unwrap().is_none());
+        assert!(portable.is_file());
+        install_file(
+            &roots.write(FILE).unwrap(),
+            br#"{"id":"amp-podcasts","version":"1.0.18","host_api":1}"#,
+        )
+        .unwrap();
+        std::fs::remove_file(local.path().join(format!("{FILE}.disabled"))).unwrap();
+        assert_eq!(package_in(&roots).unwrap().unwrap().version, "1.0.18");
     }
 
     #[test]
     fn absent_everywhere_is_none() {
         let empty = tempfile::tempdir().unwrap();
-        assert!(package_in(&[]).unwrap().is_none());
-        assert!(package_in(&[empty.path().join(FILE)]).unwrap().is_none());
+        for user in [None, Some(empty.path().join("user"))] {
+            let roots = crate::addon_root::Roots::new(Some(empty.path().into()), user);
+            assert!(package_in(&roots).unwrap().is_none());
+        }
     }
 
     #[test]
     fn wrong_id_and_wrong_api_are_invalid_not_absent() {
         let directory = tempfile::tempdir().unwrap();
+        let roots = crate::addon_root::Roots::new(None, Some(directory.path().into()));
         for body in [
             br#"{"id":"other","version":"1","host_api":1}"#.as_slice(),
             br#"{"id":"amp-podcasts","version":"1","host_api":2}"#,
             br#"{"id":"amp-podcasts","version":"","host_api":1}"#,
         ] {
-            let path = directory.path().join(FILE);
-            std::fs::write(&path, body).unwrap();
-            assert!(matches!(package_in(&[path]), Err(PackageError::Invalid(_))));
+            std::fs::write(directory.path().join(FILE), body).unwrap();
+            assert!(matches!(package_in(&roots), Err(PackageError::Invalid(_))));
         }
     }
 
@@ -352,6 +357,24 @@ mod tests {
         let error = select(&[&newest, &older]).unwrap_err();
         assert!(error.contains("v1.1.0-rc.22"), "{error}");
         assert!(error.contains(NAME), "{error}");
+    }
+
+    #[test]
+    fn different_candidate_package_names_are_rejected() {
+        let other = "amp-podcasts-1.0.18.ampplugin";
+        let ambiguous = release(
+            "v1.1.0-rc.22",
+            &[
+                (NAME, "uploaded", url("v1.1.0-rc.22", NAME)),
+                (other, "uploaded", url("v1.1.0-rc.22", other)),
+                (SUM, "uploaded", url("v1.1.0-rc.22", SUM)),
+            ],
+        );
+        let error = select(&[&ambiguous]).unwrap_err();
+        assert!(error.contains("ambiguous"), "{error}");
+        assert!(error.contains(NAME), "{error}");
+        assert!(error.contains(other), "{error}");
+        assert!(error.contains("v1.1.0-rc.22"), "{error}");
     }
 
     #[test]
