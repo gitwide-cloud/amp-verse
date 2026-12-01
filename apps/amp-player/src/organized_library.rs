@@ -1311,7 +1311,11 @@ impl Player {
     fn organized_analysis(&mut self, ui: &mut egui::Ui) {
         ui.heading("Analyze Music");
         ui.weak("Prepare your music for mixing: tempo, key, waveforms and suggested cues.");
-        ui.weak(format!("Music folder: {}", self.root.display()));
+        ui.weak(if self.root.as_os_str().is_empty() {
+            "No music folder selected.".into()
+        } else {
+            format!("Music folder: {}", self.root.display())
+        });
         ui.add_space(18.);
         let (total, analyzed, excluded) = self
             .preparer

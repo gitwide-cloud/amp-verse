@@ -1029,7 +1029,7 @@ impl Client {
     pub fn show(&mut self, ui: &mut eframe::egui::Ui, candidate: Option<Candidate>, root: &Path) {
         ui.separator();
         ui.strong("Playlist sync");
-        ui.label("Keep saved playlists in step with the selected server. Your current music and unsaved edits stay as they are. Deleted playlists are not removed from other devices.");
+        ui.label("Sync saved playlists with this server. Music and unsaved edits stay unchanged. Deletions are not synced.");
         if self.binding.is_some() {
             if ui
                 .add_enabled(
@@ -1067,9 +1067,7 @@ impl Client {
                 });
             }
         } else {
-            ui.weak(
-                "Choose a Library server above. Only a configured server password is required.",
-            );
+            ui.weak("Choose a server under Your servers to enable sync.");
         }
         if self.pending.is_some() {
             ui.spinner();
