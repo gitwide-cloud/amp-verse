@@ -235,4 +235,19 @@ public final class OwnedMasterNativeDeviceTest {
       settings.edit().putBoolean("owned-pcm-master-candidate", previous).commit();
     }
   }
+  @Test(timeout=25000)
+  public void nativePhoneMixIsServedDirectlyToAReceiverWithoutAnAmpServer()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();Set<String> before=audioFiles(context.getCacheDir());
+    OwnedAudioOutput output=new OwnedAudioOutput();PhoneMasterBroadcast broadcast=null;OwnedPcmMixer.Voice voice=null;AtomicBoolean stop=new AtomicBoolean();Thread feed=null;
+    try(PhoneAudioStream stream=new PhoneAudioStream(InetAddress.getByName("127.0.0.1"))){
+      output.mixer.owner(OwnedPcmMixer.Owner.DJ);output.prepare();assertTrue(output.ready());voice=output.mixer.voice(OwnedPcmMixer.Source.DECK_A);voice.play();
+      broadcast=new PhoneMasterBroadcast(output.mixer,()->{try{return (PhoneMasterBroadcast.Encoder)Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder").getDeclaredConstructor(Context.class).newInstance(context);}catch(ReflectiveOperationException error){throw new IOException(error);}},text->{});
+      broadcast.start(new PhoneLiveSession(PhoneAudioStream.IDENTITY,stream),()->true);
+      final OwnedPcmMixer.Voice source=voice;
+      feed=new Thread(()->{try{for(int block=0;block<2000&&!stop.get();block++){short[] pcm=new short[960];for(int n=0;n<480;n++)pcm[n*2]=pcm[n*2+1]=(short)(4000*Math.sin(2*Math.PI*440*(block*480+n)/48000));int offset=0;while(offset<480&&!stop.get()){offset+=source.write(pcm,offset,480-offset,source.generation());if(offset<480)Thread.sleep(1);}Thread.sleep(10);}}catch(InterruptedException ended){Thread.currentThread().interrupt();}},"native-direct-cast-tone");feed.start();
+      URL url=new URL(stream.url("127.0.0.1"));HttpURLConnection receiver=(HttpURLConnection)url.openConnection();receiver.setConnectTimeout(2000);receiver.setReadTimeout(12000);
+      try{assertEquals(200,receiver.getResponseCode());assertEquals("audio/mpeg",receiver.getContentType());byte[] received=new byte[8192];int count=0;try(InputStream audio=receiver.getInputStream()){while(count<received.length){int n=audio.read(received,count,received.length-count);assertTrue(n>0);count+=n;}}boolean frame=false;for(int n=0;n<count-1;n++)if((received[n]&255)==255&&(received[n+1]&224)==224){frame=true;break;}assertTrue("Receiver must get native MP3 frames from the actual master",frame);}finally{receiver.disconnect();}
+      broadcast.stop();PhoneMasterBroadcast current=broadcast;await(()->!current.active(),4000);for(String filename:audioFiles(context.getCacheDir()))assertTrue("Direct casting must not save audio",before.contains(filename));
+    }finally{stop.set(true);if(feed!=null){feed.interrupt();feed.join(1000);}if(broadcast!=null)broadcast.close();if(voice!=null)voice.close();output.close();}
+  }
 }

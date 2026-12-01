@@ -52,6 +52,7 @@ final class PhoneLibraryPanel extends LinearLayout {
         boolean server=list.has("_sync_envelope");LinearLayout c=card();c.setTag("library-playlist-"+list.getString("id"));LinearLayout row=new LinearLayout(activity);row.setGravity(android.view.Gravity.CENTER_VERTICAL);c.addView(row);
         ImageButton cover=new ImageButton(activity);cover.setPadding(0,0,0,0);cover.setBackgroundColor(android.graphics.Color.TRANSPARENT);cover.setContentDescription("Preview playlist "+list.optString("name"));cover.setOnClickListener(v->play(list,2));MediaItem first=null;JSONArray ids=list.optJSONArray("songs");if(ids!=null)for(int n=0;n<ids.length()&&first==null;n++)first=artworkSongs.get(ids.optString(n));Chrome.artwork(cover,first,server?0xff38d6df:colors.accent);cover.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);LayoutParams art=new LayoutParams(dp(52),dp(52));art.setMargins(0,0,dp(8),0);row.addView(cover,art);
         String detail=server?(list.optBoolean("smart")?"Smart playlist":"Playlist"):(list.optBoolean("smart")?"Smart playlist":(ids==null?0:ids.length())+" songs");
+        if(!server&&!list.optBoolean("smart")&&ids!=null){int available=0;for(int n=0;n<ids.length();n++)if(artworkSongs.containsKey(ids.optString(n)))available++;if(available<ids.length())detail+=" · "+available+" on this phone";}
         if(list.optBoolean("_phone_sync_copy")&&!list.optBoolean("_sync_blocked")&&!list.optBoolean("_sync_pending"))detail+=" · Synced";
         if(list.optBoolean("_sync_blocked"))detail+=" · Review needed";else if(list.optBoolean("_sync_pending"))detail+=" · Sync pending";
         Button name=action(list.optString("name")+"\n"+(server?"SERVER":"LOCAL")+" · "+detail,()->edit(list));name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);name.setTextSize(16);name.setMaxLines(3);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setBackgroundColor(android.graphics.Color.TRANSPARENT);name.setOnLongClickListener(v->{menu(list);return true;});row.addView(name,new LayoutParams(0,-2,1));
@@ -120,8 +121,17 @@ final class PhoneLibraryPanel extends LinearLayout {
                 }
                 if(list.has("_sync_envelope"))throw new IllegalStateException("Library server is not connected. Reconnect it or explicitly choose Play downloaded copy.");
                 List<MediaItem> songs=PhonePlaylists.tracks(activity,list);
-                if(songs.isEmpty())throw new IllegalArgumentException(list.has("_sync_envelope")?"Connect to the playlist server or download its songs first":"Choose a music source or add songs first");
-                activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,songs);deliver(list,songs,destination);}catch(Exception error){error(error);}});
+                activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{
+                    int saved=list.optJSONArray("songs")==null?0:list.optJSONArray("songs").length();
+                    if(songs.isEmpty()||!list.optBoolean("smart")&&songs.size()<saved){
+                        String note=list.optBoolean("smart")?"No songs on this phone match these rules. Edit the music sources or filters.":saved+" songs are saved in this playlist, but "+songs.size()+" are linked to music on this phone. Add the missing music or edit this playlist. To use server music, open its server playlist and stream it or download it offline.";
+                        AlertDialog.Builder missing=new AlertDialog.Builder(activity).setTitle("Playlist music unavailable").setMessage(note).setNegativeButton("Close",null).setNeutralButton("Edit playlist",(d,n)->edit(list));
+                        if(songs.isEmpty())missing.setPositiveButton("Add music",(d,n)->{android.view.View add=activity.getWindow().getDecorView().findViewWithTag("library-add-music-toolbar");if(add!=null)add.performClick();});
+                        else missing.setPositiveButton("Play "+songs.size()+" available",(d,n)->{try{LibraryOffline.requireCurrent(activity,songs);deliver(list,songs,destination);}catch(Exception error){error(error);}});
+                        missing.show();return;
+                    }
+                    LibraryOffline.requireCurrent(activity,songs);deliver(list,songs,destination);
+                }catch(Exception error){error(error);}});
             }catch(Exception failure){activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())error(failure);});}
         });
     }

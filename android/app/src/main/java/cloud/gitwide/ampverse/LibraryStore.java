@@ -39,7 +39,7 @@ final class LibraryStore {
                         if(entry.has("artist"))metadata.setArtist(entry.optString("artist"));
                         if(entry.has("album"))metadata.setAlbumTitle(entry.optString("album"));
                         if(saved.mediaMetadata.extras==null&&entry.has("preparation"))metadata.setExtras(DjEngine.preparedExtras(entry.getString("preparation")));
-                        items.add(saved.buildUpon().setMediaMetadata(metadata.build()).build());
+                        items.add(saved.buildUpon().setMediaId(entry.optString("id").isEmpty()?saved.mediaId:entry.optString("id")).setMediaMetadata(metadata.build()).build());
                     }
                 }
             }
@@ -79,7 +79,7 @@ final class LibraryStore {
             }else{
                 File file = new File(uri.getPath());
                 if(!file.getCanonicalPath().startsWith(new File(context.getFilesDir(),"audio").getCanonicalPath()+File.separator))continue;
-                JSONObject entry=new JSONObject().put("file","audio/"+file.getName()).put("title",title(item,file.getName()));
+                JSONObject entry=new JSONObject().put("file","audio/"+file.getName()).put("id",item.mediaId).put("title",title(item,file.getName()));
                 if(item.mediaMetadata.artist!=null)entry.put("artist",item.mediaMetadata.artist);
                 if(item.mediaMetadata.albumTitle!=null)entry.put("album",item.mediaMetadata.albumTitle);
                 if(item.mediaMetadata.extras!=null&&item.mediaMetadata.extras.containsKey("amp-preparation"))entry.put("preparation",item.mediaMetadata.extras.getString("amp-preparation"));

@@ -17,6 +17,8 @@ public final class PlaybackService extends MediaSessionService {
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
     private volatile PhoneMasterBroadcast phoneBroadcast;
+    private PhoneAudioStream phoneAudioStream;
+    private Runnable receiverReady;
     private PhoneRemoteServer phoneRemote;private volatile long phoneRemoteVersion;
     private volatile long phoneRemoteIntent;
     static long phoneControlIntent(){PlaybackService current=instance;return current==null?-1:current.phoneRemoteIntent;}
@@ -36,7 +38,7 @@ public final class PlaybackService extends MediaSessionService {
         if(!phoneRemotePolicy.shouldRun())return null;
         try{phoneRemote=new PhoneRemoteServer(java.net.InetAddress.getByName("0.0.0.0"),8790,18790,android.os.Build.MODEL,phoneRemotePolicy.password(),new PhoneRemotePlayback(this,()->instance==this&&phoneRemoteVersion==version&&phoneRemotePolicy.shouldRun()),remoteSourceId());return null;}catch(Exception unavailable){return "Live source remote controls could not start. Another service may be using the control port; broadcasting was kept.";}
     }
-    private void phoneBroadcastAvailability(boolean onAir){if(instance==this&&phoneRemotePolicy.onAir(onAir))reconcilePhoneRemote();}
+    private void phoneBroadcastAvailability(boolean onAir){if(instance!=this)return;if(phoneRemotePolicy.onAir(onAir))reconcilePhoneRemote();if(onAir&&receiverReady!=null){Runnable ready=receiverReady;receiverReady=null;ready.run();}}
     private volatile boolean phoneSourceAllowed;
     private volatile long phoneSourceVersion;
     private volatile String phoneTargetBase="";
@@ -53,7 +55,24 @@ public final class PlaybackService extends MediaSessionService {
     static String phoneBroadcastStatus(){if(android.os.Build.VERSION.SDK_INT<30)return "Phone master sending requires Android 11 or newer; station listening stays available.";return instance==null||instance.phoneBroadcast==null?"Phone master sending is not enabled in this build":instance.phoneBroadcast.status();}
     static boolean phoneSenderAvailable(){return instance!=null&&instance.phoneBroadcast!=null&&instance.ownedOutput.ready()&&phoneEncoderAvailable();}
     private static boolean phoneEncoderAvailable(){if(android.os.Build.VERSION.SDK_INT<30)return false;try{Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder",false,PlaybackService.class.getClassLoader());return true;}catch(ClassNotFoundException unavailable){return false;}}
-    static void stopPhoneBroadcast(){if(instance!=null&&instance.phoneBroadcast!=null)instance.phoneBroadcast.stop();}
+    static void stopPhoneBroadcast(){if(instance!=null){instance.receiverReady=null;if(instance.phoneBroadcast!=null)instance.phoneBroadcast.stop();if(instance.phoneAudioStream!=null){instance.phoneAudioStream.close();instance.phoneAudioStream=null;}}}
+    static String castToAmpSpeakers(CastClient selected,java.util.function.Consumer<String> feedback){
+        PlaybackService service=instance;if(service==null)return "Open Player or DJ first.";
+        if(phoneSending())return "Stop this phone's current cast before choosing another receiver.";
+        service.receiverReady=()->{Thread output=new Thread(()->{try{if(instance!=service||!phoneSending())return;selected.status();if(instance!=service||!phoneSending())return;selected.post("/api/output/start",null);feedback.accept("Phone audio sent to AMP Verse receiver");}catch(Exception error){feedback.accept("Phone broadcast is live, but receiver speakers could not start: "+error.getMessage());}},"phone-receiver-speakers");output.setDaemon(true);output.start();};
+        String result=startPhoneBroadcast(selected);if(!result.startsWith("Preparing"))service.receiverReady=null;return result;
+    }
+    static String startPhoneSpeakerStream(String address)throws java.io.IOException{
+        PlaybackService service=instance;
+        if(!phoneSenderAvailable())throw new java.io.IOException("Enable the phone mixer in Audio settings before casting your mix.");
+        if(service.phoneBroadcast.active())throw new java.io.IOException("Stop the current cast before choosing another output.");
+        service.phoneTargetBase="";service.notePhoneSource();
+        if(!service.phoneSourceAllowed)throw new java.io.IOException("Choose music in Player or DJ before casting this phone's mix.");
+        if(!service.ownedOutput.hasOwnedPcm())throw new java.io.IOException("Press Play, then choose your speaker.");
+        PhoneAudioStream stream=new PhoneAudioStream(java.net.InetAddress.getByName(address));
+        try{service.phoneBroadcast.start(new PhoneLiveSession(PhoneAudioStream.IDENTITY,stream),()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.hasOwnedPcm(),()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.ready());service.phoneAudioStream=stream;return stream.url(address);}
+        catch(java.io.IOException|RuntimeException error){stream.close();throw error;}
+    }
     static void phoneSourceChanged(){if(instance!=null)instance.notePhoneSource();}
     private static boolean ampReceiver(androidx.media3.common.MediaItem item){
         return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),instance==null?"":instance.phoneTargetBase);
@@ -252,7 +271,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     @Override public void onDestroy() {
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();
-        if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}
+        if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}if(phoneAudioStream!=null){phoneAudioStream.close();phoneAudioStream=null;}receiverReady=null;
         phoneRemoteVersion++;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
         instance=null;
         if(dj!=null){dj.close(this);dj=null;}

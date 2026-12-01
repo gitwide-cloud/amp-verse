@@ -231,3 +231,14 @@ Remote playlist changes resolve local/offline songs or privately prepare server-
 Remote playlist source choice is strict: a server-bound playlist always resolves from its server, and a phone playlist resolves phone files. A downloaded copy never substitutes for an unavailable server. Offline playback is an explicit Library action, not a Remote network-failure behavior.
 
 Remote subscriptions receive one initial source snapshot and subsequent actual source changes. Idle views issue no status requests. Closing the view or source cancels the connection; unsupported or disconnected sources are shown explicitly, with no polling or automatic reconnect mode.
+
+
+## Cast the phone's Player or DJ mix
+
+The Cast icon in the top bar opens **Cast your audio**. Choose **Google Cast**, **DLNA speakers & TVs**, or **AMP Verse receivers**. These routes send the phone's live mix, including DJ processing. They do not switch the phone into station-listening or remote-control mode. The phone must stay awake/connected as the playback source.
+
+Google Cast and DLNA receivers read a live MP3 stream from the phone over the LAN; they do not require an AMP Verse server. AMP Verse receivers use their enabled listener server and play the received phone mix through their own speakers. A receiver password is needed only if configured there. Opening the picker or finding receivers does not start audio.
+
+Live sending uses the existing phone audio mixer. If the picker offers **Audio settings**, stop playback, enable **Live casting audio**, and restart AMP Verse once. Then start Player/DJ playback and choose a receiver. This release does not silently enable the candidate mixer on unqualified handsets. **Stop this phone's cast** ends the sender without stopping local music. A failed connection is shown for the chosen destination; it does not silently choose a different speaker.
+
+A local playlist retains its saved song IDs across Library saves and reloads. If some saved references are missing on this phone, the card shows how many are linked. Opening it offers Add music or Edit playlist; playing only the available songs requires an explicit choice. Original files are never deleted or silently replaced with similarly named server tracks. References already lost by an older version cannot be reconstructed safely without the original song links.
