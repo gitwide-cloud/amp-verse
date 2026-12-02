@@ -343,16 +343,11 @@ impl Player {
             }
             ui.weak(env!("CARGO_PKG_VERSION"));
             let settings_menu = ui.menu_button("   ", |ui| {
-                ui.label("Appearance");
-                theme::selector(ui);
-                ui.separator();
-                if ui.button("Separate module windows").clicked() {
-                    self.workspace.enabled = false;
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
-                            400., 150.,
-                        )));
-                    ui.close();
+                for category in crate::quick_settings::CATEGORIES {
+                    if ui.button(*category).clicked() {
+                        self.open_quick_settings(ui.ctx(), category);
+                        ui.close();
+                    }
                 }
             });
             icons::draw(
@@ -361,12 +356,10 @@ impl Player {
                 icons::Icon::Settings,
                 skin::foreground(ui),
             );
-            settings_menu.response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Settings and appearance")
-            });
             settings_menu
                 .response
-                .on_hover_text("Settings and appearance");
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Settings"));
+            settings_menu.response.on_hover_text("Settings");
         });
         ui.separator();
         let content_height = ui.available_height().max(60.);

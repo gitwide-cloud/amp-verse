@@ -50,10 +50,10 @@ public final class PhoneCastPicker {
         catch(Exception error){fail(error);}
     }
     private void showAmp(JSONArray saved)throws Exception {
-        List<JSONObject> choices=new ArrayList<>();for(int i=0;i<saved.length();i++){JSONObject row=saved.getJSONObject(i);if(!"control".equals(row.optString("kind")))choices.add(row);}
+        List<JSONObject> choices=new ArrayList<>();for(int i=0;i<saved.length();i++){JSONObject row=saved.getJSONObject(i);if(ReceiverDiscovery.capable(row.optJSONObject("capabilities")))choices.add(row);}
         String[] labels=new String[choices.size()+1];for(int i=0;i<choices.size();i++)labels[i]=ServerRegistry.label(choices.get(i));labels[choices.size()]="Find receivers";
         new AlertDialog.Builder(activity).setTitle("AMP Verse receivers").setItems(labels,(d,n)->{
-            if(n==choices.size()){status.setText("Looking for AMP Verse receivers…");work(()->{List<LibraryDiscovery.Host> found=LibraryDiscovery.find();for(LibraryDiscovery.Host host:found)ServerConnections.get(activity).remember(host);JSONArray updated=ServerConnections.get(activity).registry.snapshot().getJSONArray("servers");activity.runOnUiThread(()->{if(!closed)try{status.setText(found.isEmpty()?"No new receivers found. Turn on the receiver's listener server.":"Choose a receiver");showAmp(updated);}catch(Exception error){fail(error);}});});return;}
+            if(n==choices.size()){status.setText("Looking for AMP Verse receivers…");work(()->{List<JSONObject> found=ReceiverDiscovery.find();for(JSONObject host:found)ServerConnections.get(activity).registry.remember(host);JSONArray updated=ServerConnections.get(activity).registry.snapshot().getJSONArray("servers");activity.runOnUiThread(()->{if(!closed)try{status.setText(found.isEmpty()?"No new receivers found. Turn on the receiver's listener server.":"Choose a receiver");showAmp(updated);}catch(Exception error){fail(error);}});});return;}
             JSONObject receiver=choices.get(n);EditText password=new EditText(activity);password.setHint("Password, if set on the receiver");password.setInputType(129);
             new AlertDialog.Builder(activity).setTitle("Cast to "+labels[n]).setMessage("Play this phone's live mix on this receiver's speakers.").setView(password).setPositiveButton("Cast",(confirm,which)->sendAmp(receiver,password.getText().toString())).setNegativeButton("Cancel",null).show();
         }).setNegativeButton("Cancel",null).show();

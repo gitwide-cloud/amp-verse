@@ -82,6 +82,7 @@ final class ServerConnections {
             SavedServerReconnect.run(registry,networkChanged,new SavedServerReconnect.Transport(){
                 public JSONObject probe(JSONObject saved)throws Exception{
                     if("control".equals(saved.optString("kind")))return control(saved.getString("base"),saved.getString("id"));
+                    if("receiver".equals(saved.optString("kind")))return ReceiverDiscovery.probe(saved.getString("base"));
                     LibraryDiscovery.Host host=LibraryDiscovery.probe(saved.getString("base"));return describe(host);
                 }
                 public java.util.List<JSONObject> discover()throws Exception{

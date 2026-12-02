@@ -315,6 +315,11 @@ pub struct Dashboard {
     servers: Vec<amp_core::discovery::Found>,
     host: Option<std::process::Child>,
     host_broadcast: bool,
+    receiver: Option<crate::receiver_process::Decoder>,
+    receiver_events: Option<mpsc::Receiver<String>>,
+    receiver_preferences: Result<crate::receiver_settings::Preferences, String>,
+    receiver_attempted: bool,
+    receiver_status: String,
     hosting: String,
     radio_job: Option<mpsc::Receiver<Result<Vec<Radio>, String>>>,
     radio_results: Vec<Radio>,
@@ -432,6 +437,11 @@ impl Default for Dashboard {
             servers: saved_cast_hosts().unwrap_or_default(),
             host: None,
             host_broadcast: false,
+            receiver: None,
+            receiver_events: None,
+            receiver_preferences: crate::receiver_settings::load(),
+            receiver_attempted: false,
+            receiver_status: "Receiver off".into(),
             hosting: String::new(),
             radio_job: None,
             radio_results: Vec::new(),
@@ -875,7 +885,32 @@ impl Dashboard {
             return;
         }
         let host_password = self.host_password();
-        let result = (|| -> Result<std::process::Child, String> {
+        let result = Self::host_command(root, smart, &host_password)
+            .and_then(|mut command| command.spawn().map_err(failure));
+        match result {
+            Ok(child) => {
+                self.host = Some(child);
+                self.host_broadcast = !smart;
+                self.hosting = if smart {
+                    "Smart Station · shared station playlists"
+                } else {
+                    "Live broadcast"
+                }
+                .into();
+                self.address = "127.0.0.1:8787".into();
+                self.connected_address = self.address.clone();
+                self.send(Command::Connect(self.address.clone(), host_password, 0));
+                self.message = "Starting your station. Reading the library…".into();
+            }
+            Err(e) => self.message = e,
+        }
+    }
+    fn host_command(
+        root: &std::path::Path,
+        smart: bool,
+        password: &str,
+    ) -> Result<std::process::Command, String> {
+        (|| -> Result<std::process::Command, String> {
             let binary = std::env::current_exe()
                 .map_err(failure)?
                 .parent()
@@ -915,7 +950,7 @@ impl Dashboard {
                 .arg(root)
                 .env("AMP_CAST_BIND", "0.0.0.0:8787")
                 .env("AMP_CAST_SMART_SHARING", if smart { "1" } else { "0" })
-                .env("AMP_CAST_PASSWORD", &host_password)
+                .env("AMP_CAST_PASSWORD", password)
                 .env("AMP_CAST_CONFIG_DIR", &config)
                 .env("AMP_ANALYSIS_ENABLED", "0")
                 .stdout(log.try_clone().map_err(failure)?)
@@ -925,25 +960,8 @@ impl Dashboard {
                 use std::os::windows::process::CommandExt;
                 command.creation_flags(0x08000000);
             }
-            command.spawn().map_err(failure)
-        })();
-        match result {
-            Ok(child) => {
-                self.host = Some(child);
-                self.host_broadcast = !smart;
-                self.hosting = if smart {
-                    "Smart Station · shared station playlists"
-                } else {
-                    "Live broadcast"
-                }
-                .into();
-                self.address = "127.0.0.1:8787".into();
-                self.connected_address = self.address.clone();
-                self.send(Command::Connect(self.address.clone(), host_password, 0));
-                self.message = "Starting your station. Reading the library…".into();
-            }
-            Err(e) => self.message = e,
-        }
+            Ok(command)
+        })()
     }
     fn listen(&mut self, url: &str) {
         if self.sending() {
@@ -1887,3 +1905,6 @@ mod tests {
         assert_eq!(dashboard.message, "Server rejected user command");
     }
 }
+
+#[path = "cast_receiver.rs"]
+mod receiver;

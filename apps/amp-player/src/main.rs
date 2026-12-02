@@ -79,6 +79,8 @@ mod podcast_plugin;
 mod podcasts;
 mod preparation_speed;
 mod preparer;
+mod quick_settings;
+mod receiver_settings;
 mod remote_access;
 mod remote_catalog;
 mod remote_devices;
@@ -451,6 +453,7 @@ impl Player {
         let action = skin::heading(ui, title, purple);
         self.activate(ui, action);
         self.remote_access_window(ui.ctx());
+        self.quick_settings_window(ui.ctx());
         if ui
             .ctx()
             .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("quick-cast-click")))
@@ -4080,6 +4083,14 @@ impl eframe::App for Player {
                 }
             }
         }
+        let receiver_enabled = ui.ctx().data_mut(|d| {
+            *d.get_temp_mut_or_insert_with(egui::Id::unique("receiver-autostart"), || {
+                crate::receiver_settings::load().is_ok_and(|p| p.enabled)
+            })
+        });
+        if receiver_enabled || self.cast.get().is_some() {
+            self.cast.receiver_tick(&self.root, ui.ctx());
+        }
         if let Some(cast) = self.cast.get_mut() {
             cast.poll();
         }
@@ -4383,6 +4394,9 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             skin::configure(&cc.egui_ctx);
+            if player.screenshot_view == "v1-settings" {
+                player.open_quick_settings(&cc.egui_ctx, "Casting & receiver");
+            }
             if let Ok(scale) = std::env::var("AMP_SCREENSHOT_SCALE")
                 && let Ok(scale) = scale.parse::<f32>()
                 && (1. ..=2.).contains(&scale)

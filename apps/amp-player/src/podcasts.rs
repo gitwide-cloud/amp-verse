@@ -507,6 +507,24 @@ pub fn downloads() -> Result<PathBuf, String> {
         .join("Podcasts"))
 }
 impl Podcasts {
+    pub(crate) fn settings_summary(&self) -> String {
+        if !self.loaded {
+            return "Subscriptions have not been checked yet".into();
+        }
+        let unplayed = self
+            .feeds
+            .iter()
+            .flat_map(|f| &f.episodes)
+            .map(|e| &e.id)
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .filter(|id| !self.history.get(*id).is_some_and(|h| h.played))
+            .count();
+        format!(
+            "{} subscriptions · {unplayed} unplayed episodes",
+            self.feeds.len()
+        )
+    }
     fn save(&mut self) {
         let result = settings_file().and_then(|f| {
             amp_core::catalog_db::save_local_record(&f, "podcasts", &serde_json::json!(self.feeds))

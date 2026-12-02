@@ -169,6 +169,14 @@ impl Default for Manager {
     }
 }
 impl Manager {
+    pub(crate) fn settings_summary(&self) -> String {
+        if self.catalog.is_none() {
+            return "Updates not checked — open Add-ons & updates to check".into();
+        }
+        let updates = (0..self.local.len()).filter(|&i| self.is_update(i)).count();
+        let available = (0..self.local.len()).filter(|&i| self.is_new(i)).count();
+        format!("{updates} add-on updates available · {available} new add-ons")
+    }
     fn refresh(&mut self) {
         #[cfg(test)]
         {
