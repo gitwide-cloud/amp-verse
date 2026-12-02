@@ -144,6 +144,10 @@ impl Player {
     }
 }
 
+fn open_page(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("quick-settings-navigate"), true));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +178,4 @@ mod tests {
         }
         assert_eq!(CATEGORIES.len(), 9);
     }
-}
-fn open_page(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("quick-settings-navigate"), true));
 }

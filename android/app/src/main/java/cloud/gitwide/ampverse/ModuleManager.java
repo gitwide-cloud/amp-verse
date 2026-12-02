@@ -37,28 +37,39 @@ final class ModuleManager extends LinearLayout {
         LinearLayout card=new LinearLayout(a);card.setOrientation(VERTICAL);card.setPadding(dp(8),dp(8),dp(8),dp(8));card.setBackground(Chrome.panel(colors,false));card.setTag("addon-card-"+id);LayoutParams spacing=new LayoutParams(-1,-2);spacing.bottomMargin=dp(8);rows.addView(card,spacing);
         boolean stacked=getResources().getConfiguration().fontScale>1.2f||getResources().getConfiguration().screenWidthDp<360;
         LinearLayout heading=new LinearLayout(a);heading.setOrientation(stacked?VERTICAL:HORIZONTAL);heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        Button title=button(Modules.label(id),()->details(id,entry,installed,included));title.setTextSize(16);heading.addView(title,new LayoutParams(stacked?-1:0,-2,stacked?0:1));heading.addView(badge(id,current),new LayoutParams(-2,-2));card.addView(heading);
+        TextView title=label(Modules.label(id),16);title.setTextSize(16);heading.addView(title,new LayoutParams(stacked?-1:0,-2,stacked?0:1));heading.addView(badge(id,current),new LayoutParams(-2,-2));card.addView(heading);
         if(included)card.addView(label("Included in Full · "+BuildConfig.VERSION_NAME,14));
         if(installed!=null)card.addView(label("Separate app · "+installed.versionName+(a.getSharedPreferences("modules",0).getBoolean("enabled-"+id,true)?"":" · Disabled"),14));
         card.addView(label(description(id),14));
-        if(current==ModuleInstallState.UPDATE_AVAILABLE){
-            if(included&&entry.optLong("version_code")>BuildConfig.VERSION_CODE)card.addView(button("Update AMP Verse",()->{status.setText("Checking AMP Verse updates…");AppUpdate.start(a);}));
-            if(installed!=null&&entry.optLong("version_code")>installed.getLongVersionCode())card.addView(button("Update add-on",()->Modules.download(a,id)));
-        }else if(current==ModuleInstallState.AVAILABLE&&!incompatibility(entry).isEmpty())card.addView(label(catalog==null?"Connect to check downloads.":incompatibility(entry),14));
+        boolean needsCore=included&&entry!=null&&entry.optLong("version_code")>BuildConfig.VERSION_CODE;
+        boolean companionUpdate=installed!=null&&entry!=null&&entry.optLong("version_code")>installed.getLongVersionCode()&&!needsCore;
+        String target=needsCore?"core":id;
+        Runnable action=needsCore?()->AppUpdate.start(a):companionUpdate?()->Modules.download(a,id):included?()->a.startActivity(new Intent().setClassName(Modules.BASE,Modules.BASE+".MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module",Modules.label(id))):current==ModuleInstallState.INSTALLED?()->Modules.open(a,id):()->Modules.download(a,id);
+        String titleAction=needsCore?"Update AMP Verse":current==ModuleInstallState.INSTALLED?"Open":current==ModuleInstallState.UPDATE_AVAILABLE?"Update":"Install";
+        if(current==ModuleInstallState.AVAILABLE&&!incompatibility(entry).isEmpty())card.addView(label(catalog==null?"Connect to check downloads.":incompatibility(entry),14));
+        else addAction(card,id,target,titleAction,action);
+
     }
     void draw(){rows.removeAllViews();for(int i=0;i<2;i++){tabs[i].setBackground(Chrome.button(colors,tab==i));tabs[i].setTextColor(Chrome.ink(colors,tab==i));}
+        LinearLayout core=new LinearLayout(a);core.setOrientation(VERTICAL);core.setPadding(dp(8),dp(8),dp(8),dp(8));core.setBackground(Chrome.panel(colors,false));core.addView(label("AMP Verse · "+BuildConfig.VERSION_NAME,18));addAction(core,"core","core","Check for updates",()->AppUpdate.start(a));rows.addView(core);
         int count=0;for(String id:Modules.IDS){PackageInfo installed=null;try{installed=Modules.installed(a,id);}catch(Exception ignored){}boolean included=Modules.embedded(id);JSONObject entries=catalog==null?null:catalog.optJSONObject("android"),entry=entries==null?null:entries.optJSONObject(id);
             if(tab==1&&state(entry,installed,included)!=ModuleInstallState.UPDATE_AVAILABLE)continue;count++;addCard(id,entry,installed,included);
         }
         if(count==0)rows.addView(label(catalog==null?"Refresh the catalog to check for updates.":"No updates available.",15));
         rows.addView(button("Refresh GitHub catalog",this::fetch));
-        if(!a.getSharedPreferences("modules",0).getString("pending","").isEmpty())rows.addView(button("Install downloaded module",()->{a.getSharedPreferences("modules",0).edit().remove("permission_prompted").apply();Modules.installPending(a);}));
         rows.addView(button("GitHub releases & source",()->a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(AppUpdate.GITHUB+"/releases")))));
     }
+    private void addAction(LinearLayout card,String id,String target,String title,Runnable action){
+        UpdateProgress.State state=UpdateProgress.get(target);boolean busy=state!=null&&state.busy;
+        boolean cached=target.equals("core")?AppUpdate.hasDownload(a):Modules.cached(a,target);
+        if(state!=null){card.addView(label(state.text,13));if(busy){ProgressBar progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setTag("addon-progress-"+id);progress.setMax(100);progress.setIndeterminate(state.percent<0);if(state.percent>=0)progress.setProgress(state.percent);card.addView(progress,new LayoutParams(-1,dp(8)));}}
+        Button primary=button(busy?"Cancel download":cached?"Install":title,()->{if(busy){if(target.equals("core"))AppUpdate.cancel();else Modules.cancelDownload(target);}else if(cached){if(target.equals("core"))AppUpdate.start(a);else Modules.download(a,target);}else action.run();});primary.setTag("addon-action-"+id);card.addView(primary);
+    }
+    private final Runnable updateEvents=()->post(()->{if(isAttachedToWindow())draw();});
     private boolean observingPackages;
     private final BroadcastReceiver packageChanges=new BroadcastReceiver(){@Override public void onReceive(Context context,Intent intent){String pkg=intent.getData()==null?"":intent.getData().getSchemeSpecificPart();if(pkg!=null&&pkg.startsWith(Modules.BASE+"."))draw();}};
-    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_PACKAGE_ADDED);filter.addAction(Intent.ACTION_PACKAGE_REMOVED);filter.addAction(Intent.ACTION_PACKAGE_REPLACED);filter.addAction(Intent.ACTION_PACKAGE_CHANGED);filter.addDataScheme("package");filter.addDataSchemeSpecificPart(Modules.BASE+".",android.os.PatternMatcher.PATTERN_PREFIX);androidx.core.content.ContextCompat.registerReceiver(a,packageChanges,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);observingPackages=true;draw();}
-    @Override protected void onDetachedFromWindow(){if(observingPackages){a.unregisterReceiver(packageChanges);observingPackages=false;}super.onDetachedFromWindow();}
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_PACKAGE_ADDED);filter.addAction(Intent.ACTION_PACKAGE_REMOVED);filter.addAction(Intent.ACTION_PACKAGE_REPLACED);filter.addAction(Intent.ACTION_PACKAGE_CHANGED);filter.addDataScheme("package");filter.addDataSchemeSpecificPart(Modules.BASE+".",android.os.PatternMatcher.PATTERN_PREFIX);androidx.core.content.ContextCompat.registerReceiver(a,packageChanges,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);observingPackages=true;UpdateProgress.listen(updateEvents);draw();}
+    @Override protected void onDetachedFromWindow(){UpdateProgress.unlisten(updateEvents);if(observingPackages){a.unregisterReceiver(packageChanges);observingPackages=false;}super.onDetachedFromWindow();}
     void details(String id,JSONObject entry,PackageInfo installed,boolean included){String text=description(id)+"\n\n"+(included?"Bundled with Full; no companion is required.":"Signed companion. AMP Player owns playback and library access.");if(entry!=null)text+="\n\nVersion "+entry.optString("version")+"\nDownload "+String.format(java.util.Locale.ROOT,"%.1f MB",entry.optLong("size")/1048576.)+"\nMinimum core: "+entry.optInt("min_core")+"\n\n"+entry.optString("release_notes");String reason=incompatibility(entry);if(!reason.isEmpty()&&!included)text+="\n\n"+reason;
         AlertDialog.Builder dialog=new AlertDialog.Builder(a).setTitle(Modules.label(id)).setMessage(text).setNegativeButton("Close",null);
         if(included)dialog.setPositiveButton("Open",(d,w)->a.startActivity(new Intent().setClassName(Modules.BASE,Modules.BASE+".MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module",Modules.label(id))));

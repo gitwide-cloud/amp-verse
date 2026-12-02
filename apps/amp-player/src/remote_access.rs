@@ -180,11 +180,12 @@ impl Player {
                 self.control_status = "Remote service stopped; audio continues".into();
             }
         });
+        ui.label("Optional remote password");
+        ui.add(egui::TextEdit::singleline(&mut self.control_password).password(true));
+        ui.weak("Restart the remote service to apply password changes. Playback continues.");
         egui::CollapsingHeader::new("Advanced connection settings").show(ui, |ui| {
             ui.label("Listen address (default 0.0.0.0:8790)");
             ui.text_edit_singleline(&mut self.control_bind);
-            ui.label("Optional remote password");
-            ui.add(egui::TextEdit::singleline(&mut self.control_password).password(true));
             ui.weak("Restart the remote service to apply changes. Playback continues.");
         });
         ui.separator();

@@ -23,8 +23,10 @@ public class ModuleBadgesDeviceTest {
   assertTrue("Manager must be attached to the visible dialog",manager.isAttachedToWindow());
   String[] ids={"dj","lab","podcasts"},labels={"Installed","Update available","Available"};
   for(int i=0;i<ids.length;i++){TextView badge=manager.findViewWithTag("addon-status-"+ids[i]);assertNotNull(badge);assertEquals(labels[i],badge.getText().toString());assertNotNull(badge.getCompoundDrawables()[0]);int fill=((GradientDrawable)badge.getBackground()).getColor().getDefaultColor();assertTrue("Badge text contrast",ColorUtils.calculateContrast(badge.getCurrentTextColor(),fill)>=4.5);assertFalse("Informational badge is not a misleading button",badge.isClickable());if(badge.getLayout()!=null)assertTrue("Badge text not clipped",badge.getHeight()>=badge.getLayout().getHeight()+badge.getCompoundPaddingTop()+badge.getCompoundPaddingBottom());}
+  for(String id:ids){ViewGroup card=manager.findViewWithTag("addon-card-"+id);assertNotNull(card);assertEquals("One action per add-on",1,countButtons(card));assertNotNull(manager.findViewWithTag("addon-action-"+id));}
   for(Button tab:manager.tabs)assertNotEquals("Installed",tab.getText().toString());
  }
+ private static int countButtons(ViewGroup group){int count=0;for(int i=0;i<group.getChildCount();i++){View view=group.getChildAt(i);if(view instanceof Button)count++;if(view instanceof ViewGroup)count+=countButtons((ViewGroup)view);}return count;}
  @Test public void allStatusesAreVisibleWithoutAnInstalledTabAndSurviveLargerText()throws Exception{
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();final Configuration[] original=new Configuration[1];final ModuleManager[] manager=new ModuleManager[1];final android.app.AlertDialog[] dialog=new android.app.AlertDialog[1];
   try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){

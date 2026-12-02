@@ -25,3 +25,17 @@ another port or changing an existing station.
 
 Windows private-network firewall access for AMP Cast is required for another
 device to discover and reach this computer. The app does not alter firewall rules.
+
+## Android updates
+
+Add-on cards have one action: Open, Update, or Install. Download progress appears
+on the card. The same button can cancel an active download. AMP Verse itself has
+one update action at the top of the manager.
+
+Completed APK downloads and their verification receipts stay in app-private
+storage if Android installation is cancelled or unsuccessful. Press Install
+again to verify and reuse that file without fetching its catalog or APK again.
+Changed or incomplete downloads are rejected; another explicit press downloads
+a fresh copy. Android still requires its own installation approval and, once,
+permission to install updates from AMP Verse. Closing the manager does not erase
+a verified download.

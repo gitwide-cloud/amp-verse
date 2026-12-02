@@ -26,7 +26,7 @@ public final class OwnedMixerSettingsDeviceTest {
   private static void await(java.util.function.BooleanSupplier condition) throws Exception {
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
     while (!condition.getAsBoolean()) {
-      if (System.nanoTime() > end) {AtomicReference<String> diagnostic=new AtomicReference<>("unavailable");main(()->{Player p=PlaybackService.player();DjEngine d=PlaybackService.existingDj();diagnostic.set("owner="+PlaybackService.owner()+" player="+(p==null?"none":p.getPlayWhenReady()+"/"+p.isPlaying()+"/"+p.getPlaybackSuppressionReason()+"/"+p.getCurrentPosition())+" dj0="+(d==null?"none":d.decks[0].getPlayWhenReady()+"/"+d.decks[0].isPlaying()+"/"+d.decks[0].getCurrentPosition())+" ownedPcm="+(PlaybackService.ownedOutput()!=null&&PlaybackService.ownedOutput().hasOwnedPcm())+" frames="+(PlaybackService.ownedOutput()==null?-1:PlaybackService.ownedOutput().presentedFrames()));});fail("Mixer settings fixture timed out: "+diagnostic.get());}
+      if (System.nanoTime() > end) {AtomicReference<String> diagnostic=new AtomicReference<>("unavailable");main(()->{Player p=PlaybackService.player();DjEngine d=PlaybackService.existingDj();diagnostic.set("owner="+PlaybackService.owner()+" player="+(p==null?"none":p.getPlayWhenReady()+"/"+p.isPlaying()+"/"+p.getPlaybackSuppressionReason()+"/"+p.getCurrentPosition()+" state="+p.getPlaybackState()+" items="+p.getMediaItemCount()+" error="+p.getPlayerError())+" dj0="+(d==null?"none":d.decks[0].getPlayWhenReady()+"/"+d.decks[0].isPlaying()+"/"+d.decks[0].getCurrentPosition())+" ownedPcm="+(PlaybackService.ownedOutput()!=null&&PlaybackService.ownedOutput().hasOwnedPcm())+" frames="+(PlaybackService.ownedOutput()==null?-1:PlaybackService.ownedOutput().presentedFrames()));});fail("Mixer settings fixture timed out: "+diagnostic.get());}
       Thread.sleep(30);
     }
   }
@@ -336,6 +336,11 @@ public final class OwnedMixerSettingsDeviceTest {
       home = ActivityScenario.launch(MainActivity.class);
       await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
       assertNotNull(PlaybackService.ownedOutput());
+      main(() -> PlaybackService.player().addListener(new Player.Listener() {
+        @Override public void onPlaybackStateChanged(int state) {
+          if(state==Player.STATE_IDLE)android.util.Log.w("AMPMixerFixture","Focus fixture Player became idle",new Throwable("Player stop origin"));
+        }
+      }));
       MediaItem playerItem = new MediaItem.Builder().setMediaId("qa-focus-player").setUri(Uri.fromFile(source)).build();
       MediaItem djItem = new MediaItem.Builder().setMediaId("qa-focus-dj").setUri(Uri.fromFile(source)).build();
       for (int cycle = 0; cycle < 3; cycle++) {

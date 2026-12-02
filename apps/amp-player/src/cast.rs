@@ -275,6 +275,9 @@ struct Update {
     snapshot: Result<Snapshot, String>,
     control_error: Option<String>,
 }
+#[path = "cast_receiver.rs"]
+mod receiver;
+
 pub struct Dashboard {
     dlna: crate::dlna::Output,
     pub normalize: bool,
@@ -1905,6 +1908,3 @@ mod tests {
         assert_eq!(dashboard.message, "Server rejected user command");
     }
 }
-
-#[path = "cast_receiver.rs"]
-mod receiver;

@@ -40,8 +40,17 @@ final class AppUpdate {
         if(phone==null)throw new IOException("This release has no Android installer. Your app is unchanged; open GitHub Releases or try again after an Android update is published.");
         return phone;
     }
-    static void start(Context context){if(busy)return;Context app=context.getApplicationContext();busy=true;cancelled=false;status="Checking for updates…";
-        new Thread(()->{File partial=null;try{
+    static boolean hasDownload(Context context){SharedPreferences prefs=context.getSharedPreferences("updates",0);return prefs.getLong("version",0)>BuildConfig.VERSION_CODE&&new File(prefs.getString("apk","")).isFile();}
+    static void start(Context context){if(busy||!UpdateProgress.begin("core"))return;Context app=context.getApplicationContext();busy=true;cancelled=false;status="Checking for updates…";UpdateProgress.publish("core",status,-1,true);
+        new Thread(()->{File partial=null;boolean cachedAttempt=false;try{
+            SharedPreferences saved=app.getSharedPreferences("updates",0);
+            String path=saved.getString("apk","");
+            if(!path.isEmpty()&&saved.getLong("version",0)>BuildConfig.VERSION_CODE){
+                cachedAttempt=true;File cached=new File(path);
+                if(!CachedApk.verified(new File(app.getFilesDir(),"updates"),cached,saved.getLong("size",0),saved.getString("sha256","")))throw new IOException("Saved download changed. Tap again to download a fresh copy.");
+                validate(app,cached,saved.getLong("version",0));
+                saved.edit().putBoolean("install",true).apply();status="Ready to install the saved download";return;
+            }
             JSONObject release=ReleaseCheck.newestPaged(url->text(url,1048576),BuildConfig.VERSION_NAME,"amp-update.json",true,100);
             if(release==null){status="You have the latest compatible Android update.";return;}
             String tag=release.getString("tag_name");
@@ -53,16 +62,18 @@ final class AppUpdate {
             if(!name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,178}\\.apk")||name.contains("..")||!hash.matches("[A-Fa-f0-9]{64}")||size<1||size>536870912)throw new IOException("Invalid update package information");
             File folder=new File(app.getFilesDir(),"updates");if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create update download folder");
             File output=new File(folder,name);partial=new File(folder,name+".part");MessageDigest digest=MessageDigest.getInstance("SHA-256");long count=0;
-            try(InputStream in=open(base+name);FileOutputStream out=new FileOutputStream(partial)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){if(cancelled)throw new IOException("Update cancelled");count+=n;if(count>size)throw new IOException("Update size mismatch");digest.update(b,0,n);out.write(b,0,n);status="Downloading update… "+(count*100/size)+"%";}out.getFD().sync();}
+            try(InputStream in=open(base+name);FileOutputStream out=new FileOutputStream(partial)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){if(cancelled)throw new IOException("Update cancelled");count+=n;if(count>size)throw new IOException("Update size mismatch");digest.update(b,0,n);out.write(b,0,n);status="Downloading update… "+(count*100/size)+"%";UpdateProgress.publish("core",status,(int)(count*100/size),true);}out.getFD().sync();}
             if(count!=size||!hex(digest.digest()).equalsIgnoreCase(hash))throw new IOException("Update checksum mismatch; existing app was kept");
             validate(app,partial,p.getLong("version_code"));
             if(cancelled)throw new IOException("Update cancelled");
             if(output.exists()&&!output.delete())throw new IOException("Cannot replace cached update");
             if(!partial.renameTo(output))throw new IOException("Cannot save completed update");
-            app.getSharedPreferences("updates",0).edit().putString("apk",output.getAbsolutePath()).putBoolean("install",true).apply();
+            app.getSharedPreferences("updates",0).edit().putString("apk",output.getAbsolutePath()).putLong("version",p.getLong("version_code")).putLong("size",size).putString("sha256",hash).putBoolean("install",true).apply();
             status="Download verified. Opening Android installer…";
-        }catch(Exception error){status=cancelled?"Update cancelled; existing app was kept.":"Update failed: "+error.getMessage();}
-        finally{if(active!=null){active.disconnect();active=null;}if(partial!=null&&partial.exists())partial.delete();busy=false;}
+        }catch(Exception error){if(cachedAttempt)app.getSharedPreferences("updates",0).edit().remove("apk").remove("version").remove("size").remove("sha256").apply();status=cancelled?"Update cancelled; existing app was kept.":"Update failed: "+error.getMessage();}
+        finally{if(active!=null){active.disconnect();active=null;}if(partial!=null&&partial.exists())partial.delete();busy=false;UpdateProgress.end("core");UpdateProgress.publish("core",status,app.getSharedPreferences("updates",0).getBoolean("install",false)?100:-1,false);
+            if(context instanceof Activity){Activity activity=(Activity)context;activity.runOnUiThread(()->{if(!activity.isDestroyed()&&!activity.isFinishing())installPending(activity);});}
+        }
         },"AMP update").start();
     }
     static void cancel(){cancelled=true;HttpURLConnection c=active;if(c!=null)c.disconnect();}
@@ -81,10 +92,11 @@ final class AppUpdate {
             PackageInfo cached=activity.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
             if(cached==null)throw new IOException("Downloaded APK is invalid; tap Update to retry");
             validate(activity,apk,cached.getLongVersionCode());
-            if(!activity.getPackageManager().canRequestPackageInstalls()){status="Allow AMP Verse to install updates, then return here.";prefs.edit().putBoolean("install",false).putBoolean("permission_pending",true).apply();activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));return;}
+            if(!activity.getPackageManager().canRequestPackageInstalls()){status="Allow AMP Verse to install updates, then return here.";UpdateProgress.publish("core",status,100,false);prefs.edit().putBoolean("install",false).putBoolean("permission_pending",true).apply();activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));return;}
             prefs.edit().putBoolean("install",false).putBoolean("permission_pending",false).apply();
             Uri uri=FileProvider.getUriForFile(activity,activity.getPackageName()+".updates",apk);
-            activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));status="Approve the Android installation. If cancelled, tap Install downloaded update to retry.";
+            activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));status="Approve Android installation. If cancelled or unsuccessful, tap the same Install button to retry the saved download.";
         }catch(Exception error){prefs.edit().putBoolean("install",false).apply();status="Could not open installer: "+error.getMessage();}
+        UpdateProgress.publish("core",status,100,false);
     }
 }

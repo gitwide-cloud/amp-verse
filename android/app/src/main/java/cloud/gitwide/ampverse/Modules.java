@@ -15,6 +15,9 @@ import java.util.*;
 /** Signed Android applications, never downloaded code loaded into AMP Player. */
 public final class Modules {
     private static final java.util.concurrent.atomic.AtomicBoolean downloading=new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile ModuleDownloads activeDownload;
+    private static volatile String activeId="";
+    static void cancelDownload(String id){ModuleDownloads current=activeDownload;if(id.equals(activeId)&&current!=null)current.cancel();}
     static final String BASE="cloud.gitwide.ampverse";
     static final String[] IDS={"dj","lab","cast","podcasts","remote"};
     static String label(String id){return id.equals("dj")?"AMP DJ":id.equals("lab")?"AMP Lab":id.equals("cast")?"AMP Cast":id.equals("remote")?"AMP Remote":"AMP Podcasts";}
@@ -33,24 +36,49 @@ public final class Modules {
         catch(Exception error){new AlertDialog.Builder(a).setTitle(label(id)).setMessage("Install or enable this signed companion in Add-ons. "+error.getMessage()).setPositiveButton("Add-ons",(d,w)->show(a)).setNegativeButton("Close",null).show();}
     }
     static void show(Activity a){ModuleManager.show(a);}
+    static boolean cached(Context context,String id){
+        try{String text=context.getSharedPreferences("modules",0).getString("cached-"+id,"");if(text.isEmpty())return false;
+            JSONObject receipt=new JSONObject(text);long version=receipt.getLong("version_code");
+            try{if(context.getPackageManager().getPackageInfo(BASE+"."+id,0).getLongVersionCode()>=version)return false;}catch(PackageManager.NameNotFoundException missing){}
+            return new File(receipt.getString("path")).isFile();
+        }catch(Exception invalid){return false;}
+    }
     static void download(Activity activity,String id){
-        if(AppUpdate.busy||!downloading.compareAndSet(false,true)){Toast.makeText(activity,"An update is already downloading. Wait or cancel it first.",Toast.LENGTH_LONG).show();return;}
-        ProgressDialog dialog=new ProgressDialog(activity);dialog.setTitle(label(id));dialog.setMessage("Checking GitHub modules…");dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);dialog.setMax(100);dialog.setCancelable(false);ModuleDownloads http=new ModuleDownloads();java.util.concurrent.atomic.AtomicBoolean cancelled=http.cancelled;dialog.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancel",(d,w)->http.cancel());dialog.show();Context app=activity.getApplicationContext();
-        new Thread(()->{File partial=null;try{
-            JSONObject manifest=http.catalog();
-            if(manifest.getInt("schema")!=1)throw new IOException("Unsupported module catalog");
-            JSONObject entry=manifest.getJSONObject("android").getJSONObject(id);String pkg=entry.getString("package_id"),name=entry.getString("name"),hash=entry.getString("sha256");long size=entry.getLong("size");
-            if(!pkg.equals(BASE+"."+id)||entry.getInt("api")!=1||entry.getInt("min_core")>BuildConfig.VERSION_CODE||entry.getInt("min_sdk")>Build.VERSION.SDK_INT||!entry.getJSONArray("abis").toString().contains("arm64-v8a"))throw new IOException("Update AMP Player first; this module is not compatible");
-            if(!name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,178}\\.apk")||name.contains("..")||!hash.matches("[a-fA-F0-9]{64}")||size<1||size>536870912)throw new IOException("Invalid module download information");
-            File directory=new File(app.getFilesDir(),"updates");if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Cannot create download folder");partial=new File(directory,name+".part");
-            MessageDigest digest=MessageDigest.getInstance("SHA-256");long count=0;
-            try(InputStream in=http.open(entry.getString("url"));FileOutputStream out=new FileOutputStream(partial)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(cancelled.get())throw new IOException("Download cancelled");count+=n;if(count>size)throw new IOException("Module size mismatch");out.write(buffer,0,n);digest.update(buffer,0,n);final int progress=(int)(100*count/size);activity.runOnUiThread(()->dialog.setProgress(progress));}out.getFD().sync();}
-            if(count!=size||!AppUpdate.hex(digest.digest()).equalsIgnoreCase(hash))throw new IOException("Module checksum mismatch");
-            validate(app,partial,pkg,entry.getLong("version_code"),entry.getString("signer_sha256"));
-            if(cancelled.get())throw new IOException("Download cancelled");File complete=new File(directory,name);java.nio.file.Files.move(partial.toPath(),complete.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            app.getSharedPreferences("modules",0).edit().putString("pending",complete.toString()).putString("package",pkg).putLong("version",entry.getLong("version_code")).putString("signer",entry.getString("signer_sha256")).apply();activity.runOnUiThread(()->installPending(activity));
-        }catch(Exception error){activity.runOnUiThread(()->{if(!activity.isDestroyed()&&!activity.isFinishing())new AlertDialog.Builder(activity).setTitle("Module download").setMessage(error.getMessage()+". Your installed apps and music were kept.").setPositiveButton("Retry",(d,w)->download(activity,id)).setNegativeButton("Close",null).show();});}
-        finally{downloading.set(false);if(partial!=null)partial.delete();activity.runOnUiThread(()->{if(!activity.isDestroyed())dialog.dismiss();});}},"AMP module download").start();
+        if(!Arrays.asList(IDS).contains(id))return;
+        if(AppUpdate.busy||!downloading.compareAndSet(false,true)){Toast.makeText(activity,"Another update is downloading",Toast.LENGTH_LONG).show();return;}
+        if(!UpdateProgress.begin(id)){downloading.set(false);Toast.makeText(activity,"Another update is downloading",Toast.LENGTH_LONG).show();return;}
+        Context app=activity.getApplicationContext();ModuleDownloads http=new ModuleDownloads();activeDownload=http;activeId=id;
+        UpdateProgress.publish(id,"Checking download…",-1,true);
+        new Thread(()->{File partial=null;boolean cachedAttempt=false;try{
+            SharedPreferences prefs=app.getSharedPreferences("modules",0);String saved=prefs.getString("cached-"+id,"");JSONObject entry;
+            File directory=new File(app.getFilesDir(),"updates");if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Cannot create download folder");
+            File complete;
+            if(!saved.isEmpty()&&cached(app,id)){
+                cachedAttempt=true;entry=new JSONObject(saved);complete=new File(entry.getString("path"));
+                if(!CachedApk.verified(directory,complete,entry.getLong("size"),entry.getString("sha256")))throw new IOException("Saved download changed. Tap again to download a fresh copy.");
+            }else{
+                JSONObject manifest=http.catalog();if(manifest.getInt("schema")!=1)throw new IOException("Unsupported module catalog");
+                entry=manifest.getJSONObject("android").getJSONObject(id);String pkg=entry.getString("package_id"),name=entry.getString("name"),hash=entry.getString("sha256");long size=entry.getLong("size");
+                if(!pkg.equals(BASE+"."+id)||entry.getInt("api")!=1||entry.getInt("min_core")>BuildConfig.VERSION_CODE||entry.getInt("min_sdk")>Build.VERSION.SDK_INT||!entry.getJSONArray("abis").toString().contains("arm64-v8a"))throw new IOException("Update AMP Verse first; this add-on is not compatible");
+                if(!name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,178}\\.apk")||name.contains("..")||!hash.matches("[a-fA-F0-9]{64}")||size<1||size>536870912)throw new IOException("Invalid add-on download information");
+                partial=new File(directory,name+".part");MessageDigest digest=MessageDigest.getInstance("SHA-256");long count=0;
+                try(InputStream in=http.open(entry.getString("url"));FileOutputStream out=new FileOutputStream(partial)){
+                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(http.cancelled.get())throw new IOException("Download cancelled");count+=n;if(count>size)throw new IOException("Add-on size mismatch");out.write(buffer,0,n);digest.update(buffer,0,n);UpdateProgress.publish(id,"Downloading…",(int)(100*count/size),true);}out.getFD().sync();
+                }
+                if(count!=size||!AppUpdate.hex(digest.digest()).equalsIgnoreCase(hash))throw new IOException("Add-on checksum mismatch");
+                validate(app,partial,pkg,entry.getLong("version_code"),entry.getString("signer_sha256"));
+                if(http.cancelled.get())throw new IOException("Download cancelled");complete=new File(directory,name);java.nio.file.Files.move(partial.toPath(),complete.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                entry=new JSONObject(entry.toString()).put("path",complete.toString());
+                if(!prefs.edit().putString("cached-"+id,entry.toString()).commit())throw new IOException("Could not save the verified download receipt");
+            }
+            validate(app,complete,entry.getString("package_id"),entry.getLong("version_code"),entry.getString("signer_sha256"));
+            prefs.edit().putString("pending",complete.toString()).putString("pending-id",id).putString("package",entry.getString("package_id")).putLong("version",entry.getLong("version_code")).putString("signer",entry.getString("signer_sha256")).putBoolean("install_requested",true).remove("permission_prompted").apply();
+            UpdateProgress.publish(id,"Ready to install",100,false);
+            activity.runOnUiThread(()->installPending(activity));
+        }catch(Exception error){
+            if(cachedAttempt)app.getSharedPreferences("modules",0).edit().remove("cached-"+id).apply();
+            UpdateProgress.publish(id,error.getMessage()==null?"Update failed. Tap again to retry.":error.getMessage(),-1,false);
+        }finally{UpdateProgress.end(id);activeDownload=null;activeId="";downloading.set(false);if(partial!=null)partial.delete();}},"AMP add-on download").start();
     }
     static void validate(Context c,File apk,String pkg,long version,String expectedSigner)throws Exception{
         PackageManager pm=c.getPackageManager();PackageInfo incoming=pm.getPackageArchiveInfo(apk.toString(),PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.GET_META_DATA),base=pm.getPackageInfo(BASE,PackageManager.GET_SIGNING_CERTIFICATES);
@@ -60,8 +88,21 @@ public final class Modules {
         Bundle meta=incoming.applicationInfo.metaData;if(meta==null||meta.getInt("amp.api")!=1||meta.getInt("amp.minCore")>BuildConfig.VERSION_CODE||!pkg.equals(BASE+"."+meta.getString("amp.module")))throw new IOException("Incompatible module interface");
         try{if(pm.getPackageInfo(pkg,0).getLongVersionCode()>version)throw new IOException("A newer module is already installed");}catch(PackageManager.NameNotFoundException ignored){}
     }
-    static void installPending(Activity activity){if(activity.isDestroyed()||activity.isFinishing())return;SharedPreferences prefs=activity.getSharedPreferences("modules",0);String path=prefs.getString("pending","");if(path.isEmpty())return;try{File file=new File(path),root=new File(activity.getFilesDir(),"updates");if(!file.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator))throw new IOException("Invalid module download path");validate(activity,file,prefs.getString("package",""),prefs.getLong("version",0),prefs.getString("signer",""));
-        if(!activity.getPackageManager().canRequestPackageInstalls()){if(!prefs.getBoolean("permission_prompted",false)){prefs.edit().putBoolean("permission_prompted",true).apply();activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));}return;}
-        prefs.edit().remove("pending").remove("permission_prompted").apply();Uri uri=FileProvider.getUriForFile(activity,activity.getPackageName()+".updates",file);activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-    }catch(Exception error){prefs.edit().remove("pending").apply();Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}}
+    static void installPending(Activity activity){
+        if(activity.isDestroyed()||activity.isFinishing())return;
+        SharedPreferences prefs=activity.getSharedPreferences("modules",0);String path=prefs.getString("pending",""),id=prefs.getString("pending-id","");
+        if(path.isEmpty()||!prefs.getBoolean("install_requested",true))return;
+        try{File file=new File(path),root=new File(activity.getFilesDir(),"updates");
+            if(!file.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator))throw new IOException("Invalid add-on download path");
+            validate(activity,file,prefs.getString("package",""),prefs.getLong("version",0),prefs.getString("signer",""));
+            if(!activity.getPackageManager().canRequestPackageInstalls()){
+                if(!prefs.getBoolean("permission_prompted",false)){prefs.edit().putBoolean("permission_prompted",true).apply();UpdateProgress.publish(id,"Allow installation, then return here",100,false);activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));}return;
+            }
+            // Keep the verified APK and receipt if Android installation is cancelled or fails.
+            prefs.edit().putBoolean("install_requested",false).remove("permission_prompted").apply();
+            Uri uri=FileProvider.getUriForFile(activity,activity.getPackageName()+".updates",file);
+            activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            UpdateProgress.publish(id,"Approve Android installation. Tap Install again if unsuccessful.",100,false);
+        }catch(Exception error){prefs.edit().putBoolean("install_requested",false).apply();UpdateProgress.publish(id,"Installation did not open: "+error.getMessage(),100,false);}
+    }
 }
