@@ -30,6 +30,7 @@ impl Player {
             .id(egui::Id::unique("quick-settings-window"))
             .open(&mut open)
             .default_width(640.)
+            .default_height(600.)
             .max_width((ctx.viewport_rect().width() - 24.).max(240.))
             .resizable(true)
             .vscroll(true)
