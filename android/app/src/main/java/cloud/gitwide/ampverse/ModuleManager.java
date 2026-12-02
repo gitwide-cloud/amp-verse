@@ -46,7 +46,7 @@ final class ModuleManager extends LinearLayout {
         String target=needsCore?"core":id;
         Runnable action=needsCore?()->AppUpdate.start(a):companionUpdate?()->Modules.download(a,id):included?()->a.startActivity(new Intent().setClassName(Modules.BASE,Modules.BASE+".MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module",Modules.label(id))):current==ModuleInstallState.INSTALLED?()->Modules.open(a,id):()->Modules.download(a,id);
         String titleAction=needsCore?"Update AMP Verse":current==ModuleInstallState.INSTALLED?"Open":current==ModuleInstallState.UPDATE_AVAILABLE?"Update":"Install";
-        if(current==ModuleInstallState.AVAILABLE&&!incompatibility(entry).isEmpty())card.addView(label(catalog==null?"Connect to check downloads.":incompatibility(entry),14));
+        if(current==ModuleInstallState.AVAILABLE&&!incompatibility(entry).isEmpty()&&!Modules.cached(a,id))card.addView(label(catalog==null?"Connect to check downloads.":incompatibility(entry),14));
         else addAction(card,id,target,titleAction,action);
 
     }

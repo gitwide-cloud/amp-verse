@@ -37,4 +37,12 @@ public class ModuleBadgesDeviceTest {
    }finally{screen.onActivity(a->{if(dialog[0]!=null)dialog[0].dismiss();if(original[0]!=null)a.getResources().updateConfiguration(original[0],a.getResources().getDisplayMetrics());});}
   }
  }
+ @Test public void cachedInstallButtonStaysAvailableWithoutCatalogOrNetwork()throws Exception{
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();android.content.SharedPreferences prefs=context.getSharedPreferences("modules",0);String previous=prefs.getString("cached-podcasts","");java.io.File file=new java.io.File(context.getCacheDir(),"qa-cached-addon-button.apk");try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
+   prefs.edit().putString("cached-podcasts",new JSONObject().put("path",file.toString()).put("version_code",BuildConfig.VERSION_CODE+1).toString()).commit();
+   screen.onActivity(a->{ModuleManager manager=new ModuleManager(a,false);manager.rows.removeAllViews();manager.addCard("podcasts",null,null,false);Button install=manager.findViewWithTag("addon-action-podcasts");assertNotNull("Retained download must not require fetching a catalog",install);assertEquals("Install",install.getText().toString());assertEquals(1,countButtons(manager.findViewWithTag("addon-card-podcasts")));});
+  }finally{if(previous.isEmpty())prefs.edit().remove("cached-podcasts").commit();else prefs.edit().putString("cached-podcasts",previous).commit();assertTrue(file.delete());}
+ }
+
 }
