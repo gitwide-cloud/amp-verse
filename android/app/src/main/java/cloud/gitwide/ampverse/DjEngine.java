@@ -38,6 +38,8 @@ final class DjEngine {
     final MediaItem[] staged=new MediaItem[4];
     final long[] stagedPosition=new long[4];
     final long[] loadedEntry=new long[4];
+    private long styleRevision;
+    private final long[] loadedStyleRevision=new long[4];
     final boolean[] cueMode=new boolean[2],collapsed=new boolean[2];
     final float[] samplerVolume={.7f,.7f};
     final String[][] samples=new String[2][9], names=new String[2][9];
@@ -72,6 +74,7 @@ final class DjEngine {
     /** Session-only controls: never edit the playlist or interrupt either live deck. */
     void mixStyle(String style){
         if(!Arrays.asList("Hype","Steady","Chill").contains(style))throw new IllegalArgumentException("Unknown mixing style");
+        if(!mixStyle().equals(style))styleRevision++;
         try{autoRules.put("style",style);}catch(JSONException error){throw new IllegalStateException(error);}
         liveStyleOverride=true;plannedAuto=-1;
         message=style+" · applies to upcoming mixes.";PlaybackService.phoneStateChanged();
@@ -82,6 +85,9 @@ final class DjEngine {
         // Explicit requests keep their place. Score remaining songs once, not
         // each UI/audio tick, using the existing tempo/key/energy policy.
         if(requests.contains(autoQueue.get(nextAuto).mediaId))return;
+        // The queue already contains the user's explicit progression. A style
+        // change may alter entry/exit policy, but must not rewrite that ramp.
+        if(autoRules.optJSONObject("energy_progression")!=null)return;
         List<MediaItem> pending=new ArrayList<>(autoQueue.subList(nextAuto,autoQueue.size()));
         pending.removeIf(item->requests.contains(item.mediaId));
         JSONObject rankingRules;
@@ -89,10 +95,15 @@ final class DjEngine {
             rankingRules=new JSONObject(autoRules.toString());
             double target=rankingRules.optDouble("energy",Double.NaN);
             if((!Double.isFinite(target)||target<0||target>1)&&rankingRules.optJSONObject("energy_progression")==null)
-                rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),nextAuto/(double)Math.max(1,autoQueue.size()-1)));
+                rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),(nextAuto+1)/(double)Math.max(1,autoQueue.size())));
         }catch(JSONException error){message="Upcoming mix settings could not be read.";return;}
         MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList());
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
+    }
+    private void prepareAutoDeck(int deck){
+        MediaItem next=autoQueue.get(nextAuto),loaded=decks[deck].getCurrentMediaItem();
+        if(!active(deck)&&(loaded==null||!next.mediaId.equals(loaded.mediaId)||loadedStyleRevision[deck]!=styleRevision))
+            load(deck,next,DjLogic.entry(next,autoRules));
     }
     private boolean autoStreamed;
     String playlistName(){if(autoSource.isEmpty())return "";String name=autoRules.optString("name","").trim();JSONObject envelope=autoRules.optJSONObject("_sync_envelope");if(name.isEmpty()&&envelope!=null){JSONObject document=envelope.optJSONObject("document");if(document!=null)name=document.optString("name","").trim();}return name.isEmpty()?"Playlist":name;}
@@ -146,7 +157,7 @@ final class DjEngine {
 
     }
     private static boolean readable(Context context,android.net.Uri uri){try(android.content.res.AssetFileDescriptor descriptor=context.getContentResolver().openAssetFileDescriptor(uri,"r")){return descriptor!=null;}catch(Exception e){return false;}}
-    static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
+    static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","perceptual_energy","energy_profile_method","section_activity","auto_mix_sections","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
     static Bundle preparedExtras(String json){Bundle extras=new Bundle();extras.putString("amp-preparation",json);return extras;}
     void usedPrivateTokens(java.util.Set<String> active){
         for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)active.add(PrivateLibraryPlayback.token(deck.getMediaItemAt(n)));
@@ -194,7 +205,7 @@ final class DjEngine {
         if(scratch!=null)scratch.invalidate(deck);
         cancelSectionLoop(deck);
         decks[deck].setPlaybackParameters(PlaybackParameters.DEFAULT);
-        loadedEntry[deck]=Math.max(cueIn(item),position);decks[deck].setMediaItem(item,loadedEntry[deck]);decks[deck].prepare();decks[deck].pause();staged[deck]=null;checkpoint();message="Track prepared; press Play when ready.";
+        loadedEntry[deck]=Math.max(cueIn(item),position);loadedStyleRevision[deck]=styleRevision;decks[deck].setMediaItem(item,loadedEntry[deck]);decks[deck].prepare();decks[deck].pause();staged[deck]=null;checkpoint();message="Track prepared; press Play when ready.";
     }
     void apply(int deck){if(staged[deck]!=null&&!active(deck)){MediaItem item=staged[deck];long position=stagedPosition[deck];load(deck,item,position);}}
     void play(int deck){if(scratch!=null&&scratch.busy(deck)){message="Release the vinyl before changing transport.";return;}if(decks[deck].getCurrentMediaItem()==null){message="Load a song first.";return;}if(deck<2&&manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){message="Audio focus unavailable.";return;}if(decks[deck].getPlaybackState()==Player.STATE_IDLE)decks[deck].prepare();if(decks[deck].getPlaybackState()==Player.STATE_ENDED)decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));decks[deck].play();}
@@ -211,8 +222,7 @@ final class DjEngine {
         if(auto){
             if(nextAuto>=autoQueue.size()&&!refillAuto()){message="No next song available in this playlist.";return;}
             planAuto(mixOutgoing,next);
-            MediaItem queued=autoQueue.get(nextAuto),loaded=decks[next].getCurrentMediaItem();
-            if(!active(next)&&(loaded==null||!queued.mediaId.equals(loaded.mediaId)))load(next,queued,DjLogic.entry(queued,autoRules));
+            prepareAutoDeck(next);
         }
         if(decks[next].getCurrentMediaItem()==null){message="Load the other deck before mixing.";return;}
         beginMixTo(mixOutgoing,next);
@@ -280,7 +290,7 @@ final class DjEngine {
     }
     boolean queue(List<MediaItem> items){
         try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
-        liveStyleOverride=false;plannedAuto=-1;
+        liveStyleOverride=false;plannedAuto=-1;styleRevision++;
         autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
     }
     /** Explicit playlist playback, unlike staging a queue or loading a manual deck. */
@@ -310,7 +320,7 @@ final class DjEngine {
             if(sectionLoops[current]!=null){handler.postDelayed(autoTick,200);return;}
             if(nextAuto>=autoQueue.size()&&!refillAuto()){if(!active(current)){auto=false;message="Playlist finished.";}else handler.postDelayed(autoTick,200);return;}
             planAuto(current,other);
-            if(!active(other)){MediaItem next=autoQueue.get(nextAuto);MediaItem loaded=decks[other].getCurrentMediaItem();if(loaded==null||!next.mediaId.equals(loaded.mediaId)){load(other,next,DjLogic.entry(next,autoRules));}}
+            prepareAutoDeck(other);
             long duration=PhoneMixSections.exit(preparation(decks[current].getCurrentMediaItem()),autoRules,loadedEntry[current],cueOut(decks[current].getCurrentMediaItem(),decks[current].getDuration()),fadeSeconds*decks[current].getPlaybackParameters().speed);if(duration>0&&duration-decks[current].getCurrentPosition()<=fadeSeconds*1000L*decks[current].getPlaybackParameters().speed){mixNext();}
             else if(decks[current].getPlaybackState()==Player.STATE_ENDED){mixNext();}
         }
