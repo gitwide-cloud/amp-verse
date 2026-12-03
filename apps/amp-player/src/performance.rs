@@ -3983,7 +3983,7 @@ mod tests {
                 ..Default::default()
             });
             prep.extensions.insert("energy_profile".into(), serde_json::json!({
-                "version":1,"duration":16.,"step":1.,"curve":[0.2,0.8],
+                "version":2,"duration":16.,"step":1.,"curve":[0.2,0.8],
                 "sections":[{"id":"drop","name":"High energy","start":8.,"end":16.,"energy":0.8}]
             }));
             amp_core::preparation::save(root.path(), std::path::Path::new(name), &prep).unwrap();
