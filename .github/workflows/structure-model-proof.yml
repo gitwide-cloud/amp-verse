@@ -1,0 +1,48 @@
+name: Optional Beat This export experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/optional-structure-analysis]
+    paths:
+      - tools/qualify_beat_this_export.py
+      - .github/workflows/structure-model-proof.yml
+permissions:
+  contents: read
+concurrency:
+  group: structure-model-proof-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  export-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      NUMEXPR_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: CPJKU/beat_this
+          ref: b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c
+          path: test-output/structure-model-proof/upstream
+          persist-credentials: false
+      - name: Provision isolated CPU-only experiment dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu torchaudio==2.11.1+cpu
+          python -m pip install --disable-pip-version-check numpy==2.5.5 soxr==1.2.0 einops==0.8.2 rotary-embedding-torch==0.9.2 onnx==1.23.2 onnxscript==0.7.2 onnxruntime==1.31.0
+      - name: Measure reference, cache-copy, ONNX and timestamp parity
+        run: |
+          ulimit -t 600
+          python tools/qualify_beat_this_export.py --upstream test-output/structure-model-proof/upstream --output test-output/structure-model-proof/result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optional-structure-export-${{ github.sha }}
+          path: test-output/structure-model-proof/result/
+          if-no-files-found: ignore
+          retention-days: 3
