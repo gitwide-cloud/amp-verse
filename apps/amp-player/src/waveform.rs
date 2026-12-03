@@ -10,11 +10,12 @@ use std::{
         mpsc,
     },
 };
-type Peaks = Arc<[[f32; 2]]>;
+type Peaks = Arc<[[f32; 5]]>;
 const BIN: usize = 160; // 20 ms, independent of device sample rate.
 #[derive(Default)]
 pub struct Lane {
     pub height: Option<f32>,
+    pub frequency_colors: bool,
     pub overview: bool,
     pub overlay: bool,
     pub ignore_seek: bool,
@@ -27,7 +28,7 @@ pub struct Lane {
     retry_after: Option<std::time::Instant>,
     cancel: Option<Arc<AtomicBool>>,
     rx: Option<mpsc::Receiver<Result<Peaks, String>>>,
-    peaks: Arc<[[f32; 2]]>,
+    peaks: Arc<[[f32; 5]]>,
     error: Option<String>,
 }
 /// Wheel down advances, wheel up rewinds. Shift gives fine adjustment.
@@ -74,10 +75,10 @@ pub(super) fn pointer_drag(ui: &egui::Ui, response: &egui::Response, span: f64) 
 }
 #[derive(Default)]
 struct CacheEntry {
-    peaks: Option<std::sync::Weak<[[f32; 2]]>>,
+    peaks: Option<std::sync::Weak<[[f32; 5]]>>,
     building: bool,
 }
-fn shared_decode(path: &Path, cancel: &AtomicBool) -> Result<Arc<[[f32; 2]]>, String> {
+fn shared_decode(path: &Path, cancel: &AtomicBool) -> Result<Arc<[[f32; 5]]>, String> {
     use std::sync::{Condvar, Mutex, OnceLock};
     type Entry = Arc<(Mutex<CacheEntry>, Condvar)>;
     static CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, Entry>>> = OnceLock::new();
@@ -107,7 +108,7 @@ fn shared_decode(path: &Path, cancel: &AtomicBool) -> Result<Arc<[[f32; 2]]>, St
             .0;
     }
     drop(state);
-    let result = decode(path, cancel).map(Arc::<[[f32; 2]]>::from);
+    let result = decode(path, cancel).map(Arc::<[[f32; 5]]>::from);
     let mut state = entry.0.lock().map_err(|_| "Waveform cache unavailable")?;
     state.building = false;
     if let Ok(peaks) = &result {
@@ -116,7 +117,7 @@ fn shared_decode(path: &Path, cancel: &AtomicBool) -> Result<Arc<[[f32; 2]]>, St
     entry.1.notify_all();
     result
 }
-fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 2]>, String> {
+fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 5]>, String> {
     let mut child = amp_core::command("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
@@ -130,6 +131,7 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 2]>, String> {
     let result = (|| {
         let mut stdout = child.stdout.take().ok_or("No waveform decoder output")?;
         let mut peaks = Vec::new();
+        let (mut low, mut mid) = (0f32, 0f32);
         let mut bytes = [0u8; BIN * 4];
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -146,13 +148,21 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 2]>, String> {
             if n == 0 {
                 break;
             }
-            let mut peak = [0f32; 2];
+            let mut peak = [0f32; 5];
             for b in bytes[..n].as_chunks::<4>().0 {
                 let v = f32::from_le_bytes(*b);
                 if v.is_finite() {
                     peak[0] = peak[0].min(v);
                     peak[1] = peak[1].max(v);
+                    low += 0.1116 * (v - low); // 150 Hz at 8 kHz
+                    mid += 0.6752 * (v - mid); // 2 kHz at 8 kHz
+                    peak[2] += low * low;
+                    peak[3] += (mid - low).powi(2);
+                    peak[4] += (v - mid).powi(2);
                 }
+            }
+            for band in &mut peak[2..] {
+                *band = (*band / (n / 4).max(1) as f32).sqrt();
             }
             peaks.push(peak);
             if n < bytes.len() {
@@ -508,8 +518,64 @@ impl Lane {
                             graph.center().y - p[0].clamp(-1., 0.) * graph.height() / 2.,
                         ),
                     ],
-                    Stroke::new((rect.width() / (span as f32 * 50.)).max(1.), color),
+                    Stroke::new(
+                        (rect.width() / (span as f32 * 50.)).max(1.),
+                        if self.frequency_colors {
+                            let bands = self.peaks[i..(i + stride).min(hi)]
+                                .iter()
+                                .fold([0f32; 3], |a, b| {
+                                    std::array::from_fn(|j| a[j].max(b[j + 2]))
+                                });
+                            let scale = bands.iter().sum::<f32>().max(1e-8);
+                            Color32::from_rgb(
+                                (40. + 215. * bands[0] / scale) as u8,
+                                (40. + 215. * bands[1] / scale) as u8,
+                                (40. + 215. * bands[2] / scale) as u8,
+                            )
+                        } else {
+                            color
+                        },
+                    ),
                 );
+            }
+            if self.frequency_colors && amp_core::grid_review::valid(&t.preparation) {
+                let beat = 60. / t.preparation.bpm.unwrap_or(120.);
+                let anchor = t
+                    .preparation
+                    .extensions
+                    .get("mix_bar_anchor")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(t.preparation.beat_offset.unwrap_or(0.));
+                let first = ((start - anchor) / beat).ceil() as i64;
+                for n in first..first + ((span / beat).ceil() as i64).min(2048) {
+                    let time = anchor + n as f64 * beat;
+                    if time < 0. {
+                        continue;
+                    }
+                    let x = time_x(time, camera, span, rect);
+                    let bar = n.rem_euclid(4) == 0;
+                    painter.vline(
+                        x,
+                        graph.y_range(),
+                        Stroke::new(
+                            if bar { 2. } else { 1. },
+                            if bar {
+                                Color32::GOLD
+                            } else {
+                                Color32::WHITE.gamma_multiply(0.35)
+                            },
+                        ),
+                    );
+                    if bar && span <= 64. {
+                        painter.text(
+                            egui::pos2(x + 3., rect.top()),
+                            egui::Align2::LEFT_TOP,
+                            format!("Bar {}", n.div_euclid(4) + 1),
+                            egui::FontId::monospace(12.),
+                            Color32::GOLD,
+                        );
+                    }
+                }
             }
             if self.overview
                 && let Some(profile) = amp_core::energy_profile::read(&t.preparation)

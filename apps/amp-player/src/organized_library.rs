@@ -27,6 +27,7 @@ pub(super) struct LibraryBuilder {
     checked: std::collections::BTreeSet<PathBuf>,
     folders: String,
     tracks: String,
+    needs_grid_review: bool,
     suggestions: Vec<PathBuf>,
     suggest_to_queue: bool,
     results: Option<LibraryResults>,
@@ -36,6 +37,8 @@ struct LibraryResults {
     folder: PathBuf,
     general: String,
     tracks: String,
+    needs_grid_review: bool,
+    grid_revision: u64,
     refreshed: std::time::Instant,
     indices: Vec<usize>,
 }

@@ -23,6 +23,7 @@ pub const FIELDS: &[(&str, &str, f32, bool)] = &[
     ("length", "Length", 75., true),
     ("energy", "Energy", 75., false),
     ("analysis", "Analysis", 120., true),
+    ("grid", "Beat grid", 100., false),
     ("stems", "Stems", 110., true),
     ("rating", "Rating", 70., false),
     ("bitrate", "Bitrate", 80., false),
@@ -156,6 +157,7 @@ pub fn cell(t: &amp_core::Track, key: &str) -> String {
             .or(p.cue_out)
             .map(|v| format!("{:02}:{:02}", v as u64 / 60, v as u64 % 60))
             .unwrap_or_default(),
+        "grid" => amp_core::grid_review::status(p).label().into(),
         "analysis" => if analysis.is_some_and(|a| a.reviewed) {
             "Reviewed"
         } else if analysis.is_some() {

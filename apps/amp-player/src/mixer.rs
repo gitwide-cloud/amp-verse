@@ -78,6 +78,9 @@ pub struct Controls {
     intent_identity: u64,
     pub(crate) output_gate: Arc<crate::output_admission::Gate>,
     pub broadcast_player_only: AtomicBool,
+    pub grid_click: AtomicBool,
+    pub grid_click_bpm: AtomicU64,
+    pub grid_click_anchor: AtomicU64,
     pub pair: [AtomicU32; 2],
     pub master_bpm: AtomicU32,
     clock_origin_frame: AtomicU64,
@@ -201,6 +204,9 @@ impl Default for Controls {
         Self {
             output_gate: crate::output_admission::current(),
             broadcast_player_only: AtomicBool::new(false),
+            grid_click: AtomicBool::new(false),
+            grid_click_bpm: AtomicU64::new(120f64.to_bits()),
+            grid_click_anchor: AtomicU64::new(0),
             pair: [AtomicU32::new(0), AtomicU32::new(1)],
             key_lock: std::array::from_fn(|_| AtomicBool::new(false)),
             key_lock_available: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -1622,6 +1628,11 @@ impl Mixer {
                         c.scratching[d].load(Relaxed)
                             || scratch_read.is_some_and(|(deck, _)| deck == d),
                     );
+                }
+                if d == 0 && c.grid_click.load(Relaxed) {
+                    let seconds = source.position / self.rate as f64 + f64::from_bits(c.source_origin[d].load(Relaxed));
+                    let click = amp_core::grid_review::click(seconds, f64::from_bits(c.grid_click_bpm.load(Relaxed)), f64::from_bits(c.grid_click_anchor.load(Relaxed)));
+                    for sample in &mut frame { *sample += click; }
                 }
                 v.gain += (get(&c.gain[d]).clamp(0., 1.) - v.gain) * 0.004;
                 v.trim += (trims[d] - v.trim) * 0.004;

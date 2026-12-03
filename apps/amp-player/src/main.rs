@@ -28,6 +28,7 @@ mod dragdrop;
 mod engine;
 mod engine_download;
 mod genre_picker;
+mod grid_editor;
 mod google_cast;
 mod hot_cues;
 mod icons;
@@ -3906,6 +3907,10 @@ impl eframe::App for Player {
                 self.catalog_updated = std::time::Instant::now();
             }
         }
+        let grid_revision = self.preparer.grid.revision;
+        let grid_blocked = !self.library_open || self.library_preview_blocked() || self.smart_preview.active();
+        self.preparer.grid.show(ui.ctx(), self.library.as_mut(), grid_blocked);
+        if self.preparer.grid.revision != grid_revision { self.library_generation = self.library_generation.wrapping_add(1); }
         if let Some((path, seconds)) = self.preparer.preview.take() {
             if self.library_preview_blocked() {
                 self.status =
