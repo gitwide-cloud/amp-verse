@@ -3096,7 +3096,7 @@ mod tests {
         use amp_core::energy_profile::{FIELD, Profile, Section};
         use amp_core::preparation::Cue;
         let profile = Profile {
-            version: 1,
+            version: 2,
             duration: 150.,
             step: 1.,
             curve: vec![0.2; 150],
