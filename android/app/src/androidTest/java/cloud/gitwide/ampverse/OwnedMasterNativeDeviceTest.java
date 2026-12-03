@@ -18,7 +18,7 @@ import org.junit.runner.RunWith;
 /** Disposable emulator + isolated actual host only; not physical speaker/latency acceptance. */
 @RunWith(AndroidJUnit4.class)
 public final class OwnedMasterNativeDeviceTest {
-  private static final String SERVER = "http://10.0.2.2:28987", PASSWORD = "android-owned-fixture";
+  private static final String SERVER = "http://127.0.0.1:28987", PASSWORD = "android-owned-fixture";
 
   private static void await(java.util.function.BooleanSupplier ready, long milliseconds)
       throws Exception {
