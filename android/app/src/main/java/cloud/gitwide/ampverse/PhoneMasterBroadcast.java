@@ -125,7 +125,11 @@ final class PhoneMasterBroadcast implements AutoCloseable {
                   if (!job.selected.getAsBoolean())
                     throw new PhoneLiveSession.Rejected(
                         "Playback source changed during preparation");
-                  job.session.begin();
+                  // Keep the proof packet, but do not queue local audio while the
+                  // first server claim waits on control I/O. Capture resumes at now.
+                  queue.suspendCapture();
+                  try { job.session.begin(); }
+                  finally { queue.resumeCapture(); }
                 }
                 job.session.send(packet, count);
                 synchronized(PhoneMasterBroadcast.this){if(current==job&&!job.cancelled.get())onAir(true); }

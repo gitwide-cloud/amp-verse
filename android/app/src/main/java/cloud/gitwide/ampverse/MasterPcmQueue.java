@@ -5,18 +5,39 @@ final class MasterPcmQueue {
   private final short[] pcm;
   private final int capacity;
   private volatile long read,write,rejected;
-  private volatile boolean closed;
+  private volatile boolean closed,captureSuspended,resumeRequested;
+  private volatile long captureEpoch;
+  private long producerEpoch,consumerEpoch;
+  // Initial authorization is control traffic before this export is on air.
+  // Producer/consumer each reset only their own cursor/continuity state.
+  void suspendCapture(){resumeRequested=false;captureSuspended=true;captureEpoch++;}
+  void resumeCapture(){resumeRequested=true;}
+  boolean captureSuspended(){return captureSuspended;}
+  long captureEpoch(){return captureEpoch;}
   private long nextMasterFrame=-1;
   MasterPcmQueue(int capacity){if(capacity<1||capacity>OwnedPcmMixer.RATE)throw new IllegalArgumentException("Export queue bounded to one second");this.capacity=capacity;pcm=new short[capacity*2];}
   boolean offer(short[] input,int frames,long masterFrame){
+    if(closed||frames<0||(long)frames*2>input.length)return false;
+    if(captureSuspended)return true;
+    long epoch=captureEpoch;if(producerEpoch!=epoch){nextMasterFrame=-1;producerEpoch=epoch;}
     long at=write,consumed=read;
-    if(closed||frames<0||(long)frames*2>input.length||frames>capacity-(at-consumed)||(nextMasterFrame>=0&&masterFrame!=nextMasterFrame))return false;
+    if(frames>capacity-(at-consumed)||(nextMasterFrame>=0&&masterFrame!=nextMasterFrame))return false;
     for(int i=0;i<frames;i++){int target=(int)((at+i)%capacity)*2;pcm[target]=input[i*2];pcm[target+1]=input[i*2+1];}
     nextMasterFrame=masterFrame+frames;write=at+frames;return true;
   }
   int read(short[] output,int maxFrames){
     if(maxFrames<0||(long)maxFrames*2>output.length)throw new IllegalArgumentException("Invalid PCM read range");
-    if(closed)return 0;long at=read;int frames=(int)Math.min(maxFrames,write-at);
+    if(closed)return 0;
+    long epoch=captureEpoch;
+    if(captureSuspended){
+      read=write;consumerEpoch=epoch;
+      // Only the consumer can release capture, after discarding old occupancy.
+      // Render offers keep being skipped until this acknowledgment; no render waits.
+      if(resumeRequested){resumeRequested=false;captureSuspended=false;}
+      return 0;
+    }
+    if(consumerEpoch!=epoch){read=write;consumerEpoch=epoch;}
+    long at=read;int frames=(int)Math.min(maxFrames,write-at);
     for(int i=0;i<frames;i++){int source=(int)((at+i)%capacity)*2;output[i*2]=pcm[source];output[i*2+1]=pcm[source+1];}
     read=at+frames;return frames;
   }

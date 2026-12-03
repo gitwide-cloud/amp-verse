@@ -166,6 +166,7 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
       while (!stopped.get() && !cancelled.get()) {
         if (source.rejectedFrames() > 0)
           throw new IOException("Phone master buffer exceeded latency budget");
+        long captureEpoch=source.captureEpoch();
         int frames = source.read(samples, 480);
         if (frames == 0) {
           pause();
@@ -178,12 +179,14 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
         int offset = 0;
         long deadline = System.nanoTime() + 250000000L;
         while (offset < frames * 4 && !stopped.get() && !cancelled.get()) {
+          if(source.captureSuspended()||source.captureEpoch()!=captureEpoch)break;
           try {
             FileDescriptor descriptor = input;
             if (descriptor == null) return;
             offset += Os.write(descriptor, pcm, offset, frames * 4 - offset);
           } catch (ErrnoException wait) {
             if (wait.errno != OsConstants.EAGAIN) throw wait;
+            if(source.captureSuspended()||source.captureEpoch()!=captureEpoch)break;
             if (System.nanoTime() > deadline)
               throw new IOException("Phone encoder fell behind live audio");
             pause();

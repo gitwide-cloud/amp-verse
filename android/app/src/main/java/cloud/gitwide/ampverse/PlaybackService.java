@@ -37,6 +37,18 @@ public final class PlaybackService extends MediaSessionService {
         }
         super.onUpdateNotification(changed,startInForegroundRequired||notificationNeedsForeground(changed));
     }
+    MediaSession.Callback mediaCommands(){return new MediaSession.Callback(){
+        @Override @SuppressWarnings("deprecation")
+        public int onPlayerCommandRequest(MediaSession source,MediaSession.ControllerInfo controller,int command){
+            // SystemUI can retire the old media card after its token was replaced.
+            // That STOP belongs to the old source, not the newly audible room mix.
+            if(command==Player.COMMAND_STOP&&"com.android.systemui".equals(controller.getPackageName())){
+                boolean current=djOwner?dj!=null&&source.getId().equals("dj-"+dj.notificationDeck()):source==session;
+                if(!current)return androidx.media3.session.SessionResult.RESULT_ERROR_INVALID_STATE;
+            }
+            return androidx.media3.session.SessionResult.RESULT_SUCCESS;
+        }
+    };}
     private static boolean notificationNeedsForeground(MediaSession source){
         Player player=source.getPlayer();int state=player.getPlaybackState();
         return player.getPlayWhenReady()&&(state==Player.STATE_READY||state==Player.STATE_BUFFERING);
@@ -220,7 +232,7 @@ public final class PlaybackService extends MediaSessionService {
                     if(bitrate>0)StationMediaSourceFactory.report(player.getCurrentMediaItem(),"Adaptive AAC · "+(bitrate/1000)+" kbps");}
             }
         });
-        session = new MediaSession.Builder(this, player).setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build();
+        session = new MediaSession.Builder(this, player).setCallback(mediaCommands()).setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build();
         if(ownedOutput!=null)phoneBroadcast=new PhoneMasterBroadcast(ownedOutput.mixer,()->{
             try{return (PhoneMasterBroadcast.Encoder)Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder").getDeclaredConstructor(android.content.Context.class).newInstance(this);}
             catch(ReflectiveOperationException|LinkageError unavailable){throw new java.io.IOException("Full phone encoder unavailable",unavailable);}
