@@ -336,6 +336,23 @@ public final class OwnedMixerSettingsDeviceTest {
       home = ActivityScenario.launch(MainActivity.class);
       await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
       assertNotNull(PlaybackService.ownedOutput());
+      main(() -> {
+        PlaybackService.dj();
+        try {
+          java.lang.reflect.Field owner=PlaybackService.class.getDeclaredField("instance");owner.setAccessible(true);
+          PlaybackService service=(PlaybackService)owner.get(null);
+          java.util.Set<androidx.media3.session.MediaSession> sessions=new java.util.HashSet<>(service.getSessions());
+          java.lang.reflect.Field primary=PlaybackService.class.getDeclaredField("session");primary.setAccessible(true);
+          sessions.add((androidx.media3.session.MediaSession)primary.get(service));
+          java.util.Set<Integer> ids=new java.util.HashSet<>();
+          for(androidx.media3.session.MediaSession session:sessions){
+            int id=service.mediaNotificationId(session);
+            assertTrue("Player and deck notifications must not collide",ids.add(id));
+            assertEquals("A session keeps its notification identity",id,service.mediaNotificationId(session));
+          }
+          assertEquals("Player plus four real deck sessions",5,ids.size());
+        } catch(ReflectiveOperationException error){throw new AssertionError(error);}
+      });
       main(() -> PlaybackService.player().addListener(new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
           if(state==Player.STATE_IDLE)android.util.Log.w("AMPMixerFixture","Focus fixture Player became idle",new Throwable("Player stop origin"));

@@ -44,6 +44,56 @@ public final class PhoneMasterBroadcastTest {
   }
 
   @Test
+  public void slowGuardedResumeDoesNotConsumeTheCurrentAudioBudget() throws Exception {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    CountDownLatch resuming = new CountDownLatch(1), release = new CountDownLatch(1),
+        encoded = new CountDownLatch(1), finish = new CountDownLatch(1);
+    AtomicInteger instances = new AtomicInteger();
+    AtomicLong rejected = new AtomicLong(-1);
+    Transport transport = new Transport() {
+      @Override public PhoneLiveSession.Started start(String previous) {
+        if (previous != null) {
+          resuming.countDown();
+          try {
+            if (!release.await(2, TimeUnit.SECONDS)) throw new AssertionError("Resume fixture timed out");
+          } catch (InterruptedException error) { throw new AssertionError(error); }
+        }
+        return super.start(previous);
+      }
+    };
+    PhoneMasterBroadcast broadcast = new PhoneMasterBroadcast(mixer, () -> {
+      int instance = instances.incrementAndGet();
+      return new PhoneMasterBroadcast.Encoder() {
+        public void encode(MasterPcmQueue pcm, AtomicBoolean stopped, PhoneMasterBroadcast.PacketSink packets)
+            throws IOException {
+          packets.packet(new byte[] {1}, 1);
+          if (instance == 1) throw new IOException("Generated encoder interruption");
+          rejected.set(pcm.rejectedFrames());
+          encoded.countDown();
+          try { finish.await(2, TimeUnit.SECONDS); }
+          catch (InterruptedException error) { throw new IOException(error); }
+        }
+        public void cancel() { finish.countDown(); }
+        public void close() {}
+      };
+    }, status -> {});
+    try {
+      broadcast.start(new PhoneLiveSession(ID, transport), () -> true);
+      assertTrue(resuming.await(2, TimeUnit.SECONDS));
+      short[] block = new short[960];
+      for (int n = 0; n < 100; n++) mixer.render(block, 480);
+      assertEquals("Local render keeps advancing during reconnect", 48000, mixer.frames());
+      release.countDown();
+      assertTrue(encoded.await(2, TimeUnit.SECONDS));
+      assertEquals("Control reconnect must finish before attaching current audio", 0, rejected.get());
+      assertEquals(2, transport.starts);
+    } finally {
+      release.countDown();finish.countDown();broadcast.close();
+      await(() -> !broadcast.active());
+    }
+  }
+
+  @Test
   public void coldEncoderPreparationDoesNotFillOrAttachTheLiveQueue() throws Exception {
     OwnedPcmMixer mixer = new OwnedPcmMixer();
     CountDownLatch preparing = new CountDownLatch(1), ready = new CountDownLatch(1);
