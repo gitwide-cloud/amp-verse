@@ -632,6 +632,25 @@ mod tests {
         assert_eq!(crate::scan(d.path()).unwrap().tracks.len(), 1);
     }
     #[test]
+    fn saved_spectral_measurements_round_trip_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("song.wav");
+        fs::write(&audio, b"unchanged source").unwrap();
+        let mut prepared = Preparation::default();
+        prepared.extensions.insert(
+            "section_activity".into(),
+            serde_json::json!({
+                "mid_weight": [0.9999999975788693, 0.9999999974301035],
+                "spectral_flux": [0.00009602439788158921],
+            }),
+        );
+        save(dir.path(), Path::new("song.wav"), &prepared).unwrap();
+        let mut loaded = load(&audio).unwrap();
+        loaded.extensions.remove("_amp_sync");
+        assert_eq!(loaded, prepared);
+        assert_eq!(fs::read(audio).unwrap(), b"unchanged source");
+    }
+    #[test]
     fn bad_cues_and_versions_rejected() {
         let mut p = Preparation {
             schema_version: Some(2),

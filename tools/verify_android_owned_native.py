@@ -106,6 +106,14 @@ def main():
                 (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
                 print(json.dumps(receipt, indent=2))
             finally:
+                # The emulator action stops its device before later workflow steps run.
+                # Capture failures while this disposable device is still reachable.
+                with (args.output / "logcat.txt").open("w", encoding="utf-8") as device_log:
+                    try:
+                        subprocess.run(["adb", "logcat", "-d"], stdout=device_log,
+                                       stderr=subprocess.STDOUT, timeout=10, check=False)
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        device_log.write(f"Could not collect emulator diagnostics: {error}\n")
                 stop.set()
                 server.terminate()
                 try:
