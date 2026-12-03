@@ -31,6 +31,125 @@ public final class OwnedMixerSettingsDeviceTest {
     }
   }
 
+  @SuppressWarnings("deprecation")
+  private static android.app.ActivityManager.RunningServiceInfo playbackServiceInfo(Context context){
+    android.app.ActivityManager manager=(android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
+    for(android.app.ActivityManager.RunningServiceInfo service:manager.getRunningServices(100))
+      if(service.service.getClassName().equals(PlaybackService.class.getName()))
+        return service;
+    return null;
+  }
+  private static String playbackServiceStatus(Context context){
+    android.app.ActivityManager.RunningServiceInfo service=playbackServiceInfo(context);
+    return service==null?" service-not-running":" foreground="+service.foreground+" started="+service.started+" clients="+service.clientCount;
+  }
+
+  /** Exercise the actual notification's platform token, not a direct decoder call. */
+  private static void assertNotificationTransport(Context context,String expectedId) throws Exception {
+    AtomicReference<android.media.session.MediaSession.Token> expected=new AtomicReference<>();
+    main(()->{
+      try {
+        java.lang.reflect.Field field=PlaybackService.class.getDeclaredField("instance");field.setAccessible(true);
+        PlaybackService service=(PlaybackService)field.get(null);
+        java.util.List<androidx.media3.session.MediaSession> sessions=new java.util.ArrayList<>(service.getSessions());
+        java.lang.reflect.Field primary=PlaybackService.class.getDeclaredField("session");primary.setAccessible(true);
+        sessions.add((androidx.media3.session.MediaSession)primary.get(service));
+        for(androidx.media3.session.MediaSession item:sessions)
+          if(item.getId().equals(expectedId))expected.set(item.getPlatformToken());
+        assertNotNull("Expected playback session exists",expected.get());
+      }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+    });
+    android.app.NotificationManager manager=(android.app.NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+    try{await(()->{
+      android.service.notification.StatusBarNotification[] notices=manager.getActiveNotifications();
+      android.app.ActivityManager.RunningServiceInfo service=playbackServiceInfo(context);
+      // A normal notification refresh can replace its foreground bit while the
+      // OS still runs the service in foreground. Assert that actual lifecycle
+      // state, rather than inferring it from mutable notification decoration.
+      return notices.length==1&&notices[0].getId()==1001
+          &&service!=null&&service.foreground
+          &&expected.get().equals(notices[0].getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
+    });}catch(AssertionError failure){
+      StringBuilder observed=new StringBuilder();
+      for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications()){
+        android.media.session.MediaSession.Token token=notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION);
+        observed.append(" id=").append(notice.getId()).append(" flags=").append(notice.getNotification().flags).append(" token=").append(token);
+      }
+      AtomicReference<String> decks=new AtomicReference<>();
+      main(()->{
+        DjEngine dj=PlaybackService.existingDj();
+        if(dj==null){decks.set(" no-dj");return;}
+        StringBuilder states=new StringBuilder(" selected=").append(dj.notificationDeck());
+        for(int i=0;i<2;i++)states.append(" deck").append(i).append("=")
+            .append(dj.decks[i].getPlayWhenReady()).append("/").append(dj.decks[i].isPlaying())
+            .append(" state=").append(dj.decks[i].getPlaybackState());
+        decks.set(states.toString());
+      });
+      throw new AssertionError("Expected foreground notification source="+expectedId+" token="+expected.get()+"; observed"+observed+playbackServiceStatus(context)+decks.get(),failure);
+    }
+    android.media.session.MediaController controller=new android.media.session.MediaController(context,expected.get());
+    controller.getTransportControls().pause();
+    AtomicBoolean active=new AtomicBoolean();
+    await(()->{main(()->active.set(expectedId.isEmpty()?PlaybackService.player().isPlaying():PlaybackService.existingDj().decks[0].isPlaying()||PlaybackService.existingDj().decks[1].isPlaying()));return !active.get();});
+    if(!expectedId.isEmpty()){
+      main(()->{
+        DjEngine dj=PlaybackService.existingDj();
+        dj.load(2,dj.decks[expectedId.equals("dj-1")?1:0].getCurrentMediaItem(),0);dj.play(2);
+        assertFalse("Private cue cannot resume deck A",dj.decks[0].getPlayWhenReady());
+        assertFalse("Private cue cannot resume deck B",dj.decks[1].getPlayWhenReady());
+        assertTrue("Private cue is independently playable",dj.decks[2].getPlayWhenReady());dj.pause(2);
+      });
+    }
+    if(expectedId.equals("dj-1")){
+      // Deliver a delayed STOP at the registered retired session's real command
+      // boundary. Current Pause/Play above and below still use platform transport.
+      main(()->{
+        try{
+          java.lang.reflect.Field field=PlaybackService.class.getDeclaredField("instance");field.setAccessible(true);
+          PlaybackService service=(PlaybackService)field.get(null);
+          androidx.media3.session.MediaSession retired=null;
+          for(androidx.media3.session.MediaSession item:service.getSessions())
+            if(item.getId().equals("dj-0"))retired=item;
+          assertNotNull("Retired deck session exists",retired);
+          Player current=PlaybackService.existingDj().decks[1];current.seekTo(600);
+          long beforeStop=current.getCurrentPosition();retired.getPlayer().stop();
+          assertEquals("Retired Stop must not reset the current deck",beforeStop,current.getCurrentPosition());
+        }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+      });
+    }
+    controller.getTransportControls().play();
+    int deck=expectedId.equals("dj-1")?1:0;
+    await(()->{main(()->active.set(expectedId.isEmpty()?PlaybackService.player().isPlaying():PlaybackService.existingDj().decks[deck].isPlaying()));return active.get();});
+  }
+
+  private static void traceNotificationProvider(PlaybackService service){
+    androidx.media3.session.MediaNotification.Provider delegate=
+        new androidx.media3.session.DefaultMediaNotificationProvider.Builder(service).setNotificationId(1001).build();
+    androidx.media3.session.MediaNotification.Provider trace=new androidx.media3.session.MediaNotification.Provider(){
+      @Override public androidx.media3.session.MediaNotification createNotification(
+          androidx.media3.session.MediaSession source,
+          com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton> buttons,
+          androidx.media3.session.MediaNotification.ActionFactory actions,
+          androidx.media3.session.MediaNotification.Provider.Callback callback){
+        android.util.Log.i("AMPNotificationFixture","create id="+source.getId()+" token="+source.getPlatformToken()
+            +" owner="+PlaybackService.owner()+" selected="+PlaybackService.existingDj().notificationDeck()
+            +" ready="+source.getPlayer().getPlayWhenReady()+" state="+source.getPlayer().getPlaybackState());
+        return delegate.createNotification(source,buttons,actions,notification->{
+          android.util.Log.i("AMPNotificationFixture","callback id="+source.getId()+" token="+source.getPlatformToken());
+          callback.onNotificationChanged(notification);
+        });
+      }
+      @Override public boolean handleCustomCommand(androidx.media3.session.MediaSession source,String action,android.os.Bundle extras){
+        return delegate.handleCustomCommand(source,action,extras);
+      }
+    };
+    try{
+      java.lang.reflect.Method install=androidx.media3.session.MediaSessionService.class.getDeclaredMethod(
+          "setMediaNotificationProvider",androidx.media3.session.MediaNotification.Provider.class);
+      install.setAccessible(true);install.invoke(service,trace);
+    }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+  }
+
   private static boolean playing() {
     AtomicBoolean value = new AtomicBoolean();
     main(() -> value.set(PlaybackService.player() != null && PlaybackService.player().isPlaying()));
@@ -67,7 +186,7 @@ public final class OwnedMixerSettingsDeviceTest {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
     assertEquals(
-        "Never alter household settings in this fixture", "http://10.0.2.2:28987", endpoint);
+        "Never alter household settings in this fixture", "http://127.0.0.1:28987", endpoint);
     assertEquals("full", BuildConfig.EDITION);
     assertTrue(android.os.Build.VERSION.SDK_INT >= 30);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -219,7 +338,7 @@ public final class OwnedMixerSettingsDeviceTest {
       throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
-    assertEquals("http://10.0.2.2:28987", endpoint);
+    assertEquals("http://127.0.0.1:28987", endpoint);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     context.stopService(new Intent(context, PlaybackService.class));
     AtomicBoolean retired = new AtomicBoolean();
@@ -318,11 +437,11 @@ public final class OwnedMixerSettingsDeviceTest {
     }
   }
 
-  @Test(timeout = 45000)
+  @Test(timeout = 90000)
   public void playerDjFocusHandoffsKeepTheSharedHardwareClockMoving() throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
-    assertEquals("http://10.0.2.2:28987", endpoint);
+    assertEquals("http://127.0.0.1:28987", endpoint);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
     boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
@@ -330,12 +449,25 @@ public final class OwnedMixerSettingsDeviceTest {
     AtomicBoolean ready = new AtomicBoolean();
     await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
     prefs.edit().putBoolean("owned-pcm-master-candidate", true).commit();
+    if(android.os.Build.VERSION.SDK_INT>=33)
+      InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(
+          context.getPackageName(),android.Manifest.permission.POST_NOTIFICATIONS);
     File source = input(context);
     ActivityScenario<MainActivity> home = null;
     try {
       home = ActivityScenario.launch(MainActivity.class);
       await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
       assertNotNull(PlaybackService.ownedOutput());
+      main(()->{
+        PlaybackService.dj();
+        try{
+          java.lang.reflect.Field owner=PlaybackService.class.getDeclaredField("instance");owner.setAccessible(true);
+          PlaybackService service=(PlaybackService)owner.get(null);
+          traceNotificationProvider(service);
+          for(androidx.media3.session.MediaSession transport:service.getSessions())
+            assertFalse("Private cue must not publish a platform transport",transport.getId().equals("dj-2")||transport.getId().equals("dj-3"));
+        }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+      });
       main(() -> PlaybackService.player().addListener(new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
           if(state==Player.STATE_IDLE)android.util.Log.w("AMPMixerFixture","Focus fixture Player became idle",new Throwable("Player stop origin"));
@@ -346,13 +478,34 @@ public final class OwnedMixerSettingsDeviceTest {
       for (int cycle = 0; cycle < 3; cycle++) {
         main(() -> {Player player = PlaybackService.player();player.setMediaItem(playerItem);player.setRepeatMode(Player.REPEAT_MODE_ONE);player.prepare();player.play();});
         await(() -> {main(() -> ready.set(PlaybackService.player().isPlaying() && PlaybackService.player().getCurrentPosition() > 200));return ready.get();});
+        assertNotificationTransport(context, "");
         long playerFrames = PlaybackService.ownedOutput().presentedFrames();
+        main(() -> {
+          DjEngine dj=PlaybackService.dj();
+          for(int cue:new int[]{2,3}){dj.decks[cue].setMediaItem(djItem);dj.decks[cue].clearMediaItems();}
+        });
+        await(() -> {main(() -> ready.set(PlaybackService.player().isPlaying()
+            && PlaybackService.ownedOutput().presentedFrames()>playerFrames+9600));return ready.get();});
         main(() -> {DjEngine dj = PlaybackService.dj();dj.queue(java.util.Collections.singletonList(djItem));dj.auto(true);});
         await(() -> {main(() -> {DjEngine dj = PlaybackService.existingDj();assertNull(dj.decks[0].getPlayerError());ready.set("dj".equals(PlaybackService.owner()) && dj.decks[0].isPlaying() && dj.decks[0].getCurrentPosition() > 500 && PlaybackService.ownedOutput().presentedFrames() > playerFrames + 9600);});return ready.get();});
+        main(()->{DjEngine dj=PlaybackService.existingDj();dj.auto(false);dj.decks[0].setRepeatMode(Player.REPEAT_MODE_ONE);dj.setFader(.6f);});
+        assertNotificationTransport(context, "dj-0");
+        main(()->{
+          DjEngine dj=PlaybackService.existingDj();
+          dj.decks[0].setRepeatMode(Player.REPEAT_MODE_ONE);
+          dj.load(1,djItem,0);dj.decks[1].setRepeatMode(Player.REPEAT_MODE_ONE);dj.play(1);dj.setFader(.6f);
+        });
+        await(()->{main(()->ready.set(PlaybackService.existingDj().decks[0].isPlaying()&&PlaybackService.existingDj().decks[1].isPlaying()));return ready.get();});
+        assertNotificationTransport(context,"dj-1");
+        await(()->{main(()->ready.set(PlaybackService.existingDj().decks[0].isPlaying()&&PlaybackService.existingDj().decks[1].isPlaying()));return ready.get();});
+        main(()->{DjEngine dj=PlaybackService.existingDj();dj.setFader(1);dj.pause(0);});
+        assertNotificationTransport(context,"dj-1");
+        main(()->assertFalse("Notification resume must not restart the outgoing deck",PlaybackService.existingDj().decks[0].getPlayWhenReady()));
         long djFrames = PlaybackService.ownedOutput().presentedFrames();
         main(PlaybackService::switchToPlayer);
         await(() -> {main(() -> {Player player = PlaybackService.player();assertNull(player.getPlayerError());ready.set("player".equals(PlaybackService.owner()) && player.isPlaying() && PlaybackService.ownedOutput().presentedFrames() > djFrames + 9600);});return ready.get();});
       }
+      assertNotificationTransport(context, "");
       android.media.AudioManager manager = (android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
       android.media.AudioFocusRequest external = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()).setOnAudioFocusChangeListener(change -> {}).build();
       try {

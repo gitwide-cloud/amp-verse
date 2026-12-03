@@ -117,7 +117,10 @@ public class LibrarySyncCardsDeviceTest {
     }
     @Test public void castPlaylistCanBeSentOnlyToDjAndPrivateDeckAudioActuallyAdvances()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();
-        try(Fixture fixture=new Fixture();ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Cast"))){
+        // A one-second fixture can consume/refill the entire queue during the
+        // three-second automatic handoff before the UI assertion observes it.
+        // Keep the playback long enough to observe the initial two-song queue.
+        try(Fixture fixture=new Fixture(30);ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Cast"))){
             await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.player()!=null&&PlaybackService.dj()!=null));return ready.get();});
             CastClient client=new CastClient(fixture.base(),"fixture-secret");JSONObject identity=client.connect();AtomicReference<CastLibraryView> view=new AtomicReference<>();
             screen.onActivity(a->{try{PlaybackService.dj().auto(false);PlaybackService.dj().pauseAll();PlaybackService.dj().queue(Collections.emptyList());PlaybackService.player().stop();PlaybackService.player().setMediaItem(new MediaItem.Builder().setMediaId("unchanged-player-queue").setUri("file:///not-started.wav").build());java.lang.reflect.Field f=MainActivity.class.getDeclaredField("appearance");f.setAccessible(true);CastLibraryView panel=new CastLibraryView(a,(Appearance)f.get(a),new CastPanel.Listener(){public void listen(String url,String name){throw new AssertionError("Must not start station listening");}public void stopListening(){}},()->client,id->{});a.setContentView(panel);view.set(panel);panel.bind(client,identity);}catch(Exception e){throw new AssertionError(e);}});

@@ -18,7 +18,7 @@ import org.junit.runner.RunWith;
 /** Disposable emulator + isolated actual host only; not physical speaker/latency acceptance. */
 @RunWith(AndroidJUnit4.class)
 public final class OwnedMasterNativeDeviceTest {
-  private static final String SERVER = "http://10.0.2.2:28987", PASSWORD = "android-owned-fixture";
+  private static final String SERVER = "http://127.0.0.1:28987", PASSWORD = "android-owned-fixture";
 
   private static void await(java.util.function.BooleanSupplier ready, long milliseconds)
       throws Exception {
@@ -73,6 +73,9 @@ public final class OwnedMasterNativeDeviceTest {
     PhoneMasterBroadcast broadcast = null;
     List<OwnedPcmMixer.Voice> voices = new ArrayList<>();
     AtomicInteger uploads = new AtomicInteger();
+    AtomicInteger starts = new AtomicInteger();
+    AtomicLong preparationMs = new AtomicLong(-1), firstPacketMs = new AtomicLong(-1),
+        maxControlMs = new AtomicLong(), maxUploadMs = new AtomicLong();
     AtomicReference<byte[]> latest = new AtomicReference<>();
     AtomicReference<String> lastEvent = new AtomicReference<>("");
     AtomicReference<Throwable> encoderFailure = new AtomicReference<>();
@@ -88,15 +91,21 @@ public final class OwnedMasterNativeDeviceTest {
       PhoneLiveSession.Transport counted =
           new PhoneLiveSession.Transport() {
             public PhoneLiveSession.Identity verify() throws IOException {
-              return actual.verify();
+              long began = System.nanoTime();
+              try { return actual.verify(); }
+              finally { maxControlMs.accumulateAndGet(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began), Math::max); }
             }
 
             public PhoneLiveSession.Started start(String previous) throws IOException {
-              return actual.start(previous);
+              starts.incrementAndGet();long began = System.nanoTime();
+              try { return actual.start(previous); }
+              finally { maxControlMs.accumulateAndGet(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began), Math::max); }
             }
 
             public long upload(String token, long sequence, byte[] data) throws IOException {
-              long next = actual.upload(token, sequence, data);
+              long began = System.nanoTime(), next;
+              try { next = actual.upload(token, sequence, data); }
+              finally { maxUploadMs.accumulateAndGet(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began), Math::max); }
               latest.set(data.clone());
               uploads.incrementAndGet();
               return next;
@@ -139,11 +148,14 @@ public final class OwnedMasterNativeDeviceTest {
                               .newInstance(context);
                   return new PhoneMasterBroadcast.Encoder() {
                     public void prepare() throws IOException {
+                      long began = System.nanoTime();
                       try {
                         nativeEncoder.prepare();
                       } catch (IOException error) {
                         encoderFailure.set(error);
                         throw error;
+                      } finally {
+                        preparationMs.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began));
                       }
                     }
 
@@ -153,7 +165,11 @@ public final class OwnedMasterNativeDeviceTest {
                         PhoneMasterBroadcast.PacketSink packets)
                         throws IOException {
                       try {
-                        nativeEncoder.encode(pcm, cancel, packets);
+                        long began = System.nanoTime();
+                        nativeEncoder.encode(pcm, cancel, (packet,count)->{
+                          firstPacketMs.compareAndSet(-1,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began));
+                          packets.packet(packet,count);
+                        });
                       } catch (IOException error) {
                         encoderFailure.set(error);
                         throw error;
@@ -200,14 +216,22 @@ public final class OwnedMasterNativeDeviceTest {
         }
         Thread.sleep(10);
       }
-      Throwable problem = encoderFailure.get();
+      Throwable problem = broadcast.failure()!=null?broadcast.failure():encoderFailure.get();
       String diagnostic = "";
       for (int depth = 0; problem != null && depth < 4; depth++, problem = problem.getCause())
         diagnostic += " / " + problem;
       assertTrue(
-          "Native MP3/HTTP never delivered: " + lastEvent.get() + diagnostic, uploads.get() > 50);
-      assertTrue(broadcast.active());
-      assertTrue(status().optBoolean("on_air"));
+          "Native MP3/HTTP never delivered: " + lastEvent.get() + diagnostic
+              + " [uploads=" + uploads.get() + " starts=" + starts.get()
+              + " preparationMs=" + preparationMs.get() + " firstPacketMs=" + firstPacketMs.get()
+              + " maxControlMs=" + maxControlMs.get() + " maxUploadMs=" + maxUploadMs.get() + "]",
+          uploads.get() > 50);
+      assertTrue("Sender stopped after delivery: " + lastEvent.get() + diagnostic
+          + " [uploads=" + uploads.get() + " starts=" + starts.get()
+          + " maxControlMs=" + maxControlMs.get() + " maxUploadMs=" + maxUploadMs.get() + "]",
+          broadcast.active());
+      assertTrue("Server went off air after delivery: " + lastEvent.get() + diagnostic,
+          status().optBoolean("on_air"));
       // An explicitly replaced session must survive the old sender's upload/cleanup.
       PhoneLiveSession replacement =
           new PhoneLiveSession(identity, new PhoneLiveHttpTransport(SERVER, PASSWORD, identity));

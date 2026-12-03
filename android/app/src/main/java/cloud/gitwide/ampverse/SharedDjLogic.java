@@ -3,6 +3,8 @@ package cloud.gitwide.ampverse;
 final class SharedDjLogic {
     static {System.loadLibrary("amp_dj_policy");if(version()!=1)throw new IllegalStateException("Unsupported DJ Logic version");}
     static native int version();
+    private static native double styleTarget(int style,double progress);
+    static double styleTarget(String style,double progress){return styleTarget(style.equalsIgnoreCase("Hype")?1:style.equalsIgnoreCase("Chill")?2:0,progress);}
     static native double tempoRate(double outgoing,double rate,double incoming,double limit);
     static native double distance(double outgoing,double incoming);
     static native double boundary(double anchor,double period,double position);

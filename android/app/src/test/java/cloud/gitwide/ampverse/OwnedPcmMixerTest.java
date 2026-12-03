@@ -97,6 +97,7 @@ public final class OwnedPcmMixerTest {
     mixer.render(out, 2);
     assertArrayEquals(tone(2, 700), out);
     assertEquals(2, mixer.rejectedFanoutFrames());
+    assertEquals(MasterPcmQueue.Rejection.CAPACITY,queue.lastRejection());
     mixer.render(out, 2);
     assertArrayEquals(tone(2, 700), out);
     assertEquals(0, queue.frames());
@@ -188,6 +189,7 @@ public final class OwnedPcmMixerTest {
     }
     MasterPcmQueue q = new MasterPcmQueue(2);
     assertFalse(q.offer(new short[2], Integer.MAX_VALUE, 0));
+    assertEquals(MasterPcmQueue.Rejection.INVALID_RANGE,q.lastRejection());
   }
 
   @Test
@@ -195,12 +197,14 @@ public final class OwnedPcmMixerTest {
     MasterPcmQueue q = new MasterPcmQueue(8);
     assertTrue(q.offer(tone(2, 100), 2, 20));
     assertFalse(q.offer(tone(2, 200), 2, 24));
+    assertEquals(MasterPcmQueue.Rejection.DISCONTINUITY,q.lastRejection());
     assertTrue(q.offer(tone(2, 200), 2, 22));
     short[] out = new short[8];
     assertEquals(4, q.read(out, 4));
     assertArrayEquals(new short[] {100, 100, 100, 100, 200, 200, 200, 200}, out);
     q.close();
     assertFalse(q.offer(tone(1, 100), 1, 24));
+    assertEquals(MasterPcmQueue.Rejection.CLOSED,q.lastRejection());
     assertEquals(0, q.frames());
   }
 
@@ -279,6 +283,19 @@ public final class OwnedPcmMixerTest {
     short[] network = new short[4];
     assertEquals(2, queue.read(network, 2));
     assertArrayEquals(out, network);
+  }
+
+  @Test
+  public void initialControlResumeWaitsForConsumerBeforeUnblockingFullQueue(){
+    MasterPcmQueue queue=new MasterPcmQueue(2);short[] old={1,1,2,2},fresh={3,3,4,4},out=new short[4];
+    assertTrue(queue.offer(old,2,0));
+    queue.suspendCapture();queue.resumeCapture();
+    assertTrue("Capture stays gated until consumer discards old occupancy",queue.captureSuspended());
+    assertTrue("Producer running first cannot overflow stale occupancy",queue.offer(fresh,2,48000));
+    assertEquals(0,queue.read(out,2));assertFalse(queue.captureSuspended());
+    assertTrue(queue.offer(fresh,2,48480));assertEquals(2,queue.read(out,2));assertArrayEquals(fresh,out);
+    assertFalse("Live continuity checks remain enforced",queue.offer(fresh,2,96000));
+    assertEquals(0,queue.rejectedFrames());
   }
 
   @Test

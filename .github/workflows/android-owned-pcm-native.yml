@@ -6,6 +6,8 @@ on:
       - 'android/**'
       - 'tools/test_android_owned_pcm.py'
       - 'tools/verify_android_owned_native.py'
+      - 'tools/run_android_emulator_tests.py'
+      - 'tools/test_run_android_emulator_tests.py'
       - '.github/workflows/android-owned-pcm-native.yml'
 permissions:
   contents: read
@@ -43,6 +45,7 @@ jobs:
       - name: Compile all editions, modules and native fixture
         run: |
           test -z "$AMP_ANDROID_KEYSTORE"
+          python3 tools/test_run_android_emulator_tests.py
           python3 tools/test_android_rc.py
           gradle -p android :app:assembleLiteDebug :app:assembleFullDebug :app:assembleFullDebugAndroidTest :app:testFullDebugUnitTest :app:lintFullDebug :app:lintLiteDebug :amp-dj:assembleDebug :amp-lab:assembleDebug :amp-cast:assembleDebug :amp-podcasts:assembleDebug :amp-remote:assembleDebug
           cargo build --locked -p amp-cast --bin amp-cast
@@ -71,12 +74,12 @@ jobs:
           disk-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/verify_android_owned_native.py --server-binary target/debug/amp-cast --output test-output/android-owned-native -- gradle -p android :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cloud.gitwide.ampverse.OwnedMasterNativeDeviceTest,cloud.gitwide.ampverse.OwnedMixerSettingsDeviceTest,cloud.gitwide.ampverse.ExternalAudioDeviceTest -Pandroid.testInstrumentationRunnerArguments.amp_server=http://10.0.2.2:28987
+          script: python3 tools/verify_android_owned_native.py --server-binary target/debug/amp-cast --output test-output/android-owned-native -- python3 tools/run_android_emulator_tests.py --output test-output/android-owned-native/instrumentation --classes cloud.gitwide.ampverse.OwnedMasterNativeDeviceTest,cloud.gitwide.ampverse.OwnedMixerSettingsDeviceTest,cloud.gitwide.ampverse.ExternalAudioDeviceTest --argument amp_server=http://127.0.0.1:28987
       - name: Collect emulator logs
         if: always()
         run: |
           mkdir -p test-output/android-owned-native
-          timeout 10s adb logcat -d > test-output/android-owned-native/logcat.txt || true
+          timeout 10s adb logcat -d > test-output/android-owned-native/logcat-after-emulator.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

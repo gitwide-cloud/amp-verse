@@ -21,7 +21,7 @@ class MetadataTests(unittest.TestCase):
                 self.assertEqual(metadata["asset"], asset)
                 self.assertEqual(metadata["platform"], platform)
                 self.assertEqual(metadata["protocol"], 1)
-                self.assertEqual(metadata["engine_id"], "amp-prep-heuristic-5")
+                self.assertEqual(metadata["engine_id"], "amp-prep-heuristic-6")
                 self.assertEqual(metadata["release"], "v0.3.2")
                 write_metadata(root, directory, platform, "v1.1.0-rc.11")
                 self.assertEqual(json.loads((directory / (asset+".json")).read_text())["release"],"v1.1.0-rc.11")

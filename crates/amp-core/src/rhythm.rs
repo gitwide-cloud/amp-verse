@@ -3,6 +3,62 @@ pub(super) fn snap(seconds: f64, bpm: f64, offset: f64) -> f64 {
     let period = 60. / bpm;
     (offset + ((seconds - offset) / period).round() * period).max(0.)
 }
+/// A conservative 4/4 hypothesis from repeated low-band beat accents. This is
+/// not a verified meter/downbeat: equal four-on-the-floor kicks stay unknown.
+pub(super) fn downbeat_hypothesis(
+    bass: &[f64],
+    hz: f64,
+    bpm: f64,
+    offset: f64,
+) -> Option<(f64, f64)> {
+    if bass.iter().any(|v| !v.is_finite() || *v < 0.)
+        || ![hz, bpm, offset].iter().all(|v| v.is_finite())
+        || hz <= 0.
+        || bpm <= 0.
+        || offset < 0.
+    {
+        return None;
+    }
+    let period = hz * 60. / bpm;
+    if period < 4. {
+        return None;
+    }
+    let beats = ((bass.len() as f64 - offset * hz) / period).floor().max(0.) as usize;
+    if beats < 32 {
+        return None;
+    }
+    let mut totals = [0.; 4];
+    let mut winners = [0usize; 4];
+    for bar in 0..beats / 4 {
+        let mut strength = [0.; 4];
+        for (phase, score) in strength.iter_mut().enumerate() {
+            let center = offset * hz + (bar * 4 + phase) as f64 * period;
+            let first = (center - period * 0.08).max(1.) as usize;
+            let last = ((center + period * 0.08).ceil() as usize).min(bass.len());
+            for at in first..last {
+                *score += (bass[at] - bass[at - 1]).max(0.);
+            }
+            totals[phase] += *score;
+        }
+        if let Some((phase, best)) = strength
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            && *best > 1e-8
+        {
+            winners[phase] += 1;
+        }
+    }
+    let mut ranked = [0, 1, 2, 3];
+    ranked.sort_by(|a, b| totals[*b].total_cmp(&totals[*a]));
+    let best = ranked[0];
+    let confidence = if totals[best] > 1e-8 {
+        (1. - totals[ranked[1]] / totals[best]) * winners[best] as f64 / (beats / 4) as f64
+    } else {
+        0.
+    };
+    (confidence >= 0.35).then_some((offset + best as f64 * 60. / bpm, confidence))
+}
 
 pub(super) fn estimate(energy: &[f64], hz: f64) -> (Option<f64>, Option<f64>, f64) {
     if energy.len() < 500 {
@@ -130,6 +186,21 @@ pub(super) fn stability(energy: &[f64], hz: f64, bpm: f64, offset: f64) -> serde
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn downbeat_requires_repeated_asymmetric_accents_not_just_a_stable_grid() {
+        let mut bass = vec![0.; 8000];
+        for beat in 0..160 {
+            bass[20 + beat * 50] = if beat % 4 == 2 { 1. } else { 0.2 };
+        }
+        let (at, confidence) = downbeat_hypothesis(&bass, 100., 120., 0.2).unwrap();
+        assert!((at - 1.2).abs() < 1e-9);
+        assert!(confidence > 0.7);
+        for beat in 0..160 {
+            bass[20 + beat * 50] = 1.;
+        }
+        assert!(downbeat_hypothesis(&bass, 100., 120., 0.2).is_none());
+        assert!(downbeat_hypothesis(&bass[..500], 100., 120., 0.2).is_none());
+    }
     #[test]
     fn stability_distinguishes_steady_grid_from_sustained_drift_without_claiming_downbeats() {
         let mut steady = vec![0.; 12000];

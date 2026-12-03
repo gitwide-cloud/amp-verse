@@ -50,14 +50,55 @@ pub(super) struct Analyzer {
     re: Vec<f64>,
     im: Vec<f64>,
     power: Vec<f64>,
+    previous_shape: Vec<f64>,
+    flux: f64,
 }
 impl Analyzer {
+    /// Fraction of spectral power in a physically supported frequency band.
+    pub(super) fn band_weight(&self, low: f64, high: f64) -> f64 {
+        let total = self.power.iter().sum::<f64>();
+        if total <= 1e-15 {
+            return 0.;
+        }
+        (self
+            .power
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                let hz = *i as f64 * RATE / FFT as f64;
+                hz >= low && hz < high
+            })
+            .map(|(_, power)| power)
+            .sum::<f64>()
+            / total)
+            .clamp(0., 1.)
+    }
+    pub(super) fn flux(&self) -> f64 {
+        self.flux
+    }
+    pub(super) fn brightness(&self) -> f64 {
+        let total = self.power.iter().sum::<f64>();
+        if total <= 1e-15 {
+            return 0.;
+        }
+        (self
+            .power
+            .iter()
+            .enumerate()
+            .map(|(i, p)| i as f64 * p)
+            .sum::<f64>()
+            / total
+            / (FFT / 2) as f64)
+            .clamp(0., 1.)
+    }
     pub(super) fn new() -> Self {
         let _ = plan();
         Self {
             re: vec![0.; FFT],
             im: vec![0.; FFT],
             power: vec![0.; FFT / 2],
+            previous_shape: vec![0.; FFT / 2],
+            flux: 0.,
         }
     }
     pub(super) fn accumulate(&mut self, samples: &[f32], sum: &mut [f64; 12]) {
@@ -92,6 +133,24 @@ impl Analyzer {
         for (i, value) in self.power.iter_mut().enumerate() {
             *value = self.re[i] * self.re[i] + self.im[i] * self.im[i];
         }
+        // Positive change in L1-normalized magnitude. Spectral shape changes,
+        // not mastering gain, drive this bounded flux. First frame has no onset.
+        let magnitude = self.power.iter().map(|p| p.sqrt()).sum::<f64>();
+        let had_previous = self.previous_shape.iter().any(|v| *v > 0.);
+        self.flux = 0.;
+        for (power, previous) in self.power.iter().zip(&mut self.previous_shape) {
+            let shape = if magnitude > 1e-12 {
+                power.sqrt() / magnitude
+            } else {
+                0.
+            };
+            self.flux += (shape - *previous).max(0.);
+            *previous = shape;
+        }
+        if !had_previous {
+            self.flux = 0.;
+        }
+        self.flux = self.flux.clamp(0., 1.);
         let peak = self.power.iter().copied().fold(0., f64::max);
         if peak < 1e-8 {
             return;
@@ -126,6 +185,43 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spectral_bands_and_positive_flux_are_gain_invariant() {
+        let measure = |gain: f64| {
+            let mut analyzer = Analyzer::new();
+            let tone = |hz: f64| {
+                (0..FFT)
+                    .map(|i| (gain * (std::f64::consts::TAU * hz * i as f64 / RATE).sin()) as f32)
+                    .collect::<Vec<_>>()
+            };
+            analyzer.accumulate(&tone(80.), &mut [0.; 12]);
+            assert_eq!(analyzer.flux(), 0.);
+            assert!(analyzer.band_weight(30., 150.) > 0.99);
+            analyzer.accumulate(&tone(80.), &mut [0.; 12]);
+            assert!(analyzer.flux() < 1e-10);
+            analyzer.accumulate(&tone(4000.), &mut [0.; 12]);
+            assert!(analyzer.band_weight(2500., RATE / 2.) > 0.99);
+            assert!(analyzer.flux() > 0.99);
+            analyzer.flux()
+        };
+        assert!((measure(0.1) - measure(0.2)).abs() < 1e-8);
+    }
+    #[test]
+    fn brightness_reuses_the_fft_and_is_gain_invariant() {
+        let measure = |frequency: f64, gain: f64| {
+            let samples = (0..FFT)
+                .map(|i| {
+                    (gain * (std::f64::consts::TAU * frequency * i as f64 / RATE).sin()) as f32
+                })
+                .collect::<Vec<_>>();
+            let mut analyzer = Analyzer::new();
+            analyzer.accumulate(&samples, &mut [0.; 12]);
+            analyzer.brightness()
+        };
+        assert!(measure(220., 0.2) < 0.1);
+        assert!(measure(4000., 0.2) > 0.6);
+        assert!((measure(220., 0.2) - measure(220., 0.4)).abs() < 1e-8);
+    }
     fn reference_chroma(samples: &[f32], sum: &mut [f64; 12]) {
         let mut re = vec![0.; FFT];
         let mut im = vec![0.; FFT];

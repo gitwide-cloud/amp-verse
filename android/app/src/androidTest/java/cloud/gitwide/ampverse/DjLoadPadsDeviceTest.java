@@ -15,6 +15,40 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void mixStyleButtonsChangeUpcomingEnergyWithoutChangingTransport()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP DJ").putExtra("phone-ui",true);
+        SharedPreferences details=context.getSharedPreferences("phone-track-details",0);
+        MediaItem current=new MediaItem.Builder().setMediaId("style-current").setUri("file:///style-current.wav").build(),low=new MediaItem.Builder().setMediaId("style-low").setUri("file:///style-low.wav").build(),high=new MediaItem.Builder().setMediaId("style-high").setUri("file:///style-high.wav").build();
+        details.edit().putFloat(current.mediaId+":energy",.5f).putFloat(low.mediaId+":energy",.2f).putFloat(high.mediaId+":energy",.8f).commit();
+        org.json.JSONObject rules=new org.json.JSONObject().put("name","Style fixture").put("style","Chill");
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
+            scenario.onActivity(a->{try{
+                DjEngine e=PlaybackService.dj();assertNotNull(e);e.pauseAll();assertTrue(e.queue(Arrays.asList(low,high),rules));e.decks[0].setMediaItem(current);e.setFader(.25f);
+                DjPanel panel=new DjPanel(a,new Appearance(a),e,new DjPanel.Host(){public void effect(int s,int p){}public void beforeMainPlay(){}public void equalizer(){}});
+                assertEquals(3,tags(panel,"dj-mix-style-"));assertTrue(panel.findViewWithTag("dj-mix-style-Chill").isSelected());
+                java.lang.reflect.Method plan=DjEngine.class.getDeclaredMethod("planAuto",int.class,int.class);plan.setAccessible(true);
+                assertTrue(panel.findViewWithTag("dj-mix-style-Hype").performClick());plan.invoke(e,0,1);assertEquals(high,e.autoQueue.get(0));
+                assertEquals("Chill",rules.getString("style"));assertEquals("Style fixture",e.playlistName());assertFalse(e.auto);assertFalse(e.active(0));assertFalse(e.active(1));assertEquals(.25f,e.fader,0f);assertEquals(current,e.decks[0].getCurrentMediaItem());
+                assertTrue(panel.findViewWithTag("dj-mix-style-Chill").performClick());plan.invoke(e,0,1);assertEquals(low,e.autoQueue.get(0));
+                assertTrue(panel.findViewWithTag("dj-mix-style-Steady").performClick());assertEquals("Steady",e.mixStyle());
+                // A new source must use its own rules, not the previous session override.
+                assertTrue(e.queue(Arrays.asList(low,high),rules));assertEquals("Chill",e.mixStyle());
+                assertTrue(e.queue(Arrays.asList(high,low,high),rules));java.lang.reflect.Field cursor=DjEngine.class.getDeclaredField("nextAuto");cursor.setAccessible(true);cursor.setInt(e,1);e.mixStyle("Hype");plan.invoke(e,0,1);assertEquals("Keep the played prefix when a song occurs again later",high,e.autoQueue.get(0));assertEquals(high,e.autoQueue.get(1));assertEquals(low,e.autoQueue.get(2));
+                org.json.JSONObject ramp=new org.json.JSONObject(rules.toString()).put("smart",true).put("energy",.2).put("energy_progression",new org.json.JSONObject().put("target",.9).put("transitions",4));
+                assertTrue(e.queue(Arrays.asList(low,high),ramp));e.mixStyle("Hype");plan.invoke(e,0,1);assertEquals("Keep the explicit ramp's planned order",low,e.autoQueue.get(0));
+                assertNotNull("Unknown outgoing energy must use the shared unknown-data policy, not make every cost NaN",DjLogic.replacement(context,null,Arrays.asList(low,high),new org.json.JSONObject().put("style","Hype"),Collections.emptyList()));
+                android.os.Bundle unknown=new android.os.Bundle();unknown.putString("amp-preparation",new org.json.JSONObject().put("energy",.8).put("perceptual_energy",org.json.JSONObject.NULL).toString());
+                MediaItem uncertain=new MediaItem.Builder().setMediaId("style-unknown-measurement").setUri("file:///unknown.wav").setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setExtras(unknown).build()).build();
+                assertTrue("A missing normalized score cannot silently become legacy loudness",Double.isNaN(PhonePlaylists.knownEnergy(context,uncertain)));
+                android.os.Bundle metadata=new android.os.Bundle();metadata.putString("amp-preparation",new org.json.JSONObject().put("cue_out",120).put("manual_cues",new org.json.JSONArray().put(new org.json.JSONObject().put("kind","drop").put("seconds",24))).toString());
+                MediaItem sameSong=high.buildUpon().setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setExtras(metadata).build()).build();
+                assertTrue(e.queue(Collections.singletonList(sameSong),new org.json.JSONObject().put("style","Steady")));e.load(1,sameSong,0);assertEquals(0,e.loadedEntry[1]);e.mixStyle("Hype");
+                java.lang.reflect.Method prepare=DjEngine.class.getDeclaredMethod("prepareAutoDeck",int.class);prepare.setAccessible(true);prepare.invoke(e,1);assertEquals("Retarget an already preloaded song to its marked drop",24000,e.loadedEntry[1]);assertFalse(e.active(1));assertEquals(.25f,e.fader,0f);assertEquals(current,e.decks[0].getCurrentMediaItem());
+                e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();
+            }catch(Exception error){throw new AssertionError(error);}});
+        }finally{details.edit().remove(current.mediaId+":energy").remove(low.mediaId+":energy").remove(high.mediaId+":energy").commit();}
+    }
     @Test public void explicitPlaylistStartsAutoButQueueStagingStaysManual()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         java.io.File source=OwnedMixerSettingsDeviceTest.input(context);
@@ -52,9 +86,11 @@ public class DjLoadPadsDeviceTest {
             while(returns.get()<4&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(25);
             assertTrue("Initial return plus three real loop-end seeks: "+returns.get(),returns.get()>=4);
             scenario.onActivity(a->{DjEngine e=PlaybackService.dj();playing[0]=e.decks[0].getPlayWhenReady()&&e.decks[0].getPlayerError()==null;e.decks[0].removeListener(loopObserver);e.holdLoop(0);assertFalse(e.sectionLoopActive(0));});
-            assertTrue("Loop keeps play intent and has no decoder error",playing[0]);deadline=android.os.SystemClock.elapsedRealtime()+3000;
+            // Releasing near the loop start can require the entire captured span
+            // before passing its end; a fixed three-second limit is not sufficient.
+            assertTrue("Loop keeps play intent and has no decoder error",playing[0]);deadline=android.os.SystemClock.elapsedRealtime()+loopSpan[0]+3000;
             do{scenario.onActivity(a->position[0]=PlaybackService.dj().decks[0].getCurrentPosition());if(position[0]>loopStart[0]+loopSpan[0]+50)break;Thread.sleep(25);}while(android.os.SystemClock.elapsedRealtime()<deadline);
-            assertTrue("After tap playback passes the captured loop end",position[0]>loopStart[0]+loopSpan[0]+50);
+            assertTrue("After tap playback passes the captured loop end: at="+position[0]+" start="+loopStart[0]+" span="+loopSpan[0],position[0]>loopStart[0]+loopSpan[0]+50);
         }finally{InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{DjEngine e=PlaybackService.existingDj();if(e!=null){if(observerRef[0]!=null)e.decks[0].removeListener(observerRef[0]);e.cancelSectionLoop(0);e.pauseAll();e.decks[0].clearMediaItems();}});assertTrue(source.delete());}
     }
     @Test public void dislikeButtonSavesSmartExclusionWithoutDeletingTheSong()throws Exception {

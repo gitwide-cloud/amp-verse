@@ -13,6 +13,48 @@ import androidx.media3.session.MediaSessionService;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
+    // One room output has one notification; the current owner's session supplies controls.
+    private static final int PLAYBACK_NOTIFICATION_ID=1001;
+    @Override public void onUpdateNotification(MediaSession changed,boolean startInForegroundRequired){
+        // Private cue transports never own the room's notification. Filter by source
+        // ownership before Media3 queues its asynchronous controller/provider work.
+        String id=changed.getId();
+        if(id.equals("dj-2")||id.equals("dj-3"))return;
+        if(djOwner?changed==session:changed!=session)return;
+        if(djOwner&&dj!=null){
+            if(dj.notificationTransportBatch())return;
+            String selected="dj-"+dj.notificationDeck();
+            if(!changed.getId().equals(selected))return;
+        }
+        notificationForegroundRequired=startInForegroundRequired;
+        notificationGate.request();
+    }
+    private void publishNotification(){
+        if(instance!=this||session==null)return;
+        MediaSession changed=session;
+        if(djOwner&&dj!=null){
+            if(dj.notificationTransportBatch())return;
+            String selected="dj-"+dj.notificationDeck();
+            changed=null;
+            for(MediaSession candidate:getSessions())if(candidate.getId().equals(selected)){changed=candidate;break;}
+            if(changed==null)return;
+        }
+        Player source=changed.getPlayer();
+        if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
+            // Media3's default manager removes the service notification for an empty
+            // session. An unprepared cue must not remove a different live transport.
+            for(MediaSession peer:getSessions()){
+                Player other=peer.getPlayer();int state=other.getPlaybackState();
+                if(peer!=changed&&other.getPlayWhenReady()
+                    &&(state==Player.STATE_READY||state==Player.STATE_BUFFERING))return;
+            }
+        }
+        super.onUpdateNotification(changed,notificationForegroundRequired||notificationNeedsForeground(changed));
+    }
+    private static boolean notificationNeedsForeground(MediaSession source){
+        Player player=source.getPlayer();int state=player.getPlaybackState();
+        return player.getPlayWhenReady()&&(state==Player.STATE_READY||state==Player.STATE_BUFFERING);
+    }
     private static volatile PlaybackService instance;
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
@@ -109,6 +151,13 @@ public final class PlaybackService extends MediaSessionService {
     private String hlsAttemptUri="";
     private boolean hlsReady;
     private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean notificationForegroundRequired;
+    private final PlaybackNotificationGate notificationGate=new PlaybackNotificationGate(
+        new PlaybackNotificationGate.Scheduler(){
+            public long now(){return android.os.SystemClock.uptimeMillis();}
+            public void post(Runnable task,long delayMs){handler.postDelayed(task,delayMs);}
+            public void remove(Runnable task){handler.removeCallbacks(task);}
+        },this::publishNotification);
     static void claimDj(){if(instance!=null){instance.djOwner=true;instance.notePhoneSource();suppressOwnedOutput(false);if(instance.ownedOutput!=null)instance.ownedOutput.mixer.owner(OwnedPcmMixer.Owner.DJ);if(instance.session!=null)instance.session.getPlayer().pause();}}
     static void claimDjForScratch(Runnable afterPause){
         PlaybackService service=instance;
@@ -119,6 +168,15 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void claimPlayer(){suppressOwnedOutput(false);if(ownedOutput!=null)ownedOutput.mixer.owner(OwnedPcmMixer.Owner.PLAYER);if(djOwner){djOwner=false;if(dj!=null)dj.pauseForPlayer();}notePhoneSource();}
     static void switchToPlayer(){if(instance!=null)instance.adoptDjPlaylist();}
+    static boolean djNotificationCurrent(int deck){
+        PlaybackService service=instance;
+        return service!=null&&service.djOwner&&service.dj!=null&&service.dj.notificationDeck()==deck;
+    }
+    static void djNotificationChanged(){
+        PlaybackService service=instance;if(service==null||!service.djOwner||service.dj==null)return;
+        String selected="dj-"+service.dj.notificationDeck();
+        for(MediaSession candidate:service.getSessions())if(candidate.getId().equals(selected)){service.onUpdateNotification(candidate,notificationNeedsForeground(candidate));return;}
+    }
     static String owner(){return instance!=null&&instance.djOwner?"dj":"player";}
     private void adoptDjPlaylist(){
         if(!djOwner||dj==null||session==null)return;
@@ -146,6 +204,8 @@ public final class PlaybackService extends MediaSessionService {
     };
     @Override public void onCreate() {
         super.onCreate();
+        setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(PLAYBACK_NOTIFICATION_ID).build());
         instance=this;
         // Candidate cutover stays off until sampler, scratch and handset acceptance pass.
         if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))ownedOutput=new OwnedAudioOutput();
@@ -270,6 +330,7 @@ public final class PlaybackService extends MediaSessionService {
         return session;
     }
     @Override public void onDestroy() {
+        notificationGate.close();
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();
         if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}if(phoneAudioStream!=null){phoneAudioStream.close();phoneAudioStream=null;}receiverReady=null;
         phoneRemoteVersion++;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}

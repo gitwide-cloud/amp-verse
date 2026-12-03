@@ -138,6 +138,7 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
           } else packets.packet(packet, count);
           last = System.nanoTime();
         } else {
+          if(source.captureSuspended())last=System.nanoTime();
           if (terminal(session) || System.nanoTime() - last > 3000000000L)
             throw new IOException("Phone encoder stopped producing live MP3");
           pause();
@@ -163,9 +164,14 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
     short[] samples = new short[960];
     byte[] pcm = new byte[1920];
     try {
+      // This consumer has the same real-time deadline as the master producer.
+      // Keep it in Android's audio scheduling group; HTTP runs on its own worker.
+      // Ring capacity and write deadlines remain unchanged.
+      android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
       while (!stopped.get() && !cancelled.get()) {
         if (source.rejectedFrames() > 0)
-          throw new IOException("Phone master buffer exceeded latency budget");
+          throw new IOException("Phone master PCM rejected: "+source.lastRejection()+" ("+source.rejectedFrames()+" frames)");
+        long captureEpoch=source.captureEpoch();
         int frames = source.read(samples, 480);
         if (frames == 0) {
           pause();
@@ -178,12 +184,14 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
         int offset = 0;
         long deadline = System.nanoTime() + 250000000L;
         while (offset < frames * 4 && !stopped.get() && !cancelled.get()) {
+          if(source.captureSuspended()||source.captureEpoch()!=captureEpoch)break;
           try {
             FileDescriptor descriptor = input;
             if (descriptor == null) return;
             offset += Os.write(descriptor, pcm, offset, frames * 4 - offset);
           } catch (ErrnoException wait) {
             if (wait.errno != OsConstants.EAGAIN) throw wait;
+            if(source.captureSuspended()||source.captureEpoch()!=captureEpoch)break;
             if (System.nanoTime() > deadline)
               throw new IOException("Phone encoder fell behind live audio");
             pause();

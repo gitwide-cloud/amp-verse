@@ -98,6 +98,7 @@ pub struct Run {
     pub scratch_assist: bool,
     scratch_bridge: Option<(usize, Instant)>,
     completed_handoffs: u32,
+    pub(crate) arc_handoffs: u32,
     pub future_candidates: VecDeque<usize>,
     failed_songs: Vec<String>,
     smart_cycle: amp_core::smart_cycle::SmartCycle,
@@ -139,6 +140,7 @@ impl Default for Run {
             scratch_assist: transitions.enabled,
             scratch_bridge: None,
             completed_handoffs: 0,
+            arc_handoffs: 0,
             future_candidates: VecDeque::new(),
             failed_songs: Vec::new(),
             smart_cycle: Default::default(),
@@ -163,6 +165,7 @@ impl Run {
     }
     pub(super) fn load_regular_playlist(&mut self, name: String) {
         self.cancel_automation();
+        self.arc_handoffs = 0;
         self.profile = None;
         self.playlist = Some(name);
         self.requests.clear();
@@ -934,7 +937,18 @@ impl Player {
             .progression
             .as_ref()
             .map(|p| p.next())
-            .or(self.run.target);
+            .or(self.run.target)
+            .or(p.target_energy)
+            .or_else(|| {
+                let count = tracks
+                    .iter()
+                    .filter(|t| show::eligible(&p, t))
+                    .count()
+                    .max(1);
+                let progress = (self.run.arc_handoffs as usize % count) as f64
+                    / count.saturating_sub(1).max(1) as f64;
+                show::style_target(p.style, progress)
+            });
         let cycle_candidates = self.run.smart_cycle.ranked(
             &self.root.to_string_lossy(),
             &p,
@@ -953,10 +967,6 @@ impl Player {
             let mut snapshot = self
                 .loaded_track(self.active_deck())
                 .map(|t| t.preparation.clone());
-            if let (Some(p), Some(energy)) = (&mut snapshot, self.exit_energy()) {
-                p.extensions
-                    .insert("energy".into(), serde_json::json!(energy));
-            }
             if let (Some(snapshot), Some(audio)) = (&mut snapshot, &self.audio) {
                 let active = self.active_deck();
                 let available = audio.controls.key_lock_available[active].load(Relaxed);
@@ -971,13 +981,17 @@ impl Player {
                     .extensions
                     .insert("runtime_rank_next_key_lock".into(), json!(available));
             }
-            let ranked = self.run.smart_cycle.ranked(
+            let outgoing_energy = self.exit_energy();
+            let ranked = self.run.smart_cycle.ranked_with_context(
                 &self.root.to_string_lossy(),
                 &p,
                 tracks,
                 current,
                 target,
-                snapshot.as_ref(),
+                show::RankingContext {
+                    preparation: snapshot.as_ref(),
+                    outgoing_energy,
+                },
             );
             let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
             let wants_mashup = self.run.force_mashup
@@ -1869,6 +1883,7 @@ impl Player {
                 self.run.failed_songs.clear();
                 self.run.smart_cycle = Default::default();
                 self.run.smart_audible = None;
+                self.run.arc_handoffs = 0;
                 self.run.choice = p.id.clone();
                 self.run.planned_progression = p.energy_progression.clone();
                 self.run.planned_force = false;
@@ -2263,7 +2278,7 @@ impl Player {
     fn exit_energy(&self) -> Option<f64> {
         let active = self.active_deck();
         let t = self.loaded_track(active)?;
-        let profile = amp_core::energy_profile::read(&t.preparation)?;
+        let profile = amp_core::energy_profile::mixing_profile(&t.preparation)?;
         let end = self
             .automatic_exit(active)
             .unwrap_or_else(|| t.preparation.cue_out.unwrap_or(profile.duration));
@@ -2281,7 +2296,7 @@ impl Player {
             return None;
         }
         self.loaded_track(active).and_then(|t| {
-            amp_core::energy_profile::read(&t.preparation)
+            amp_core::energy_profile::mixing_profile(&t.preparation)
                 .and_then(|p| {
                     self.audio
                         .as_ref()
@@ -2941,6 +2956,7 @@ impl Player {
             self.run.cancel_effects(audio);
         }
         self.run.completed_handoffs = self.run.completed_handoffs.wrapping_add(1);
+        self.run.arc_handoffs = self.run.arc_handoffs.wrapping_add(1);
         self.run.active = incoming;
         self.run.transition = None;
         self.run.preloaded = None;
@@ -3080,7 +3096,7 @@ mod tests {
         use amp_core::energy_profile::{FIELD, Profile, Section};
         use amp_core::preparation::Cue;
         let profile = Profile {
-            version: 1,
+            version: 2,
             duration: 150.,
             step: 1.,
             curve: vec![0.2; 150],
@@ -3967,7 +3983,7 @@ mod tests {
                 ..Default::default()
             });
             prep.extensions.insert("energy_profile".into(), serde_json::json!({
-                "version":1,"duration":16.,"step":1.,"curve":[0.2,0.8],
+                "version":2,"duration":16.,"step":1.,"curve":[0.2,0.8],
                 "sections":[{"id":"drop","name":"High energy","start":8.,"end":16.,"energy":0.8}]
             }));
             amp_core::preparation::save(root.path(), std::path::Path::new(name), &prep).unwrap();
@@ -4397,6 +4413,8 @@ mod tests {
         collision.id = "wrong-id".into();
         collision.name = target.id.clone();
         player.run.settings.playlists = vec![collision, target];
+        player.run.completed_handoffs = 42;
+        player.run.arc_handoffs = 17;
         player
             .execute_control(Action::LoadSmartPlaylist {
                 playlist: "target-id".into(),
@@ -4406,6 +4424,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(player.run.playlist.as_deref(), Some("target-id"));
+        assert_eq!(player.run.arc_handoffs, 0);
+        assert_eq!(player.run.completed_handoffs, 42);
         assert_eq!(
             player.run.profile.as_ref().unwrap().name,
             "Intended playlist"

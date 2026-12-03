@@ -2,6 +2,19 @@
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
 pub const FIELD: &str = "energy_profile";
+pub(crate) fn mean_between(curve: &[f64], step: f64, start: f64, end: f64) -> f64 {
+    if end <= start || step <= 0. {
+        return 0.;
+    }
+    curve
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            value * ((end.min((i + 1) as f64 * step) - start.max(i as f64 * step)).max(0.))
+        })
+        .sum::<f64>()
+        / (end - start)
+}
 pub fn mixing_allowed(p: &Preparation) -> bool {
     p.extensions
         .get("energy_section_mixing")
@@ -36,7 +49,7 @@ pub struct Profile {
 }
 impl Profile {
     pub fn validate(&self) -> Result<(), String> {
-        if self.version != 1
+        if !matches!(self.version, 1 | 2)
             || !self.duration.is_finite()
             || !(0. ..=21600.).contains(&self.duration)
             || !self.step.is_finite()
@@ -82,6 +95,33 @@ impl Profile {
                     .copied()
             })
     }
+    /// Common track/section scale, weighted by the actual final partial bin.
+    pub fn mean_energy(&self) -> Option<f64> {
+        if self.version != 2 || self.duration <= 0. {
+            return None;
+        }
+        let covered = self.sections.first().is_some_and(|s| s.start == 0.)
+            && self
+                .sections
+                .last()
+                .is_some_and(|s| (s.end - self.duration).abs() < 1e-6)
+            && self
+                .sections
+                .windows(2)
+                .all(|w| (w[0].end - w[1].start).abs() < 1e-6);
+        if covered {
+            Some(
+                self.sections
+                    .iter()
+                    .map(|s| s.energy * (s.end - s.start))
+                    .sum::<f64>()
+                    / self.duration,
+            )
+        } else {
+            (!self.curve.is_empty() && self.curve.len() as f64 * self.step >= self.duration)
+                .then(|| mean_between(&self.curve, self.step, 0., self.duration))
+        }
+    }
     pub fn entry(&self, target: f64, first: f64, last: f64, minimum: f64) -> Option<&Section> {
         self.sections
             .iter()
@@ -100,6 +140,11 @@ pub fn read(p: &Preparation) -> Option<Profile> {
     profile.validate().ok()?;
     Some(profile)
 }
+/// Legacy RMS sections remain viewable, but cannot be compared to normalized
+/// analyzed track scores. Saved cues and explicit track values remain separate.
+pub fn mixing_profile(p: &Preparation) -> Option<Profile> {
+    read(p).filter(|profile| profile.version == 2)
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutomaticEntry {
     pub seconds: f64,
@@ -115,7 +160,7 @@ pub fn automatic_entry(p: &Preparation, target: f64, minimum: f64) -> Option<Aut
     {
         return None;
     }
-    let profile = read(p)?;
+    let profile = mixing_profile(p)?;
     let first = entry_bound(p);
     let end = p.cue_out.unwrap_or(profile.duration).min(profile.duration);
     let limit = crate::cue_policy::automatic_entry_limit(first, end);
@@ -157,23 +202,38 @@ pub fn validate(p: &Preparation) -> Result<(), String> {
     }
     Ok(())
 }
-/// Absolute level curve shared across tracks. Deliberately not per-track min/max scaling.
+/// Normalized activity on the same scale as track scoring. No per-track min/max scaling.
 #[cfg(feature = "analysis")]
 pub(crate) fn build(
     rms: &[f64],
     hz: f64,
+    integrated_lufs: f64,
     duration: f64,
     bpm: Option<f64>,
     offset: Option<f64>,
-) -> Profile {
+) -> Result<Profile, String> {
+    if rms.len() < 2
+        || !hz.is_finite()
+        || hz <= 0.
+        || !integrated_lufs.is_finite()
+        || !duration.is_finite()
+        || duration <= 0.
+        || rms.iter().any(|v| !v.is_finite() || *v < 0.)
+    {
+        return Err("Invalid normalized energy input".into());
+    }
     let bin = (hz * 2.).round().max(1.) as usize;
     let curve: Vec<f64> = rms
         .chunks(bin)
         .map(|xs| {
-            let rms = (xs.iter().map(|v| v * v).sum::<f64>() / xs.len() as f64).sqrt();
-            ((20. * rms.max(1e-6).log10() + 48.) / 42.).clamp(0., 1.)
+            if xs.len() < 2 {
+                Ok(0.)
+            } else {
+                crate::perceptual_energy::from_rms(xs, hz, integrated_lufs)
+                    .ok_or_else(|| "Invalid section activity measurement".to_string())
+            }
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let step = bin as f64 / hz;
     let width = bpm
         .filter(|b| b.is_finite() && *b > 0.)
@@ -193,14 +253,7 @@ pub(crate) fn build(
         .enumerate()
         .filter(|(_, w)| w[1] > w[0])
         .map(|(i, w)| {
-            let a = (w[0] / step).floor() as usize;
-            let b = ((w[1] / step).ceil() as usize).min(curve.len());
-            let values = &curve[a.min(b)..b];
-            let energy = if values.is_empty() {
-                0.
-            } else {
-                values.iter().sum::<f64>() / values.len() as f64
-            };
+            let energy = mean_between(&curve, step, w[0], w[1]);
             Section {
                 id: format!("section-{}", i + 1),
                 name: format!("Section {}", i + 1),
@@ -210,17 +263,25 @@ pub(crate) fn build(
             }
         })
         .collect();
-    Profile {
-        version: 1,
+    let profile = Profile {
+        version: 2,
         duration,
         step,
         curve,
         sections,
-    }
+    };
+    profile.validate()?;
+    Ok(profile)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "analysis")]
+    #[test]
+    fn normalized_profile_rejects_missing_activity_evidence() {
+        assert!(build(&[], 20., -14., 10., None, None).is_err());
+        assert!(build(&[0.5], 20., -14., 10., None, None).is_err());
+    }
     fn sample() -> Profile {
         Profile {
             version: 1,
@@ -261,7 +322,7 @@ mod tests {
         p.extensions.insert(
             FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":16.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":16.,"end":32.,"energy":0.9},
                     {"id":"quiet","name":"Quiet","start":32.,"end":150.,"energy":0.1}
@@ -291,7 +352,7 @@ mod tests {
         p.extensions.insert(
             FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":30.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":30.,"end":80.,"energy":0.6},
                     {"id":"tail","name":"Tail","start":80.,"end":150.,"energy":0.1}
@@ -334,13 +395,51 @@ mod tests {
     }
     #[cfg(feature = "analysis")]
     #[test]
-    fn different_songs_keep_comparable_energy_and_known_grid_sections() {
-        let a = build(&vec![0.01; 6000], 100., 60., Some(120.), Some(0.));
-        let b = build(&vec![0.2; 6000], 100., 60., Some(120.), Some(0.));
+    fn normalized_sections_ignore_gain_and_distinguish_rhythm_from_a_loud_pad() {
+        let dance = (0..6000)
+            .map(|i| if i % 50 < 4 { 0.25 } else { 0.02 })
+            .collect::<Vec<_>>();
+        let a = build(&dance, 100., -15.8, 60., Some(120.), Some(0.)).unwrap();
+        let b = build(&vec![0.7; 6000], 100., -3.6, 60., Some(120.), Some(0.)).unwrap();
+        let loud = build(
+            &dance.iter().map(|v| v * 2.).collect::<Vec<_>>(),
+            100.,
+            -15.8 + 20. * 2f64.log10(),
+            60.,
+            Some(120.),
+            Some(0.),
+        )
+        .unwrap();
         a.validate().unwrap();
         b.validate().unwrap();
-        assert!(b.sections[0].energy > a.sections[0].energy + 0.3);
+        assert!(a.sections[0].energy > b.sections[0].energy + 0.1);
+        for (a, b) in a.curve.iter().zip(loud.curve) {
+            assert!((a - b).abs() < 0.01);
+        }
+        assert_eq!(a.version, 2);
+        assert!(
+            (a.mean_energy().unwrap()
+                - a.sections
+                    .iter()
+                    .map(|s| s.energy * (s.end - s.start))
+                    .sum::<f64>()
+                    / a.duration)
+                .abs()
+                < 1e-12
+        );
         assert_eq!(a.sections[0].end, 8.);
         assert_eq!(a.sections.last().unwrap().end, 60.);
+    }
+    #[test]
+    fn legacy_profiles_load_without_being_ranked_against_normalized_track_energy() {
+        let mut p = Preparation::default();
+        p.extensions
+            .insert(FIELD.into(), serde_json::to_value(sample()).unwrap());
+        assert!(read(&p).is_some());
+        assert!(mixing_profile(&p).is_none());
+        p.extensions
+            .insert("perceptual_energy".into(), serde_json::json!(0.5));
+        assert!(read(&p).is_some());
+        assert!(mixing_profile(&p).is_none());
     }
 }

@@ -431,6 +431,8 @@ mod tests {
 
     #[test]
     fn rejects_missing_assets_unpublished_and_incompatible_metadata() {
+        let (family, version) = amp_core::engine_api::ENGINE_ID.rsplit_once('-').unwrap();
+        let version = version.parse::<u32>().unwrap();
         for index in 0..3 {
             let mut release = fixture("v0.3.0");
             release["assets"].as_array_mut().unwrap().remove(index);
@@ -446,8 +448,14 @@ mod tests {
             ("component", serde_json::json!("android")),
             ("release", serde_json::json!("v0.2.5")),
             ("platform", serde_json::json!("linux-x86_64")),
-            ("engine_id", serde_json::json!("amp-prep-heuristic-4")),
-            ("engine_id", serde_json::json!("amp-prep-heuristic-6")),
+            (
+                "engine_id",
+                serde_json::json!(format!("{family}-{}", version.saturating_sub(1))),
+            ),
+            (
+                "engine_id",
+                serde_json::json!(format!("{family}-{}", version + 1)),
+            ),
             ("protocol", serde_json::json!(2)),
             ("asset", serde_json::json!("other.exe")),
         ] {

@@ -48,7 +48,7 @@ fn entry(p: &Preparation, profile: Option<&SmartPlaylist>, target: Option<f64>) 
     // Finite queues use profile=None. Keep their existing entry behavior;
     // this shared automatic policy applies to Smart station selection only.
     if amp_core::energy_profile::mixing_allowed(p)
-        && let Some(activity) = amp_core::energy_profile::read(p)
+        && let Some(activity) = amp_core::energy_profile::mixing_profile(p)
         && let Some(section) = activity.entry(
             target.map_or(0.5, |e| (e - 1.) / 9.),
             amp_core::energy_profile::entry_bound(p),
@@ -699,6 +699,12 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             target = Some(plan.next());
         }
         let candidate = if let Some(p) = &profile {
+            // Continuous stations shape a thirty-minute audible-time cycle;
+            // explicit user targets/progression always take precedence.
+            let target = target.or_else(|| {
+                let progress = (clock.frames as f64 / RATE as f64).rem_euclid(1800.) / 1800.;
+                show::style_target(p.style, progress)
+            });
             cycle.pick(&cast, p, Some(current.index), target)
         } else {
             pick(
@@ -847,7 +853,7 @@ mod automatic_entry_tests {
         p.extensions.insert(
             amp_core::energy_profile::FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":30.,"energy":0.2},
                     {"id":"early","name":"Early","start":30.,"end":80.,"energy":0.6},
                     {"id":"late","name":"Late","start":132.,"end":150.,"energy":0.9}

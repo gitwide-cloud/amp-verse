@@ -17,6 +17,15 @@ pub enum Style {
     Steady,
     Chill,
 }
+/// Public UI energy units (1–10); shared policy stores normalized values.
+pub fn style_target(style: Style, progress: f64) -> Option<f64> {
+    let style = match style {
+        Style::Hype => amp_dj_policy::EnergyStyle::Hype,
+        Style::Steady => amp_dj_policy::EnergyStyle::Steady,
+        Style::Chill => amp_dj_policy::EnergyStyle::Chill,
+    };
+    amp_dj_policy::style_energy_target(style, progress).map(|energy| 1. + 9. * energy)
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Fallback {
@@ -469,6 +478,11 @@ pub fn choose_with_snapshot(
         .get(alternate.min(ranked.len().saturating_sub(1)))
         .copied()
 }
+#[derive(Clone, Copy, Default)]
+pub struct RankingContext<'a> {
+    pub preparation: Option<&'a Preparation>,
+    pub outgoing_energy: Option<f64>,
+}
 pub fn ranked_with_snapshot(
     p: &SmartPlaylist,
     tracks: &[Track],
@@ -477,7 +491,32 @@ pub fn ranked_with_snapshot(
     target: Option<f64>,
     snapshot: Option<&Preparation>,
 ) -> Vec<usize> {
-    let playing = snapshot.or_else(|| current.and_then(|i| tracks.get(i)).map(|t| &t.preparation));
+    ranked_candidates(
+        p,
+        tracks,
+        current,
+        recent,
+        target,
+        RankingContext {
+            preparation: snapshot,
+            outgoing_energy: None,
+        },
+    )
+    .into_iter()
+    .map(|(_, index)| index)
+    .collect()
+}
+pub(crate) fn ranked_candidates(
+    p: &SmartPlaylist,
+    tracks: &[Track],
+    current: Option<usize>,
+    recent: &[String],
+    target: Option<f64>,
+    context: RankingContext<'_>,
+) -> Vec<(f64, usize)> {
+    let playing = context
+        .preparation
+        .or_else(|| current.and_then(|i| tracks.get(i)).map(|t| &t.preparation));
     let mut candidates: Vec<_> = tracks
         .iter()
         .enumerate()
@@ -499,40 +538,53 @@ pub fn ranked_with_snapshot(
     } else if p.fallback == Fallback::Stop {
         return Vec::new();
     }
-    let wanted = target.or(p.target_energy).or(playing.and_then(energy));
+    let wanted = target
+        .or(p.target_energy)
+        .or(context
+            .outgoing_energy
+            .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
+            .map(|e| 1. + 9. * e))
+        .or(playing.and_then(energy));
     let score = |t: &Track| {
-        let mut prepared = t.preparation.clone();
+        let prepared = &t.preparation;
         let entry = if p.style == Style::Hype {
             let at = if p.use_manual_cues {
-                crate::hype_sections::marked_entry(&prepared)
+                crate::hype_sections::marked_entry(prepared)
             } else {
                 None
             }
-            .or_else(|| crate::hype_sections::entry(&prepared))
+            .or_else(|| crate::hype_sections::entry(prepared))
             .unwrap_or(prepared.cue_in);
-            crate::energy_profile::read(&prepared).and_then(|profile| profile.at(at))
+            crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at))
         } else {
             crate::energy_profile::automatic_entry(
-                &prepared,
+                prepared,
                 wanted.map_or(0.5, |e| (e - 1.) / 9.),
                 8.,
             )
             .map(|entry| entry.energy)
         }
         .or_else(|| {
-            crate::energy_profile::read(&prepared).and_then(|profile| profile.at(prepared.cue_in))
+            crate::energy_profile::mixing_profile(prepared)
+                .and_then(|profile| profile.at(prepared.cue_in))
         });
-        if let Some(e) = entry {
-            prepared
-                .extensions
-                .insert("energy".into(), serde_json::json!(e));
-        }
         playing.map_or_else(
-            || match (wanted, energy(&prepared)) {
+            || match (
+                wanted,
+                entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
+            ) {
                 (Some(a), Some(b)) => (a - b).abs(),
                 _ => 3.,
             },
-            |p| crate::smart::cost(p, &prepared, wanted.map(|e| (e - 1.) / 9.)),
+            |p| {
+                crate::smart::cost_with_sections(
+                    p,
+                    prepared,
+                    wanted.map(|e| (e - 1.) / 9.),
+                    context.outgoing_energy,
+                    entry,
+                )
+            },
         ) - if p.preferred.contains(&song_id(t)) {
             0.25
         } else {
@@ -541,7 +593,7 @@ pub fn ranked_with_snapshot(
     };
     let mut scored: Vec<_> = candidates.iter().map(|(i, t)| (score(t), *i)).collect();
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, i)| i).collect()
+    scored
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Progression {
@@ -638,7 +690,7 @@ mod tests {
         let make = |name: &str, opening: f64, peak: f64| {
             let mut preparation = Preparation::default();
             preparation.extensions.insert("energy_profile".into(), serde_json::json!({
-                "version":1,"duration":160.,"step":2.,
+                "version":2,"duration":160.,"step":2.,
                 "curve":([vec![opening;40],vec![peak;30],vec![0.2;10]].concat()),
                 "sections":[{"id":"intro","name":"Intro","start":0.,"end":80.,"energy":opening},{"id":"drop","name":"Strong","start":80.,"end":140.,"energy":peak},{"id":"tail","name":"Tail","start":140.,"end":160.,"energy":0.2}]
             }));
@@ -665,6 +717,77 @@ mod tests {
         );
     }
     #[test]
+    fn legacy_raw_sections_cannot_win_a_normalized_entry_comparison() {
+        let make = |name: &str, version: u32, section: f64, average: f64| {
+            let mut preparation = Preparation {
+                bpm: Some(120.),
+                harmonic_key: Some("8A".into()),
+                cue_out: Some(60.),
+                analysis: Some(crate::preparation::AnalysisInfo {
+                    engine: if version == 1 {
+                        "amp-prep-heuristic-5"
+                    } else {
+                        "amp-prep-heuristic-6"
+                    }
+                    .into(),
+                    duration: 60.,
+                    tempo_confidence: 1.,
+                    key_confidence: 1.,
+                    reviewed: false,
+                }),
+                ..Default::default()
+            };
+            preparation
+                .extensions
+                .insert("energy".into(), serde_json::json!(average));
+            if version == 2 {
+                preparation
+                    .extensions
+                    .insert("perceptual_energy".into(), serde_json::json!(average));
+            }
+            preparation.extensions.insert("energy_profile".into(),serde_json::json!({"version":version,"duration":60.,"step":2.,"curve":[],"sections":[{"id":"main","name":"Main","start":0.,"end":60.,"energy":section}]}));
+            Track {
+                path: name.into(),
+                title: name.into(),
+                preparation,
+            }
+        };
+        let tracks = vec![
+            make("playing.wav", 2, 0.8, 0.8),
+            make("raw.wav", 1, 0.8, 0.1),
+            make("normalized.wav", 2, 0.7, 0.1),
+        ];
+        let saved = tracks
+            .iter()
+            .map(|track| track.preparation.clone())
+            .collect::<Vec<_>>();
+        let playlist = Settings::default().playlists.remove(0);
+        let ranked = ranked_candidates(
+            &playlist,
+            &tracks,
+            Some(0),
+            &[],
+            None,
+            RankingContext {
+                preparation: Some(&tracks[0].preparation),
+                outgoing_energy: Some(0.8),
+            },
+        );
+        assert_eq!(
+            ranked[0].1, 2,
+            "A raw legacy number must not look like a normalized exact match"
+        );
+        assert!(crate::energy_profile::read(&tracks[1].preparation).is_some());
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|track| track.preparation.clone())
+                .collect::<Vec<_>>(),
+            saved
+        );
+    }
+
+    #[test]
     fn selection_uses_entry_section_energy_instead_of_only_song_average() {
         let make = |name: &str, average: f64, local: f64| {
             let mut p = Preparation {
@@ -674,7 +797,7 @@ mod tests {
             };
             p.extensions
                 .insert("energy".into(), serde_json::json!(average));
-            p.extensions.insert("energy_profile".into(),serde_json::json!({"version":1,"duration":60.,"step":2.,"curve":[local],"sections":[{"id":"one","name":"Main","start":0.,"end":60.,"energy":local}]}));
+            p.extensions.insert("energy_profile".into(),serde_json::json!({"version":2,"duration":60.,"step":2.,"curve":[local],"sections":[{"id":"one","name":"Main","start":0.,"end":60.,"energy":local}]}));
             Track {
                 path: name.into(),
                 title: name.into(),
@@ -686,10 +809,30 @@ mod tests {
             make("matched-section.wav", 0.1, 0.8),
             make("wrong-section.wav", 0.8, 0.1),
         ];
+        // Real analyzed tracks have this field; it must not shadow the selected
+        // entry section as it did when ranking rewrote only legacy `energy`.
+        let mut tracks = tracks;
+        for track in &mut tracks {
+            track
+                .preparation
+                .extensions
+                .insert("perceptual_energy".into(), serde_json::json!(0.5));
+        }
+        let saved = tracks
+            .iter()
+            .map(|t| t.preparation.clone())
+            .collect::<Vec<_>>();
         let profile = Settings::default().playlists.remove(0);
         assert_eq!(
             choose(&profile, &tracks, Some(0), &[], Some(8.2), 0),
             Some(1)
+        );
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.preparation.clone())
+                .collect::<Vec<_>>(),
+            saved
         );
     }
     #[test]
@@ -702,7 +845,7 @@ mod tests {
             preparation.extensions.insert(
                 "energy_profile".into(),
                 serde_json::json!({
-                    "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                    "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                         {"id":"early","name":"Early","start":0.,"end":132.,"energy":early},
                         {"id":"late","name":"Late","start":132.,"end":150.,"energy":late}
                     ]
@@ -735,7 +878,7 @@ mod tests {
         unreachable.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[0.2],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[0.2],"sections":[
                     {"id":"late","name":"Late","start":80.,"end":150.,"energy":0.9}
                 ]
             }),
@@ -744,7 +887,7 @@ mod tests {
         available.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[0.8],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[0.8],"sections":[
                     {"id":"early","name":"Early","start":0.,"end":150.,"energy":0.8}
                 ]
             }),
@@ -779,7 +922,7 @@ mod tests {
         protected.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"saved","name":"Saved entry","start":0.,"end":16.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":16.,"end":150.,"energy":0.9}
                 ]
@@ -792,7 +935,7 @@ mod tests {
         playable.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"main","name":"Main","start":0.,"end":150.,"energy":0.8}
                 ]
             }),

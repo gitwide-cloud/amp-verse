@@ -43,6 +43,134 @@ public final class PhoneMasterBroadcastTest {
     }
   }
 
+  static void awaitEncoding(java.util.function.BooleanSupplier condition)throws IOException{
+    try{await(condition);}catch(Exception error){throw new IOException(error);}
+  }
+
+  @Test
+  public void slowUploadDoesNotBlockCurrentPcmEncoding() throws Exception {
+    OwnedPcmMixer mixer=new OwnedPcmMixer();
+    CountDownLatch uploading=new CountDownLatch(1),release=new CountDownLatch(1);
+    Semaphore drained=new Semaphore(0);AtomicLong rejected=new AtomicLong(-1);
+    AtomicReference<MasterPcmQueue> capture=new AtomicReference<>();
+    Transport transport=new Transport(){
+      @Override public long upload(String token,long sequence,byte[] data){
+        uploading.countDown();
+        try{if(!release.await(2,TimeUnit.SECONDS))throw new AssertionError("Upload fixture timed out");}
+        catch(InterruptedException error){Thread.currentThread().interrupt();}
+        return super.upload(token,sequence,data);
+      }
+    };
+    PhoneMasterBroadcast broadcast=new PhoneMasterBroadcast(mixer,()->new PhoneMasterBroadcast.Encoder(){
+      public void encode(MasterPcmQueue pcm,AtomicBoolean stopped,PhoneMasterBroadcast.PacketSink packets)throws IOException{
+        capture.set(pcm);packets.packet(new byte[]{1},1);short[] samples=new short[960];
+        while(!stopped.get()){
+          if(pcm.read(samples,480)>0)drained.release();
+          rejected.set(pcm.rejectedFrames());
+          Thread.yield();
+        }
+      }
+      public void cancel(){}
+      public void close(){}
+    },status->{});
+    try{
+      broadcast.start(new PhoneLiveSession(ID,transport),()->true);
+      assertTrue(uploading.await(2,TimeUnit.SECONDS));
+      await(()->capture.get()!=null&&!capture.get().captureSuspended());
+      short[] block=new short[960];
+      for(int n=0;n<100;n++){
+        mixer.render(block,480);
+        assertTrue("A network wait must not block PCM encoding",drained.tryAcquire(100,TimeUnit.MILLISECONDS));
+      }
+      assertEquals(48000,mixer.frames());assertEquals(0,rejected.get());
+    }finally{release.countDown();broadcast.close();await(()->!broadcast.active());}
+  }
+
+  @Test
+  public void slowInitialClaimDoesNotConsumeTheCurrentAudioBudget() throws Exception {
+    OwnedPcmMixer mixer=new OwnedPcmMixer();
+    CountDownLatch claiming=new CountDownLatch(1),release=new CountDownLatch(1),
+        encoded=new CountDownLatch(1),finish=new CountDownLatch(1);
+    AtomicLong rejected=new AtomicLong(-1);
+    Transport transport=new Transport(){
+      @Override public PhoneLiveSession.Started start(String previous){
+        claiming.countDown();
+        try{if(!release.await(2,TimeUnit.SECONDS))throw new AssertionError("Claim fixture timed out");}
+        catch(InterruptedException error){throw new AssertionError(error);}
+        return super.start(previous);
+      }
+    };
+    PhoneMasterBroadcast broadcast=new PhoneMasterBroadcast(mixer,()->new PhoneMasterBroadcast.Encoder(){
+      public void encode(MasterPcmQueue pcm,AtomicBoolean stopped,PhoneMasterBroadcast.PacketSink packets)throws IOException{
+        packets.packet(new byte[]{1},1);awaitEncoding(()->transport.starts==1);
+        rejected.set(pcm.rejectedFrames());encoded.countDown();
+        try{finish.await(2,TimeUnit.SECONDS);}catch(InterruptedException error){throw new IOException(error);}
+      }
+      public void cancel(){finish.countDown();}
+      public void close(){}
+    },status->{});
+    try{
+      broadcast.start(new PhoneLiveSession(ID,transport),()->true);
+      assertTrue(claiming.await(2,TimeUnit.SECONDS));
+      short[] block=new short[960];for(int n=0;n<100;n++)mixer.render(block,480);
+      assertEquals("Local playback advances during initial authorization",48000,mixer.frames());
+      release.countDown();assertTrue(encoded.await(2,TimeUnit.SECONDS));
+      assertEquals("Initial control claim must not spend live audio latency",0,rejected.get());
+      assertEquals(1,transport.starts);
+    }finally{release.countDown();finish.countDown();broadcast.close();await(()->!broadcast.active());}
+  }
+
+  @Test
+  public void slowGuardedResumeDoesNotConsumeTheCurrentAudioBudget() throws Exception {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    CountDownLatch resuming = new CountDownLatch(1), release = new CountDownLatch(1),
+        encoded = new CountDownLatch(1), finish = new CountDownLatch(1);
+    AtomicInteger instances = new AtomicInteger();
+    AtomicLong rejected = new AtomicLong(-1);
+    Transport transport = new Transport() {
+      @Override public PhoneLiveSession.Started start(String previous) {
+        if (previous != null) {
+          resuming.countDown();
+          try {
+            if (!release.await(2, TimeUnit.SECONDS)) throw new AssertionError("Resume fixture timed out");
+          } catch (InterruptedException error) { throw new AssertionError(error); }
+        }
+        return super.start(previous);
+      }
+    };
+    PhoneMasterBroadcast broadcast = new PhoneMasterBroadcast(mixer, () -> {
+      int instance = instances.incrementAndGet();
+      return new PhoneMasterBroadcast.Encoder() {
+        public void encode(MasterPcmQueue pcm, AtomicBoolean stopped, PhoneMasterBroadcast.PacketSink packets)
+            throws IOException {
+          packets.packet(new byte[] {1}, 1);
+          awaitEncoding(()->transport.uploads>=instance);
+          if (instance == 1) throw new IOException("Generated encoder interruption");
+          rejected.set(pcm.rejectedFrames());
+          encoded.countDown();
+          try { finish.await(2, TimeUnit.SECONDS); }
+          catch (InterruptedException error) { throw new IOException(error); }
+        }
+        public void cancel() { finish.countDown(); }
+        public void close() {}
+      };
+    }, status -> {});
+    try {
+      broadcast.start(new PhoneLiveSession(ID, transport), () -> true);
+      assertTrue(resuming.await(2, TimeUnit.SECONDS));
+      short[] block = new short[960];
+      for (int n = 0; n < 100; n++) mixer.render(block, 480);
+      assertEquals("Local render keeps advancing during reconnect", 48000, mixer.frames());
+      release.countDown();
+      assertTrue(encoded.await(2, TimeUnit.SECONDS));
+      assertEquals("Control reconnect must finish before attaching current audio", 0, rejected.get());
+      assertEquals(2, transport.starts);
+    } finally {
+      release.countDown();finish.countDown();broadcast.close();
+      await(() -> !broadcast.active());
+    }
+  }
+
   @Test
   public void coldEncoderPreparationDoesNotFillOrAttachTheLiveQueue() throws Exception {
     OwnedPcmMixer mixer = new OwnedPcmMixer();
@@ -219,6 +347,7 @@ public final class PhoneMasterBroadcastTest {
                       PhoneMasterBroadcast.PacketSink packets)
                       throws IOException {
                     packets.packet(new byte[] {1}, 1);
+                    awaitEncoding(()->transport.uploads==1);
                     eligible.set(false);
                     packets.packet(new byte[] {2}, 1);
                   }
@@ -259,6 +388,7 @@ public final class PhoneMasterBroadcastTest {
                     MasterPcmQueue pcm, AtomicBoolean stop, PhoneMasterBroadcast.PacketSink packets)
                     throws IOException {
                   packets.packet(new byte[] {(byte) attempt}, 1);
+                  awaitEncoding(()->transport.uploads>=attempt);
                   if (attempt == 1) throw new IOException("Fresh stream required");
                   while (!stop.get())
                     try {
