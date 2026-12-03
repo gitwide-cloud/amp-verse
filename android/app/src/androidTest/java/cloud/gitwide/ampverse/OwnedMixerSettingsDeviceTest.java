@@ -47,12 +47,18 @@ public final class OwnedMixerSettingsDeviceTest {
       }catch(ReflectiveOperationException error){throw new AssertionError(error);}
     });
     android.app.NotificationManager manager=(android.app.NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
-    await(()->{
+    try{await(()->{
       android.service.notification.StatusBarNotification[] notices=manager.getActiveNotifications();
       return notices.length==1&&notices[0].getId()==1001
           &&(notices[0].getNotification().flags&android.app.Notification.FLAG_FOREGROUND_SERVICE)!=0
           &&expected.get().equals(notices[0].getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
-    });
+    });}catch(AssertionError failure){
+      StringBuilder observed=new StringBuilder();
+      for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications())
+        observed.append(" id=").append(notice.getId()).append(" flags=").append(notice.getNotification().flags)
+            .append(" token=").append(notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
+      throw new AssertionError("Expected foreground notification source="+expectedId+" token="+expected.get()+"; observed"+observed,failure);
+    }
     android.media.session.MediaController controller=new android.media.session.MediaController(context,expected.get());
     controller.getTransportControls().pause();
     AtomicBoolean active=new AtomicBoolean();

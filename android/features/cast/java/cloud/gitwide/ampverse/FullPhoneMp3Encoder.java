@@ -138,6 +138,7 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
           } else packets.packet(packet, count);
           last = System.nanoTime();
         } else {
+          if(source.captureSuspended())last=System.nanoTime();
           if (terminal(session) || System.nanoTime() - last > 3000000000L)
             throw new IOException("Phone encoder stopped producing live MP3");
           pause();
