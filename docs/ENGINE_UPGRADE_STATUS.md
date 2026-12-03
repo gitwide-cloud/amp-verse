@@ -7,6 +7,11 @@ update catalogs remain RC33 until the platform and listening gates qualify.
 
 - Explicit incoming section-energy ranking, normalized Profile v2 and engine 6.
   Legacy profiles load without mixing raw loudness into normalized comparisons.
+- Legacy generated RMS levels are excluded even when their old preparation has
+  no perceptual-energy value. Their curves stay readable, and within-recording
+  relative Hype timing estimates remain available without exporting raw levels
+  into ranking. Historical protected/standalone numeric values remain usable;
+  new manual energy edits carry field-specific provenance, including unknown.
 - Atomic review of section measurements and companion energy/provenance fields;
   existing manual cues and reviewed preparation remain protected.
 - Reused FFT band weights, spectral centroid and positive magnitude-shape flux;

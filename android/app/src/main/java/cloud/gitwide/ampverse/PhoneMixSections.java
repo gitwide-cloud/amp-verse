@@ -5,11 +5,23 @@ import java.util.Locale;
 
 /** Consumes the offline engine's portable decisions. No phone-side analysis. */
 final class PhoneMixSections {
-    private static JSONObject fields(JSONObject p){JSONObject x=p.optJSONObject("extensions");return x==null?p:x;}
-    static boolean comparableProfile(JSONObject p){JSONObject x=fields(p),profile=x.optJSONObject("energy_profile");return profile!=null&&(profile.optInt("version")==2||profile.optInt("version")==1&&!x.has("perceptual_energy"));}
+    private static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
+    private static JSONObject object(JSONObject p,String key){Object value=field(p,key);return value instanceof JSONObject?(JSONObject)value:null;}
+    private static boolean version(JSONObject profile,long expected){Object value=profile==null?null:profile.opt("version");return (value instanceof Integer||value instanceof Long)&&((Number)value).longValue()==expected;}
+    static boolean comparableProfile(JSONObject p){return version(object(p,"energy_profile"),2);}
+    private static double validEnergy(JSONObject p,String key){Object measured=field(p,key);double value=measured instanceof Number?((Number)measured).doubleValue():Double.NaN;return Double.isFinite(value)&&value>=0&&value<=1?value:Double.NaN;}
+    static double trackEnergy(JSONObject p){
+        JSONObject analysis=object(p,"analysis"),profile=object(p,"energy_profile");
+        if("manual".equals(field(p,"energy_source")))return validEnergy(p,"energy");
+        if(field(p,"perceptual_energy")!=null)return validEnergy(p,"perceptual_energy");
+        String engine=analysis==null?"":analysis.optString("engine");
+        boolean legacy=version(profile,1)||engine.matches("amp-prep-heuristic-[1-5]");
+        boolean protectedValue=Boolean.TRUE.equals(field(p,"manual_override"))||analysis!=null&&analysis.optBoolean("reviewed");
+        return legacy&&!protectedValue?Double.NaN:validEnergy(p,"energy");
+    }
     static double sectionEnergy(JSONObject p,long milliseconds){
         if(milliseconds<0||!comparableProfile(p))return Double.NaN;
-        JSONObject profile=fields(p).optJSONObject("energy_profile");double seconds=milliseconds/1000.;
+        JSONObject profile=object(p,"energy_profile");double seconds=milliseconds/1000.;
         double duration=profile.optDouble("duration",Double.NaN);if(!Double.isFinite(duration)||seconds>=duration)return Double.NaN;
         JSONArray sections=profile.optJSONArray("sections");
         if(sections!=null)for(int i=0;i<sections.length();i++){JSONObject section=sections.optJSONObject(i);if(section!=null&&seconds>=section.optDouble("start",Double.NaN)&&seconds<section.optDouble("end",Double.NaN)){double value=section.optDouble("energy",Double.NaN);return Double.isFinite(value)&&value>=0&&value<=1?value:Double.NaN;}}
@@ -20,9 +32,9 @@ final class PhoneMixSections {
     private static boolean hype(JSONObject rules){return rules.optString("style","Steady").equalsIgnoreCase("Hype");}
     private static double end(JSONObject p){return p.optDouble("cue_out",p.optJSONObject("analysis")==null?Double.POSITIVE_INFINITY:p.optJSONObject("analysis").optDouble("duration",Double.POSITIVE_INFINITY));}
     private static JSONObject plan(JSONObject p){
-        JSONObject x=fields(p),plan=x.optJSONObject("auto_mix_sections"),analysis=p.optJSONObject("analysis");
+        JSONObject plan=object(p,"auto_mix_sections"),analysis=object(p,"analysis");
         JSONArray manual=p.optJSONArray("manual_cues");
-        if(p.optBoolean("manual_override")||manual!=null&&manual.length()>0||analysis!=null&&analysis.optBoolean("reviewed")||!x.optBoolean("energy_section_mixing",true)||plan==null||x.optJSONObject("energy_profile")==null||x.optJSONObject("energy_profile").optInt("version")!=2)return null;
+        if(p.optBoolean("manual_override")||manual!=null&&manual.length()>0||analysis!=null&&analysis.optBoolean("reviewed")||Boolean.FALSE.equals(field(p,"energy_section_mixing"))||plan==null||!comparableProfile(p))return null;
         double duration=plan.optDouble("duration",Double.NaN),entry=plan.optDouble("entry",Double.NaN);
         double measured=analysis==null?Double.NaN:analysis.optDouble("duration",Double.NaN),passage=plan.optDouble("minimum_passage",Double.NaN);
         if(plan.optInt("version")!=1||!plan.optString("method").equals("amp-section-activity-1")||!plan.optString("engine").equals("amp-prep-heuristic-6")||!Double.isFinite(duration)||duration<=0||duration>21600||analysis==null||!analysis.optString("engine").equals(plan.optString("engine"))||!Double.isFinite(measured)||Math.abs(measured-duration)>.01||!Double.isFinite(entry)||entry<0||entry>=duration||!Double.isFinite(passage)||passage<12||passage>120||entry+passage>duration||entry+passage>end(p))return null;

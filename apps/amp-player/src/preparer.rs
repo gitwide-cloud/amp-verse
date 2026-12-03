@@ -1240,12 +1240,13 @@ self.status=match queued{Ok(path)=>format!("{e}. Draft kept locally at {}. Recon
             if ui.add(egui::Slider::new(&mut rating, 0..=5)).changed() { self.draft.extensions.insert("rating".into(), serde_json::json!(rating)); }
             let mut known = amp_core::smart::energy(&self.draft).is_some();
             if ui.checkbox(&mut known, "Energy known").changed() {
+                self.draft.extensions.insert("energy_source".into(), serde_json::json!("manual"));
                 if known { self.draft.extensions.insert("energy".into(), serde_json::json!(0.5)); }
                 else { self.draft.extensions.remove("energy"); }
             }
             if known {
                 let mut energy = amp_core::smart::energy(&self.draft).unwrap_or(0.5);
-                if ui.add(egui::Slider::new(&mut energy, 0. ..=1.).text("Energy")).changed() { self.draft.extensions.insert("energy".into(), serde_json::json!(energy)); }
+                if ui.add(egui::Slider::new(&mut energy, 0. ..=1.).text("Energy")).changed() { self.draft.extensions.insert("energy".into(), serde_json::json!(energy));self.draft.extensions.insert("energy_source".into(),serde_json::json!("manual")); }
             }
         });
         ui.horizontal(|ui|{

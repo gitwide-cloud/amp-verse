@@ -141,10 +141,9 @@ pub fn read(p: &Preparation) -> Option<Profile> {
     Some(profile)
 }
 /// Legacy RMS sections remain viewable, but cannot be compared to normalized
-/// analyzed track scores. Legacy manual-only libraries retain their own scale.
+/// analyzed track scores. Saved cues and explicit track values remain separate.
 pub fn mixing_profile(p: &Preparation) -> Option<Profile> {
-    read(p)
-        .filter(|profile| profile.version == 2 || !p.extensions.contains_key("perceptual_energy"))
+    read(p).filter(|profile| profile.version == 2)
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutomaticEntry {
@@ -323,7 +322,7 @@ mod tests {
         p.extensions.insert(
             FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":16.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":16.,"end":32.,"energy":0.9},
                     {"id":"quiet","name":"Quiet","start":32.,"end":150.,"energy":0.1}
@@ -353,7 +352,7 @@ mod tests {
         p.extensions.insert(
             FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":30.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":30.,"end":80.,"energy":0.6},
                     {"id":"tail","name":"Tail","start":80.,"end":150.,"energy":0.1}
@@ -437,7 +436,7 @@ mod tests {
         p.extensions
             .insert(FIELD.into(), serde_json::to_value(sample()).unwrap());
         assert!(read(&p).is_some());
-        assert!(mixing_profile(&p).is_some());
+        assert!(mixing_profile(&p).is_none());
         p.extensions
             .insert("perceptual_energy".into(), serde_json::json!(0.5));
         assert!(read(&p).is_some());

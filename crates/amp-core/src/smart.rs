@@ -1,11 +1,43 @@
 //! Deterministic preparation-based ordering shared by desktop and server consumers.
 use crate::Preparation;
 pub fn energy(p: &Preparation) -> Option<f64> {
-    p.extensions
-        .get("perceptual_energy")
-        .or_else(|| p.extensions.get("energy"))
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && (0. ..=1.).contains(v))
+    let value = |key: &str| {
+        p.extensions
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && (0. ..=1.).contains(v))
+    };
+    if p.extensions.get("energy_source").and_then(|v| v.as_str()) == Some("manual") {
+        return value("energy");
+    }
+    if p.extensions.contains_key("perceptual_energy") {
+        return value("perceptual_energy");
+    }
+    let legacy_profile = p
+        .extensions
+        .get("energy_profile")
+        .and_then(|profile| profile.get("version"))
+        .and_then(|v| v.as_u64())
+        == Some(1);
+    let legacy_engine = p.analysis.as_ref().is_some_and(|a| {
+        matches!(
+            a.engine.as_str(),
+            "amp-prep-heuristic-1"
+                | "amp-prep-heuristic-2"
+                | "amp-prep-heuristic-3"
+                | "amp-prep-heuristic-4"
+                | "amp-prep-heuristic-5"
+        )
+    });
+    let protected = p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed);
+    // Older generated RMS values have no normalized interpretation. Historical
+    // protected records are ambiguous, so retain their approved numeric value;
+    // new field-specific manual provenance removes that ambiguity going forward.
+    if (legacy_profile || legacy_engine) && !protected {
+        None
+    } else {
+        value("energy")
+    }
 }
 use amp_dj_policy::harmonic;
 pub(crate) fn cost(a: &Preparation, b: &Preparation, target: Option<f64>) -> f64 {
@@ -284,6 +316,42 @@ pub fn curate_with_soft_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_legacy_energy_is_unknown_but_manual_values_survive() {
+        let mut p = Preparation::default();
+        p.extensions.insert("energy".into(), serde_json::json!(0.8));
+        p.extensions
+            .insert("energy_profile".into(), serde_json::json!({"version":1}));
+        assert_eq!(energy(&p), None);
+        p.manual_override = true;
+        assert_eq!(energy(&p), Some(0.8));
+        p.manual_override = false;
+        p.extensions.remove("energy_profile");
+        assert_eq!(energy(&p), Some(0.8));
+        p.analysis = Some(crate::preparation::AnalysisInfo {
+            engine: "amp-prep-heuristic-5".into(),
+            duration: 60.,
+            tempo_confidence: 1.,
+            key_confidence: 1.,
+            reviewed: false,
+        });
+        assert_eq!(energy(&p), None);
+        p.analysis.as_mut().unwrap().reviewed = true;
+        assert_eq!(energy(&p), Some(0.8));
+        p.analysis.as_mut().unwrap().reviewed = false;
+        p.extensions
+            .insert("perceptual_energy".into(), serde_json::json!(0.2));
+        assert_eq!(energy(&p), Some(0.2));
+        p.extensions
+            .insert("energy_source".into(), serde_json::json!("manual"));
+        assert_eq!(energy(&p), Some(0.8));
+        p.extensions.remove("energy");
+        assert_eq!(
+            energy(&p),
+            None,
+            "Explicit unknown energy must not expose a generated value"
+        );
+    }
     #[test]
     fn hype_order_reserves_a_release_after_its_peak_when_the_pool_allows_it() {
         let pool = (3..=9)
