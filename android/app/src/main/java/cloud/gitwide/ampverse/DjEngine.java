@@ -160,7 +160,7 @@ final class DjEngine {
                 @Override public void seekTo(int index,long position){stopScratch();super.seekTo(index,position);}
                 @Override public void stop(){stopScratch();if(deck<2)stopFromNotification();else super.stop();}
             };
-            MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).build();sessions.add(session);service.addSession(session);
+            MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).setCallback(service.mediaCommands()).build();sessions.add(session);service.addSession(session);
         }
         scratch=new VinylScratch(service,decks,text->message=text,PlaybackService::claimDjForScratch);
         OwnedAudioOutput owned=PlaybackService.ownedOutput();

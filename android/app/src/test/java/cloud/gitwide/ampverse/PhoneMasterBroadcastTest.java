@@ -44,6 +44,39 @@ public final class PhoneMasterBroadcastTest {
   }
 
   @Test
+  public void slowInitialClaimDoesNotConsumeTheCurrentAudioBudget() throws Exception {
+    OwnedPcmMixer mixer=new OwnedPcmMixer();
+    CountDownLatch claiming=new CountDownLatch(1),release=new CountDownLatch(1),
+        encoded=new CountDownLatch(1),finish=new CountDownLatch(1);
+    AtomicLong rejected=new AtomicLong(-1);
+    Transport transport=new Transport(){
+      @Override public PhoneLiveSession.Started start(String previous){
+        claiming.countDown();
+        try{if(!release.await(2,TimeUnit.SECONDS))throw new AssertionError("Claim fixture timed out");}
+        catch(InterruptedException error){throw new AssertionError(error);}
+        return super.start(previous);
+      }
+    };
+    PhoneMasterBroadcast broadcast=new PhoneMasterBroadcast(mixer,()->new PhoneMasterBroadcast.Encoder(){
+      public void encode(MasterPcmQueue pcm,AtomicBoolean stopped,PhoneMasterBroadcast.PacketSink packets)throws IOException{
+        packets.packet(new byte[]{1},1);rejected.set(pcm.rejectedFrames());encoded.countDown();
+        try{finish.await(2,TimeUnit.SECONDS);}catch(InterruptedException error){throw new IOException(error);}
+      }
+      public void cancel(){finish.countDown();}
+      public void close(){}
+    },status->{});
+    try{
+      broadcast.start(new PhoneLiveSession(ID,transport),()->true);
+      assertTrue(claiming.await(2,TimeUnit.SECONDS));
+      short[] block=new short[960];for(int n=0;n<100;n++)mixer.render(block,480);
+      assertEquals("Local playback advances during initial authorization",48000,mixer.frames());
+      release.countDown();assertTrue(encoded.await(2,TimeUnit.SECONDS));
+      assertEquals("Initial control claim must not spend live audio latency",0,rejected.get());
+      assertEquals(1,transport.starts);
+    }finally{release.countDown();finish.countDown();broadcast.close();await(()->!broadcast.active());}
+  }
+
+  @Test
   public void slowGuardedResumeDoesNotConsumeTheCurrentAudioBudget() throws Exception {
     OwnedPcmMixer mixer = new OwnedPcmMixer();
     CountDownLatch resuming = new CountDownLatch(1), release = new CountDownLatch(1),

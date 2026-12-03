@@ -282,6 +282,19 @@ public final class OwnedPcmMixerTest {
   }
 
   @Test
+  public void initialControlResumeWaitsForConsumerBeforeUnblockingFullQueue(){
+    MasterPcmQueue queue=new MasterPcmQueue(2);short[] old={1,1,2,2},fresh={3,3,4,4},out=new short[4];
+    assertTrue(queue.offer(old,2,0));
+    queue.suspendCapture();queue.resumeCapture();
+    assertTrue("Capture stays gated until consumer discards old occupancy",queue.captureSuspended());
+    assertTrue("Producer running first cannot overflow stale occupancy",queue.offer(fresh,2,48000));
+    assertEquals(0,queue.read(out,2));assertFalse(queue.captureSuspended());
+    assertTrue(queue.offer(fresh,2,48480));assertEquals(2,queue.read(out,2));assertArrayEquals(fresh,out);
+    assertFalse("Live continuity checks remain enforced",queue.offer(fresh,2,96000));
+    assertEquals(0,queue.rejectedFrames());
+  }
+
+  @Test
   public void spscRingPreservesSamplesUnderConcurrentPressure() throws Exception {
     MasterPcmQueue queue = new MasterPcmQueue(31);
     java.util.concurrent.atomic.AtomicReference<Throwable> error =
