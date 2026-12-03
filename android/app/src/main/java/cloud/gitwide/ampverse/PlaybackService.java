@@ -13,17 +13,18 @@ import androidx.media3.session.MediaSessionService;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
-    private final java.util.Map<String,Integer> notificationIds=new java.util.HashMap<>();
-    synchronized int mediaNotificationId(MediaSession source){
-        // Player and deck sessions must never replace/cancel each other's notification.
-        return notificationIds.computeIfAbsent(source.getId(),id->1001+notificationIds.size());
-    }
+    // One room output has one notification; the current owner's session supplies controls.
+    private static final int PLAYBACK_NOTIFICATION_ID=1001;
     @Override public void onUpdateNotification(MediaSession changed,boolean startInForegroundRequired){
         // Private cue transports never own the room's notification. Filter by source
         // ownership before Media3 queues its asynchronous controller/provider work.
         String id=changed.getId();
         if(id.equals("dj-2")||id.equals("dj-3"))return;
         if(djOwner?changed==session:changed!=session)return;
+        if(djOwner&&dj!=null){
+            String selected="dj-"+dj.notificationDeck();
+            for(MediaSession candidate:getSessions())if(candidate.getId().equals(selected)){changed=candidate;break;}
+        }
         Player source=changed.getPlayer();
         if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
             // Media3's default manager removes the service notification for an empty
@@ -34,7 +35,11 @@ public final class PlaybackService extends MediaSessionService {
                     &&(state==Player.STATE_READY||state==Player.STATE_BUFFERING))return;
             }
         }
-        super.onUpdateNotification(changed,startInForegroundRequired);
+        super.onUpdateNotification(changed,startInForegroundRequired||notificationNeedsForeground(changed));
+    }
+    private static boolean notificationNeedsForeground(MediaSession source){
+        Player player=source.getPlayer();int state=player.getPlaybackState();
+        return player.getPlayWhenReady()&&(state==Player.STATE_READY||state==Player.STATE_BUFFERING);
     }
     private static volatile PlaybackService instance;
     private DjEngine dj;
@@ -142,6 +147,11 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void claimPlayer(){suppressOwnedOutput(false);if(ownedOutput!=null)ownedOutput.mixer.owner(OwnedPcmMixer.Owner.PLAYER);if(djOwner){djOwner=false;if(dj!=null)dj.pauseForPlayer();}notePhoneSource();}
     static void switchToPlayer(){if(instance!=null)instance.adoptDjPlaylist();}
+    static void djNotificationChanged(){
+        PlaybackService service=instance;if(service==null||!service.djOwner||service.dj==null)return;
+        String selected="dj-"+service.dj.notificationDeck();
+        for(MediaSession candidate:service.getSessions())if(candidate.getId().equals(selected)){service.onUpdateNotification(candidate,notificationNeedsForeground(candidate));return;}
+    }
     static String owner(){return instance!=null&&instance.djOwner?"dj":"player";}
     private void adoptDjPlaylist(){
         if(!djOwner||dj==null||session==null)return;
@@ -170,7 +180,7 @@ public final class PlaybackService extends MediaSessionService {
     @Override public void onCreate() {
         super.onCreate();
         setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
-            .setNotificationIdProvider(this::mediaNotificationId).build());
+            .setNotificationId(PLAYBACK_NOTIFICATION_ID).build());
         instance=this;
         // Candidate cutover stays off until sampler, scratch and handset acceptance pass.
         if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))ownedOutput=new OwnedAudioOutput();
