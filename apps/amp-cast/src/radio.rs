@@ -853,7 +853,7 @@ mod automatic_entry_tests {
         p.extensions.insert(
             amp_core::energy_profile::FIELD.into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"intro","name":"Intro","start":0.,"end":30.,"energy":0.2},
                     {"id":"early","name":"Early","start":30.,"end":80.,"energy":0.6},
                     {"id":"late","name":"Late","start":132.,"end":150.,"energy":0.9}

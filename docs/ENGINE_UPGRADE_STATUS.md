@@ -61,14 +61,14 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   was solely a test race.
 - Human-reviewed song annotations and actual transition listening. No musical
   accuracy or physical speaker result is claimed by compilation/unit tests.
-- Android native transport still fails qualification: the service can remain
-  foreground with both decks playing while its notification references the prior
-  deck. A combined-tree run also reproduced an actual PCM capacity rejection.
-  These are release blockers. A test-only provider trace and audio-priority
-  consumer change are being evaluated; no larger buffer is used to hide failure.
+- Android native transport passed on engine candidate `ebf05927` (run
+  `47118588650`) and combined candidate `c61f8efe` (run `47118723874`): seven
+  checks each, including real encoded audio decoded at an isolated receiver.
+  RC34's subsequent version and legacy-energy changes require new exact-source
+  qualification. These results do not establish physical speaker or LAN latency.
 - The notification trace identified Android rejecting burst updates at 6.247
   enqueues per second. A requested-only, 350 ms coalescer now resolves the current
-  source at publication. Its focused tests pass; native confirmation is pending.
+  source at publication. Its focused tests and the above native runs pass.
   Lifecycle acceptance now checks the OS service foreground state directly,
   alongside the posted session token and real Pause/Play, rather than inferring
   that state from a notification flag that can change on an ordinary refresh.
