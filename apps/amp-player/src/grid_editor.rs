@@ -616,7 +616,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut texts = String::new();
         for _ in 0..3 {
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -626,6 +626,7 @@ mod tests {
                 },
                 |ui| editor.show(ui.ctx(), dir.path(), Some(&mut library), true),
             );
+            output.textures_delta.clear();
             for shape in output.shapes {
                 if let egui::Shape::Text(text) = shape.shape {
                     texts.push_str(&text.galley.job.text);
