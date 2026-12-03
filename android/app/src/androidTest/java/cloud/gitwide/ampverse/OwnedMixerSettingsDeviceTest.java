@@ -32,6 +32,15 @@ public final class OwnedMixerSettingsDeviceTest {
   }
 
   /** Exercise the actual notification's platform token, not a direct decoder call. */
+  @SuppressWarnings("deprecation")
+  private static String playbackServiceStatus(Context context){
+    android.app.ActivityManager manager=(android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
+    for(android.app.ActivityManager.RunningServiceInfo service:manager.getRunningServices(100))
+      if(service.service.getClassName().equals(PlaybackService.class.getName()))
+        return " foreground="+service.foreground+" started="+service.started+" clients="+service.clientCount;
+    return " service-not-running";
+  }
+
   private static void assertNotificationTransport(Context context,String expectedId) throws Exception {
     AtomicReference<android.media.session.MediaSession.Token> expected=new AtomicReference<>();
     main(()->{
@@ -58,7 +67,17 @@ public final class OwnedMixerSettingsDeviceTest {
         android.media.session.MediaSession.Token token=notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION);
         observed.append(" id=").append(notice.getId()).append(" flags=").append(notice.getNotification().flags).append(" token=").append(token);
       }
-      throw new AssertionError("Expected foreground notification source="+expectedId+" token="+expected.get()+"; observed"+observed,failure);
+      AtomicReference<String> decks=new AtomicReference<>();
+      main(()->{
+        DjEngine dj=PlaybackService.existingDj();
+        if(dj==null){decks.set(" no-dj");return;}
+        StringBuilder states=new StringBuilder(" selected=").append(dj.notificationDeck());
+        for(int i=0;i<2;i++)states.append(" deck").append(i).append("=")
+            .append(dj.decks[i].getPlayWhenReady()).append("/").append(dj.decks[i].isPlaying())
+            .append(" state=").append(dj.decks[i].getPlaybackState());
+        decks.set(states.toString());
+      });
+      throw new AssertionError("Expected foreground notification source="+expectedId+" token="+expected.get()+"; observed"+observed+playbackServiceStatus(context)+decks.get(),failure);
     }
     android.media.session.MediaController controller=new android.media.session.MediaController(context,expected.get());
     controller.getTransportControls().pause();
