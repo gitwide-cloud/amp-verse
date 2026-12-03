@@ -364,6 +364,12 @@ public final class OwnedMixerSettingsDeviceTest {
         main(() -> {Player player = PlaybackService.player();player.setMediaItem(playerItem);player.setRepeatMode(Player.REPEAT_MODE_ONE);player.prepare();player.play();});
         await(() -> {main(() -> ready.set(PlaybackService.player().isPlaying() && PlaybackService.player().getCurrentPosition() > 200));return ready.get();});
         long playerFrames = PlaybackService.ownedOutput().presentedFrames();
+        main(() -> {
+          DjEngine dj=PlaybackService.dj();
+          for(int cue:new int[]{2,3}){dj.decks[cue].setMediaItem(djItem);dj.decks[cue].clearMediaItems();}
+        });
+        await(() -> {main(() -> ready.set(PlaybackService.player().isPlaying()
+            && PlaybackService.ownedOutput().presentedFrames()>playerFrames+9600));return ready.get();});
         main(() -> {DjEngine dj = PlaybackService.dj();dj.queue(java.util.Collections.singletonList(djItem));dj.auto(true);});
         await(() -> {main(() -> {DjEngine dj = PlaybackService.existingDj();assertNull(dj.decks[0].getPlayerError());ready.set("dj".equals(PlaybackService.owner()) && dj.decks[0].isPlaying() && dj.decks[0].getCurrentPosition() > 500 && PlaybackService.ownedOutput().presentedFrames() > playerFrames + 9600);});return ready.get();});
         long djFrames = PlaybackService.ownedOutput().presentedFrames();
