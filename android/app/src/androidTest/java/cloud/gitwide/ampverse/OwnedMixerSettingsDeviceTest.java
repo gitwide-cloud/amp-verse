@@ -32,12 +32,16 @@ public final class OwnedMixerSettingsDeviceTest {
   }
 
   @SuppressWarnings("deprecation")
-  private static String playbackServiceStatus(Context context){
+  private static android.app.ActivityManager.RunningServiceInfo playbackServiceInfo(Context context){
     android.app.ActivityManager manager=(android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
     for(android.app.ActivityManager.RunningServiceInfo service:manager.getRunningServices(100))
       if(service.service.getClassName().equals(PlaybackService.class.getName()))
-        return " foreground="+service.foreground+" started="+service.started+" clients="+service.clientCount;
-    return " service-not-running";
+        return service;
+    return null;
+  }
+  private static String playbackServiceStatus(Context context){
+    android.app.ActivityManager.RunningServiceInfo service=playbackServiceInfo(context);
+    return service==null?" service-not-running":" foreground="+service.foreground+" started="+service.started+" clients="+service.clientCount;
   }
 
   /** Exercise the actual notification's platform token, not a direct decoder call. */
@@ -58,8 +62,12 @@ public final class OwnedMixerSettingsDeviceTest {
     android.app.NotificationManager manager=(android.app.NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
     try{await(()->{
       android.service.notification.StatusBarNotification[] notices=manager.getActiveNotifications();
+      android.app.ActivityManager.RunningServiceInfo service=playbackServiceInfo(context);
+      // A normal notification refresh can replace its foreground bit while the
+      // OS still runs the service in foreground. Assert that actual lifecycle
+      // state, rather than inferring it from mutable notification decoration.
       return notices.length==1&&notices[0].getId()==1001
-          &&(notices[0].getNotification().flags&android.app.Notification.FLAG_FOREGROUND_SERVICE)!=0
+          &&service!=null&&service.foreground
           &&expected.get().equals(notices[0].getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
     });}catch(AssertionError failure){
       StringBuilder observed=new StringBuilder();

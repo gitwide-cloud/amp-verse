@@ -26,6 +26,19 @@ public final class PlaybackService extends MediaSessionService {
             String selected="dj-"+dj.notificationDeck();
             if(!changed.getId().equals(selected))return;
         }
+        notificationForegroundRequired=startInForegroundRequired;
+        notificationGate.request();
+    }
+    private void publishNotification(){
+        if(instance!=this||session==null)return;
+        MediaSession changed=session;
+        if(djOwner&&dj!=null){
+            if(dj.notificationTransportBatch())return;
+            String selected="dj-"+dj.notificationDeck();
+            changed=null;
+            for(MediaSession candidate:getSessions())if(candidate.getId().equals(selected)){changed=candidate;break;}
+            if(changed==null)return;
+        }
         Player source=changed.getPlayer();
         if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
             // Media3's default manager removes the service notification for an empty
@@ -36,7 +49,7 @@ public final class PlaybackService extends MediaSessionService {
                     &&(state==Player.STATE_READY||state==Player.STATE_BUFFERING))return;
             }
         }
-        super.onUpdateNotification(changed,startInForegroundRequired||notificationNeedsForeground(changed));
+        super.onUpdateNotification(changed,notificationForegroundRequired||notificationNeedsForeground(changed));
     }
     private static boolean notificationNeedsForeground(MediaSession source){
         Player player=source.getPlayer();int state=player.getPlaybackState();
@@ -138,6 +151,13 @@ public final class PlaybackService extends MediaSessionService {
     private String hlsAttemptUri="";
     private boolean hlsReady;
     private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean notificationForegroundRequired;
+    private final PlaybackNotificationGate notificationGate=new PlaybackNotificationGate(
+        new PlaybackNotificationGate.Scheduler(){
+            public long now(){return android.os.SystemClock.uptimeMillis();}
+            public void post(Runnable task,long delayMs){handler.postDelayed(task,delayMs);}
+            public void remove(Runnable task){handler.removeCallbacks(task);}
+        },this::publishNotification);
     static void claimDj(){if(instance!=null){instance.djOwner=true;instance.notePhoneSource();suppressOwnedOutput(false);if(instance.ownedOutput!=null)instance.ownedOutput.mixer.owner(OwnedPcmMixer.Owner.DJ);if(instance.session!=null)instance.session.getPlayer().pause();}}
     static void claimDjForScratch(Runnable afterPause){
         PlaybackService service=instance;
@@ -310,6 +330,7 @@ public final class PlaybackService extends MediaSessionService {
         return session;
     }
     @Override public void onDestroy() {
+        notificationGate.close();
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();
         if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}if(phoneAudioStream!=null){phoneAudioStream.close();phoneAudioStream=null;}receiverReady=null;
         phoneRemoteVersion++;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}

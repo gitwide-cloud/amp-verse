@@ -61,6 +61,12 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   deck. A combined-tree run also reproduced an actual PCM capacity rejection.
   These are release blockers. A test-only provider trace and audio-priority
   consumer change are being evaluated; no larger buffer is used to hide failure.
+- The notification trace identified Android rejecting burst updates at 6.247
+  enqueues per second. A requested-only, 350 ms coalescer now resolves the current
+  source at publication. Its focused tests pass; native confirmation is pending.
+  Lifecycle acceptance now checks the OS service foreground state directly,
+  alongside the posted session token and real Pause/Play, rather than inferring
+  that state from a notification flag that can change on an ordinary refresh.
 - Optional neural Tasks 6–10 and remaining master queue tasks are requirements,
   not implemented features. No models have been bundled by this candidate.
 
