@@ -166,7 +166,7 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
     try {
       while (!stopped.get() && !cancelled.get()) {
         if (source.rejectedFrames() > 0)
-          throw new IOException("Phone master buffer exceeded latency budget");
+          throw new IOException("Phone master PCM rejected: "+source.lastRejection()+" ("+source.rejectedFrames()+" frames)");
         long captureEpoch=source.captureEpoch();
         int frames = source.read(samples, 480);
         if (frames == 0) {
