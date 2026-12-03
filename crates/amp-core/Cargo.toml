@@ -17,7 +17,8 @@ amp-dj-policy = { path = "../amp-dj-policy" }
 lofty = "0.25.5"
 rusqlite = { version = "0.37", features = ["bundled", "blob"] }
 serde.workspace = true
-serde_json.workspace = true
+# Preparation and content identities must retain measured f64 values on reload.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
