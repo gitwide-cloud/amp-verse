@@ -690,7 +690,7 @@ mod tests {
         let make = |name: &str, opening: f64, peak: f64| {
             let mut preparation = Preparation::default();
             preparation.extensions.insert("energy_profile".into(), serde_json::json!({
-                "version":1,"duration":160.,"step":2.,
+                "version":2,"duration":160.,"step":2.,
                 "curve":([vec![opening;40],vec![peak;30],vec![0.2;10]].concat()),
                 "sections":[{"id":"intro","name":"Intro","start":0.,"end":80.,"energy":opening},{"id":"drop","name":"Strong","start":80.,"end":140.,"energy":peak},{"id":"tail","name":"Tail","start":140.,"end":160.,"energy":0.2}]
             }));
@@ -716,6 +716,77 @@ mod tests {
             saved
         );
     }
+    #[test]
+    fn legacy_raw_sections_cannot_win_a_normalized_entry_comparison() {
+        let make = |name: &str, version: u32, section: f64, average: f64| {
+            let mut preparation = Preparation {
+                bpm: Some(120.),
+                harmonic_key: Some("8A".into()),
+                cue_out: Some(60.),
+                analysis: Some(crate::preparation::AnalysisInfo {
+                    engine: if version == 1 {
+                        "amp-prep-heuristic-5"
+                    } else {
+                        "amp-prep-heuristic-6"
+                    }
+                    .into(),
+                    duration: 60.,
+                    tempo_confidence: 1.,
+                    key_confidence: 1.,
+                    reviewed: false,
+                }),
+                ..Default::default()
+            };
+            preparation
+                .extensions
+                .insert("energy".into(), serde_json::json!(average));
+            if version == 2 {
+                preparation
+                    .extensions
+                    .insert("perceptual_energy".into(), serde_json::json!(average));
+            }
+            preparation.extensions.insert("energy_profile".into(),serde_json::json!({"version":version,"duration":60.,"step":2.,"curve":[],"sections":[{"id":"main","name":"Main","start":0.,"end":60.,"energy":section}]}));
+            Track {
+                path: name.into(),
+                title: name.into(),
+                preparation,
+            }
+        };
+        let tracks = vec![
+            make("playing.wav", 2, 0.8, 0.8),
+            make("raw.wav", 1, 0.8, 0.1),
+            make("normalized.wav", 2, 0.7, 0.1),
+        ];
+        let saved = tracks
+            .iter()
+            .map(|track| track.preparation.clone())
+            .collect::<Vec<_>>();
+        let playlist = Settings::default().playlists.remove(0);
+        let ranked = ranked_candidates(
+            &playlist,
+            &tracks,
+            Some(0),
+            &[],
+            None,
+            RankingContext {
+                preparation: Some(&tracks[0].preparation),
+                outgoing_energy: Some(0.8),
+            },
+        );
+        assert_eq!(
+            ranked[0].1, 2,
+            "A raw legacy number must not look like a normalized exact match"
+        );
+        assert!(crate::energy_profile::read(&tracks[1].preparation).is_some());
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|track| track.preparation.clone())
+                .collect::<Vec<_>>(),
+            saved
+        );
+    }
+
     #[test]
     fn selection_uses_entry_section_energy_instead_of_only_song_average() {
         let make = |name: &str, average: f64, local: f64| {
@@ -774,7 +845,7 @@ mod tests {
             preparation.extensions.insert(
                 "energy_profile".into(),
                 serde_json::json!({
-                    "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                    "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                         {"id":"early","name":"Early","start":0.,"end":132.,"energy":early},
                         {"id":"late","name":"Late","start":132.,"end":150.,"energy":late}
                     ]
@@ -807,7 +878,7 @@ mod tests {
         unreachable.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[0.2],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[0.2],"sections":[
                     {"id":"late","name":"Late","start":80.,"end":150.,"energy":0.9}
                 ]
             }),
@@ -816,7 +887,7 @@ mod tests {
         available.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[0.8],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[0.8],"sections":[
                     {"id":"early","name":"Early","start":0.,"end":150.,"energy":0.8}
                 ]
             }),
@@ -851,7 +922,7 @@ mod tests {
         protected.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"saved","name":"Saved entry","start":0.,"end":16.,"energy":0.2},
                     {"id":"strong","name":"Strong","start":16.,"end":150.,"energy":0.9}
                 ]
@@ -864,7 +935,7 @@ mod tests {
         playable.extensions.insert(
             "energy_profile".into(),
             serde_json::json!({
-                "version":1,"duration":150.,"step":1.,"curve":[],"sections":[
+                "version":2,"duration":150.,"step":1.,"curve":[],"sections":[
                     {"id":"main","name":"Main","start":0.,"end":150.,"energy":0.8}
                 ]
             }),

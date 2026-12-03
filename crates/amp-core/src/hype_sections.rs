@@ -10,7 +10,10 @@ fn activity(p: &Preparation) -> Option<crate::energy_profile::Profile> {
     {
         return None;
     }
-    let profile = crate::energy_profile::mixing_profile(p)?;
+    // Only relative changes within this recording select times here. Legacy
+    // curves remain usable for those unverified local estimates; their numeric
+    // levels never enter cross-track ranking through mixing_profile().
+    let profile = crate::energy_profile::read(p)?;
     if p.analysis.as_ref().is_some_and(|a| {
         !a.duration.is_finite() || (a.duration - profile.duration).abs() > profile.step
     }) {
@@ -203,7 +206,7 @@ mod tests {
     fn song(curve: Vec<f64>) -> Preparation {
         let duration = curve.len() as f64 * 2.;
         let profile = crate::energy_profile::Profile {
-            version: 1,
+            version: 2,
             duration,
             step: 2.,
             curve,
@@ -294,6 +297,10 @@ mod tests {
             let mut p: Preparation =
                 serde_json::from_value(example["preparation"].clone()).unwrap();
             let source = p.clone();
+            assert!(
+                crate::energy_profile::mixing_profile(&p).is_none(),
+                "The legacy recording must remain excluded from normalized ranking"
+            );
             let at = entry(&p).expect("reported pair has a sustained rise");
             assert!(at > 20. && at < 100., "{}: {at}", example["title"]);
             p.cue_in = at;

@@ -269,7 +269,9 @@ fn result_with_activity(
     p.schema_version = Some(1);
     // Legacy field is written only for a new value, on the same normalized
     // scale. Explicit existing user values remain protected.
-    if !p.extensions.contains_key("energy") {
+    if !p.extensions.contains_key("energy")
+        && p.extensions.get("energy_source").and_then(|v| v.as_str()) != Some("manual")
+    {
         let energy_score = crate::energy_profile::read(&p)
             .and_then(|profile| profile.mean_energy())
             .ok_or("Normalized activity profile is unavailable")?;
@@ -632,6 +634,32 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn analysis_proposal_preserves_field_specific_manual_energy_and_unknown() {
+        let energy = vec![0.2; 6000];
+        for manual in [None, Some(0.8)] {
+            let mut existing = Preparation {
+                manual_override: true,
+                ..Default::default()
+            };
+            existing
+                .extensions
+                .insert("energy_source".into(), serde_json::json!("manual"));
+            if let Some(value) = manual {
+                existing
+                    .extensions
+                    .insert("energy".into(), serde_json::json!(value));
+            }
+            let saved = existing.clone();
+            let proposed = result(&energy, &energy, &[0.; 12], 60., &existing).unwrap();
+            assert_eq!(crate::smart::energy(&proposed), manual);
+            assert_eq!(
+                proposed.extensions.get("energy"),
+                saved.extensions.get("energy")
+            );
+            assert_eq!(existing, saved);
+        }
+    }
     #[test]
     fn mix_in_uses_drop_without_losing_boundaries_or_manual_review() {
         let mut energy = vec![0.04; 6000];
