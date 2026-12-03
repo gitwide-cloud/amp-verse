@@ -10,10 +10,10 @@ was never written by the test worker.
 
 | Recording | Track energy (1–10) | Section range | Sections | Analysis seconds |
 | --- | ---: | ---: | ---: | ---: |
-| Calabria (Alex Dreamz Mash) | 4.450 | 2.793–5.160 | 5 | 2.813 |
-| Dirty Talk (CK Party Starter) Dirty | 4.433 | 2.942–4.958 | 5 | 2.219 |
-| Get It Started (Jump Smokers Remix) CK Cut | 4.370 | 3.826–5.108 | 7 | 2.656 |
-| Give Me Everything (Intro - Clean) | 4.657 | 3.672–5.384 | 9 | 3.656 |
+| Calabria (Alex Dreamz Mash) | 4.450 | 2.815–5.149 | 5 | 3.000 |
+| Dirty Talk (CK Party Starter) Dirty | 4.433 | 2.933–4.962 | 5 | 2.375 |
+| Get It Started (Jump Smokers Remix) CK Cut | 4.370 | 3.860–5.131 | 7 | 2.829 |
+| Give Me Everything (Intro - Clean) | 4.657 | 3.683–5.379 | 9 | 3.859 |
 
 These are AMP's provisional activity scores, not Mixed In Key scores or human
 ratings. Four similar EDM recordings do not establish calibration across genres.
@@ -33,7 +33,7 @@ could move a small onset across the hit threshold. Continuous peak weighting
 with amplitude-based refractory peak selection corrects this discontinuity.
 
 - Corrected maximum curve difference: **0.0006872363**.
-- Corrected maximum section-energy difference: **0.0005162274**.
+- Corrected maximum section-energy difference: **0.0005211762**.
 - Both are below **0.01**; section boundaries and section counts also matched.
 - Track energy matched the duration-weighted section mean on each recording.
 - A near-threshold rounded-LUFS unit regression accompanies this measured case.
@@ -41,7 +41,7 @@ with amplitude-based refractory peak selection corrects this discontinuity.
 ## Reproducibility and limits
 
 - Analyzer: `amp-prep-heuristic-6`, Profile v2, Windows MSVC debug build.
-- Analyzer binary SHA-256: `35a7b3d0ab55c15f7da9e6708b34ae5eada308bb0f8daabee2589d039cb7f19c`.
+- Analyzer binary SHA-256: `ada6547ed6d129a550991b1b5d4f86304bb9adcbb3fcb4cfdbc8d2b400eb4113`.
 - Rust toolchain: `1.100.1-x86_64-pc-windows-msvc`.
 - Codec: `ffmpeg version 78d2765 Copyright (c) 2000-2026 the FFmpeg developers`.
 - Local private evidence contains source identities, copied audio, preparation

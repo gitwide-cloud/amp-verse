@@ -78,6 +78,98 @@ fn chroma_change(a: &[f64; 12], b: &[f64; 12]) -> f64 {
     }
     (1. - a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>() / denominator).clamp(0., 1.)
 }
+/// Refine a coarse novelty peak using bounded, already-decoded evidence.
+/// Retains the compact energy curve; this is not a semantic section/bar label.
+fn refine_boundary(
+    channels: [&[f64]; 3],
+    spectra: &[Spectrum],
+    hz: f64,
+    at: f64,
+    radius: f64,
+    bpm: Option<f64>,
+) -> f64 {
+    let window = bpm
+        .filter(|b| b.is_finite() && *b > 0.)
+        .map_or(1., |b| (120. / b).clamp(0.5, 2.));
+    let first = ((at - radius - window).max(0.) * hz).floor() as usize;
+    let last = (((at + radius + window) * hz).ceil() as usize).min(channels[0].len());
+    if first >= last {
+        return at;
+    }
+    let mut power = vec![[0.; 3]; last - first + 1];
+    for i in first..last {
+        for band in 0..3 {
+            power[i - first + 1][band] = power[i - first][band] + channels[band][i].powi(2);
+        }
+    }
+    let spectrum_first = spectra.partition_point(|s| s.seconds < first as f64 / hz);
+    let spectrum_last = spectra.partition_point(|s| s.seconds <= last as f64 / hz);
+    let spectra = &spectra[spectrum_first..spectrum_last];
+    let mut spectral = vec![[0.; 16]; spectra.len() + 1];
+    for (i, frame) in spectra.iter().enumerate() {
+        let norm = frame.chroma.iter().sum::<f64>().max(1e-15);
+        let mut vector = [0.; 16];
+        vector[..4].copy_from_slice(&[
+            frame.brightness,
+            frame.low_weight,
+            frame.mid_weight,
+            frame.high_weight,
+        ]);
+        for (output, value) in vector[4..].iter_mut().zip(frame.chroma) {
+            *output = value / norm;
+        }
+        for (dimension, value) in vector.iter().enumerate() {
+            spectral[i + 1][dimension] = spectral[i][dimension] + value;
+        }
+    }
+    let stride = (hz * 0.05).round().max(1.) as usize;
+    let from = ((at - radius).max(0.) * hz).ceil() as usize;
+    let to = (((at + radius) * hz).floor() as usize).min(last.saturating_sub(1));
+    let mut best = at;
+    let mut strength = 0.;
+    for position in (from..=to).step_by(stride) {
+        let time = position as f64 / hz;
+        let left = ((time - window).max(0.) * hz).round() as usize;
+        let right = (((time + window) * hz).round() as usize).min(last);
+        if left < first || left >= position || position >= right {
+            continue;
+        }
+        let mut contrast = 0.;
+        for (band, weight) in [0.50, 0.30, 0.20].iter().enumerate() {
+            let before = (power[position - first][band] - power[left - first][band])
+                / (position - left) as f64;
+            let after = (power[right - first][band] - power[position - first][band])
+                / (right - position) as f64;
+            contrast += weight * (after - before).abs() / (before + after).max(1e-15);
+        }
+        let a = spectra.partition_point(|s| s.seconds < time - window);
+        let b = spectra.partition_point(|s| s.seconds < time);
+        let c = spectra.partition_point(|s| s.seconds < time + window);
+        if a < b && b < c {
+            let mut shape = 0.;
+            for dimension in 0..16 {
+                let before = (spectral[b][dimension] - spectral[a][dimension]) / (b - a) as f64;
+                let after = (spectral[c][dimension] - spectral[b][dimension]) / (c - b) as f64;
+                let weight = match dimension {
+                    0 => 0.10,
+                    1..=3 => 0.15,
+                    _ => 0.30,
+                };
+                shape += weight * (after - before).abs();
+            }
+            contrast = 0.6 * contrast + 0.4 * shape;
+        }
+        if contrast > strength + 1e-9
+            || (strength > 1e-9
+                && (contrast - strength).abs() <= 1e-9
+                && (time - at).abs() < (best - at).abs())
+        {
+            strength = contrast;
+            best = time;
+        }
+    }
+    best
+}
 /// Linear in envelope and spectrum frames; retains two-second descriptors only.
 /// A matched LUFS measurement makes the activity curve invariant to mastering gain.
 #[allow(clippy::too_many_arguments)]
@@ -113,6 +205,9 @@ pub(super) fn build_with_high(
                     .any(|v| !(0. ..=1.).contains(v))
                 || s.chroma.iter().any(|v| !v.is_finite() || *v < 0.)
         })
+        || spectra
+            .windows(2)
+            .any(|pair| pair[0].seconds > pair[1].seconds)
     {
         return None;
     }
@@ -254,6 +349,7 @@ pub(super) fn build_with_high(
             && at - boundaries.last().copied().unwrap_or(0.) >= 8.
             && duration - at >= 8.
         {
+            let at = refine_boundary([envelope, bass, high], spectra, hz, at, profile.step, bpm);
             // A beat estimate is not a verified bar/downbeat or phrase anchor.
             let at = match bpm.zip(offset) {
                 Some((b, a)) if b.is_finite() && b > 0. && a.is_finite() => {
@@ -261,7 +357,7 @@ pub(super) fn build_with_high(
                 }
                 _ => at,
             };
-            if at > 0. && at < duration {
+            if at - boundaries.last().copied().unwrap_or(0.) >= 8. && duration - at >= 8. {
                 boundaries.push(at);
             }
         }
@@ -371,6 +467,75 @@ mod tests {
         b[..7].copy_from_slice(&a[..7]);
         let harmonic_only = [vec![a; 16], vec![b; 16]].concat();
         assert!(checkerboard(&harmonic_only, 16, 4) > 0.09);
+    }
+    #[test]
+    fn fine_boundary_uses_harmonic_evidence_and_does_not_invent_changes() {
+        let constant = vec![0.1; 400];
+        assert_eq!(
+            refine_boundary([&constant; 3], &[], 100., 1.37, 0.5, None),
+            1.37
+        );
+        let spectra = (0..80)
+            .map(|i| {
+                let mut chroma = [0.; 12];
+                chroma[if i < 29 { 0 } else { 7 }] = 1.;
+                Spectrum {
+                    seconds: i as f64 * 0.05,
+                    brightness: 0.2,
+                    low_weight: 0.3,
+                    mid_weight: 0.5,
+                    high_weight: 0.2,
+                    flux: 0.,
+                    chroma,
+                }
+            })
+            .collect::<Vec<_>>();
+        let boundary = refine_boundary([&constant; 3], &spectra, 100., 2., 1., None);
+        assert!((boundary - 1.45).abs() <= 0.1, "{boundary}");
+    }
+    #[test]
+    fn section_changes_at_non_round_tempos_stay_within_one_beat() {
+        for bpm in [128., 130., 137.] {
+            let beat: f64 = 60. / bpm;
+            let first = 128. * beat;
+            let second = 256. * beat;
+            let duration = 320. * beat;
+            let start = (first * 100.).round() as usize;
+            let end = (second * 100.).round() as usize;
+            let period = (beat * 50.).round() as usize;
+            let envelope = (0..(duration * 100.).round() as usize)
+                .map(|i| {
+                    if (start..end).contains(&i) {
+                        if (i - start) % period < 3 { 1. } else { 0.03 }
+                    } else {
+                        0.10
+                    }
+                })
+                .collect::<Vec<_>>();
+            for offset in [0., beat] {
+                let (profile, _) = build(
+                    &envelope,
+                    &envelope,
+                    &[],
+                    100.,
+                    duration,
+                    -14.,
+                    Some(bpm),
+                    Some(offset),
+                )
+                .unwrap();
+                for boundary in [first, second] {
+                    assert!(
+                        profile
+                            .sections
+                            .iter()
+                            .any(|s| (s.start - boundary).abs() <= beat),
+                        "{bpm} BPM change {boundary}: {:?}",
+                        profile.sections
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn known_32_bar_sections_survive_a_one_beat_grid_offset() {

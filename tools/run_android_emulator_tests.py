@@ -69,8 +69,9 @@ def main():
         raise RuntimeError("Use a fresh test-output directory; refusing a stale passing receipt")
     for apk in (app, tests):
         subprocess.run(adb + ["install", "-r", "-t", str(apk)], check=True, timeout=120)
-    device_output = "/sdcard/Android/data/cloud.gitwide.ampverse/files/test-output"
-    subprocess.run(adb + ["shell", "mkdir", "-p", device_output], check=True, timeout=10)
+    # The Activity's getExternalFilesDir creates this as the application UID.
+    # Shell-created child directories are not writable by the app on Android 15.
+    device_output = "/sdcard/Android/data/cloud.gitwide.ampverse/files"
     instrument = ["am", "instrument", "-w", "-r", "-e", "class", args.classes,
                      "-e", "additionalTestOutputDir", device_output] + arguments + [
                          "cloud.gitwide.ampverse.test/androidx.test.runner.AndroidJUnitRunner"]
@@ -82,8 +83,12 @@ def main():
         print(output, flush=True)
         run.check_returncode()
         count = result_count(output)
-        subprocess.run(adb + ["pull", device_output, str(args.output / "device-output")],
-                       check=True, timeout=30)
+        present = subprocess.run(adb + ["shell", "test", "-d", device_output], timeout=10)
+        if present.returncode == 0:
+            subprocess.run(adb + ["pull", device_output, str(args.output / "device-output")],
+                           check=True, timeout=30)
+        elif present.returncode != 1:
+            present.check_returncode()
         receipt.write_text(json.dumps({
             "passed": True, "tests": count, "classes": args.classes,
             "device": "disposable-emulator", "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest(),
