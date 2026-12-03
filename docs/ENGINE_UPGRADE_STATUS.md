@@ -18,6 +18,11 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   Android policy calls are wired for validation.
 - Android consumes versioned offline entry/lull decisions and scores entry
   section energy instead of silently preferring the whole-track score.
+- Smart cycles preserve score ordering and shuffle only equal-cost choices.
+  Desktop outgoing-section energy is explicit runtime context, not a cloned
+  metadata override that can be hidden by the whole-track score.
+- Android retains explicit progression ordering and refreshes a waiting deck's
+  planned entry after a style/source change, including when its song is unchanged.
 
 ## Still required
 

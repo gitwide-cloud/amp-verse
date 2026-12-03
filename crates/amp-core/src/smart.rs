@@ -18,6 +18,15 @@ pub(crate) fn cost_with_entry(
     target: Option<f64>,
     entry: Option<f64>,
 ) -> f64 {
+    cost_with_sections(a, b, target, None, entry)
+}
+pub(crate) fn cost_with_sections(
+    a: &Preparation,
+    b: &Preparation,
+    target: Option<f64>,
+    exit: Option<f64>,
+    entry: Option<f64>,
+) -> f64 {
     let confidence = |p: &Preparation| {
         if p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed) {
             1.
@@ -46,7 +55,9 @@ pub(crate) fn cost_with_entry(
     amp_dj_policy::pair_cost_with_context(
         a.bpm.unwrap_or(f64::NAN),
         b.bpm.unwrap_or(f64::NAN),
-        energy(a).unwrap_or(f64::NAN),
+        exit.filter(|e| e.is_finite() && (0. ..=1.).contains(e))
+            .or_else(|| energy(a))
+            .unwrap_or(f64::NAN),
         entry
             .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
             .or_else(|| energy(b))

@@ -40,6 +40,28 @@ impl SmartCycle {
         target: Option<f64>,
         snapshot: Option<&Preparation>,
     ) -> Vec<usize> {
+        self.ranked_with_context(
+            library,
+            p,
+            tracks,
+            current,
+            target,
+            show::RankingContext {
+                preparation: snapshot,
+                outgoing_energy: None,
+            },
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn ranked_with_context(
+        &mut self,
+        library: &str,
+        p: &SmartPlaylist,
+        tracks: &[Track],
+        current: Option<usize>,
+        target: Option<f64>,
+        context: show::RankingContext<'_>,
+    ) -> Vec<usize> {
         self.bind(library, &p.id);
         let known: HashSet<_> = tracks.iter().map(show::song_id).collect();
         self.played.retain(|id| known.contains(id));
@@ -63,27 +85,33 @@ impl SmartCycle {
         let mut rules = p.clone();
         rules.recent_repeat = 0;
         rules.excluded.extend(self.failed.iter().cloned());
-        let mut ranked = show::ranked_with_snapshot(&rules, tracks, current, &[], target, snapshot);
-        ranked.retain(|i| !self.played.contains(&show::song_id(&tracks[*i])));
+        let mut ranked = show::ranked_candidates(&rules, tracks, current, &[], target, context);
+        ranked.retain(|(_, i)| !self.played.contains(&show::song_id(&tracks[*i])));
         if ranked.is_empty()
             && pool.len() == 1
             && let Some(index) = tracks.iter().position(|t| {
                 pool.contains(&show::song_id(t)) && !self.played.contains(&show::song_id(t))
             })
         {
-            ranked.push(index);
+            ranked.push((0., index));
         }
-        // Vary the best mix-compatible unplayed window, rather than always
-        // choosing the same deterministic catalog-index tie winner.
-        let window = ranked.len().min(8);
-        ranked[..window].sort_by_cached_key(|i| {
+        // Randomize only equal-cost choices. A small library must not make an
+        // energy/key/tempo mismatch beat the actual best candidate.
+        let window = ranked.first().map_or(0, |(best, _)| {
+            ranked
+                .iter()
+                .take(8)
+                .take_while(|(cost, _)| cost.total_cmp(best).is_eq())
+                .count()
+        });
+        ranked[..window].sort_by_cached_key(|(_, i)| {
             let mut hash = Sha256::new();
             hash.update(self.seed.to_le_bytes());
             hash.update(show::song_id(&tracks[*i]));
             let bytes = hash.finalize();
             u64::from_le_bytes(bytes[..8].try_into().unwrap())
         });
-        ranked
+        ranked.into_iter().map(|(_, index)| index).collect()
     }
 }
 fn entropy() -> u64 {
@@ -93,6 +121,49 @@ fn entropy() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn small_pool_keeps_energy_ranking_and_explicit_exit_context() {
+        let mut songs = tracks(3);
+        for (song, energy) in songs.iter_mut().zip([0.8, 0.2, 0.8]) {
+            song.preparation
+                .extensions
+                .insert("perceptual_energy".into(), serde_json::json!(energy));
+        }
+        let before = songs
+            .iter()
+            .map(|t| t.preparation.clone())
+            .collect::<Vec<_>>();
+        let mut p = show::Settings::default().playlists.remove(0);
+        p.target_energy = None;
+        for seed in 0..64 {
+            let mut cycle = SmartCycle::default();
+            cycle.bind("library", &p.id);
+            cycle.seed = seed;
+            assert_eq!(
+                cycle.ranked("library", &p, &songs, Some(0), None, None)[0],
+                2
+            );
+            let ranked = cycle.ranked_with_context(
+                "library",
+                &p,
+                &songs,
+                Some(0),
+                None,
+                show::RankingContext {
+                    preparation: Some(&songs[0].preparation),
+                    outgoing_energy: Some(0.2),
+                },
+            );
+            assert_eq!(ranked[0], 1);
+        }
+        assert_eq!(
+            songs
+                .iter()
+                .map(|t| t.preparation.clone())
+                .collect::<Vec<_>>(),
+            before
+        );
+    }
     fn tracks(n: usize) -> Vec<Track> {
         (0..n)
             .map(|i| Track {

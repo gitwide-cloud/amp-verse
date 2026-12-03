@@ -478,6 +478,11 @@ pub fn choose_with_snapshot(
         .get(alternate.min(ranked.len().saturating_sub(1)))
         .copied()
 }
+#[derive(Clone, Copy, Default)]
+pub struct RankingContext<'a> {
+    pub preparation: Option<&'a Preparation>,
+    pub outgoing_energy: Option<f64>,
+}
 pub fn ranked_with_snapshot(
     p: &SmartPlaylist,
     tracks: &[Track],
@@ -486,7 +491,32 @@ pub fn ranked_with_snapshot(
     target: Option<f64>,
     snapshot: Option<&Preparation>,
 ) -> Vec<usize> {
-    let playing = snapshot.or_else(|| current.and_then(|i| tracks.get(i)).map(|t| &t.preparation));
+    ranked_candidates(
+        p,
+        tracks,
+        current,
+        recent,
+        target,
+        RankingContext {
+            preparation: snapshot,
+            outgoing_energy: None,
+        },
+    )
+    .into_iter()
+    .map(|(_, index)| index)
+    .collect()
+}
+pub(crate) fn ranked_candidates(
+    p: &SmartPlaylist,
+    tracks: &[Track],
+    current: Option<usize>,
+    recent: &[String],
+    target: Option<f64>,
+    context: RankingContext<'_>,
+) -> Vec<(f64, usize)> {
+    let playing = context
+        .preparation
+        .or_else(|| current.and_then(|i| tracks.get(i)).map(|t| &t.preparation));
     let mut candidates: Vec<_> = tracks
         .iter()
         .enumerate()
@@ -508,7 +538,13 @@ pub fn ranked_with_snapshot(
     } else if p.fallback == Fallback::Stop {
         return Vec::new();
     }
-    let wanted = target.or(p.target_energy).or(playing.and_then(energy));
+    let wanted = target
+        .or(p.target_energy)
+        .or(context
+            .outgoing_energy
+            .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
+            .map(|e| 1. + 9. * e))
+        .or(playing.and_then(energy));
     let score = |t: &Track| {
         let prepared = &t.preparation;
         let entry = if p.style == Style::Hype {
@@ -540,7 +576,15 @@ pub fn ranked_with_snapshot(
                 (Some(a), Some(b)) => (a - b).abs(),
                 _ => 3.,
             },
-            |p| crate::smart::cost_with_entry(p, prepared, wanted.map(|e| (e - 1.) / 9.), entry),
+            |p| {
+                crate::smart::cost_with_sections(
+                    p,
+                    prepared,
+                    wanted.map(|e| (e - 1.) / 9.),
+                    context.outgoing_energy,
+                    entry,
+                )
+            },
         ) - if p.preferred.contains(&song_id(t)) {
             0.25
         } else {
@@ -549,7 +593,7 @@ pub fn ranked_with_snapshot(
     };
     let mut scored: Vec<_> = candidates.iter().map(|(i, t)| (score(t), *i)).collect();
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, i)| i).collect()
+    scored
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Progression {

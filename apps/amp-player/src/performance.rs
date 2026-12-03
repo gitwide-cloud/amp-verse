@@ -964,10 +964,6 @@ impl Player {
             let mut snapshot = self
                 .loaded_track(self.active_deck())
                 .map(|t| t.preparation.clone());
-            if let (Some(p), Some(energy)) = (&mut snapshot, self.exit_energy()) {
-                p.extensions
-                    .insert("energy".into(), serde_json::json!(energy));
-            }
             if let (Some(snapshot), Some(audio)) = (&mut snapshot, &self.audio) {
                 let active = self.active_deck();
                 let available = audio.controls.key_lock_available[active].load(Relaxed);
@@ -982,13 +978,17 @@ impl Player {
                     .extensions
                     .insert("runtime_rank_next_key_lock".into(), json!(available));
             }
-            let ranked = self.run.smart_cycle.ranked(
+            let outgoing_energy = self.exit_energy();
+            let ranked = self.run.smart_cycle.ranked_with_context(
                 &self.root.to_string_lossy(),
                 &p,
                 tracks,
                 current,
                 target,
-                snapshot.as_ref(),
+                show::RankingContext {
+                    preparation: snapshot.as_ref(),
+                    outgoing_energy,
+                },
             );
             let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
             let wants_mashup = self.run.force_mashup
