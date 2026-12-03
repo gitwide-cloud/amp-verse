@@ -69,12 +69,6 @@ jobs:
         run: |
           python tools/setup_ci_ffmpeg.py --self-test
           python tools/setup_ci_ffmpeg.py
-      - name: Prepare verified official Lab URL-import dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python tools/test_setup_lab_youtube.py
-          python tools/setup_lab_youtube.py --dest test-output/lab-tools
       - run: python tools/test_engine_release_metadata.py
       - run: python tools/test_stem_cuda_module.py
       - uses: actions/setup-node@v4
@@ -168,22 +162,17 @@ jobs:
       - name: Verify sampler clip export with real codecs
         if: runner.os == 'Linux'
         run: cargo test -p amp-player --bin amp-player sample_editor::tests::clip_export_preserves_source_and_respects_selection -- --ignored
-      - name: Verify Lab URL import with local downloader and real codecs
+      - name: Verify local MP3 import and source preservation
         if: runner.os == 'Linux'
         run: |
           mkdir -p test-output/lab-import
-          rustc tools/lab_youtube_fixture.rs -o test-output/lab-import/yt-dlp-fixture
-          ffmpeg -n -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=2 test-output/lab-import/fixture.wav
-          ffmpeg -n -hide_banner -loglevel error -i test-output/lab-import/fixture.wav -c:a libmp3lame -b:a 256k test-output/lab-import/loaded.mp3
-          AMP_LAB_TOOLS="$PWD/test-output/lab-tools" AMP_LAB_YOUTUBE_FIXTURE="$PWD/test-output/lab-import/yt-dlp-fixture" cargo test -p amp-player --bin amp-player lab_youtube::tests::local_pipeline -- --ignored --test-threads=1
-          AMP_LAB_LOADED_MP3="$PWD/test-output/lab-import/loaded.mp3" cargo test -p amp-player --bin amp-player lab_editor::tests::downloaded_mp3 -- --ignored
+          ffmpeg -n -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=2 -c:a libmp3lame -b:a 256k test-output/lab-import/loaded.mp3
+          AMP_LAB_LOADED_MP3="$PWD/test-output/lab-import/loaded.mp3" cargo test -p amp-player --bin amp-player lab_editor::tests::local_mp3 -- --ignored
       - name: Verify Lab processing, clip categories and metadata failure recovery
         run: |
           cargo test -p amp-player --bin amp-player lab_audio::render_tests::lab_processing_render_eq_changes_audio_and_cancel_preserves_source_and_destination --locked -- --ignored --exact --test-threads=1
           cargo test -p amp-player --bin amp-player lab_audio::render_tests::clip_export_records_categories_without_copying_source_timeline --locked -- --ignored --exact --test-threads=1
           cargo test -p amp-player --bin amp-player lab_audio::render_tests::exported_mp3_remains_a_clip_when_portable_metadata_cannot_be_written --locked -- --ignored --exact --test-threads=1
-      - name: Verify Suno import publication and Lab decoding with real codecs
-        run: cargo test -p amp-player --bin amp-player lab_youtube::suno::tests::local_codec_import -- --ignored --test-threads=1
       - run: cargo build --workspace --release --locked
       - name: Verify native desktop and server update, restart, rollback and cleanup
         run: python tools/smoke_in_app_update.py --helper target/release/amp-update${{ matrix.suffix }} --server-helper target/release/amp-server-update${{ matrix.suffix }} --server target/release/amp-cast${{ matrix.suffix }}
@@ -280,16 +269,6 @@ jobs:
         with:
           name: amp-plugin-example-${{ runner.os }}-${{ github.sha }}
           path: plugin-dist/
-      - name: Package official AMP Lab YouTube tools
-        shell: bash
-        run: |
-          mkdir -p dist/tools
-          cp -r test-output/lab-tools dist/tools/lab-youtube
-      - name: Include Lab tool recovery setup
-        shell: bash
-        run: |
-          mkdir -p dist/setup
-          cp tools/setup_lab_youtube.py dist/setup/
       - name: Include canonical updater and legacy installer compatibility
         if: runner.os == 'Windows'
         shell: bash
@@ -441,7 +420,7 @@ jobs:
           cd packages
           # Artifact storage strips executable bits. Restore them before making
           # Linux ZIPs so the updater can restart the newly installed binaries.
-          find . -type f \( -name amp-player -o -name amp-update -o -name amp-server-update -o -name amp-cast -o -name amp-prepare -o -name amp-stem-worker -o -name amp-engine -o -name amp-engine-linux-x86_64 -o -name deno -o -name yt-dlp \) -exec chmod +x {} +
+          find . -type f \( -name amp-player -o -name amp-update -o -name amp-server-update -o -name amp-cast -o -name amp-prepare -o -name amp-stem-worker -o -name amp-engine -o -name amp-engine-linux-x86_64 \) -exec chmod +x {} +
           for dir in amp-verse-*; do (cd "$dir" && zip -r "../$dir.zip" .); done
           for dir in amp-analysis-engine-*; do (cd "$dir" && zip -r "../$dir-${GITHUB_REF_NAME}.zip" .); done
           cp amp-analysis-engine-Windows/amp-engine-windows-x86_64.exe* .

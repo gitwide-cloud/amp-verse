@@ -353,7 +353,7 @@ impl Editor {
     }
 }
 fn command(name: &str) -> Command {
-    crate::lab_youtube::audio_command(name)
+    amp_core::command(name)
 }
 pub(super) fn duration(p: &Path) -> Result<f64, String> {
     let o = command("ffprobe")
@@ -886,7 +886,7 @@ mod tests {
     }
     #[test]
     #[ignore = "requires AMP_LAB_LOADED_MP3 and FFmpeg; real Lab open pipeline"]
-    fn downloaded_mp3_loads_waveform_and_keeps_source() {
+    fn local_mp3_loads_waveform_and_keeps_source() {
         let path = PathBuf::from(std::env::var_os("AMP_LAB_LOADED_MP3").unwrap());
         let bytes = std::fs::read(&path).unwrap();
         let mut editor = Editor::default();

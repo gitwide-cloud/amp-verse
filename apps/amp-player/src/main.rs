@@ -35,7 +35,6 @@ mod key_lock;
 mod lab;
 mod lab_audio;
 mod lab_editor;
-mod lab_youtube;
 mod library_cache;
 mod library_organizer;
 mod live_mix;

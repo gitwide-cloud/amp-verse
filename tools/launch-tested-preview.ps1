@@ -38,7 +38,6 @@ $values = @{
     AMP_DOCUMENTS_DIR=(Join-Path $profile 'Documents');
     AMP_CONTROL_BIND='127.0.0.1:8790'; AMP_CAST_ADDRESS='127.0.0.1:8787';
     AMP_CAST_BIND='127.0.0.1:8787'; AMP_CAST_CONFIG_DIR=(Join-Path $profile 'settings\cast-host');
-    AMP_LAB_TOOLS=(Join-Path $app 'tools\lab-youtube');
     AMP_STEM_PYTHON=(Join-Path $app 'addons\stems\Scripts\python.exe')
 }
 # Some legacy preference/index readers derive AppData from USERPROFILE rather

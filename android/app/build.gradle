@@ -53,7 +53,6 @@ dependencies {
     fullImplementation 'com.google.android.gms:play-services-cast-framework:22.3.0'
     implementation 'androidx.appcompat:appcompat:1.7.1'
     fullImplementation 'dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9'
-    fullImplementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
     implementation 'androidx.media3:media3-exoplayer:1.8.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.8.1'
     implementation 'androidx.media3:media3-datasource-okhttp:1.8.1'

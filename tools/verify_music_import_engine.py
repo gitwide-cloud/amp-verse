@@ -20,21 +20,19 @@ def main():
     os.chdir(root)
     work = root / "test-output/music-import-engine"
     work.mkdir(parents=True, exist_ok=True)
-    fixture = work / ("yt-dlp-fixture.exe" if os.name == "nt" else "yt-dlp-fixture")
-    run(["rustc", "tools/lab_youtube_fixture.rs", "-o", str(fixture)])
+    source = work / "fixture.mp3"
     run(["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-         "sine=frequency=440:duration=2", str(work / "fixture.wav")])
-    env = dict(os.environ, AMP_LAB_TOOLS=str(root / "test-output/lab-tools"),
-               AMP_LAB_YOUTUBE_FIXTURE=str(fixture))
+         "sine=frequency=440:duration=2", "-c:a", "libmp3lame", "-b:a", "256k", str(source)])
+    env = dict(os.environ, AMP_LAB_LOADED_MP3=str(source))
     base = ["cargo", "test", "--locked", "-p", "amp-player", "--bin", "amp-player"]
-    run(base + ["lab_youtube::", "--", "--test-threads=1"], env, True)
-    run(base + ["lab_youtube::tests::local_", "--", "--ignored", "--test-threads=1"], env, True)
-    run(base + ["lab_youtube::suno::tests::local_codec_import", "--", "--ignored", "--test-threads=1"], env, True)
+    run(base + ["lab_editor::tests::", "--", "--test-threads=1"], env, True)
+    run(base + ["lab_editor::tests::local_mp3", "--", "--ignored", "--test-threads=1"], env, True)
+    run(base + ["lab_editor::tests::ffmpeg_export_smoke", "--", "--ignored", "--test-threads=1"], env, True)
     (work / "proof.json").write_text(json.dumps({
         "source_commit": os.environ.get("GITHUB_SHA", "local"), "platform": sys.platform,
-        "source": "generated sine audio and explicit fake extractors",
-        "passed": ["source routing and identity", "real MP3 decode and metadata",
-                   "cancellation and collision preservation", "Suno codec and publication"],
+        "source": "generated local sine audio",
+        "passed": ["local MP3 decode and source preservation", "waveform and trim controls",
+                   "unsaved edit protection", "real codec export"],
         "live_music_services_tested": False,
     }, indent=2) + "\n", encoding="utf-8")
 
