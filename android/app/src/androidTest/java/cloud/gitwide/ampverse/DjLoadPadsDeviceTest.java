@@ -34,6 +34,7 @@ public class DjLoadPadsDeviceTest {
                 assertTrue(panel.findViewWithTag("dj-mix-style-Steady").performClick());assertEquals("Steady",e.mixStyle());
                 // A new source must use its own rules, not the previous session override.
                 assertTrue(e.queue(Arrays.asList(low,high),rules));assertEquals("Chill",e.mixStyle());
+                assertTrue(e.queue(Arrays.asList(high,low,high),rules));java.lang.reflect.Field cursor=DjEngine.class.getDeclaredField("nextAuto");cursor.setAccessible(true);cursor.setInt(e,1);e.mixStyle("Hype");plan.invoke(e,0,1);assertEquals("Keep the played prefix when a song occurs again later",high,e.autoQueue.get(0));assertEquals(high,e.autoQueue.get(1));assertEquals(low,e.autoQueue.get(2));
                 e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();
             }catch(Exception error){throw new AssertionError(error);}});
         }finally{details.edit().remove(current.mediaId+":energy").remove(low.mediaId+":energy").remove(high.mediaId+":energy").commit();}

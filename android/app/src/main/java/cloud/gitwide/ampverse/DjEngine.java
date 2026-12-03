@@ -84,7 +84,7 @@ final class DjEngine {
         List<MediaItem> pending=new ArrayList<>(autoQueue.subList(nextAuto,autoQueue.size()));
         pending.removeIf(item->requests.contains(item.mediaId));
         MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,autoRules,Collections.emptyList());
-        if(next!=null){autoQueue.remove(next);autoQueue.add(nextAuto,next);}
+        if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
     }
     private boolean autoStreamed;
     String playlistName(){if(autoSource.isEmpty())return "";String name=autoRules.optString("name","").trim();JSONObject envelope=autoRules.optJSONObject("_sync_envelope");if(name.isEmpty()&&envelope!=null){JSONObject document=envelope.optJSONObject("document");if(document!=null)name=document.optString("name","").trim();}return name.isEmpty()?"Playlist":name;}
