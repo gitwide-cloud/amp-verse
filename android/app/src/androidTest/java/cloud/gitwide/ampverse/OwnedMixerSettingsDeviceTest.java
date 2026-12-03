@@ -54,9 +54,10 @@ public final class OwnedMixerSettingsDeviceTest {
           &&expected.get().equals(notices[0].getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
     });}catch(AssertionError failure){
       StringBuilder observed=new StringBuilder();
-      for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications())
-        observed.append(" id=").append(notice.getId()).append(" flags=").append(notice.getNotification().flags)
-            .append(" token=").append(notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
+      for(android.service.notification.StatusBarNotification notice:manager.getActiveNotifications()){
+        android.media.session.MediaSession.Token token=notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION);
+        observed.append(" id=").append(notice.getId()).append(" flags=").append(notice.getNotification().flags).append(" token=").append(token);
+      }
       throw new AssertionError("Expected foreground notification source="+expectedId+" token="+expected.get()+"; observed"+observed,failure);
     }
     android.media.session.MediaController controller=new android.media.session.MediaController(context,expected.get());
