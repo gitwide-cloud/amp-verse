@@ -102,6 +102,14 @@ final class PhoneMasterBroadcast implements AutoCloseable {
           // Native pipe/codec startup may take seconds; export only current audio once ready.
           encoder.prepare();
           if (job.cancelled.get()) break;
+          // A guarded reconnect is control traffic, not part of the live PCM deadline.
+          // Keep rendering locally and attach fresh capture only after the owner is ready.
+          if (job.session.state() == PhoneLiveSession.State.RECONNECTING) {
+            if (!job.eligible.getAsBoolean())
+              throw new PhoneLiveSession.Rejected("Source changed during reconnect");
+            job.session.resume();
+          }
+          if (job.cancelled.get()) break;
           mixer.fanout(queue);
           encoder.encode(
               queue,
@@ -118,10 +126,6 @@ final class PhoneMasterBroadcast implements AutoCloseable {
                     throw new PhoneLiveSession.Rejected(
                         "Playback source changed during preparation");
                   job.session.begin();
-                } else if (job.session.state() == PhoneLiveSession.State.RECONNECTING) {
-                  if (!job.eligible.getAsBoolean())
-                    throw new PhoneLiveSession.Rejected("Source changed during reconnect");
-                  job.session.resume();
                 }
                 job.session.send(packet, count);
                 synchronized(PhoneMasterBroadcast.this){if(current==job&&!job.cancelled.get())onAir(true); }

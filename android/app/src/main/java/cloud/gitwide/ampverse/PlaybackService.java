@@ -13,6 +13,11 @@ import androidx.media3.session.MediaSessionService;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
+    private final java.util.Map<String,Integer> notificationIds=new java.util.HashMap<>();
+    synchronized int mediaNotificationId(MediaSession source){
+        // Player and deck sessions must never replace/cancel each other's notification.
+        return notificationIds.computeIfAbsent(source.getId(),id->1001+notificationIds.size());
+    }
     private static volatile PlaybackService instance;
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
@@ -146,6 +151,8 @@ public final class PlaybackService extends MediaSessionService {
     };
     @Override public void onCreate() {
         super.onCreate();
+        setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationIdProvider(this::mediaNotificationId).build());
         instance=this;
         // Candidate cutover stays off until sampler, scratch and handset acceptance pass.
         if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))ownedOutput=new OwnedAudioOutput();
