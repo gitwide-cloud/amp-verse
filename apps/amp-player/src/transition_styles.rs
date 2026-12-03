@@ -32,6 +32,17 @@ impl Style {
         }
     }
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Attempt {
+    pub style: Style,
+    pub reason: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Decision {
+    pub chosen: Option<Style>,
+    pub skipped: Vec<Attempt>,
+    pub reason: String,
+}
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -66,18 +77,52 @@ impl Default for Settings {
 }
 impl Settings {
     /// Rhythmic tricks need measured timing, not a fictional 120 BPM fallback.
-    /// Missing/uncertain analysis falls back to the ordinary blend; saved choices stay intact.
+    /// Missing timing can select an enabled time-based effect; saved choices stay intact.
     pub fn pick_for_pair(
         self,
         completed: u32,
         outgoing: &amp_core::Preparation,
         incoming: &amp_core::Preparation,
     ) -> Option<Style> {
-        let chosen = self.pick(completed)?;
-        if matches!(
-            chosen,
-            Style::Scratch | Style::Stutter | Style::LoopBuild | Style::Beatmatch
-        ) {
+        self.decide_for_pair(completed, outgoing, incoming, |_| Ok(()))
+            .chosen
+    }
+    /// Try only enabled techniques on the requested Nth handoff. Every rejection
+    /// is observable; timing uncertainty must never become a fabricated grid.
+    pub fn decide_for_pair(
+        self,
+        completed: u32,
+        outgoing: &amp_core::Preparation,
+        incoming: &amp_core::Preparation,
+        permit: impl Fn(Style) -> Result<(), String>,
+    ) -> Decision {
+        let Some(preferred) = self.pick(completed) else {
+            let reason = if !self.enabled {
+                "Effects disabled".into()
+            } else if self.style == Style::Fade {
+                "Clean fade selected".into()
+            } else if !(1..=12).contains(&self.every) {
+                "Effect spacing is invalid".into()
+            } else if !completed.wrapping_add(1).is_multiple_of(self.every) {
+                format!(
+                    "Effect spacing: mix {} is not every {} mixes",
+                    completed.wrapping_add(1),
+                    self.every
+                )
+            } else {
+                "No selected technique is enabled".into()
+            };
+            return Decision {
+                reason,
+                ..Default::default()
+            };
+        };
+        let mut options = self.enabled_styles();
+        if let Some(index) = options.iter().position(|s| *s == preferred) {
+            options.rotate_left(index);
+        }
+        let mut decision = Decision::default();
+        for chosen in options {
             let timed = |p: &amp_core::Preparation| {
                 amp_core::mix_schedule::timing_reliable(p)
                     && p.bpm
@@ -88,11 +133,35 @@ impl Settings {
                             .as_ref()
                             .is_none_or(|a| a.reviewed || a.tempo_confidence >= 0.5))
             };
-            if !timed(outgoing) || !timed(incoming) {
-                return None;
+            let beat_synced = matches!(
+                chosen,
+                Style::Scratch
+                    | Style::Stutter
+                    | Style::LoopBuild
+                    | Style::Beatmatch
+                    | Style::BassSwap
+            );
+            let reason = if beat_synced && !timed(outgoing) {
+                Err("Outgoing grid is not reliable".into())
+            } else if beat_synced && chosen != Style::BassSwap && !timed(incoming) {
+                Err("Incoming grid is not reliable".into())
+            } else {
+                permit(chosen)
+            };
+            match reason {
+                Ok(()) => {
+                    decision.chosen = Some(chosen);
+                    decision.reason = format!("{} selected", chosen.label());
+                    return decision;
+                }
+                Err(reason) => decision.skipped.push(Attempt {
+                    style: chosen,
+                    reason,
+                }),
             }
         }
-        Some(chosen)
+        decision.reason = "No enabled technique can run safely; clean fade selected".into();
+        decision
     }
     pub fn pick(self, completed: u32) -> Option<Style> {
         if !self.enabled
@@ -101,6 +170,17 @@ impl Settings {
         {
             return None;
         }
+        let enabled = self.enabled_styles();
+        match self.style {
+            Style::Fade => None,
+            Style::Variety if !enabled.is_empty() => {
+                Some(enabled[(completed / self.every) as usize % enabled.len()])
+            }
+            Style::Variety => None,
+            style => enabled.contains(&style).then_some(style),
+        }
+    }
+    fn enabled_styles(self) -> Vec<Style> {
         let all = [
             Style::Scratch,
             Style::Stutter,
@@ -123,14 +203,7 @@ impl Settings {
         if self.mashup {
             enabled.push(Style::Mashup);
         }
-        match self.style {
-            Style::Fade => None,
-            Style::Variety if !enabled.is_empty() => {
-                Some(enabled[(completed / self.every) as usize % enabled.len()])
-            }
-            Style::Variety => None,
-            style => enabled.contains(&style).then_some(style),
-        }
+        enabled
     }
 }
 pub fn load() -> Settings {
@@ -160,10 +233,78 @@ pub fn save(settings: Settings) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn every_mix_uses_an_enabled_technique_and_unknown_grids_use_time_effects() {
+        let settings = Settings {
+            every: 1,
+            ..Default::default()
+        };
+        let reviewed = amp_core::Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            manual_override: true,
+            ..Default::default()
+        };
+        let unknown = amp_core::Preparation::default();
+        for completed in 0..10 {
+            assert!(
+                settings
+                    .decide_for_pair(completed, &reviewed, &reviewed, |_| Ok(()))
+                    .chosen
+                    .is_some()
+            );
+            let decision = settings.decide_for_pair(completed, &unknown, &unknown, |_| Ok(()));
+            assert!(matches!(
+                decision.chosen,
+                Some(Style::Brake | Style::Filter)
+            ));
+            assert!(
+                decision
+                    .skipped
+                    .iter()
+                    .all(|attempt| attempt.reason.contains("grid"))
+            );
+        }
+    }
+    #[test]
+    fn unavailable_scratch_tries_only_enabled_alternatives_and_keeps_spacing() {
+        let mut settings = Settings {
+            every: 3,
+            techniques: [true, false, false, true, false, false],
+            ..Default::default()
+        };
+        let reviewed = amp_core::Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            manual_override: true,
+            ..Default::default()
+        };
+        let permit = |style| {
+            if style == Style::Scratch {
+                Err("Drum stems are not ready".into())
+            } else {
+                Ok(())
+            }
+        };
+        for completed in 0..10 {
+            let decision = settings.decide_for_pair(completed, &reviewed, &reviewed, permit);
+            assert_eq!(decision.chosen.is_some(), (completed + 1) % 3 == 0);
+            if decision.chosen.is_some() {
+                assert_eq!(decision.chosen, Some(Style::Filter));
+            }
+        }
+        settings.techniques[3] = false;
+        let decision = settings.decide_for_pair(2, &reviewed, &reviewed, permit);
+        assert!(decision.chosen.is_none());
+        assert_eq!(decision.skipped.len(), 1);
+        assert_eq!(decision.skipped[0].style, Style::Scratch);
+        assert_eq!(decision.skipped[0].reason, "Drum stems are not ready");
+    }
+    #[test]
     fn rhythmic_effects_require_both_grids_without_changing_preferences() {
         let mut settings = Settings {
             style: Style::Stutter,
             every: 2,
+            techniques: [false, true, false, false, false, false],
             ..Default::default()
         };
         let unknown = amp_core::Preparation::default();
@@ -208,6 +349,7 @@ mod tests {
         assert_eq!(settings.pick_for_pair(1, &prepared, &prepared), None);
         assert_eq!(settings.pick(1), Some(Style::Stutter));
         settings.style = Style::Filter;
+        settings.techniques[3] = true;
         assert_eq!(
             settings.pick_for_pair(1, &unknown, &unknown),
             Some(Style::Filter)

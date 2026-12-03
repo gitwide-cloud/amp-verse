@@ -3179,12 +3179,12 @@ impl Engine {
             grid,
         })
     }
-    pub fn scratch_crossfade(
+    pub fn scratch_plan(
         &self,
         seconds: f32,
         mut grid: crate::mix_schedule::Grid,
         beat: f32,
-    ) -> Result<(), String> {
+    ) -> Result<crate::mix_schedule::Grid, String> {
         let incoming = self.controls.pair_indices()[usize::from(self.fader() < 0.5)];
         let outgoing = self.controls.other(incoming);
         if !seconds.is_finite()
@@ -3228,13 +3228,24 @@ impl Engine {
         {
             return Err("Not enough audio for a scratch-in".into());
         }
+        Ok(grid)
+    }
+    pub fn scratch_crossfade(
+        &self,
+        seconds: f32,
+        grid: crate::mix_schedule::Grid,
+        beat: f32,
+    ) -> Result<(), String> {
+        let grid = self.scratch_plan(seconds, grid, beat)?;
+        let incoming = self.controls.pair_indices()[usize::from(self.fader() < 0.5)];
         self.send(Command::ScratchFade {
             to: (incoming % 2) as f32,
-            seconds,
+            seconds: seconds.min(beat),
             beat,
             grid,
         })
     }
+
     pub fn scheduled_crossfade(
         &self,
         seconds: f32,
