@@ -68,8 +68,15 @@ pub fn nudge(p: &mut Preparation, delta: f64) -> Result<(), String> {
     p.beat_offset = p.beat_offset.map(|v| (v + delta).rem_euclid(period));
     for key in ["mix_bar_anchor", "mix_phrase_anchor"] {
         if let Some(v) = p.extensions.get(key).and_then(|v| v.as_f64()) {
-            p.extensions
-                .insert(key.into(), serde_json::json!((v + delta).max(0.)));
+            let shifted = v + delta;
+            // Keep a nonnegative anchor on the same 4/4 bar phase. Clamping it
+            // to zero would disagree with the wrapped beat phase after a nudge.
+            let anchor = if shifted < 0. {
+                shifted.rem_euclid(4. * period)
+            } else {
+                shifted
+            };
+            p.extensions.insert(key.into(), serde_json::json!(anchor));
         }
     }
     changed(p);
@@ -178,6 +185,19 @@ mod tests {
             };
             assert!(approve(&Preparation::default(), &p).is_err());
         }
+    }
+    #[test]
+    fn negative_nudge_at_start_keeps_bar_and_beat_phase_aligned() {
+        let mut p = Preparation {
+            bpm: Some(120.),
+            ..Default::default()
+        };
+        set_bar_one(&mut p, 0.).unwrap();
+        nudge(&mut p, -0.001).unwrap();
+        let anchor = p.extensions["mix_bar_anchor"].as_f64().unwrap();
+        assert!((anchor - 1.999).abs() < 1e-9);
+        assert!((anchor.rem_euclid(0.5) - p.beat_offset.unwrap()).abs() < 1e-9);
+        assert!(click(anchor + 0.0001, 120., anchor).abs() > 0.1);
     }
     #[test]
     fn click_uses_source_grid_and_bar_accent() {

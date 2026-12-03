@@ -68,7 +68,7 @@ mod tests {
             preparation::load(&dir.path().join("one.wav")).unwrap(),
             before
         );
-        editor.save(&mut library).unwrap();
+        editor.save(dir.path(), &mut library).unwrap();
         let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
         assert_eq!(grid_review::status(&saved), grid_review::Status::Reviewed);
         assert_eq!(saved.manual_cues, before.manual_cues);
@@ -94,7 +94,7 @@ mod tests {
         preparation::save(dir.path(), Path::new("one.wav"), &other).unwrap();
         grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
         editor.dirty = true;
-        assert!(editor.save(&mut library).is_err());
+        assert!(editor.save(dir.path(), &mut library).is_err());
         assert!(editor.dirty);
         assert_eq!(
             preparation::load(&dir.path().join("one.wav"))
@@ -115,6 +115,55 @@ mod tests {
             editor.draft.extensions["mix_bar_anchor"],
             serde_json::json!(3.)
         );
+    }
+    #[test]
+    fn opening_after_another_clients_save_uses_the_fresh_grid() {
+        let (dir, mut library, mut editor) = fixture();
+        let mut fresh = editor.original.clone();
+        grid_review::tempo(&mut fresh, 128.).unwrap();
+        grid_review::set_bar_one(&mut fresh, 6.).unwrap();
+        preparation::save(dir.path(), Path::new("one.wav"), &fresh).unwrap();
+        editor.select(dir.path(), &library.tracks[0], vec![]);
+        assert_eq!(editor.draft.bpm, Some(128.));
+        assert_eq!(
+            editor.draft.extensions["mix_bar_anchor"],
+            serde_json::json!(6.)
+        );
+        editor.save(dir.path(), &mut library).unwrap();
+        let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
+        assert_eq!(saved.bpm, Some(128.));
+        assert_eq!(saved.extensions["mix_bar_anchor"], serde_json::json!(6.));
+    }
+    #[test]
+    fn switching_libraries_cannot_write_the_previous_songs_grid() {
+        let (dir, _, mut editor) = fixture();
+        let (other, mut other_library, _) = fixture();
+        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
+        let other_before = other_library.tracks[0].preparation.clone();
+        grid_review::set_bar_one(&mut editor.draft, 9.).unwrap();
+        assert!(editor.save(other.path(), &mut other_library).is_err());
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav")).unwrap(),
+            before
+        );
+        assert_eq!(other_library.tracks[0].preparation, other_before);
+    }
+    #[test]
+    fn playlist_navigation_skips_missing_entries() {
+        let (_, mut library, mut editor) = fixture();
+        let mut next = library.tracks[0].clone();
+        next.path = "three.wav".into();
+        library.tracks.push(next);
+        editor.batch = vec!["one.wav".into(), "missing.wav".into(), "three.wav".into()];
+        assert_eq!(
+            editor.neighbor(&library, 0, true).unwrap().path,
+            Path::new("three.wav")
+        );
+        assert_eq!(
+            editor.neighbor(&library, 2, false).unwrap().path,
+            Path::new("one.wav")
+        );
+        assert!(editor.neighbor(&library, 2, true).is_none());
     }
 }
 impl Editor {
@@ -142,7 +191,21 @@ impl Editor {
                 self.relative = relative;
                 self.path = track.path.clone();
                 self.title = track.title.clone();
-                self.draft = track.preparation.clone();
+                // The scan may be older than another client's saved correction.
+                // Its revision and editable fields must describe the same snapshot.
+                self.draft = original.clone();
+                if revision.is_none() {
+                    self.draft.bpm = track.preparation.bpm;
+                    self.draft.beat_offset = track.preparation.beat_offset;
+                }
+                for key in ["audio_properties", "embedded_tags", "embedded_genres"] {
+                    if let Some(value) = track.preparation.extensions.get(key) {
+                        self.draft
+                            .extensions
+                            .entry(key.into())
+                            .or_insert_with(|| value.clone());
+                    }
+                }
                 self.original = original;
                 self.saved_revision = revision;
                 self.batch = batch;
@@ -161,6 +224,16 @@ impl Editor {
     }
     pub fn stop(&mut self) {
         self.audio = None;
+    }
+    fn neighbor<'a>(&self, library: &'a Library, index: usize, forward: bool) -> Option<&'a Track> {
+        let indices: Box<dyn Iterator<Item = usize>> = if forward {
+            Box::new(index + 1..self.batch.len())
+        } else {
+            Box::new((0..index).rev())
+        };
+        indices
+            .filter_map(|i| library.tracks.iter().find(|t| t.path == self.batch[i]))
+            .next()
     }
     fn duration(&self) -> f64 {
         self.draft
@@ -197,7 +270,10 @@ impl Editor {
         }
         Ok(())
     }
-    fn save(&mut self, library: &mut Library) -> Result<(), String> {
+    fn save(&mut self, root: &Path, library: &mut Library) -> Result<(), String> {
+        if root != self.root {
+            return Err("Return to this song's Library before saving its grid".into());
+        }
         let approved = grid_review::approve(&self.original, &self.draft)?;
         preparation::save_if_unchanged(
             &self.owner,
@@ -218,13 +294,34 @@ impl Editor {
         self.status = "Grid reviewed and saved. Cues and other preparation kept; playing decks are unchanged.".into();
         Ok(())
     }
-    pub fn show(&mut self, ctx: &egui::Context, library: Option<&mut Library>, blocked: bool) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        library: Option<&mut Library>,
+        blocked: bool,
+    ) {
         if !self.open {
             self.stop();
             return;
         }
         if blocked {
             self.stop();
+        }
+        if root != self.root && !self.path.as_os_str().is_empty() {
+            self.stop();
+            egui::Window::new("Review beat grid")
+                .open(&mut self.open)
+                .show(ctx, |ui| {
+                    ui.label("This grid belongs to another Library. Return there to keep editing.");
+                    if ui.button("Discard grid draft and close").clicked() {
+                        self.dirty = false;
+                    }
+                });
+            if !self.dirty {
+                self.open = false;
+            }
+            return;
         }
         if self.path.as_os_str().is_empty() {
             egui::Window::new("Review beat grid")
@@ -270,7 +367,7 @@ impl Editor {
                             .add_enabled(i > 0 && !self.dirty, egui::Button::new("Previous song"))
                             .clicked()
                         {
-                            next = self.batch.get(i - 1).cloned();
+                            next = Some((i, false));
                         }
                         if ui
                             .add_enabled(
@@ -279,7 +376,7 @@ impl Editor {
                             )
                             .clicked()
                         {
-                            next = self.batch.get(i + 1).cloned();
+                            next = Some((i, true));
                         }
                     }
                 });
@@ -456,13 +553,15 @@ impl Editor {
             self.taps.clear();
         }
         if let Some(library) = library {
-            if save && let Err(e) = self.save(library) {
+            if save && let Err(e) = self.save(root, library) {
                 self.status = format!("{e}. Your grid changes are still here.");
             }
-            if let Some(path) = next
-                && let Some(track) = library.tracks.iter().find(|t| t.path == path)
-            {
-                self.select(&self.root.clone(), track, self.batch.clone());
+            if let Some((i, forward)) = next {
+                if let Some(track) = self.neighbor(library, i, forward) {
+                    self.select(&self.root.clone(), track, self.batch.clone());
+                } else {
+                    self.status = "No more available songs in this batch. Reconnect missing music sources to review those songs.".into();
+                }
             }
         }
         if let Some(audio) = &self.audio {

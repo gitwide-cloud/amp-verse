@@ -3374,6 +3374,26 @@ fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 mod tests {
     use super::*;
     #[test]
+    fn grid_review_click_is_sample_clocked_and_silent_when_paused_or_disabled() {
+        let run = |enabled: bool, playing: bool, block: usize| {
+            let controls = Arc::new(Controls::default());
+            controls.grid_click.store(enabled, Relaxed);
+            controls.grid_click_bpm.store(120f64.to_bits(), Relaxed);
+            let (tx, rx) = mpsc::sync_channel(32);
+            let mut mixer = Mixer::new(8000, rx, controls);
+            tx.send(Command::Load(0, source(0., 16000), playing, 1)).unwrap();
+            let mut result = Vec::new();
+            for _ in 0..8000/block { mixer.render(block, |_, f| result.push(f)); }
+            result
+        };
+        let one = run(true, true, 1);
+        assert!(one.iter().any(|f| f[0].abs() > 0.01));
+        assert_eq!(one, run(true, true, 100));
+        for frames in [run(false, true, 100), run(true, false, 100)] {
+            assert!(frames.iter().all(|f| *f == [0.; 2]));
+        }
+    }
+    #[test]
     fn buildup_handoff_reaches_the_new_drop_on_the_audio_clock() {
         let c = Arc::new(Controls::default());
         let (tx, rx) = mpsc::sync_channel(32);

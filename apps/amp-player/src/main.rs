@@ -3909,7 +3909,7 @@ impl eframe::App for Player {
         }
         let grid_revision = self.preparer.grid.revision;
         let grid_blocked = !self.library_open || self.library_preview_blocked() || self.smart_preview.active();
-        self.preparer.grid.show(ui.ctx(), self.library.as_mut(), grid_blocked);
+        self.preparer.grid.show(ui.ctx(), &self.root, self.library.as_mut(), grid_blocked);
         if self.preparer.grid.revision != grid_revision { self.library_generation = self.library_generation.wrapping_add(1); }
         if let Some((path, seconds)) = self.preparer.preview.take() {
             if self.library_preview_blocked() {
