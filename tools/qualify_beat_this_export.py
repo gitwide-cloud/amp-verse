@@ -180,6 +180,17 @@ def main():
             spectrogram = LogMelSpect()(audio)
             if spectrogram.ndim != 2 or spectrogram.shape[1] != 128 or len(spectrogram) < 1801:
                 raise ValueError("Unexpected reference frontend shape")
+            report["fixtures"] = {}
+
+            def save_fixture(name, tensor):
+                data = tensor.numpy().astype("<f4", copy=False).tobytes(order="C")
+                (output / name).write_bytes(data)
+                report["fixtures"][name] = {"shape": list(tensor.shape), "format": "float32-little-endian",
+                                             "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+            save_fixture("generated-audio.f32le", audio)
+            save_fixture("reference-spectrogram.f32le", spectrogram[:1801])
+            report["fixture_sample_rate"] = rate
             postprocess = Postprocessor(type="minimal", fps=50)
             for frames in (1, 79, 1487, 1488, 1489, 1801):
                 spect = spectrogram[:frames]
@@ -188,11 +199,18 @@ def main():
                 predictions = [{key: value.squeeze(0) for key, value in infer(chunk.unsqueeze(0)).items()} for chunk in chunks]
                 beat, downbeat = aggregate_prediction(predictions, starts, frames, 1500, 6, "keep_first", torch.device("cpu"))
                 actual = {"beat": beat, "downbeat": downbeat}
+                if frames == 1801:
+                    for head in ("beat", "downbeat"):
+                        save_fixture("reference-" + head + "-logits.f32le", expected[head])
                 for head in ("beat", "downbeat"):
                     result = compare(expected[head].numpy(), actual[head].numpy(), f"chunk/{frames}/{head}")
                     report["checks"].append({"scope": "chunked-logits", "frames": frames, "head": head, **result})
                 expected_events = postprocess(expected["beat"], expected["downbeat"])
                 actual_events = postprocess(actual["beat"], actual["downbeat"])
+                if frames == 1801:
+                    report["reference_events"] = {
+                        head: values.tolist() for head, values in zip(("beat", "downbeat"), expected_events, strict=True)
+                    }
                 for head, left, right in zip(("beat", "downbeat"), expected_events, actual_events, strict=True):
                     if left.shape != right.shape or not np.isfinite(left).all() or not np.isfinite(right).all():
                         raise ValueError("Event count/finiteness mismatch")
@@ -214,7 +232,19 @@ def main():
         report["wall_seconds"] = time.monotonic() - started
         report["peak_rss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         (output / "qualification.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps({key: report[key] for key in ("stage", "passed", "wall_seconds", "peak_rss_kib")}))
+        summary = {key: report[key] for key in ("stage", "passed", "wall_seconds", "peak_rss_kib")}
+        summary.update(
+            checkpoint_sha256=report.get("checkpoint", {}).get("sha256"),
+            onnx_sha256=report.get("onnx_sha256"),
+            checks=len(report["checks"]),
+            maximum_logit_error=max((check["maximum_abs_error"] for check in report["checks"]
+                                     if check["scope"] in ("onnx-logits", "chunked-logits")), default=None),
+            maximum_event_seconds_error=max((check["maximum_seconds_error"] for check in report["checks"]
+                                             if check["scope"] == "events"), default=None),
+            long_fixture_events={head: len(values) for head, values in report.get("reference_events", {}).items()},
+            fixture_files=list(report.get("fixtures", {})),
+        )
+        print(json.dumps(summary))
 
 
 if __name__ == "__main__":
