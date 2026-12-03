@@ -69,7 +69,7 @@ pub fn phrase_anchor(p: &Preparation) -> Option<f64> {
 pub fn timing_reliable(p: &Preparation) -> bool {
     p.extensions.get("grid_reviewed").and_then(|v| v.as_bool()) != Some(false)
         && p.bpm
-        .is_some_and(|b| b.is_finite() && (40. ..=300.).contains(&b))
+            .is_some_and(|b| b.is_finite() && (40. ..=300.).contains(&b))
         && p.beat_offset.is_some_and(|o| o.is_finite() && o >= 0.)
         && (p.manual_override
             || p.analysis.as_ref().is_some_and(|a| a.reviewed)

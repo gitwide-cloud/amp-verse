@@ -31,141 +31,6 @@ pub struct Editor {
     dirty: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn fixture() -> (tempfile::TempDir, Library, Editor) {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("one.wav"), b"audio fixture").unwrap();
-        let mut p = Preparation {
-            bpm: Some(120.),
-            beat_offset: Some(0.2),
-            cue_in: 8.,
-            cue_out: Some(90.),
-            ..Default::default()
-        };
-        p.manual_cues.push(preparation::Cue {
-            id: "owner-cue".into(),
-            label: "Keep this cue".into(),
-            seconds: 16.,
-            ..Default::default()
-        });
-        p.extensions
-            .insert("regions".into(), serde_json::json!([{"start":8,"end":12}]));
-        preparation::save(dir.path(), Path::new("one.wav"), &p).unwrap();
-        let lib = amp_core::scan(dir.path()).unwrap();
-        let mut editor = Editor::default();
-        editor.select(dir.path(), &lib.tracks[0], vec!["one.wav".into()]);
-        (dir, lib, editor)
-    }
-    #[test]
-    fn review_persists_grid_without_cue_or_audio_changes() {
-        let (dir, mut library, mut editor) = fixture();
-        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
-        grid_review::set_bar_one(&mut editor.draft, 4.125).unwrap();
-        editor.dirty = true;
-        assert_eq!(
-            preparation::load(&dir.path().join("one.wav")).unwrap(),
-            before
-        );
-        editor.save(dir.path(), &mut library).unwrap();
-        let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
-        assert_eq!(grid_review::status(&saved), grid_review::Status::Reviewed);
-        assert_eq!(saved.manual_cues, before.manual_cues);
-        assert_eq!(saved.cue_in, before.cue_in);
-        assert_eq!(saved.cue_out, before.cue_out);
-        assert_eq!(saved.extensions["regions"], before.extensions["regions"]);
-        assert_eq!(
-            std::fs::read(dir.path().join("one.wav")).unwrap(),
-            b"audio fixture"
-        );
-        assert_eq!(
-            grid_review::status(&library.tracks[0].preparation),
-            grid_review::Status::Reviewed
-        );
-        assert!(!editor.dirty);
-        assert!(editor.audio.is_none());
-    }
-    #[test]
-    fn concurrent_preparation_save_is_not_overwritten() {
-        let (dir, mut library, mut editor) = fixture();
-        let mut other = editor.original.clone();
-        other.cue_in = 22.;
-        preparation::save(dir.path(), Path::new("one.wav"), &other).unwrap();
-        grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
-        editor.dirty = true;
-        assert!(editor.save(dir.path(), &mut library).is_err());
-        assert!(editor.dirty);
-        assert_eq!(
-            preparation::load(&dir.path().join("one.wav"))
-                .unwrap()
-                .cue_in,
-            22.
-        );
-    }
-    #[test]
-    fn closing_and_reopening_retains_unsaved_grid() {
-        let (dir, library, mut editor) = fixture();
-        grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
-        editor.dirty = true;
-        editor.open = false;
-        editor.select(dir.path(), &library.tracks[0], vec![]);
-        assert!(editor.open && editor.dirty);
-        assert_eq!(
-            editor.draft.extensions["mix_bar_anchor"],
-            serde_json::json!(3.)
-        );
-    }
-    #[test]
-    fn opening_after_another_clients_save_uses_the_fresh_grid() {
-        let (dir, mut library, mut editor) = fixture();
-        let mut fresh = editor.original.clone();
-        grid_review::tempo(&mut fresh, 128.).unwrap();
-        grid_review::set_bar_one(&mut fresh, 6.).unwrap();
-        preparation::save(dir.path(), Path::new("one.wav"), &fresh).unwrap();
-        editor.select(dir.path(), &library.tracks[0], vec![]);
-        assert_eq!(editor.draft.bpm, Some(128.));
-        assert_eq!(
-            editor.draft.extensions["mix_bar_anchor"],
-            serde_json::json!(6.)
-        );
-        editor.save(dir.path(), &mut library).unwrap();
-        let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
-        assert_eq!(saved.bpm, Some(128.));
-        assert_eq!(saved.extensions["mix_bar_anchor"], serde_json::json!(6.));
-    }
-    #[test]
-    fn switching_libraries_cannot_write_the_previous_songs_grid() {
-        let (dir, _, mut editor) = fixture();
-        let (other, mut other_library, _) = fixture();
-        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
-        let other_before = other_library.tracks[0].preparation.clone();
-        grid_review::set_bar_one(&mut editor.draft, 9.).unwrap();
-        assert!(editor.save(other.path(), &mut other_library).is_err());
-        assert_eq!(
-            preparation::load(&dir.path().join("one.wav")).unwrap(),
-            before
-        );
-        assert_eq!(other_library.tracks[0].preparation, other_before);
-    }
-    #[test]
-    fn playlist_navigation_skips_missing_entries() {
-        let (_, mut library, mut editor) = fixture();
-        let mut next = library.tracks[0].clone();
-        next.path = "three.wav".into();
-        library.tracks.push(next);
-        editor.batch = vec!["one.wav".into(), "missing.wav".into(), "three.wav".into()];
-        assert_eq!(
-            editor.neighbor(&library, 0, true).unwrap().path,
-            Path::new("three.wav")
-        );
-        assert_eq!(
-            editor.neighbor(&library, 2, false).unwrap().path,
-            Path::new("one.wav")
-        );
-        assert!(editor.neighbor(&library, 2, true).is_none());
-    }
-}
 impl Editor {
     pub fn select(&mut self, root: &Path, track: &Track, batch: Vec<PathBuf>) {
         if self.dirty {
@@ -275,7 +140,7 @@ impl Editor {
             return Err("Return to this song's Library before saving its grid".into());
         }
         let approved = grid_review::approve(&self.original, &self.draft)?;
-        preparation::save_if_unchanged(
+        preparation::save_grid_if_unchanged(
             &self.owner,
             &self.relative,
             &approved,
@@ -344,7 +209,7 @@ impl Editor {
         }
         egui::Window::new("Review beat grid")
             .open(&mut open)
-            .default_size(egui::vec2(1040., 650.))
+            .default_size(egui::vec2(1040., 760.))
             .min_width(520.)
             .vscroll(true)
             .show(ctx, |ui| {
@@ -470,10 +335,9 @@ impl Editor {
                                 .prefix("BPM "),
                         )
                         .changed()
+                        && let Err(e) = grid_review::tempo(&mut self.draft, bpm)
                     {
-                        if let Err(e) = grid_review::tempo(&mut self.draft, bpm) {
-                            self.status = e;
-                        }
+                        self.status = e;
                     }
                     for (label, scale) in [("BPM ×2", 2.), ("BPM ÷2", 0.5)] {
                         if ui.button(label).clicked()
@@ -589,5 +453,202 @@ impl Editor {
         if !open {
             self.stop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (tempfile::TempDir, Library, Editor) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one.wav"), b"audio fixture").unwrap();
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.2),
+            cue_in: 8.,
+            cue_out: Some(90.),
+            ..Default::default()
+        };
+        p.manual_cues.push(preparation::Cue {
+            id: "owner-cue".into(),
+            label: "Keep this cue".into(),
+            seconds: 16.,
+            ..Default::default()
+        });
+        p.extensions
+            .insert("regions".into(), serde_json::json!([{"start":8,"end":12}]));
+        preparation::save(dir.path(), Path::new("one.wav"), &p).unwrap();
+        let lib = amp_core::scan(dir.path()).unwrap();
+        let mut editor = Editor::default();
+        editor.select(dir.path(), &lib.tracks[0], vec!["one.wav".into()]);
+        (dir, lib, editor)
+    }
+    #[test]
+    fn review_persists_grid_without_cue_or_audio_changes() {
+        let (dir, mut library, mut editor) = fixture();
+        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
+        grid_review::set_bar_one(&mut editor.draft, 4.125).unwrap();
+        editor.dirty = true;
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav")).unwrap(),
+            before
+        );
+        editor.save(dir.path(), &mut library).unwrap();
+        let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
+        assert_eq!(grid_review::status(&saved), grid_review::Status::Reviewed);
+        assert_eq!(saved.manual_cues, before.manual_cues);
+        assert_eq!(saved.cue_in, before.cue_in);
+        assert_eq!(saved.cue_out, before.cue_out);
+        assert_eq!(saved.extensions["regions"], before.extensions["regions"]);
+        assert_eq!(
+            std::fs::read(dir.path().join("one.wav")).unwrap(),
+            b"audio fixture"
+        );
+        assert_eq!(
+            grid_review::status(&library.tracks[0].preparation),
+            grid_review::Status::Reviewed
+        );
+        assert!(!editor.dirty);
+        assert!(editor.audio.is_none());
+    }
+    #[test]
+    fn concurrent_preparation_save_is_not_overwritten() {
+        let (dir, mut library, mut editor) = fixture();
+        let mut other = editor.original.clone();
+        other.cue_in = 22.;
+        preparation::save(dir.path(), Path::new("one.wav"), &other).unwrap();
+        grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
+        editor.dirty = true;
+        editor.save(dir.path(), &mut library).unwrap();
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav"))
+                .unwrap()
+                .cue_in,
+            22.
+        );
+    }
+    #[test]
+    fn concurrent_tempo_change_cannot_merge_with_an_older_phase_edit() {
+        let (dir, mut library, mut editor) = fixture();
+        let mut other = editor.original.clone();
+        grid_review::tempo(&mut other, 130.).unwrap();
+        preparation::save(dir.path(), Path::new("one.wav"), &other).unwrap();
+        grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
+        editor.dirty = true;
+        assert!(
+            editor
+                .save(dir.path(), &mut library)
+                .unwrap_err()
+                .contains("Beat grid changed")
+        );
+        assert!(editor.dirty);
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav")).unwrap().bpm,
+            Some(130.)
+        );
+    }
+    #[test]
+    fn closing_and_reopening_retains_unsaved_grid() {
+        let (dir, library, mut editor) = fixture();
+        grid_review::set_bar_one(&mut editor.draft, 3.).unwrap();
+        editor.dirty = true;
+        editor.open = false;
+        editor.select(dir.path(), &library.tracks[0], vec![]);
+        assert!(editor.open && editor.dirty);
+        assert_eq!(
+            editor.draft.extensions["mix_bar_anchor"],
+            serde_json::json!(3.)
+        );
+    }
+    #[test]
+    fn opening_after_another_clients_save_uses_the_fresh_grid() {
+        let (dir, mut library, mut editor) = fixture();
+        let mut fresh = editor.original.clone();
+        grid_review::tempo(&mut fresh, 128.).unwrap();
+        grid_review::set_bar_one(&mut fresh, 6.).unwrap();
+        preparation::save(dir.path(), Path::new("one.wav"), &fresh).unwrap();
+        editor.select(dir.path(), &library.tracks[0], vec![]);
+        assert_eq!(editor.draft.bpm, Some(128.));
+        assert_eq!(
+            editor.draft.extensions["mix_bar_anchor"],
+            serde_json::json!(6.)
+        );
+        editor.save(dir.path(), &mut library).unwrap();
+        let saved = preparation::load(&dir.path().join("one.wav")).unwrap();
+        assert_eq!(saved.bpm, Some(128.));
+        assert_eq!(saved.extensions["mix_bar_anchor"], serde_json::json!(6.));
+    }
+    #[test]
+    fn switching_libraries_cannot_write_the_previous_songs_grid() {
+        let (dir, _, mut editor) = fixture();
+        let (other, mut other_library, _) = fixture();
+        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
+        let other_before = other_library.tracks[0].preparation.clone();
+        grid_review::set_bar_one(&mut editor.draft, 9.).unwrap();
+        assert!(editor.save(other.path(), &mut other_library).is_err());
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav")).unwrap(),
+            before
+        );
+        assert_eq!(other_library.tracks[0].preparation, other_before);
+    }
+    #[test]
+    fn playlist_navigation_skips_missing_entries() {
+        let (_, mut library, mut editor) = fixture();
+        let mut next = library.tracks[0].clone();
+        next.path = "three.wav".into();
+        library.tracks.push(next);
+        editor.batch = vec!["one.wav".into(), "missing.wav".into(), "three.wav".into()];
+        assert_eq!(
+            editor.neighbor(&library, 0, true).unwrap().path,
+            Path::new("three.wav")
+        );
+        assert_eq!(
+            editor.neighbor(&library, 2, false).unwrap().path,
+            Path::new("one.wav")
+        );
+        assert!(editor.neighbor(&library, 2, true).is_none());
+    }
+    #[test]
+    fn review_view_exposes_controls_without_saving_or_starting_audio() {
+        let (dir, mut library, mut editor) = fixture();
+        let before = preparation::load(&dir.path().join("one.wav")).unwrap();
+        let ctx = egui::Context::default();
+        let mut texts = String::new();
+        for _ in 0..3 {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 900.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| editor.show(ui.ctx(), dir.path(), Some(&mut library), true),
+            );
+            for shape in output.shapes {
+                if let egui::Shape::Text(text) = shape.shape {
+                    texts.push_str(&text.galley.job.text);
+                    texts.push('\n');
+                }
+            }
+        }
+        for action in [
+            "Play preview",
+            "Metronome",
+            "Zoom in",
+            "Zoom out",
+            "Set bar 1 here",
+            "Tap tempo",
+            "BPM ×2",
+            "Grid looks right",
+        ] {
+            assert!(texts.contains(action), "missing control {action}");
+        }
+        assert!(editor.audio.is_none());
+        assert_eq!(
+            preparation::load(&dir.path().join("one.wav")).unwrap(),
+            before
+        );
     }
 }

@@ -180,7 +180,7 @@ pub fn load_with_revision(path: &Path) -> Result<(Preparation, Option<Vec<u8>>),
     }
 }
 pub fn save(root: &Path, relative: &Path, p: &Preparation) -> Result<(), String> {
-    save_record(root, relative, p, None, None)
+    save_record(root, relative, p, None, None, false)
 }
 pub fn save_if_unchanged(
     root: &Path,
@@ -188,7 +188,17 @@ pub fn save_if_unchanged(
     p: &Preparation,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), None)
+    save_record(root, relative, p, Some(expected), None, false)
+}
+/// Grid phase, tempo and anchors are one correction. Check them together under
+/// the publication lock; unrelated cue/tag edits still use the normal merge.
+pub fn save_grid_if_unchanged(
+    root: &Path,
+    relative: &Path,
+    p: &Preparation,
+    expected: Option<&[u8]>,
+) -> Result<(), String> {
+    save_record(root, relative, p, Some(expected), None, true)
 }
 pub fn publish_claimed(
     root: &Path,
@@ -197,7 +207,7 @@ pub fn publish_claimed(
     expected: Option<&[u8]>,
     lease: &crate::coordination::Lease,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), Some(lease))
+    save_record(root, relative, p, Some(expected), Some(lease), false)
 }
 fn save_record(
     root: &Path,
@@ -205,10 +215,11 @@ fn save_record(
     p: &Preparation,
     expected: Option<Option<&[u8]>>,
     lease: Option<&crate::coordination::Lease>,
+    grid_guard: bool,
 ) -> Result<(), String> {
     let (owner, path) = crate::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
     if owner != root.canonicalize().map_err(|e| e.to_string())? {
-        return save_record(&owner, &path, p, expected, lease);
+        return save_record(&owner, &path, p, expected, lease, grid_guard);
     }
     crate::storage::enroll(root)?;
     let _migration = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
@@ -387,6 +398,21 @@ fn save_record(
                 .insert("analysis_recommendation".into(), candidate);
         }
         base = current_json.clone();
+    }
+    if grid_guard
+        && [
+            "bpm",
+            "beat_offset",
+            "mix_bar_anchor",
+            "mix_phrase_anchor",
+            "grid_reviewed",
+        ]
+        .iter()
+        .any(|key| base.get(*key) != current_json.get(*key))
+    {
+        return Err(
+            "Beat grid changed on another device; reload before approving this correction".into(),
+        );
     }
     let merged = crate::coordination::merge(&base, &current_json, &proposed, &device, &library)?;
     let checked: Preparation = serde_json::from_value(merged).map_err(|e| e.to_string())?;

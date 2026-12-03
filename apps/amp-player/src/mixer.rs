@@ -1630,9 +1630,16 @@ impl Mixer {
                     );
                 }
                 if d == 0 && c.grid_click.load(Relaxed) {
-                    let seconds = source.position / self.rate as f64 + f64::from_bits(c.source_origin[d].load(Relaxed));
-                    let click = amp_core::grid_review::click(seconds, f64::from_bits(c.grid_click_bpm.load(Relaxed)), f64::from_bits(c.grid_click_anchor.load(Relaxed)));
-                    for sample in &mut frame { *sample += click; }
+                    let seconds = source.position / self.rate as f64
+                        + f64::from_bits(c.source_origin[d].load(Relaxed));
+                    let click = amp_core::grid_review::click(
+                        seconds,
+                        f64::from_bits(c.grid_click_bpm.load(Relaxed)),
+                        f64::from_bits(c.grid_click_anchor.load(Relaxed)),
+                    );
+                    for sample in &mut frame {
+                        *sample += click;
+                    }
                 }
                 v.gain += (get(&c.gain[d]).clamp(0., 1.) - v.gain) * 0.004;
                 v.trim += (trims[d] - v.trim) * 0.004;
@@ -3381,9 +3388,12 @@ mod tests {
             controls.grid_click_bpm.store(120f64.to_bits(), Relaxed);
             let (tx, rx) = mpsc::sync_channel(32);
             let mut mixer = Mixer::new(8000, rx, controls);
-            tx.send(Command::Load(0, source(0., 16000), playing, 1)).unwrap();
+            tx.send(Command::Load(0, source(0., 16000), playing, 1))
+                .unwrap();
             let mut result = Vec::new();
-            for _ in 0..8000/block { mixer.render(block, |_, f| result.push(f)); }
+            for _ in 0..8000 / block {
+                mixer.render(block, |_, f| result.push(f));
+            }
             result
         };
         let one = run(true, true, 1);

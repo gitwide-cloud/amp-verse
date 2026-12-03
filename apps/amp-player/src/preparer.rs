@@ -113,7 +113,10 @@ impl Preparer {
             return;
         };
         if ui.button("Review beat grid…").clicked() {
-            let batch = library.as_ref().map(|l| l.tracks.iter().map(|t| t.path.clone()).collect()).unwrap_or_default();
+            let batch = library
+                .as_ref()
+                .map(|l| l.tracks.iter().map(|t| t.path.clone()).collect())
+                .unwrap_or_default();
             self.grid.select(root, track, batch);
         }
         if !self.busy()

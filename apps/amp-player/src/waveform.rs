@@ -154,8 +154,8 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 5]>, String> {
                 if v.is_finite() {
                     peak[0] = peak[0].min(v);
                     peak[1] = peak[1].max(v);
-                    low += 0.1116 * (v - low); // 150 Hz at 8 kHz
-                    mid += 0.6752 * (v - mid); // 2 kHz at 8 kHz
+                    low += 0.1111 * (v - low); // 150 Hz at 8 kHz
+                    mid += 0.7921 * (v - mid); // 2 kHz at 8 kHz
                     peak[2] += low * low;
                     peak[3] += (mid - low).powi(2);
                     peak[4] += (v - mid).powi(2);
