@@ -18,6 +18,19 @@ public final class PlaybackService extends MediaSessionService {
         // Player and deck sessions must never replace/cancel each other's notification.
         return notificationIds.computeIfAbsent(source.getId(),id->1001+notificationIds.size());
     }
+    @Override public void onUpdateNotification(MediaSession changed,boolean startInForegroundRequired){
+        Player source=changed.getPlayer();
+        if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
+            // Media3's default manager removes the service notification for an empty
+            // session. An unprepared cue must not remove a different live transport.
+            for(MediaSession peer:getSessions()){
+                Player other=peer.getPlayer();int state=other.getPlaybackState();
+                if(peer!=changed&&other.getPlayWhenReady()
+                    &&(state==Player.STATE_READY||state==Player.STATE_BUFFERING))return;
+            }
+        }
+        super.onUpdateNotification(changed,startInForegroundRequired);
+    }
     private static volatile PlaybackService instance;
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
