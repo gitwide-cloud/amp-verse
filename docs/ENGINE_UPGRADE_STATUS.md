@@ -11,7 +11,10 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   existing manual cues and reviewed preparation remain protected.
 - Reused FFT band weights, spectral centroid and positive magnitude-shape flux;
   bounded normalized rhythm/bass descriptors and exported provisional weights.
-- Local checkerboard section-change evidence; no-clear-change blocks are labelled
+- Local checkerboard section-change evidence, with bounded 50 ms refinement using
+  existing envelope and harmonic evidence before beat snapping. Non-round 128/130/137
+  BPM synthetic section tests pass; energy descriptors remain compact two-second bins.
+  No-clear-change blocks are labelled
   unverified estimates. This does not establish semantic chorus/drop accuracy.
 - Shared style curves and nonlinear jump costs, with explicit targets/progression
   taking precedence. Desktop selection, indefinite server-cycle targets and
@@ -35,8 +38,8 @@ update catalogs remain RC33 until the platform and listening gates qualify.
 
 - Task 3 broader energy calibration and real-song listening. Numerical evidence
   is in [the four-recording report](ENERGY_NUMERICAL_EVALUATION_20261203.md).
-- Task 4 downbeat-hypothesis qualification and finer boundary timing; current
-  arrangement descriptors use two-second bins and do not verify bar 1. The
+- Task 4 downbeat-hypothesis qualification and real boundary accuracy. Boundary
+  search is refined, but current descriptors do not verify bar 1. The
   conservative 4/4 accent hypothesis leaves symmetric/weak evidence unknown.
 - Task 5 full ordering/arc and playback coverage, including explicit requests,
   repeated songs, playlist changes and Android runtime behavior.
