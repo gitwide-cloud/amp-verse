@@ -148,30 +148,39 @@ pub fn exit(p: &Preparation, transition: f64) -> Option<f64> {
     {
         return Some(mark.seconds);
     }
+    automatic_exit_candidates(p)?
+        .into_iter()
+        .find(|at| *at >= p.cue_in + minimum + transition)
+}
+/// Portable choices let a client apply its actual fade horizon without repeating
+/// audio analysis or discarding a valid later lull when the first is too soon.
+pub fn automatic_exit_candidates(p: &Preparation) -> Option<Vec<f64>> {
     let profile = activity(p)?;
+    let minimum = minimum_passage(p);
     let end = p.cue_out.unwrap_or(profile.duration).min(profile.duration);
     let first = p.cue_in;
     let window = (8. / profile.step).ceil().max(2.) as usize;
     let start = (first / profile.step).ceil() as usize;
     let mut peak: f64 = 0.;
+    let mut candidates = Vec::new();
     for i in start..profile.curve.len().saturating_sub(window) {
         let next = mean(&profile.curve, i, window)?;
         let at = i as f64 * profile.step;
         if at + window as f64 * profile.step > end {
             break;
         }
-        if at >= first + minimum + transition && peak >= 0.35 && peak - next >= 0.10 {
+        if at >= first + minimum && peak >= 0.35 && peak - next >= 0.10 {
             let weak = profile.curve[i..i + window]
                 .iter()
                 .filter(|v| **v <= peak - 0.08)
                 .count();
             if profile.curve[i] <= peak - 0.08 && weak * 4 >= window * 3 {
-                return Some(at);
+                candidates.push(at);
             }
         }
         peak = peak.max(next);
     }
-    None
+    Some(candidates)
 }
 
 #[cfg(test)]

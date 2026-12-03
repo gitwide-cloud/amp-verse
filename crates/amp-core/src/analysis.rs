@@ -115,7 +115,7 @@ fn result(
     duration: f64,
     existing: &Preparation,
 ) -> Result<Preparation, String> {
-    result_with_activity(energy, rhythmic, chroma, duration, existing, None)
+    result_with_activity(energy, rhythmic, chroma, duration, existing, None, None)
 }
 fn result_with_activity(
     energy: &[f64],
@@ -124,6 +124,7 @@ fn result_with_activity(
     duration: f64,
     existing: &Preparation,
     activity: Option<(crate::energy_profile::Profile, section_activity::Features)>,
+    bass: Option<&[f64]>,
 ) -> Result<Preparation, String> {
     let max = energy.iter().copied().fold(0., f64::max);
     let threshold = (max * 0.01).max(0.0001);
@@ -155,10 +156,25 @@ fn result_with_activity(
         alternatives.push(value / 2.);
         bpm = Some(value / 2.); // Display the slower pulse; the double-time candidate remains reviewable.
     }
-    let rhythm_quality = bpm
+    let mut rhythm_quality = bpm
         .zip(offset)
         .map(|(bpm, offset)| rhythm::stability(energy, RATE / BLOCK as f64, bpm, offset));
     let stable = rhythm_quality.as_ref().and_then(|q| q["stable"].as_bool()) != Some(false);
+    let downbeat = if rhythm_quality.as_ref().and_then(|q| q["stable"].as_bool()) == Some(true) {
+        bass.zip(bpm.zip(offset)).and_then(|(bass, (bpm, offset))| {
+            rhythm::downbeat_hypothesis(bass, RATE / BLOCK as f64, bpm, offset)
+        })
+    } else {
+        None
+    };
+    if let Some(quality) = rhythm_quality.as_mut().and_then(|v| v.as_object_mut()) {
+        quality.insert(
+            "downbeat_confidence".into(),
+            serde_json::json!(downbeat.map(|(_, confidence)| confidence)),
+        );
+        quality.insert("downbeat_estimate".into(), serde_json::json!(downbeat.map(|(seconds, confidence)|
+            serde_json::json!({"seconds":seconds,"confidence":confidence,"assumed_beats_per_bar":4,"source":"heuristic_low_band_accent","verified":false}))));
+    }
     let (key, harmonic_key, key_confidence) = key(chroma);
     let audio_start = first as f64 * BLOCK as f64 / RATE;
     let mut energy_cues = energy_cues::candidates(energy, first, last);
@@ -167,7 +183,12 @@ fn result_with_activity(
         && stable
     {
         for (seconds, _) in &mut energy_cues {
-            *seconds = rhythm::snap(*seconds, bpm, offset).clamp(audio_start, duration);
+            let beat = rhythm::snap(*seconds, bpm, offset);
+            let at = downbeat
+                .map(|(downbeat, _)| rhythm::snap(*seconds, bpm / 4., downbeat))
+                .filter(|at| (*at - *seconds).abs() <= 30. / bpm)
+                .unwrap_or(beat);
+            *seconds = at.clamp(audio_start, duration);
         }
     }
     let cue_out = ((last + 1) as f64 * BLOCK as f64 / RATE).min(duration);
@@ -185,7 +206,7 @@ fn result_with_activity(
     }
     {
         p.extensions.remove("auto_mix_sections");
-        let profile = if let Some((profile, features)) = activity {
+        let mut profile = if let Some((profile, features)) = activity {
             p.extensions.insert(
                 "section_activity".into(),
                 serde_json::to_value(features).map_err(|e| e.to_string())?,
@@ -210,6 +231,31 @@ fn result_with_activity(
                 offset.filter(|_| stable),
             )?
         };
+        if let Some((anchor, _)) = downbeat
+            && let Some(bpm) = bpm
+        {
+            let phrase = 32. * 60. / bpm;
+            for i in 1..profile.sections.len() {
+                let at = profile.sections[i].start;
+                let snapped = anchor + ((at - anchor) / phrase).round() * phrase;
+                if (snapped - at).abs() <= 60. / bpm
+                    && snapped > profile.sections[i - 1].start
+                    && snapped < profile.sections[i].end
+                {
+                    profile.sections[i - 1].end = snapped;
+                    profile.sections[i].start = snapped;
+                }
+            }
+            for section in &mut profile.sections {
+                section.energy = crate::energy_profile::mean_between(
+                    &profile.curve,
+                    profile.step,
+                    section.start,
+                    section.end,
+                );
+            }
+            profile.validate()?;
+        }
         p.extensions.insert(
             crate::energy_profile::FIELD.into(),
             serde_json::to_value(profile).map_err(|e| e.to_string())?,
@@ -364,7 +410,9 @@ fn result_with_activity(
         let mut played = p.clone();
         played.cue_in = entry;
         let exit = crate::hype_sections::exit(&played, 0.);
-        p.extensions.insert("auto_mix_sections".into(),serde_json::json!({"version":1,"method":section_activity::METHOD,"entry":entry,"exit":exit,"duration":duration,"minimum_passage":crate::hype_sections::minimum_passage(&p),"engine":ENGINE_ID}));
+        let exits = crate::hype_sections::automatic_exit_candidates(&played)
+            .ok_or("Prepared passage has no compatible activity profile")?;
+        p.extensions.insert("auto_mix_sections".into(),serde_json::json!({"version":1,"method":section_activity::METHOD,"entry":entry,"exit":exit,"exit_candidates":exits,"duration":duration,"minimum_passage":crate::hype_sections::minimum_passage(&p),"engine":ENGINE_ID}));
     }
     if locked {
         let mut suggested = p;
@@ -431,8 +479,13 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         let mut energy = Vec::new();
         let mut rhythmic = Vec::new();
         let mut bass = Vec::new();
+        let mut high_envelope = Vec::new();
         let mut low = 0.;
-        let low_alpha = 1. - (-std::f64::consts::TAU * 180. / RATE).exp();
+        let mut sub = 0.;
+        let mut high_lowpass = 0.;
+        let low_alpha = 1. - (-std::f64::consts::TAU * 150. / RATE).exp();
+        let sub_alpha = 1. - (-std::f64::consts::TAU * 30. / RATE).exp();
+        let high_alpha = 1. - (-std::f64::consts::TAU * 2500. / RATE).exp();
         let mut spectra = Vec::new();
         let mut previous = 0.;
         let mut previous2 = 0.;
@@ -475,10 +528,14 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             );
             let mut transient_energy = 0.;
             let mut bass_energy = 0.;
+            let mut high_energy = 0.;
             for sample in &samples {
                 let value = *sample as f64;
                 low += low_alpha * (value - low);
-                bass_energy += low * low;
+                sub += sub_alpha * (value - sub);
+                high_lowpass += high_alpha * (value - high_lowpass);
+                bass_energy += (low - sub).powi(2);
+                high_energy += (value - high_lowpass).powi(2);
                 let high = value - 2. * previous + previous2;
                 previous2 = previous;
                 previous = value;
@@ -486,6 +543,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             }
             rhythmic.push((transient_energy / samples.len() as f64).sqrt());
             bass.push((bass_energy / samples.len() as f64).sqrt());
+            high_envelope.push((high_energy / samples.len() as f64).sqrt());
             spectral.extend(samples);
             if spectral.len() >= FFT {
                 let mut frame_chroma = [0.; 12];
@@ -511,9 +569,10 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         crate::background::checkpoint()?;
         let activity = loudness
             .and_then(|l| {
-                section_activity::build(
+                section_activity::build_with_high(
                     &energy,
                     &bass,
+                    &high_envelope,
                     &spectra,
                     RATE / BLOCK as f64,
                     total as f64 / RATE,
@@ -531,6 +590,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             total as f64 / RATE,
             existing,
             Some(activity),
+            Some(&bass),
         )
     })();
     if decoded.is_err() {

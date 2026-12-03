@@ -21,6 +21,7 @@ pub(super) struct Features {
     pub high_band_hz: [f64; 2],
     pub step: f64,
     pub onset_activity: Vec<f64>,
+    pub high_onset_activity: Vec<f64>,
     pub bass_weight: Vec<f64>,
     pub low_weight: Vec<f64>,
     pub bass_drive: Vec<f64>,
@@ -39,13 +40,21 @@ pub(super) struct Features {
 const ENERGY_WEIGHTS: [f64; 5] = [0.30, 0.25, 0.20, 0.10, 0.15];
 /// Local checkerboard contrast: cross-window dissimilarity minus within-window
 /// dissimilarity. Bounded memory; never allocates a whole-song similarity matrix.
-fn checkerboard(vectors: &[[f64; 7]], at: usize, window: usize) -> f64 {
-    let distance = |a: &[f64; 7], b: &[f64; 7]| {
-        a.iter()
-            .zip(b)
+fn checkerboard(vectors: &[[f64; 19]], at: usize, window: usize) -> f64 {
+    let distance = |a: &[f64; 19], b: &[f64; 19]| {
+        let activity = a[..7]
+            .iter()
+            .zip(&b[..7])
             .zip([0.30, 0.25, 0.10, 0.05, 0.05, 0.10, 0.15])
             .map(|((a, b), w)| (a - b).abs() * w)
+            .sum::<f64>();
+        let harmony = a[7..]
+            .iter()
+            .zip(&b[7..])
+            .map(|(a, b)| (a - b).abs())
             .sum::<f64>()
+            / 2.;
+        0.9 * activity + 0.1 * harmony
     };
     let (left, right) = (&vectors[at - window..at], &vectors[at..at + window]);
     let mut score = 0.;
@@ -72,9 +81,10 @@ fn chroma_change(a: &[f64; 12], b: &[f64; 12]) -> f64 {
 /// Linear in envelope and spectrum frames; retains two-second descriptors only.
 /// A matched LUFS measurement makes the activity curve invariant to mastering gain.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build(
+pub(super) fn build_with_high(
     envelope: &[f64],
     bass: &[f64],
+    high: &[f64],
     spectra: &[Spectrum],
     hz: f64,
     duration: f64,
@@ -83,6 +93,7 @@ pub(super) fn build(
     offset: Option<f64>,
 ) -> Option<(Profile, Features)> {
     if envelope.len() != bass.len()
+        || envelope.len() != high.len()
         || envelope.len() < 2
         || !hz.is_finite()
         || hz <= 0.
@@ -92,6 +103,7 @@ pub(super) fn build(
         || envelope
             .iter()
             .chain(bass)
+            .chain(high)
             .any(|v| !v.is_finite() || *v < 0.)
         || spectra.iter().any(|s| {
             !s.seconds.is_finite()
@@ -113,6 +125,7 @@ pub(super) fn build(
         high_band_hz: [2500., super::RATE / 2.],
         step: profile.step,
         onset_activity: vec![],
+        high_onset_activity: vec![],
         bass_weight: vec![],
         low_weight: vec![],
         bass_drive: vec![],
@@ -135,6 +148,7 @@ pub(super) fn build(
     for (i, values) in envelope.chunks(bin).enumerate() {
         let first = i * bin;
         let bass = &bass[first..(first + values.len())];
+        let high = &high[first..(first + values.len())];
         let level = rms(values);
         // A final single-envelope-frame tail contains no measurable onset.
         let density = if values.len() > 1 {
@@ -147,7 +161,12 @@ pub(super) fn build(
         } else {
             0.
         };
-        let activity = (0.6 * density + 0.4 * kick).clamp(0., 1.);
+        let hats = if high.len() > 1 {
+            crate::perceptual_energy::from_rms(high, hz, lufs)?
+        } else {
+            0.
+        };
+        let activity = (0.50 * density + 0.35 * kick + 0.15 * hats).clamp(0., 1.);
         let weight = if level > 1e-8 {
             (rms(bass) / level).clamp(0., 1.)
         } else {
@@ -190,6 +209,7 @@ pub(super) fn build(
             .sum::<f64>()
             .clamp(0., 1.);
         features.onset_activity.push(activity);
+        features.high_onset_activity.push(hats);
         features.bass_weight.push(weight);
         features.low_weight.push(bands[0]);
         features.bass_drive.push(bass_drive);
@@ -199,7 +219,8 @@ pub(super) fn build(
         features.spectral_flux.push(flux);
         features.normalized_loudness.push(normalized);
         features.harmonic_change.push(harmony);
-        vectors.push([
+        let mut vector = [0.; 19];
+        vector[..7].copy_from_slice(&[
             profile.curve[i],
             activity,
             bands[0],
@@ -208,6 +229,13 @@ pub(super) fn build(
             bright,
             flux,
         ]);
+        let chroma_total = chroma.iter().sum::<f64>();
+        if chroma_total > 1e-15 {
+            for (value, pc) in vector[7..].iter_mut().zip(chroma) {
+                *value = pc / chroma_total;
+            }
+        }
+        vectors.push(vector);
     }
     let bins = profile.curve.len();
     features.novelty = vec![0.; bins];
@@ -270,14 +298,79 @@ pub(super) fn build(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn build(
+    envelope: &[f64],
+    bass: &[f64],
+    spectra: &[Spectrum],
+    hz: f64,
+    duration: f64,
+    lufs: f64,
+    bpm: Option<f64>,
+    offset: Option<f64>,
+) -> Option<(Profile, Features)> {
+    build_with_high(
+        envelope,
+        bass,
+        &vec![0.; envelope.len()],
+        spectra,
+        hz,
+        duration,
+        lufs,
+        bpm,
+        offset,
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn high_band_percussion_adds_activity_without_a_mastering_gain_bias() {
+        let full = vec![0.10; 2400];
+        let low = pulse(24, 50);
+        let high = pulse(24, 25);
+        let score = |gain: f64, hats: bool| {
+            let high = if hats {
+                high.iter().map(|v| v * gain).collect::<Vec<_>>()
+            } else {
+                vec![0.; high.len()]
+            };
+            build_with_high(
+                &full.iter().map(|v| v * gain).collect::<Vec<_>>(),
+                &low.iter().map(|v| v * gain).collect::<Vec<_>>(),
+                &high,
+                &[],
+                100.,
+                24.,
+                -14. + 20. * gain.log10(),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let (plain, _) = score(1., false);
+        let (percussive, features) = score(1., true);
+        let (louder, _) = score(2., true);
+        assert!(percussive.mean_energy().unwrap() > plain.mean_energy().unwrap());
+        assert!(features.high_onset_activity.iter().all(|v| *v > 0.));
+        assert!((percussive.mean_energy().unwrap() - louder.mean_energy().unwrap()).abs() < 1e-10);
+    }
+    #[test]
     fn checkerboard_detects_a_sustained_change_without_inventing_one_on_flat_audio() {
-        let vectors = [vec![[0.1; 7]; 16], vec![[0.8; 7]; 16]].concat();
+        let mut a = [0.; 19];
+        a[..7].fill(0.1);
+        a[7] = 1.;
+        let mut b = [0.; 19];
+        b[..7].fill(0.8);
+        b[8] = 1.;
+        let vectors = [vec![a; 16], vec![b; 16]].concat();
         assert!(checkerboard(&vectors, 16, 4) > 0.65);
         assert!(checkerboard(&vectors, 8, 4) < 1e-12);
         assert!(checkerboard(&vectors, 16, 4) > checkerboard(&vectors, 14, 4));
+        b[..7].copy_from_slice(&a[..7]);
+        let harmonic_only = [vec![a; 16], vec![b; 16]].concat();
+        assert!(checkerboard(&harmonic_only, 16, 4) > 0.09);
     }
     #[test]
     fn known_32_bar_sections_survive_a_one_beat_grid_offset() {

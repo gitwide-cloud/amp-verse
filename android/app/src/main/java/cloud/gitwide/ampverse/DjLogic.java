@@ -14,7 +14,7 @@ final class DjLogic {
     static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<String> recent){
         MediaItem best=null;double bestCost=Double.POSITIVE_INFINITY;
         android.content.SharedPreferences details=context.getSharedPreferences("phone-track-details",0);
-        double fromTempo=outgoing==null?0:PhonePlaylists.bpm(context,outgoing),fromEnergy=outgoing==null?.5:PhonePlaylists.energy(context,outgoing);
+        double fromTempo=outgoing==null?0:PhonePlaylists.bpm(context,outgoing),fromEnergy=outgoing==null?Double.NaN:PhonePlaylists.knownEnergy(context,outgoing);
         String fromKey=outgoing==null?"":details.getString(outgoing.mediaId+":key",DjEngine.preparation(outgoing).optString("harmonic_key",""));
         double target=rules.optDouble("energy",-1);if(!Double.isFinite(target)||target<0||target>1)target=fromEnergy;
         String style=rules.optString("style","steady");
@@ -24,7 +24,7 @@ final class DjLogic {
             double energy=PhoneMixSections.sectionEnergy(DjEngine.preparation(item),entry(item,rules));
             if(!Double.isFinite(energy))energy=PhonePlaylists.knownEnergy(context,item);
             double cost=SharedDjLogic.pairCost(fromTempo,PhonePlaylists.bpm(context,item),fromEnergy,energy,target,SharedDjLogic.keyCode(fromKey),SharedDjLogic.keyCode(details.getString(item.mediaId+":key",DjEngine.preparation(item).optString("harmonic_key",""))));
-            if(style.equalsIgnoreCase("hype"))cost+=Math.max(0,fromEnergy-energy);if(style.equalsIgnoreCase("chill"))cost+=Math.max(0,energy-fromEnergy);
+            if(Double.isFinite(fromEnergy)&&Double.isFinite(energy)){if(style.equalsIgnoreCase("hype"))cost+=Math.max(0,fromEnergy-energy);if(style.equalsIgnoreCase("chill"))cost+=Math.max(0,energy-fromEnergy);}
             if(PhoneSmartRules.contains(rules.optJSONArray("preferred"),item.mediaId))cost-=.15;
             if(cost<bestCost){bestCost=cost;best=item;}
         }

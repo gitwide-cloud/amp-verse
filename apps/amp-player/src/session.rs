@@ -107,6 +107,8 @@ pub struct Snapshot {
     choice: String,
     style: amp_core::show::Style,
     target: Option<f64>,
+    #[serde(default)]
+    arc_handoffs: u32,
     profile: Option<amp_core::show::SmartPlaylist>,
     transitions: transition_styles::Settings,
     crossfade: bool,
@@ -586,6 +588,7 @@ impl Player {
             choice: self.run.choice.clone(),
             style: self.run.style,
             target: self.run.target,
+            arc_handoffs: self.run.arc_handoffs,
             profile: self.run.profile.clone(),
             transitions: self.run.transitions,
             crossfade: self.run.crossfade,
@@ -762,6 +765,7 @@ impl Player {
         }
         self.run.style = snapshot.style;
         self.run.target = snapshot.target;
+        self.run.arc_handoffs = snapshot.arc_handoffs;
         self.run.transitions = snapshot.transitions;
         self.run.crossfade = snapshot.crossfade;
         self.run.auto = false;
@@ -844,6 +848,13 @@ mod tests {
         let snapshot = Player::default().session_snapshot();
         let mut value = serde_json::to_value(snapshot).unwrap();
         value.as_object_mut().unwrap().remove("automatic_restore");
+        value.as_object_mut().unwrap().remove("arc_handoffs");
+        assert_eq!(
+            serde_json::from_value::<Snapshot>(value.clone())
+                .unwrap()
+                .arc_handoffs,
+            0
+        );
         assert!(
             serde_json::from_value::<Snapshot>(value.clone())
                 .unwrap()
@@ -872,7 +883,9 @@ mod tests {
             }),
             ..Default::default()
         };
+        player.run.arc_handoffs = 7;
         player.recovery.pending = Some(player.session_snapshot());
+        player.run.arc_handoffs = 0;
         player.recovery.automatic_restore = true;
         let (_tx, rx) = std::sync::mpsc::channel();
         player.scan = Some(rx);
@@ -883,6 +896,7 @@ mod tests {
         );
         assert!(player.scan.is_some());
         assert!(player.recovery.pending.is_none());
+        assert_eq!(player.run.arc_handoffs, 7);
         assert!(
             player.audio.is_none(),
             "an empty session must not open an audio output"

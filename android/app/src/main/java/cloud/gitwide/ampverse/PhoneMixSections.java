@@ -25,7 +25,7 @@ final class PhoneMixSections {
         if(p.optBoolean("manual_override")||manual!=null&&manual.length()>0||analysis!=null&&analysis.optBoolean("reviewed")||!x.optBoolean("energy_section_mixing",true)||plan==null||x.optJSONObject("energy_profile")==null||x.optJSONObject("energy_profile").optInt("version")!=2)return null;
         double duration=plan.optDouble("duration",Double.NaN),entry=plan.optDouble("entry",Double.NaN);
         double measured=analysis==null?Double.NaN:analysis.optDouble("duration",Double.NaN),passage=plan.optDouble("minimum_passage",Double.NaN);
-        if(plan.optInt("version")!=1||!plan.optString("method").equals("amp-section-activity-1")||!plan.optString("engine").equals("amp-prep-heuristic-6")||!Double.isFinite(duration)||duration<=0||duration>21600||analysis==null||!analysis.optString("engine").equals(plan.optString("engine"))||!Double.isFinite(measured)||Math.abs(measured-duration)>.01||!Double.isFinite(entry)||entry<0||entry>=duration||!Double.isFinite(passage)||passage<12||passage>120)return null;
+        if(plan.optInt("version")!=1||!plan.optString("method").equals("amp-section-activity-1")||!plan.optString("engine").equals("amp-prep-heuristic-6")||!Double.isFinite(duration)||duration<=0||duration>21600||analysis==null||!analysis.optString("engine").equals(plan.optString("engine"))||!Double.isFinite(measured)||Math.abs(measured-duration)>.01||!Double.isFinite(entry)||entry<0||entry>=duration||!Double.isFinite(passage)||passage<12||passage>120||entry+passage>duration||entry+passage>end(p))return null;
         return plan;
     }
     private static boolean exitKind(String kind){return kind.equals("drop_end")||kind.equals("chorus_end")||kind.equals("mix_out")||kind.equals("section_end");}
@@ -51,6 +51,19 @@ final class PhoneMixSections {
         JSONObject plan=plan(p);if(plan==null)return preparedEnd;
         double at=plan.optDouble("exit",Double.NaN),entry=Math.max(loadedEntry/1000.,plan.optDouble("entry",0));
         double passage=plan.optDouble("minimum_passage",Double.NaN);
+        JSONArray candidates=plan.optJSONArray("exit_candidates");
+        if(candidates!=null){
+            if(!Double.isFinite(fadeSeconds)||fadeSeconds<0||candidates.length()>16384)return preparedEnd;
+            double previous=-1,selected=Double.NaN;
+            for(int i=0;i<candidates.length();i++){
+                double candidate=candidates.optDouble(i,Double.NaN);
+                if(!Double.isFinite(candidate)||candidate<=previous||candidate<0||candidate>plan.optDouble("duration"))return preparedEnd;
+                previous=candidate;
+                if(!Double.isFinite(selected)&&candidate>=entry+passage+fadeSeconds&&candidate<=preparedEnd/1000.)selected=candidate;
+            }
+            return Double.isFinite(selected)?(long)(selected*1000):preparedEnd;
+        }
+        if(plan.has("exit_candidates"))return preparedEnd;
         if(!Double.isFinite(at)||!Double.isFinite(fadeSeconds)||fadeSeconds<0||at<entry+passage+fadeSeconds||at>preparedEnd/1000.)return preparedEnd;
         return (long)(at*1000);
     }

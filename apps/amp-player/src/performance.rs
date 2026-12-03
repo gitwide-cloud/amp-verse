@@ -98,6 +98,7 @@ pub struct Run {
     pub scratch_assist: bool,
     scratch_bridge: Option<(usize, Instant)>,
     completed_handoffs: u32,
+    pub(crate) arc_handoffs: u32,
     pub future_candidates: VecDeque<usize>,
     failed_songs: Vec<String>,
     smart_cycle: amp_core::smart_cycle::SmartCycle,
@@ -139,6 +140,7 @@ impl Default for Run {
             scratch_assist: transitions.enabled,
             scratch_bridge: None,
             completed_handoffs: 0,
+            arc_handoffs: 0,
             future_candidates: VecDeque::new(),
             failed_songs: Vec::new(),
             smart_cycle: Default::default(),
@@ -163,6 +165,7 @@ impl Run {
     }
     pub(super) fn load_regular_playlist(&mut self, name: String) {
         self.cancel_automation();
+        self.arc_handoffs = 0;
         self.profile = None;
         self.playlist = Some(name);
         self.requests.clear();
@@ -942,7 +945,7 @@ impl Player {
                     .filter(|t| show::eligible(&p, t))
                     .count()
                     .max(1);
-                let progress = (self.run.completed_handoffs as usize % count) as f64
+                let progress = (self.run.arc_handoffs as usize % count) as f64
                     / count.saturating_sub(1).max(1) as f64;
                 show::style_target(p.style, progress)
             });
@@ -1880,6 +1883,7 @@ impl Player {
                 self.run.failed_songs.clear();
                 self.run.smart_cycle = Default::default();
                 self.run.smart_audible = None;
+                self.run.arc_handoffs = 0;
                 self.run.choice = p.id.clone();
                 self.run.planned_progression = p.energy_progression.clone();
                 self.run.planned_force = false;
@@ -2952,6 +2956,7 @@ impl Player {
             self.run.cancel_effects(audio);
         }
         self.run.completed_handoffs = self.run.completed_handoffs.wrapping_add(1);
+        self.run.arc_handoffs = self.run.arc_handoffs.wrapping_add(1);
         self.run.active = incoming;
         self.run.transition = None;
         self.run.preloaded = None;
@@ -4408,6 +4413,8 @@ mod tests {
         collision.id = "wrong-id".into();
         collision.name = target.id.clone();
         player.run.settings.playlists = vec![collision, target];
+        player.run.completed_handoffs = 42;
+        player.run.arc_handoffs = 17;
         player
             .execute_control(Action::LoadSmartPlaylist {
                 playlist: "target-id".into(),
@@ -4417,6 +4424,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(player.run.playlist.as_deref(), Some("target-id"));
+        assert_eq!(player.run.arc_handoffs, 0);
+        assert_eq!(player.run.completed_handoffs, 42);
         assert_eq!(
             player.run.profile.as_ref().unwrap().name,
             "Intended playlist"

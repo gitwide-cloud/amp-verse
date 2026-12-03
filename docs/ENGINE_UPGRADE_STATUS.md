@@ -23,12 +23,21 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   metadata override that can be hidden by the whole-track score.
 - Android retains explicit progression ordering and refreshes a waiting deck's
   planned entry after a style/source change, including when its song is unchanged.
+- Continuous onset weights avoid hard hit-count changes from rounded LUFS.
+  Four real-song copies passed numerical checks; the +6.02 dB comparison passed
+  both curve and section-energy tolerances with identical section boundaries.
+- Prepared exit choices preserve desktop/Android fade-horizon behavior instead
+  of discarding later lulls when the first is too soon for the current fade.
+- Default desktop arcs have their own playlist counter, reset on a new source
+  and restored through session recovery independently of transition-effect counts.
 
 ## Still required
 
-- Finish Task 3 high-band onset qualification and real-song listening.
-- Task 4 confidence-aware downbeat estimation and finer boundary timing; current
-  arrangement descriptors use two-second bins and do not verify bar 1.
+- Task 3 broader energy calibration and real-song listening. Numerical evidence
+  is in [the four-recording report](ENERGY_NUMERICAL_EVALUATION_20261203.md).
+- Task 4 downbeat-hypothesis qualification and finer boundary timing; current
+  arrangement descriptors use two-second bins and do not verify bar 1. The
+  conservative 4/4 accent hypothesis leaves symmetric/weak evidence unknown.
 - Task 5 full ordering/arc and playback coverage, including explicit requests,
   repeated songs, playlist changes and Android runtime behavior.
 - Current-source Windows/Linux workspace tests, strict lint, Android JVM/device
