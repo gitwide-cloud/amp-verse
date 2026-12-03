@@ -31,6 +31,8 @@ final class DjPanel extends LinearLayout {
     private boolean updatingAuto;
     static final int STREAM_BLUE=0xff4da6ff;
     private Button playlistSource;
+    private final Button[] mixStyles=new Button[3];
+    private String paintedMixStyle="";
     private int playlistSourceTint=Integer.MIN_VALUE;
     private int visibleDeck;
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -47,13 +49,16 @@ final class DjPanel extends LinearLayout {
     private void row(LinearLayout parent,Button...buttons){LinearLayout row=new LinearLayout(activity);for(Button b:buttons){LayoutParams p=new LayoutParams(0,-2,1);p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(b,p);}parent.addView(row);}
     private SeekBar slider(LinearLayout parent,int max,int value,java.util.function.IntConsumer changed){SeekBar bar=new SeekBar(activity);Chrome.slider(bar,colors.accent);bar.setMax(max);bar.setProgress(value);bar.setMinimumHeight(dp(48));bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){if(user)changed.accept(p);}});parent.addView(bar,new LayoutParams(-1,dp(48)));return bar;}
     private void draw(){
-        removeAllViews();Arrays.fill(info,null);Arrays.fill(timelines,null);Arrays.fill(covers,null);Arrays.fill(coverIds,null);Arrays.fill(coverData,null);Arrays.fill(deckSelectors,null);secondaryInfo=null;
+        removeAllViews();paintedMixStyle="";Arrays.fill(info,null);Arrays.fill(timelines,null);Arrays.fill(covers,null);Arrays.fill(coverIds,null);Arrays.fill(coverData,null);Arrays.fill(deckSelectors,null);secondaryInfo=null;
         boolean wide=getResources().getConfiguration().screenWidthDp>=700;
         LinearLayout toolbar=card(this);toolbar.setBackground(Chrome.highlighted(colors,colors.accent));
         LinearLayout quick=new LinearLayout(activity);quick.setGravity(Gravity.CENTER_VERTICAL);toolbar.addView(quick);
         playlistSource=button("Choose playlist  ›",colors.accent,this::chooseAutoSource);playlistSource.setTag("dj-choose-playlist");playlistSource.setMaxLines(2);playlistSource.setMinHeight(dp(wide?48:56));playlistSource.setEllipsize(android.text.TextUtils.TruncateAt.END);playlistSourceTint=Integer.MIN_VALUE;refreshPlaylistSource();quick.addView(playlistSource,new LayoutParams(0,-2,1));
         autoToggle=new Switch(activity);autoToggle.setText("Auto Mix");autoToggle.setTextColor(colors.text);Chrome.toggle(autoToggle,colors);autoToggle.setMinHeight(dp(48));autoToggle.setPadding(dp(8),0,dp(4),0);autoToggle.setContentDescription("Phone Auto Mix");autoToggle.setChecked(engine.auto);autoToggle.setOnCheckedChangeListener((v,on)->{if(updatingAuto)return;if(on&&engine.autoQueue.isEmpty()){updatingAuto=true;autoToggle.setChecked(false);updatingAuto=false;chooseAutoSource(true);return;}if(on)host.beforeMainPlay();engine.auto(on);refresh();});quick.addView(autoToggle,new LayoutParams(-2,dp(wide?48:56)));
-        status=label(engine.message,13);status.setTextColor(colors.muted);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);if(wide){toolbar.setOrientation(HORIZONTAL);toolbar.setPadding(dp(8),dp(4),dp(8),dp(4));quick.setLayoutParams(new LayoutParams(0,-2,2));status.setMaxLines(2);toolbar.addView(status,new LayoutParams(0,-2,1));}else toolbar.addView(status);
+        String[] styles={"Hype","Steady","Chill"};
+        for(int i=0;i<styles.length;i++){final String style=styles[i];mixStyles[i]=button(style,colors.text,()->engine.mixStyle(style));mixStyles[i].setTag("dj-mix-style-"+style);mixStyles[i].setContentDescription("Auto Mix style: "+style);}
+        row(toolbar,mixStyles);
+        status=label(engine.message,13);status.setTextColor(colors.muted);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);toolbar.addView(status);
         LinearLayout mains=new LinearLayout(activity);mains.setOrientation(wide?HORIZONTAL:VERTICAL);addView(mains);
         if(!wide){Button a=button("DECK A",DjEngine.AMBER,()->{visibleDeck=0;engine.destination(0);draw();}),b=button("DECK B",DjEngine.CYAN,()->{visibleDeck=1;engine.destination(1);draw();});deckSelectors[0]=a;deckSelectors[1]=b;Button selected=visibleDeck==0?a:b;selected.setSelected(true);selected.setBackground(Chrome.highlighted(colors,visibleDeck==0?DjEngine.AMBER:DjEngine.CYAN));a.setTag("deck-select-a");b.setTag("deck-select-b");a.setMaxLines(2);b.setMaxLines(2);row(mains,a,b);}
         for(int deck=0;deck<2;deck++){if(!wide&&deck!=visibleDeck)continue;LinearLayout column=new LinearLayout(activity);column.setOrientation(VERTICAL);mains.addView(column,new LayoutParams(wide?0:-1,-2,wide?1:0));deck(column,deck);}
@@ -171,6 +176,7 @@ final class DjPanel extends LinearLayout {
     }
     void refresh(){
         refreshPlaylistSource();
+        String style=engine.mixStyle();if(!style.equals(paintedMixStyle)){for(Button choice:mixStyles)if(choice!=null){boolean selected=style.equals(choice.getText().toString());choice.setSelected(selected);choice.setBackground(Chrome.button(colors,selected));choice.setTextColor(selected?Color.BLACK:colors.text);}paintedMixStyle=style;}
         engine.prepareScratch();
         for(int i=0;i<4;i++)if(info[i]!=null){ExoPlayer deck=engine.decks[i];long duration=deck.getDuration();MediaItem item=deck.getCurrentMediaItem();String id=item==null?"":item.mediaId;if(!Objects.equals(coverIds[i],id)||!Arrays.equals(coverData[i],item==null?null:item.mediaMetadata.artworkData)){coverIds[i]=id;coverData[i]=item==null?null:item.mediaMetadata.artworkData;Chrome.artwork(covers[i],item,i%2==0?DjEngine.AMBER:DjEngine.CYAN);}
             double bpm=item==null?0:PhonePlaylists.bpm(activity,item);String key=item==null?"":activity.getSharedPreferences("phone-track-details",0).getString(item.mediaId+":key","");
