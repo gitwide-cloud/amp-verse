@@ -353,6 +353,32 @@ impl Editor {
     }
 }
 fn command(name: &str) -> Command {
+    // Retain existing explicit codec locations after removing the downloader UI.
+    let configured = crate::theme::settings_path()
+        .and_then(|p| std::fs::read_to_string(p.with_file_name("lab-tools-directory.txt")).ok())
+        .map(|p| PathBuf::from(p.trim()));
+    let environment = std::env::var_os("AMP_LAB_TOOLS").map(PathBuf::from);
+    let executable = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    if let Some(path) = configured
+        .into_iter()
+        .chain(environment)
+        .map(|dir| dir.join(&executable))
+        .find(|path| path.is_file())
+    {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new(path);
+            command.creation_flags(0x08000000);
+            return command;
+        }
+        #[cfg(not(windows))]
+        return Command::new(path);
+    }
     amp_core::command(name)
 }
 pub(super) fn duration(p: &Path) -> Result<f64, String> {

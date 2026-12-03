@@ -9,10 +9,19 @@ $binary = Join-Path $repo 'target/release/amp-player.exe'
 if (!(Test-Path -LiteralPath $binary)) { throw 'Build the V1 player first.' }
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 # Copy runtime tools and their notices together; never alter the stable installation.
-foreach ($name in @('ffmpeg.exe','ffprobe.exe','ffplay.exe','licenses','addons','tools','lab-tools','AUDIO_TOOL_NOTICES.md')) {
-    if ($name -in @('addons','tools','lab-tools') -and (Test-Path -LiteralPath (Join-Path $Destination $name))) { continue }
+foreach ($name in @('ffmpeg.exe','ffprobe.exe','ffplay.exe','licenses','addons','AUDIO_TOOL_NOTICES.md')) {
+    if ($name -eq 'addons' -and (Test-Path -LiteralPath (Join-Path $Destination $name))) { continue }
     $source = Join-Path $previous $name
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $Destination -Recurse -Force }
+}
+foreach ($name in @('tools','lab-tools')) {
+    $source = Join-Path $previous $name
+    $target = Join-Path $Destination $name
+    if (!(Test-Path -LiteralPath $source -PathType Container) -or (Test-Path -LiteralPath $target)) { continue }
+    New-Item -ItemType Directory -Path $target | Out-Null
+    Get-ChildItem -LiteralPath $source | Where-Object {
+        $_.Name -notin @('lab-youtube','yt-dlp','yt-dlp.exe','deno','deno.exe')
+    } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse }
 }
 foreach ($name in @('amp-player.exe','amp-keylock.dll','amp-update.exe')) {
     Copy-Item -LiteralPath (Join-Path $repo "target/release/$name") -Destination $Destination -Force
