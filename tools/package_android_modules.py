@@ -12,7 +12,7 @@ import zipfile
 IDS = ("dj", "lab", "cast", "podcasts", "remote")
 CAPABILITIES = {
     "dj": ["two-deck", "cue-decks", "prepared-auto-mix", "hot-cues", "sampler-playback"],
-    "lab": ["trim", "fades", "gain", "normalize", "mp3-export", "youtube-url-import"],
+    "lab": ["trim", "fades", "gain", "normalize", "mp3-export"],
     "cast": ["lan-discovery", "station-listening", "google-cast", "host-live-broadcast", "offline-playlist-sync"],
     "podcasts": ["directory-search", "rss", "preview", "subscriptions", "offline-episodes"],
     "remote": ["host-discovery", "desktop-control", "desktop-library", "desktop-playlists"],

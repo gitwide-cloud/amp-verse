@@ -73,6 +73,30 @@ public class EditingSessionTest {
             }
         }finally{cleanup(source);}
     }
+    @Test public void previouslyImportedMp3StillOpensWithoutChangingOriginal()throws Exception{
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File directory=new File(context.getFilesDir(),"AMP Lab/downloads");assertTrue(directory.isDirectory()||directory.mkdirs());
+        File source=File.createTempFile("retained-audio-",".mp3",directory);
+        assertTrue(ReturnCode.isSuccess(FFmpegKit.execute("-y -f lavfi -i sine=frequency=440:duration=2 -c:a libmp3lame \""+source+"\"").getReturnCode()));
+        byte[] original=java.nio.file.Files.readAllBytes(source.toPath());
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+            screen.onActivity(a->{a.input=null;findText(a.root,"Previously imported audio").performClick();});
+            androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+            androidx.test.uiautomator.UiObject2 item=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(source.getName())),5000);
+            assertNotNull("Existing imported MP3 must still be listed",item);item.click();
+            java.util.concurrent.atomic.AtomicBoolean loaded=new java.util.concurrent.atomic.AtomicBoolean();
+            long deadline=SystemClock.uptimeMillis()+15000;
+            while(!loaded.get()&&SystemClock.uptimeMillis()<deadline){screen.onActivity(a->loaded.set(!a.busy&&source.getName().equals(a.name)&&a.duration>1&&a.waveform.length>0));SystemClock.sleep(50);}
+            assertTrue("Existing imported MP3 must open through the real waveform pipeline",loaded.get());
+            screen.onActivity(a->{assertNotEquals(source,a.input);assertEquals(0,a.start,0);assertTrue(a.end>1);});
+            assertArrayEquals("Opening must preserve the original MP3",original,java.nio.file.Files.readAllBytes(source.toPath()));
+        }finally{source.delete();}
+    }
+    private android.view.View findText(android.view.View root,String value){
+        if(root instanceof android.widget.TextView&&value.contentEquals(((android.widget.TextView)root).getText()))return root;
+        if(root instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)root;for(int i=0;i<group.getChildCount();i++){android.view.View found=findText(group.getChildAt(i),value);if(found!=null)return found;}}
+        return null;
+    }
     void touch(Retro.Wave w,long down,long time,int action,float x,float y){MotionEvent e=MotionEvent.obtain(down,time,action,x,y,0);w.onTouchEvent(e);e.recycle();}
     @Test public void zoomPanTapAndMillisecondNudgeUseVisibleTimes()throws Exception{
         File source=fixture();

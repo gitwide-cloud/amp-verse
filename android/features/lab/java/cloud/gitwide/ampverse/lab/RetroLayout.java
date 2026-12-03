@@ -25,7 +25,7 @@ final class RetroLayout {
             item.setOnClickListener(v->{if(which==0)a.pick();else if(which==1)editMenu(a);
                 else if(which==2)tools(a);else about(a);});
         }a.add(shell,menu);
-        a.urlSection();
+        a.localSourceSection();
         LinearLayout display=a.column();display.setPadding(a.dp(10),a.dp(5),a.dp(10),a.dp(5));display.setBackgroundColor(Retro.INK);
         a.clock=a.label("0:00.000 / 0:00.000",23,Retro.LED);a.clock.setTypeface(Typeface.MONOSPACE);
         a.filename=a.label("No audio loaded",18,Retro.appearance.text);a.add(display,a.filename);a.add(display,a.clock);

@@ -14,7 +14,6 @@ pub struct Arrangement {
     timeline: timeline::Timeline,
     editor: crate::lab_editor::Editor,
     recorder: recorder::Recorder,
-    youtube: crate::lab_youtube::Panel,
     tab: usize,
     demo_loaded: bool,
     status: String,
@@ -53,12 +52,6 @@ impl Arrangement {
                 self.timeline.stop();
                 self.tab = 0;
                 self.editor.load_path(path);
-            }
-            if let Some(path) = self.youtube.poll(ui.ctx()) {
-                self.tab = 0;
-                self.timeline.stop();
-                let loaded = self.editor.load_path(path);
-                self.youtube.opened(loaded);
             }
             let previous = self.tab;
             let wide = ui.available_width() > 900.;
@@ -119,7 +112,6 @@ impl Arrangement {
                         self.editor.load_path(path);
                         self.demo_loaded = true;
                     }
-                    self.youtube.show(ui);
                     egui::ScrollArea::vertical()
                         .id_salt("lab-workspace")
                         .max_height(ui.available_height())

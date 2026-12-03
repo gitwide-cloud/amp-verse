@@ -27,9 +27,7 @@ The optional pitch-preserving playback backend uses Signalsmith Stretch and Sign
 
 Genre-tag reading uses Lofty 0.25.5 (MIT OR Apache-2.0), https://github.com/Serial-ATA/lofty-rs. Its licenses are retained in licenses/lofty. Genre reading disables cover-art and audio-property parsing and does not modify source audio.
 
-## AMP Lab YouTube import
-
-Lab launches yt-dlp, Deno and FFmpeg as separate processes. The pinned official yt-dlp standalone (2026.10.26) includes matching yt-dlp-ejs components, Python and its own third-party dependencies; the full upstream THIRD_PARTY_LICENSES.txt, license and project source archive accompany the tools. yt-dlp original code is Unlicense; bundled executable dependencies retain their upstream terms, including copyleft components described in that inventory. Deno 2.9.8 (MIT) ships with its project source archive, MIT notice and V8/TypeScript license notices under tools/lab-youtube/licenses. Preserve those materials when redistributing the package. FFmpeg remains the separately supplied existing audio dependency; its build-specific codec licenses and source/rebuild materials remain applicable. The optional external-tools directory is not linked into or an add-on to AMP's playback engine.
+## Process and URL utilities
 
 Process-tree management uses process-wrap 10.0.1 (MIT OR Apache-2.0), with original license texts in licenses/process-wrap. On Windows it creates a Job Object before the process runs; on Unix it owns a process group. URL parsing uses the existing url 2.x dependency (MIT OR Apache-2.0).
 
@@ -49,10 +47,6 @@ Update ZIP compression dependencies include Zopfli (Apache-2.0) and bumpalo (MIT
 Library's Transcribe tool downloads faster-whisper 1.2.1 (MIT) from the official PyPI index into an isolated optional Python environment. It uses CTranslate2 (MIT), Hugging Face Hub (Apache-2.0), NumPy (BSD-3-Clause), and PyAV (BSD-3-Clause, with its separately licensed FFmpeg libraries). Their installed package metadata and license files remain with the optional environment. No speech runtime is linked into the base player. Python itself remains a separately installed runtime, under its PSF license. Preserve the environment's license notices if redistributing it.
 
 The optional model is Systran/faster-whisper-base, pinned revision ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66, downloaded from Hugging Face. It is a CTranslate2 conversion of OpenAI Whisper base, under MIT. Upstream sources: https://github.com/SYSTRAN/faster-whisper, https://github.com/OpenNMT/CTranslate2, https://huggingface.co/Systran/faster-whisper-base, https://github.com/openai/whisper. Audio is processed locally, not uploaded. Existing optional Demucs stem-separation terms continue to apply when vocals are prepared for speech recognition.
-
-## Android Full / Lab URL downloader
-
-Full and the Lab companion include youtubedl-android 0.18.1 (GNU GPL version 3), https://github.com/yausername/youtubedl-android/tree/0.18.1 . Those combined Android binaries are distributed under GPL-3.0; original AMP source notices and other component licenses remain in force. Lite, DJ, Cast, Podcasts and Remote do not link this dependency. The matching release includes the GPL text, exact AMP source/tag, upstream downloader source and build scripts, and the existing FFmpegKit corresponding-source bundle. See android/features/lab/assets/licenses/youtubedl-android/SOURCE.txt.
 
 ## Barlow fonts
 

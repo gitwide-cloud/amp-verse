@@ -62,14 +62,8 @@ public class MainActivity extends Activity {
     volatile boolean foreground;
     private android.media.AudioManager focusManager;
     private android.media.AudioFocusRequest previewFocus;
-    private Uri completedDownload;
-    private final Runnable openCompletedDownload=new Runnable(){public void run(){if(isDestroyed()||!foreground||completedDownload==null)return;if(busy){handler.postDelayed(this,150);return;}Uri source=completedDownload;completedDownload=null;openSource(source);}};
     boolean focusPreview(){if(!foreground)return false;if(focusManager==null)focusManager=(android.media.AudioManager)getSystemService(AUDIO_SERVICE);if(previewFocus==null)previewFocus=new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()).setOnAudioFocusChangeListener(change->{if(change<0)stop();},handler).build();return focusManager.requestAudioFocus(previewFocus)==android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED;}
     void releasePreviewFocus(){if(focusManager!=null&&previewFocus!=null)focusManager.abandonAudioFocusRequest(previewFocus);}
-    UrlDownload urlDownload;
-    TextView urlStatus;
-    Button downloadButton, cancelDownload, openDownload;
-    File downloadedSource;
     MobileTimeline timeline;
     void timelineSection(){if(timeline==null)timeline=new MobileTimeline(this);timeline.attach();}
     String lastExportedEdit="";
@@ -77,57 +71,26 @@ public class MainActivity extends Activity {
     String editSignature(){return input==null?"":input.getName()+"|"+start+"|"+end+"|"+fadeIn+"|"+fadeOut+"|"+gainDb+"|"+(normalize!=null&&normalize.isChecked());}
     boolean hasEdits(){return input!=null&&(start>.001||Math.abs(end-duration)>.001||fadeIn>0||fadeOut>0||Math.abs(gainDb)>.001||(normalize!=null&&normalize.isChecked()))&&!editSignature().equals(lastExportedEdit);}
     void openSource(Uri uri){
-        if(busy||urlDownload!=null)return;
+        if(busy)return;
         if(hasEdits())new android.app.AlertDialog.Builder(this).setTitle("Keep your current edit?")
-            .setMessage("Export it before opening another source. The downloaded original will stay in AMP Lab downloads.")
+            .setMessage("Export it before opening another source. Your original audio stays unchanged.")
             .setPositiveButton("Export edit",(d,w)->{pendingSource=uri;save();})
             .setNeutralButton("Discard edits and open",(d,w)->{pendingSource=null;load(uri);}).setNegativeButton("Keep editing",(d,w)->pendingSource=null).show();
         else load(uri);
     }
-    void urlSection(){
-        LinearLayout form=column(),linkForm=column(),localForm=column();
-        LinearLayout tabs=new LinearLayout(this);Button linkTab=new Button(this),localTab=new Button(this);linkTab.setText("Music link");localTab.setText("Local file");Retro.button(linkTab);Retro.button(localTab);linkTab.setSelected(true);linkTab.setTextColor(Retro.CYAN);tabs.addView(linkTab,new LinearLayout.LayoutParams(0,-2,1));tabs.addView(localTab,new LinearLayout.LayoutParams(0,-2,1));add(form,tabs);add(form,linkForm);add(form,localForm);localForm.setVisibility(View.GONE);
-        button(localForm,"Open local audio",v->pick());add(localForm,label("Choose audio from this phone or a connected drive. Your original stays unchanged.",14,Retro.appearance.muted));
-        linkTab.setOnClickListener(v->{linkForm.setVisibility(View.VISIBLE);localForm.setVisibility(View.GONE);linkTab.setSelected(true);localTab.setSelected(false);linkTab.setTextColor(Retro.CYAN);localTab.setTextColor(Retro.appearance.muted);});
-        localTab.setOnClickListener(v->{linkForm.setVisibility(View.GONE);localForm.setVisibility(View.VISIBLE);localTab.setSelected(true);linkTab.setSelected(false);localTab.setTextColor(Retro.CYAN);linkTab.setTextColor(Retro.appearance.muted);});
-        EditText url=new EditText(this);url.setSingleLine(true);url.setHint("Paste a music link");url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setTextColor(Retro.appearance.text);url.setHintTextColor(Retro.appearance.muted);url.setContentDescription("Music URL");url.setMinHeight(dp(48));LinearLayout entry=new LinearLayout(this);entry.addView(url,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,entry);
-        LinearLayout urlActions=new LinearLayout(this);Button paste=new Button(this),inspect=new Button(this);paste.setText("Paste");inspect.setText("Inspect link");Retro.button(paste);Retro.button(inspect);entry.addView(paste,new LinearLayout.LayoutParams(-2,-2));urlActions.addView(inspect,new LinearLayout.LayoutParams(0,-2,1));add(linkForm,urlActions);
-        url.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence text,int start,int before,int count){String source="Music";try{source=ImportUrl.provider(text.toString()).label;}catch(Exception ignored){}linkTab.setText(source+" link");url.setContentDescription(source+" song URL");}
-            public void afterTextChanged(android.text.Editable text){}
+    void localSourceSection(){
+        LinearLayout form=column();
+        button(form,"Open local audio",v->pick());
+        add(form,label("Choose audio from this phone or a connected drive. Your original stays unchanged.",14,Retro.appearance.muted));
+        button(form,"Previously imported audio",v->{
+            File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));
+            if(files==null||files.length==0){report("No previously imported audio.");return;}
+            java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+            String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();
+            new android.app.AlertDialog.Builder(this).setTitle("Previously imported audio").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();
         });
-        paste.setOnClickListener(v->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)url.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));});
-        inspect.setOnClickListener(v->{if(busy||urlDownload!=null)return;final String link;try{link=ImportUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}inspectUrl(link);});
-
-        downloadButton=button(linkForm,"Download MP3",v->{
-            if(busy||urlDownload!=null)return;
-            final String link;try{link=ImportUrl.normalize(url.getText().toString());}catch(Exception error){urlStatus.setText(error.getMessage());return;}
-            new android.app.AlertDialog.Builder(this).setTitle("Download into AMP Lab?")
-                .setMessage("Only download audio you own or have permission to use. One song will be downloaded, then opened for editing. The original MP3 is kept separately.")
-                .setPositiveButton("Download",(dialog,which)->beginDownload(link)).setNegativeButton("Cancel",null).show();
-        });
-        linkForm.removeView(downloadButton);urlActions.addView(downloadButton,new LinearLayout.LayoutParams(0,-2,1));add(form,label("MP3 · 256 kbps · One song per link. Conversion does not improve source quality.",14,Retro.appearance.muted));
-        urlStatus=label("YouTube, downloadable Suno audio, SoundCloud or Bandcamp. One song per link.",13,Retro.appearance.muted);add(form,urlStatus);
-        cancelDownload=button(form,"Cancel download",v->{if(urlDownload!=null){urlStatus.setText("Cancelling…");urlDownload.cancel();}});cancelDownload.setVisibility(View.GONE);
-        openDownload=button(form,"Open downloaded MP3",v->{if(downloadedSource!=null)openSource(Uri.fromFile(downloadedSource));});openDownload.setVisibility(View.GONE);
-        button(form,"Downloaded audio",v->{File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));if(files==null||files.length==0){urlStatus.setText("No completed downloads yet.");return;}java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName();new android.app.AlertDialog.Builder(this).setTitle("Original downloaded MP3s").setItems(names,(d,n)->openSource(Uri.fromFile(files[n]))).setNegativeButton("Close",null).show();});
-        Retro.primary(downloadButton,Retro.CYAN);addSection("IMPORT AUDIO",form);
+        addSection("IMPORT AUDIO",form);
     }
-    void beginDownload(String link){
-        downloadButton.setEnabled(false);cancelDownload.setVisibility(View.VISIBLE);openDownload.setVisibility(View.GONE);
-        urlDownload=new UrlDownload(this,new UrlDownload.Listener(){
-            public void progress(String value){handler.post(()->{if(!isDestroyed())urlStatus.setText(value);});}
-            public void ready(File source){UrlDownload finished=urlDownload;handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadedSource=source;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);openDownload.setVisibility(View.VISIBLE);urlStatus.setText("Saved original MP3: "+source.getName());if(finished!=null&&finished.cancelled()){urlStatus.setText("Cancelled. The completed MP3 was kept in Downloaded audio.");return;}completedDownload=Uri.fromFile(source);handler.post(openCompletedDownload);});}
-            public void failed(String message){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setText("Retry download");downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(message);});}
-        });urlDownload.start(link);
-    }
-    void inspectUrl(String link){downloadButton.setEnabled(false);cancelDownload.setVisibility(View.VISIBLE);urlDownload=new UrlDownload(this,new UrlDownload.Listener(){
-        public void progress(String value){handler.post(()->{if(!isDestroyed())urlStatus.setText(value);});}
-        public void ready(File file){}
-        public void failed(String message){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(message);});}
-        public void inspected(org.json.JSONObject info){handler.post(()->{urlDownload=null;if(isDestroyed())return;downloadButton.setEnabled(true);cancelDownload.setVisibility(View.GONE);urlStatus.setText(info.optString("title","Audio")+(info.optDouble("duration",0)>0?" · "+time(info.optDouble("duration")):"")+"\nOne song · MP3 256 kbps · ready to download");});}
-    });urlDownload.inspect(link);}
     volatile int previewGeneration;
     Retro.Wave waveformView;
     float[] waveform=new float[0];
@@ -220,7 +183,7 @@ public class MainActivity extends Activity {
         }catch(IOException ex){report("Cannot open license: "+ex.getMessage());}
     }
     void pick(){
-        if(busy||urlDownload!=null)return;
+        if(busy)return;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("audio/*");startActivityForResult(i,PICK);
     }
@@ -374,7 +337,7 @@ public class MainActivity extends Activity {
         try{org.json.JSONObject saved=SessionStore.snapshot(this);if(saved!=null)state.putString("editingSession",saved.toString());}catch(Exception ignored){}
         super.onSaveInstanceState(state);
     }
-    @Override protected void onDestroy(){handler.removeCallbacks(checkpoint);handler.removeCallbacks(openCompletedDownload);if(urlDownload!=null)urlDownload.cancel();if(timeline!=null)timeline.close();stop();super.onDestroy();}
-    @Override protected void onResume(){super.onResume();foreground=true;String next=getSharedPreferences("settings",MODE_PRIVATE).getString("theme","classic");if(!next.equals(themeId)){String snapshot=null;try{org.json.JSONObject saved=SessionStore.snapshot(this);if(saved!=null)snapshot=saved.toString();}catch(Exception ignored){}themeId=next;Retro.configure(this);RetroLayout.create(this);if(snapshot!=null)SessionStore.restore(this,snapshot);}handler.post(playbackTick);handler.post(openCompletedDownload);}
-    @Override protected void onPause(){foreground=false;handler.removeCallbacks(playbackTick);handler.removeCallbacks(checkpoint);handler.removeCallbacks(openCompletedDownload);SessionStore.save(this);stop();super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacks(checkpoint);if(timeline!=null)timeline.close();stop();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();foreground=true;String next=getSharedPreferences("settings",MODE_PRIVATE).getString("theme","classic");if(!next.equals(themeId)){String snapshot=null;try{org.json.JSONObject saved=SessionStore.snapshot(this);if(saved!=null)snapshot=saved.toString();}catch(Exception ignored){}themeId=next;Retro.configure(this);RetroLayout.create(this);if(snapshot!=null)SessionStore.restore(this,snapshot);}handler.post(playbackTick);}
+    @Override protected void onPause(){foreground=false;handler.removeCallbacks(playbackTick);handler.removeCallbacks(checkpoint);SessionStore.save(this);stop();super.onPause();}
 }

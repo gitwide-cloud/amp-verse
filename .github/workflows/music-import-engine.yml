@@ -29,11 +29,7 @@ jobs:
       - name: Verified Windows audio tools
         if: runner.os == 'Windows'
         run: python tools/setup_ci_ffmpeg.py
-      - name: Verified official extractor and YouTube runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/setup_lab_youtube.py --dest test-output/lab-tools
-      - name: Exercise the actual importer with real codecs
+      - name: Exercise local audio import and editing with real codecs
         run: python tools/verify_music_import_engine.py
       - uses: actions/upload-artifact@v4
         if: always()
