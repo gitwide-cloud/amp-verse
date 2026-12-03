@@ -66,6 +66,23 @@ public final class OwnedMixerSettingsDeviceTest {
         assertTrue("Private cue is independently playable",dj.decks[2].getPlayWhenReady());dj.pause(2);
       });
     }
+    if(expectedId.equals("dj-1")){
+      // Deliver a delayed STOP at the registered retired session's real command
+      // boundary. Current Pause/Play above and below still use platform transport.
+      main(()->{
+        try{
+          java.lang.reflect.Field field=PlaybackService.class.getDeclaredField("instance");field.setAccessible(true);
+          PlaybackService service=(PlaybackService)field.get(null);
+          androidx.media3.session.MediaSession retired=null;
+          for(androidx.media3.session.MediaSession item:service.getSessions())
+            if(item.getId().equals("dj-0"))retired=item;
+          assertNotNull("Retired deck session exists",retired);
+          Player current=PlaybackService.existingDj().decks[1];current.seekTo(600);
+          long beforeStop=current.getCurrentPosition();retired.getPlayer().stop();
+          assertEquals("Retired Stop must not reset the current deck",beforeStop,current.getCurrentPosition());
+        }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+      });
+    }
     controller.getTransportControls().play();
     int deck=expectedId.equals("dj-1")?1:0;
     await(()->{main(()->active.set(expectedId.isEmpty()?PlaybackService.player().isPlaying():PlaybackService.existingDj().decks[deck].isPlaying()));return active.get();});
@@ -408,7 +425,7 @@ public final class OwnedMixerSettingsDeviceTest {
             && PlaybackService.ownedOutput().presentedFrames()>playerFrames+9600));return ready.get();});
         main(() -> {DjEngine dj = PlaybackService.dj();dj.queue(java.util.Collections.singletonList(djItem));dj.auto(true);});
         await(() -> {main(() -> {DjEngine dj = PlaybackService.existingDj();assertNull(dj.decks[0].getPlayerError());ready.set("dj".equals(PlaybackService.owner()) && dj.decks[0].isPlaying() && dj.decks[0].getCurrentPosition() > 500 && PlaybackService.ownedOutput().presentedFrames() > playerFrames + 9600);});return ready.get();});
-        main(()->{DjEngine dj=PlaybackService.existingDj();dj.auto(false);dj.decks[0].setRepeatMode(Player.REPEAT_MODE_ONE);});
+        main(()->{DjEngine dj=PlaybackService.existingDj();dj.auto(false);dj.decks[0].setRepeatMode(Player.REPEAT_MODE_ONE);dj.setFader(.6f);});
         assertNotificationTransport(context, "dj-0");
         main(()->{
           DjEngine dj=PlaybackService.existingDj();

@@ -63,26 +63,51 @@ final class DjEngine {
     private boolean mixing,closed;
     private long notificationPauseAt;
     private final boolean[] notificationResume=new boolean[2];
-    int notificationDeck(){int preferred=fader<.5f?0:1;return active(preferred)||!active(1-preferred)?preferred:1-preferred;}
+    private int notificationFocus;
+    private boolean notificationBatch;
+    boolean notificationTransportBatch(){return notificationBatch;}
+    int notificationDeck(){
+        if(notificationBatch)return notificationFocus;
+        int preferred=fader<.5f?0:1,other=1-preferred;
+        if(active(preferred))notificationFocus=preferred;
+        else if(active(other))notificationFocus=other;
+        else if(decks[notificationFocus].getCurrentMediaItem()==null){
+            if(decks[preferred].getCurrentMediaItem()!=null)notificationFocus=preferred;
+            else if(decks[other].getCurrentMediaItem()!=null)notificationFocus=other;
+        }
+        return notificationFocus;
+    }
     private void pauseFromNotification(){
         if(notificationPauseAt!=0)return;
-        notificationPauseAt=SystemClock.uptimeMillis();
+        notificationDeck();notificationPauseAt=SystemClock.uptimeMillis();
         for(int side=0;side<2;side++)notificationResume[side]=decks[side].getPlayWhenReady();
         handler.removeCallbacks(autoTick);handler.removeCallbacks(mixTick);
-        if(scratch!=null)scratch.pauseAll();
-        for(int side=0;side<2;side++)decks[side].pause();
-        stopSamplerPads();
+        notificationBatch=true;
+        try{
+            if(scratch!=null)scratch.pauseAll();
+            for(int side=0;side<2;side++)decks[side].pause();
+            stopSamplerPads();
+        }finally{notificationBatch=false;}
+        PlaybackService.djNotificationChanged();
     }
     private void playFromNotification(int selected){
         if(notificationPauseAt==0){play(selected);return;}
         long elapsed=SystemClock.uptimeMillis()-notificationPauseAt;notificationPauseAt=0;
         if(mixStarted!=0)mixStarted+=elapsed;
         if(mixWaitingSince!=0)mixWaitingSince+=elapsed;
-        for(int side=0;side<2;side++){boolean resume=notificationResume[side];notificationResume[side]=false;if(resume)play(side);}
+        notificationBatch=true;
+        try{for(int side=0;side<2;side++){boolean resume=notificationResume[side];notificationResume[side]=false;if(resume)play(side);}}
+        finally{notificationBatch=false;}
+        PlaybackService.djNotificationChanged();
         if(mixing)handler.post(mixTick);
         if(auto)handler.post(autoTick);
     }
-    private void stopFromNotification(){notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);pauseAll();stop(0);stop(1);}
+    private void stopFromNotification(){
+        notificationDeck();notificationBatch=true;
+        try{notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);pauseAll();stop(0);stop(1);}
+        finally{notificationBatch=false;}
+        PlaybackService.djNotificationChanged();
+    }
 
     private float remoteMaster=Float.NaN,remoteFader=Float.NaN;
     private VinylScratch scratch;
@@ -160,9 +185,14 @@ final class DjEngine {
                 @Override public void setPlayWhenReady(boolean ready){stopScratch();if(deck<2){if(ready)playFromNotification(deck);else pauseFromNotification();}else super.setPlayWhenReady(ready);}
                 @Override public void seekTo(long position){stopScratch();super.seekTo(position);}
                 @Override public void seekTo(int index,long position){stopScratch();super.seekTo(index,position);}
-                @Override public void stop(){stopScratch();if(deck<2)stopFromNotification();else super.stop();}
+                @Override public void stop(){
+                    // Android can retire an old card after its token has been replaced.
+                    // A command for that old source cannot stop the current room mix.
+                    if(deck<2&&!PlaybackService.djNotificationCurrent(deck))return;
+                    stopScratch();if(deck<2)stopFromNotification();else super.stop();
+                }
             };
-            MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).setCallback(service.mediaCommands()).build();sessions.add(session);service.addSession(session);
+            MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).build();sessions.add(session);service.addSession(session);
             }
         }
         scratch=new VinylScratch(service,decks,text->message=text,PlaybackService::claimDjForScratch);
