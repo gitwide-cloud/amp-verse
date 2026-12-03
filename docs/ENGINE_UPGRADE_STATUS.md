@@ -1,9 +1,9 @@
-# Section-aware engine upgrade — candidate status
+# RC34 engine upgrade — status
 
-This branch is work in progress, not a published app update. Public version and
-update catalogs remain RC33 until the platform and listening gates qualify.
+This implementation is published in RC34. Automated platform checks passed;
+human listening, real-device acceptance and broader calibration remain open.
 
-## Implemented candidate changes
+## Implemented changes
 
 - Explicit incoming section-energy ranking, normalized Profile v2 and engine 6.
   Legacy profiles load without mixing raw loudness into normalized comparisons.
@@ -46,34 +46,37 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   energy arc or proof of musical quality. It does not complete live Android or
   indefinite-station ordering qualification.
 
+## Verified for RC34
+
+- Windows/Linux desktop and server builds, workspace tests, strict lint,
+  generated-audio workflows and isolated fresh Windows installations passed.
+- Android passed 53 selected UI interactions and seven native audio/handoff
+  checks. The isolated receiver decoded 7.152 seconds of non-silent audio.
+  These emulator/loopback checks do not establish physical speaker or LAN latency.
+- Android's notification trace identified OS shedding burst updates. The
+  requested-only 350 ms coalescer passed current-source handoff checks, including
+  the posted session token, actual foreground-service state and Pause/Play.
+- Public catalogs and the Full APK were downloaded and hash-verified after
+  publication. The release contains Android build 78, analysis engine 1.0.23,
+  matching Windows/Linux packages and a Windows desktop installer.
+
+See the [release verification record](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/FULL-RELEASE-VERIFICATION.json)
+for exact source, workflow and artifact identities, and the
+[test guide](TESTING_RC34.md) for practical checks.
+
 ## Still required
 
 - Task 3 broader energy calibration and real-song listening. Numerical evidence
-  is in [the four-recording report](ENERGY_NUMERICAL_EVALUATION_20261203.md).
-- Task 4 downbeat-hypothesis qualification and real boundary accuracy. Boundary
-  search is refined, but current descriptors do not verify bar 1. The
-  conservative 4/4 accent hypothesis leaves symmetric/weak evidence unknown.
-- Task 5 full ordering/arc and playback coverage, including explicit requests,
-  repeated songs, playlist changes and Android runtime behavior.
-- Current-source Windows/Linux workspace tests, strict lint, Android JVM/device
-  checks and playback/casting regression gates. A synthetic queue-fixture timing
-  correction requires device confirmation; it does not prove the earlier failure
-  was solely a test race.
-- Human-reviewed song annotations and actual transition listening. No musical
-  accuracy or physical speaker result is claimed by compilation/unit tests.
-- Android native transport passed on engine candidate `ebf05927` (run
-  `47118588650`) and combined candidate `c61f8efe` (run `47118723874`): seven
-  checks each, including real encoded audio decoded at an isolated receiver.
-  RC34's subsequent version and legacy-energy changes require new exact-source
-  qualification. These results do not establish physical speaker or LAN latency.
-- The notification trace identified Android rejecting burst updates at 6.247
-  enqueues per second. A requested-only, 350 ms coalescer now resolves the current
-  source at publication. Its focused tests and the above native runs pass.
-  Lifecycle acceptance now checks the OS service foreground state directly,
-  alongside the posted session token and real Pause/Play, rather than inferring
-  that state from a notification flag that can change on an ordinary refresh.
-- Optional neural Tasks 6–10 and remaining master queue tasks are requirements,
-  not implemented features. No models have been bundled by this candidate.
+  is in [the recording report](ENERGY_NUMERICAL_EVALUATION_20261203.md).
+- Task 4 downbeat-hypothesis qualification and real boundary accuracy. Current
+  descriptors do not verify bar 1; weak/symmetric accent evidence stays unknown.
+- Task 5 full live ordering/arc acceptance, including Android musical behavior
+  and indefinite stations. Automated ordering checks do not prove musical quality.
+- Human-reviewed song annotations, physical phone/speaker checks and endurance
+  testing. The earlier queue-fixture timing correction is not proof that every
+  observed PCM failure was solely a test race.
+- Optional neural Tasks 6–10 and remaining owner-queue tasks. No structure models
+  are bundled in RC34.
 
 See [engine contract](AUTO_MIX_ENERGY_TASKS.md),
 [owner queue](AMP_VERSE_IMPROVEMENT_QUEUE.md) and
