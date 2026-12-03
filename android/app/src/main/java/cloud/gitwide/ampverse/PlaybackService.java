@@ -19,6 +19,11 @@ public final class PlaybackService extends MediaSessionService {
         return notificationIds.computeIfAbsent(source.getId(),id->1001+notificationIds.size());
     }
     @Override public void onUpdateNotification(MediaSession changed,boolean startInForegroundRequired){
+        // Private cue transports never own the room's notification. Filter by source
+        // ownership before Media3 queues its asynchronous controller/provider work.
+        String id=changed.getId();
+        if(id.equals("dj-2")||id.equals("dj-3"))return;
+        if(djOwner?changed==session:changed!=session)return;
         Player source=changed.getPlayer();
         if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
             // Media3's default manager removes the service notification for an empty
