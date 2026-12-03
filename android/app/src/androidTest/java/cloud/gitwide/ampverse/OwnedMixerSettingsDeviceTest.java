@@ -31,7 +31,6 @@ public final class OwnedMixerSettingsDeviceTest {
     }
   }
 
-  /** Exercise the actual notification's platform token, not a direct decoder call. */
   @SuppressWarnings("deprecation")
   private static String playbackServiceStatus(Context context){
     android.app.ActivityManager manager=(android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
@@ -41,6 +40,7 @@ public final class OwnedMixerSettingsDeviceTest {
     return " service-not-running";
   }
 
+  /** Exercise the actual notification's platform token, not a direct decoder call. */
   private static void assertNotificationTransport(Context context,String expectedId) throws Exception {
     AtomicReference<android.media.session.MediaSession.Token> expected=new AtomicReference<>();
     main(()->{
@@ -112,6 +112,34 @@ public final class OwnedMixerSettingsDeviceTest {
     controller.getTransportControls().play();
     int deck=expectedId.equals("dj-1")?1:0;
     await(()->{main(()->active.set(expectedId.isEmpty()?PlaybackService.player().isPlaying():PlaybackService.existingDj().decks[deck].isPlaying()));return active.get();});
+  }
+
+  private static void traceNotificationProvider(PlaybackService service){
+    androidx.media3.session.MediaNotification.Provider delegate=
+        new androidx.media3.session.DefaultMediaNotificationProvider.Builder(service).setNotificationId(1001).build();
+    androidx.media3.session.MediaNotification.Provider trace=new androidx.media3.session.MediaNotification.Provider(){
+      @Override public androidx.media3.session.MediaNotification createNotification(
+          androidx.media3.session.MediaSession source,
+          com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton> buttons,
+          androidx.media3.session.MediaNotification.ActionFactory actions,
+          androidx.media3.session.MediaNotification.Provider.Callback callback){
+        android.util.Log.i("AMPNotificationFixture","create id="+source.getId()+" token="+source.getPlatformToken()
+            +" owner="+PlaybackService.owner()+" selected="+PlaybackService.existingDj().notificationDeck()
+            +" ready="+source.getPlayer().getPlayWhenReady()+" state="+source.getPlayer().getPlaybackState());
+        return delegate.createNotification(source,buttons,actions,notification->{
+          android.util.Log.i("AMPNotificationFixture","callback id="+source.getId()+" token="+source.getPlatformToken());
+          callback.onNotificationChanged(notification);
+        });
+      }
+      @Override public boolean handleCustomCommand(androidx.media3.session.MediaSession source,String action,android.os.Bundle extras){
+        return delegate.handleCustomCommand(source,action,extras);
+      }
+    };
+    try{
+      java.lang.reflect.Method install=androidx.media3.session.MediaSessionService.class.getDeclaredMethod(
+          "setMediaNotificationProvider",androidx.media3.session.MediaNotification.Provider.class);
+      install.setAccessible(true);install.invoke(service,trace);
+    }catch(ReflectiveOperationException error){throw new AssertionError(error);}
   }
 
   private static boolean playing() {
@@ -427,6 +455,7 @@ public final class OwnedMixerSettingsDeviceTest {
         try{
           java.lang.reflect.Field owner=PlaybackService.class.getDeclaredField("instance");owner.setAccessible(true);
           PlaybackService service=(PlaybackService)owner.get(null);
+          traceNotificationProvider(service);
           for(androidx.media3.session.MediaSession transport:service.getSessions())
             assertFalse("Private cue must not publish a platform transport",transport.getId().equals("dj-2")||transport.getId().equals("dj-3"));
         }catch(ReflectiveOperationException error){throw new AssertionError(error);}

@@ -164,6 +164,10 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
     short[] samples = new short[960];
     byte[] pcm = new byte[1920];
     try {
+      // This consumer has the same real-time deadline as the master producer.
+      // Keep it in Android's audio scheduling group; HTTP runs on its own worker.
+      // Ring capacity and write deadlines remain unchanged.
+      android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
       while (!stopped.get() && !cancelled.get()) {
         if (source.rejectedFrames() > 0)
           throw new IOException("Phone master PCM rejected: "+source.lastRejection()+" ("+source.rejectedFrames()+" frames)");
