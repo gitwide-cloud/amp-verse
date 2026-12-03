@@ -61,6 +61,29 @@ final class DjEngine {
     int fadeSeconds=3;
     private int mixOutgoing;
     private boolean mixing,closed;
+    private long notificationPauseAt;
+    private final boolean[] notificationResume=new boolean[2];
+    int notificationDeck(){int preferred=fader<.5f?0:1;return active(preferred)||!active(1-preferred)?preferred:1-preferred;}
+    private void pauseFromNotification(){
+        if(notificationPauseAt!=0)return;
+        notificationPauseAt=SystemClock.uptimeMillis();
+        for(int side=0;side<2;side++)notificationResume[side]=decks[side].getPlayWhenReady();
+        handler.removeCallbacks(autoTick);handler.removeCallbacks(mixTick);
+        if(scratch!=null)scratch.pauseAll();
+        for(int side=0;side<2;side++)decks[side].pause();
+        stopSamplerPads();
+    }
+    private void playFromNotification(int selected){
+        if(notificationPauseAt==0){play(selected);return;}
+        long elapsed=SystemClock.uptimeMillis()-notificationPauseAt;notificationPauseAt=0;
+        if(mixStarted!=0)mixStarted+=elapsed;
+        if(mixWaitingSince!=0)mixWaitingSince+=elapsed;
+        for(int side=0;side<2;side++){boolean resume=notificationResume[side];notificationResume[side]=false;if(resume)play(side);}
+        if(mixing)handler.post(mixTick);
+        if(auto)handler.post(autoTick);
+    }
+    private void stopFromNotification(){notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);pauseAll();stop(0);stop(1);}
+
     private float remoteMaster=Float.NaN,remoteFader=Float.NaN;
     private VinylScratch scratch;
     final List<MediaItem> autoQueue=new ArrayList<>();
@@ -130,12 +153,12 @@ final class DjEngine {
             // Remote/notification commands silence scratch before the normal player can run.
             Player guarded=new ForwardingPlayer(decks[i]){
                 private void stopScratch(){if(scratch!=null)scratch.invalidate(deck);}
-                @Override public void play(){stopScratch();super.play();}
-                @Override public void pause(){stopScratch();super.pause();}
-                @Override public void setPlayWhenReady(boolean ready){stopScratch();super.setPlayWhenReady(ready);}
+                @Override public void play(){stopScratch();if(deck<2)playFromNotification(deck);else super.play();}
+                @Override public void pause(){stopScratch();if(deck<2)pauseFromNotification();else super.pause();}
+                @Override public void setPlayWhenReady(boolean ready){stopScratch();if(deck<2){if(ready)playFromNotification(deck);else pauseFromNotification();}else super.setPlayWhenReady(ready);}
                 @Override public void seekTo(long position){stopScratch();super.seekTo(position);}
                 @Override public void seekTo(int index,long position){stopScratch();super.seekTo(index,position);}
-                @Override public void stop(){stopScratch();super.stop();}
+                @Override public void stop(){stopScratch();if(deck<2)stopFromNotification();else super.stop();}
             };
             MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).build();sessions.add(session);service.addSession(session);
         }
@@ -208,11 +231,11 @@ final class DjEngine {
         loadedEntry[deck]=Math.max(cueIn(item),position);loadedStyleRevision[deck]=styleRevision;decks[deck].setMediaItem(item,loadedEntry[deck]);decks[deck].prepare();decks[deck].pause();staged[deck]=null;checkpoint();message="Track prepared; press Play when ready.";
     }
     void apply(int deck){if(staged[deck]!=null&&!active(deck)){MediaItem item=staged[deck];long position=stagedPosition[deck];load(deck,item,position);}}
-    void play(int deck){if(scratch!=null&&scratch.busy(deck)){message="Release the vinyl before changing transport.";return;}if(decks[deck].getCurrentMediaItem()==null){message="Load a song first.";return;}if(deck<2&&manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){message="Audio focus unavailable.";return;}if(decks[deck].getPlaybackState()==Player.STATE_IDLE)decks[deck].prepare();if(decks[deck].getPlaybackState()==Player.STATE_ENDED)decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));decks[deck].play();}
+    void play(int deck){if(deck<2&&notificationPauseAt!=0){playFromNotification(deck);return;}if(scratch!=null&&scratch.busy(deck)){message="Release the vinyl before changing transport.";return;}if(decks[deck].getCurrentMediaItem()==null){message="Load a song first.";return;}if(deck<2&&manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){message="Audio focus unavailable.";return;}if(decks[deck].getPlaybackState()==Player.STATE_IDLE)decks[deck].prepare();if(decks[deck].getPlaybackState()==Player.STATE_ENDED)decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));decks[deck].play();}
     void pause(int deck){if(scratch!=null)scratch.end(deck,false);decks[deck].pause();}
     void stop(int deck){cancelSectionLoop(deck);if(scratch!=null)scratch.invalidate(deck);if(deck<2)cancelMix();decks[deck].pause();decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));}
     void seek(int deck,long value){if(scratch!=null)scratch.invalidate(deck);decks[deck].seekTo(Math.max(0,value));checkpoint();}
-    void setFader(float value){boolean remoteChanged=remoteMaster!=master||remoteFader!=Math.max(0,Math.min(1,value));remoteMaster=master;remoteFader=Math.max(0,Math.min(1,value));if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}if(remoteChanged)PlaybackService.phoneStateChanged();}
+    void setFader(float value){int previousNotificationDeck=notificationDeck();boolean remoteChanged=remoteMaster!=master||remoteFader!=Math.max(0,Math.min(1,value));remoteMaster=master;remoteFader=Math.max(0,Math.min(1,value));if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}if(remoteChanged)PlaybackService.phoneStateChanged();if(previousNotificationDeck!=notificationDeck())PlaybackService.djNotificationChanged();}
     void cancelMix(){mixing=false;handler.removeCallbacks(mixTick);}
     boolean mixing(){return mixing;}
     void mixNext(){
@@ -290,6 +313,7 @@ final class DjEngine {
     }
     boolean queue(List<MediaItem> items){
         try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
+        notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);
         liveStyleOverride=false;plannedAuto=-1;styleRevision++;
         autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
     }
@@ -370,11 +394,11 @@ final class DjEngine {
         if(playerRepeats())for(MediaItem item:autoSource){boolean included=false;for(MediaItem existing:result)if(existing.mediaId.equals(item.mediaId)){included=true;break;}if(!included)result.add(item);}
         return result;
     }
-    void pauseForPlayer(){if(scratch!=null)scratch.pauseAll();auto(false);for(ExoPlayer deck:decks)deck.pause();for(int side=0;side<2;side++)for(int pad=0;pad<9;pad++)stopPad(side,pad);}
+    void pauseForPlayer(){notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);if(scratch!=null)scratch.pauseAll();auto(false);for(ExoPlayer deck:decks)deck.pause();for(int side=0;side<2;side++)for(int pad=0;pad<9;pad++)stopPad(side,pad);}
     void stopPad(int side,int pad){if(streams[side][pad]!=0)stopSample(streams[side][pad]);streams[side][pad]=0;}
     void clearPad(int side,int pad){SamplerStore.clear(prefs,side,pad);stopPad(side,pad);unloadSample(sampleIds[side][pad]);ready.remove(sampleIds[side][pad]);sampleIds[side][pad]=0;samples[side][pad]="";names[side][pad]="PAD "+(pad+1);}
     void loop(int side,int pad,boolean value){SamplerStore.save(prefs,side,pad,samples[side][pad],names[side][pad],value);loops[side][pad]=value;if(streams[side][pad]!=0)loopSample(streams[side][pad],value);}
-    void pauseAll(){if(scratch!=null)scratch.pauseAll();auto=false;handler.removeCallbacks(autoTick);cancelMix();for(ExoPlayer deck:decks)deck.pause();for(int s=0;s<2;s++)for(int p=0;p<9;p++)stopPad(s,p);}
+    void pauseAll(){notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);if(scratch!=null)scratch.pauseAll();auto=false;handler.removeCallbacks(autoTick);cancelMix();for(ExoPlayer deck:decks)deck.pause();for(int s=0;s<2;s++)for(int p=0;p<9;p++)stopPad(s,p);}
     void prepareScratch(){if(scratch!=null)for(int deck=0;deck<4;deck++)scratch.prepare(deck);}
     boolean beginScratch(int deck){if(scratch==null)return false;if(!scratch.ready(deck))return scratch.begin(deck);if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){message="Audio focus unavailable. Current playback was not changed.";return false;}if(!scratch.begin(deck))return false;cancelMix();return true;}
     long scratchToken(int deck){return scratch==null?0:scratch.token(deck);}
