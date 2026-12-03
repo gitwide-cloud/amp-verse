@@ -934,7 +934,18 @@ impl Player {
             .progression
             .as_ref()
             .map(|p| p.next())
-            .or(self.run.target);
+            .or(self.run.target)
+            .or(p.target_energy)
+            .or_else(|| {
+                let count = tracks
+                    .iter()
+                    .filter(|t| show::eligible(&p, t))
+                    .count()
+                    .max(1);
+                let progress = (self.run.completed_handoffs as usize % count) as f64
+                    / count.saturating_sub(1).max(1) as f64;
+                show::style_target(p.style, progress)
+            });
         let cycle_candidates = self.run.smart_cycle.ranked(
             &self.root.to_string_lossy(),
             &p,
@@ -2263,7 +2274,7 @@ impl Player {
     fn exit_energy(&self) -> Option<f64> {
         let active = self.active_deck();
         let t = self.loaded_track(active)?;
-        let profile = amp_core::energy_profile::read(&t.preparation)?;
+        let profile = amp_core::energy_profile::mixing_profile(&t.preparation)?;
         let end = self
             .automatic_exit(active)
             .unwrap_or_else(|| t.preparation.cue_out.unwrap_or(profile.duration));
@@ -2281,7 +2292,7 @@ impl Player {
             return None;
         }
         self.loaded_track(active).and_then(|t| {
-            amp_core::energy_profile::read(&t.preparation)
+            amp_core::energy_profile::mixing_profile(&t.preparation)
                 .and_then(|p| {
                     self.audio
                         .as_ref()

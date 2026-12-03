@@ -9,6 +9,15 @@ pub fn energy(p: &Preparation) -> Option<f64> {
 }
 use amp_dj_policy::harmonic;
 pub(crate) fn cost(a: &Preparation, b: &Preparation, target: Option<f64>) -> f64 {
+    cost_with_entry(a, b, target, None)
+}
+/// The audible incoming section is an explicit session input, never a metadata edit.
+pub(crate) fn cost_with_entry(
+    a: &Preparation,
+    b: &Preparation,
+    target: Option<f64>,
+    entry: Option<f64>,
+) -> f64 {
     let confidence = |p: &Preparation| {
         if p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed) {
             1.
@@ -38,7 +47,10 @@ pub(crate) fn cost(a: &Preparation, b: &Preparation, target: Option<f64>) -> f64
         a.bpm.unwrap_or(f64::NAN),
         b.bpm.unwrap_or(f64::NAN),
         energy(a).unwrap_or(f64::NAN),
-        energy(b).unwrap_or(f64::NAN),
+        entry
+            .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
+            .or_else(|| energy(b))
+            .unwrap_or(f64::NAN),
         target.unwrap_or(f64::NAN),
         amp_dj_policy::key_code(a.harmonic_key.as_deref().unwrap_or("")),
         amp_dj_policy::key_code(b.harmonic_key.as_deref().unwrap_or("")),
@@ -53,14 +65,23 @@ pub(crate) fn cost(a: &Preparation, b: &Preparation, target: Option<f64>) -> f64
 /// Keeps the first song as the anchor. Returns an exact permutation, including repeats.
 /// Greedy ordering is a recommendation; it is not beat synchronization or a guarantee of a mix.
 pub fn order(songs: &[&Preparation]) -> Vec<usize> {
+    order_with_style(songs, amp_dj_policy::EnergyStyle::Steady, None)
+}
+/// Default style arc, unless the caller supplies an explicit normalized target.
+pub fn order_with_style(
+    songs: &[&Preparation],
+    style: amp_dj_policy::EnergyStyle,
+    target: Option<f64>,
+) -> Vec<usize> {
     if songs.is_empty() {
         return vec![];
     }
-    let target = energy(songs[0]);
     let mut remaining: Vec<_> = (1..songs.len()).collect();
     let mut result = vec![0];
     while !remaining.is_empty() {
         let previous = songs[*result.last().unwrap()];
+        let progress = result.len() as f64 / songs.len().saturating_sub(1).max(1) as f64;
+        let target = target.or_else(|| amp_dj_policy::style_energy_target(style, progress));
         let best = (0..remaining.len())
             .min_by(|&a, &b| {
                 cost(previous, songs[remaining[a]], target).total_cmp(&cost(
@@ -144,11 +165,38 @@ pub fn curate_with_soft_keys(
         chosen.push(i);
     }
     let refs: Vec<_> = chosen.iter().map(|&i| songs[i]).collect();
-    Ok(order(&refs).iter().map(|&i| chosen[i]).collect())
+    Ok(
+        order_with_style(&refs, amp_dj_policy::EnergyStyle::Steady, Some(target))
+            .iter()
+            .map(|&i| chosen[i])
+            .collect(),
+    )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn style_order_preserves_repeats_and_explicit_targets() {
+        let pool = (3..=9)
+            .map(|level| song(128., "8A", (level as f64 - 1.) / 9.))
+            .collect::<Vec<_>>();
+        let refs = pool.iter().collect::<Vec<_>>();
+        for style in [
+            amp_dj_policy::EnergyStyle::Hype,
+            amp_dj_policy::EnergyStyle::Chill,
+            amp_dj_policy::EnergyStyle::Steady,
+        ] {
+            let order = order_with_style(&refs, style, None);
+            assert_eq!(order[0], 0);
+            let mut sorted = order;
+            sorted.sort_unstable();
+            assert_eq!(sorted, (0..pool.len()).collect::<Vec<_>>());
+        }
+        assert_eq!(
+            order_with_style(&refs, amp_dj_policy::EnergyStyle::Hype, Some(0.5)),
+            order_with_style(&refs, amp_dj_policy::EnergyStyle::Chill, Some(0.5))
+        );
+    }
     fn song(bpm: f64, key: &str, e: f64) -> Preparation {
         let mut p = Preparation {
             bpm: Some(bpm),

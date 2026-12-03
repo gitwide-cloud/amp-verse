@@ -1,5 +1,7 @@
 //! Device-independent DJ decisions. No codecs, analysis, filesystem or audio devices.
+mod energy;
 mod transition;
+pub use energy::{EnergyStyle, energy_jump_cost, style_energy_target};
 pub use transition::*;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TempoMatch {
@@ -83,7 +85,7 @@ pub fn pair_cost(a: f64, b: f64, ae: f64, be: f64, target: f64, ak: i32, bk: i32
         + groove
         + key
         + if known(ae) && known(be) {
-            (ae - be).abs() * 4.
+            energy_jump_cost(ae, be)
         } else {
             1.
         }
@@ -166,6 +168,21 @@ pub fn key_code(s: &str) -> i32 {
 mod android {
     use super::*;
     use std::ffi::c_void;
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_cloud_gitwide_ampverse_SharedDjLogic_styleTarget(
+        _: *mut c_void,
+        _: *mut c_void,
+        style: i32,
+        progress: f64,
+    ) -> f64 {
+        let style = match style {
+            0 => EnergyStyle::Steady,
+            1 => EnergyStyle::Hype,
+            2 => EnergyStyle::Chill,
+            _ => return f64::NAN,
+        };
+        style_energy_target(style, progress).unwrap_or(f64::NAN)
+    }
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_cloud_gitwide_ampverse_SharedDjLogic_version(
         _: *mut c_void,

@@ -282,6 +282,9 @@ fn numbers(field: Field, p: &Preparation) -> Vec<f64> {
             .unwrap_or_default();
     }
     if field == Field::SectionEnergy {
+        if crate::energy_profile::mixing_profile(p).is_none() {
+            return vec![];
+        }
         return sections(p)
             .map(|a| {
                 a.iter()

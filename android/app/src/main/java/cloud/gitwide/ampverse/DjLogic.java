@@ -21,7 +21,8 @@ final class DjLogic {
         for(MediaItem item:candidates){
             if(outgoing!=null&&(item.mediaId.equals(outgoing.mediaId)||!PhonePlaylistDislike.serverKey(outgoing).isEmpty()&&PhonePlaylistDislike.serverKey(outgoing).equals(PhonePlaylistDislike.serverKey(item))))continue;
             if(recent.contains(item.mediaId))continue;
-            double energy=PhonePlaylists.energy(context,item);
+            double energy=PhoneMixSections.sectionEnergy(DjEngine.preparation(item),entry(item,rules));
+            if(!Double.isFinite(energy))energy=PhonePlaylists.knownEnergy(context,item);
             double cost=SharedDjLogic.pairCost(fromTempo,PhonePlaylists.bpm(context,item),fromEnergy,energy,target,SharedDjLogic.keyCode(fromKey),SharedDjLogic.keyCode(details.getString(item.mediaId+":key",DjEngine.preparation(item).optString("harmonic_key",""))));
             if(style.equalsIgnoreCase("hype"))cost+=Math.max(0,fromEnergy-energy);if(style.equalsIgnoreCase("chill"))cost+=Math.max(0,energy-fromEnergy);
             if(PhoneSmartRules.contains(rules.optJSONArray("preferred"),item.mediaId))cost-=.15;

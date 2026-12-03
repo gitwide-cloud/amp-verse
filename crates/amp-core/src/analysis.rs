@@ -12,6 +12,8 @@ const FFT: usize = 4096;
 mod chroma_engine;
 #[path = "energy_cues.rs"]
 mod energy_cues;
+#[path = "section_activity.rs"]
+mod section_activity;
 #[cfg(test)]
 fn chroma(samples: &[f32], sum: &mut [f64; 12]) {
     chroma_engine::Analyzer::new().accumulate(samples, sum);
@@ -105,12 +107,23 @@ fn windowed_tempo(energy: &[f64]) -> (Option<f64>, Option<f64>, f64) {
         cluster.iter().map(|(_, c)| c).sum::<f64>() / votes.len() as f64,
     )
 }
+#[cfg(test)]
 fn result(
     energy: &[f64],
     rhythmic: &[f64],
     chroma: &[f64; 12],
     duration: f64,
     existing: &Preparation,
+) -> Result<Preparation, String> {
+    result_with_activity(energy, rhythmic, chroma, duration, existing, None)
+}
+fn result_with_activity(
+    energy: &[f64],
+    rhythmic: &[f64],
+    chroma: &[f64; 12],
+    duration: f64,
+    existing: &Preparation,
+    activity: Option<(crate::energy_profile::Profile, section_activity::Features)>,
 ) -> Result<Preparation, String> {
     let max = energy.iter().copied().fold(0., f64::max);
     let threshold = (max * 0.01).max(0.0001);
@@ -171,16 +184,35 @@ fn result(
             .insert("tempo_alternatives".into(), serde_json::json!(alternatives));
     }
     {
-        p.extensions.insert(
-            crate::energy_profile::FIELD.into(),
-            serde_json::to_value(crate::energy_profile::build(
+        p.extensions.remove("auto_mix_sections");
+        let profile = if let Some((profile, features)) = activity {
+            p.extensions.insert(
+                "section_activity".into(),
+                serde_json::to_value(features).map_err(|e| e.to_string())?,
+            );
+            p.extensions.insert(
+                "energy_profile_method".into(),
+                serde_json::json!(section_activity::METHOD),
+            );
+            profile
+        } else {
+            p.extensions.remove("section_activity");
+            p.extensions.insert(
+                "energy_profile_method".into(),
+                serde_json::json!("amp-rms-1"),
+            );
+            crate::energy_profile::build(
                 energy,
                 RATE / BLOCK as f64,
+                -14.,
                 duration,
                 bpm.filter(|_| stable),
                 offset.filter(|_| stable),
-            ))
-            .map_err(|e| e.to_string())?,
+            )?
+        };
+        p.extensions.insert(
+            crate::energy_profile::FIELD.into(),
+            serde_json::to_value(profile).map_err(|e| e.to_string())?,
         );
     }
     if let Some(quality) = rhythm_quality {
@@ -189,10 +221,12 @@ fn result(
         p.extensions.remove("rhythm_quality");
     }
     p.schema_version = Some(1);
-    // Relative loudness/activity proxy, not a calibrated perceptual energy detector.
+    // Legacy field is written only for a new value, on the same normalized
+    // scale. Explicit existing user values remain protected.
     if !p.extensions.contains_key("energy") {
-        let rms = (energy.iter().map(|x| x * x).sum::<f64>() / energy.len().max(1) as f64).sqrt();
-        let energy_score = ((20. * rms.max(1e-6).log10() + 48.) / 42.).clamp(0., 1.);
+        let energy_score = crate::energy_profile::read(&p)
+            .and_then(|profile| profile.mean_energy())
+            .ok_or("Normalized activity profile is unavailable")?;
         p.extensions
             .insert("energy".into(), serde_json::json!(energy_score));
     }
@@ -321,6 +355,17 @@ fn result(
         key_confidence,
         reviewed: false,
     });
+    if p.extensions
+        .get("energy_profile_method")
+        .and_then(|v| v.as_str())
+        == Some(section_activity::METHOD)
+        && let Some(entry) = crate::hype_sections::entry(&p)
+    {
+        let mut played = p.clone();
+        played.cue_in = entry;
+        let exit = crate::hype_sections::exit(&played, 0.);
+        p.extensions.insert("auto_mix_sections".into(),serde_json::json!({"version":1,"method":section_activity::METHOD,"entry":entry,"exit":exit,"duration":duration,"minimum_passage":crate::hype_sections::minimum_passage(&p),"engine":ENGINE_ID}));
+    }
     if locked {
         let mut suggested = p;
         suggested.cue_in = cue_in;
@@ -368,7 +413,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
     {
         return Err("Audio differs from saved preparation. Review or remove the stale sidecar before analyzing.".into());
     }
-    let loudness = crate::loudness::measure(input).ok();
+    let loudness = Some(crate::loudness::measure(input)?);
     let mut perceptual_energy = None;
     let mut child = crate::command("ffmpeg")
         .args(["-v", "error", "-threads", "1", "-i"])
@@ -385,6 +430,10 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         let mut buffer = [0u8; BLOCK * 4];
         let mut energy = Vec::new();
         let mut rhythmic = Vec::new();
+        let mut bass = Vec::new();
+        let mut low = 0.;
+        let low_alpha = 1. - (-std::f64::consts::TAU * 180. / RATE).exp();
+        let mut spectra = Vec::new();
         let mut previous = 0.;
         let mut previous2 = 0.;
         let mut spectral = Vec::new();
@@ -425,17 +474,34 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
                     .sqrt(),
             );
             let mut transient_energy = 0.;
+            let mut bass_energy = 0.;
             for sample in &samples {
                 let value = *sample as f64;
+                low += low_alpha * (value - low);
+                bass_energy += low * low;
                 let high = value - 2. * previous + previous2;
                 previous2 = previous;
                 previous = value;
                 transient_energy += high * high;
             }
             rhythmic.push((transient_energy / samples.len() as f64).sqrt());
+            bass.push((bass_energy / samples.len() as f64).sqrt());
             spectral.extend(samples);
             if spectral.len() >= FFT {
-                chroma.accumulate(&spectral[..FFT], &mut chroma_sum);
+                let mut frame_chroma = [0.; 12];
+                chroma.accumulate(&spectral[..FFT], &mut frame_chroma);
+                for (sum, value) in chroma_sum.iter_mut().zip(frame_chroma) {
+                    *sum += value;
+                }
+                spectra.push(section_activity::Spectrum {
+                    seconds: (spectra.len() * FFT) as f64 / RATE,
+                    brightness: chroma.brightness(),
+                    low_weight: chroma.band_weight(30., 150.),
+                    mid_weight: chroma.band_weight(150., 2500.),
+                    high_weight: chroma.band_weight(2500., RATE / 2.),
+                    flux: chroma.flux(),
+                    chroma: frame_chroma,
+                });
                 spectral.drain(..FFT);
             }
             if n < buffer.len() {
@@ -443,15 +509,28 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             }
         }
         crate::background::checkpoint()?;
-        perceptual_energy = loudness.and_then(|l| {
-            crate::perceptual_energy::from_rms(&energy, RATE / BLOCK as f64, l.integrated_lufs)
-        });
-        result(
+        let activity = loudness
+            .and_then(|l| {
+                section_activity::build(
+                    &energy,
+                    &bass,
+                    &spectra,
+                    RATE / BLOCK as f64,
+                    total as f64 / RATE,
+                    l.integrated_lufs,
+                    None,
+                    None,
+                )
+            })
+            .ok_or("Section activity could not be measured; preparation was not changed")?;
+        perceptual_energy = activity.0.mean_energy();
+        result_with_activity(
             &energy,
             &rhythmic,
             &chroma_sum,
             total as f64 / RATE,
             existing,
+            Some(activity),
         )
     })();
     if decoded.is_err() {

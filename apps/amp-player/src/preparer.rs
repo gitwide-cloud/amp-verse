@@ -242,6 +242,9 @@ impl Preparer {
             }
         }
         let profile = amp_core::energy_profile::read(&self.draft);
+        if profile.as_ref().is_some_and(|p| p.version == 1) {
+            ui.weak("Legacy loudness sections · review a new analysis for normalized energy.");
+        }
         let duration = profile
             .as_ref()
             .map(|p| p.duration)

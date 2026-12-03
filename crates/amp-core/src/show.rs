@@ -17,6 +17,15 @@ pub enum Style {
     Steady,
     Chill,
 }
+/// Public UI energy units (1–10); shared policy stores normalized values.
+pub fn style_target(style: Style, progress: f64) -> Option<f64> {
+    let style = match style {
+        Style::Hype => amp_dj_policy::EnergyStyle::Hype,
+        Style::Steady => amp_dj_policy::EnergyStyle::Steady,
+        Style::Chill => amp_dj_policy::EnergyStyle::Chill,
+    };
+    amp_dj_policy::style_energy_target(style, progress).map(|energy| 1. + 9. * energy)
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Fallback {
@@ -501,38 +510,37 @@ pub fn ranked_with_snapshot(
     }
     let wanted = target.or(p.target_energy).or(playing.and_then(energy));
     let score = |t: &Track| {
-        let mut prepared = t.preparation.clone();
+        let prepared = &t.preparation;
         let entry = if p.style == Style::Hype {
             let at = if p.use_manual_cues {
-                crate::hype_sections::marked_entry(&prepared)
+                crate::hype_sections::marked_entry(prepared)
             } else {
                 None
             }
-            .or_else(|| crate::hype_sections::entry(&prepared))
+            .or_else(|| crate::hype_sections::entry(prepared))
             .unwrap_or(prepared.cue_in);
-            crate::energy_profile::read(&prepared).and_then(|profile| profile.at(at))
+            crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at))
         } else {
             crate::energy_profile::automatic_entry(
-                &prepared,
+                prepared,
                 wanted.map_or(0.5, |e| (e - 1.) / 9.),
                 8.,
             )
             .map(|entry| entry.energy)
         }
         .or_else(|| {
-            crate::energy_profile::read(&prepared).and_then(|profile| profile.at(prepared.cue_in))
+            crate::energy_profile::mixing_profile(prepared)
+                .and_then(|profile| profile.at(prepared.cue_in))
         });
-        if let Some(e) = entry {
-            prepared
-                .extensions
-                .insert("energy".into(), serde_json::json!(e));
-        }
         playing.map_or_else(
-            || match (wanted, energy(&prepared)) {
+            || match (
+                wanted,
+                entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
+            ) {
                 (Some(a), Some(b)) => (a - b).abs(),
                 _ => 3.,
             },
-            |p| crate::smart::cost(p, &prepared, wanted.map(|e| (e - 1.) / 9.)),
+            |p| crate::smart::cost_with_entry(p, prepared, wanted.map(|e| (e - 1.) / 9.), entry),
         ) - if p.preferred.contains(&song_id(t)) {
             0.25
         } else {
@@ -674,7 +682,7 @@ mod tests {
             };
             p.extensions
                 .insert("energy".into(), serde_json::json!(average));
-            p.extensions.insert("energy_profile".into(),serde_json::json!({"version":1,"duration":60.,"step":2.,"curve":[local],"sections":[{"id":"one","name":"Main","start":0.,"end":60.,"energy":local}]}));
+            p.extensions.insert("energy_profile".into(),serde_json::json!({"version":2,"duration":60.,"step":2.,"curve":[local],"sections":[{"id":"one","name":"Main","start":0.,"end":60.,"energy":local}]}));
             Track {
                 path: name.into(),
                 title: name.into(),
@@ -686,10 +694,30 @@ mod tests {
             make("matched-section.wav", 0.1, 0.8),
             make("wrong-section.wav", 0.8, 0.1),
         ];
+        // Real analyzed tracks have this field; it must not shadow the selected
+        // entry section as it did when ranking rewrote only legacy `energy`.
+        let mut tracks = tracks;
+        for track in &mut tracks {
+            track
+                .preparation
+                .extensions
+                .insert("perceptual_energy".into(), serde_json::json!(0.5));
+        }
+        let saved = tracks
+            .iter()
+            .map(|t| t.preparation.clone())
+            .collect::<Vec<_>>();
         let profile = Settings::default().playlists.remove(0);
         assert_eq!(
             choose(&profile, &tracks, Some(0), &[], Some(8.2), 0),
             Some(1)
+        );
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.preparation.clone())
+                .collect::<Vec<_>>(),
+            saved
         );
     }
     #[test]

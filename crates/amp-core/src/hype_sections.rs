@@ -10,7 +10,7 @@ fn activity(p: &Preparation) -> Option<crate::energy_profile::Profile> {
     {
         return None;
     }
-    let profile = crate::energy_profile::read(p)?;
+    let profile = crate::energy_profile::mixing_profile(p)?;
     if p.analysis.as_ref().is_some_and(|a| {
         !a.duration.is_finite() || (a.duration - profile.duration).abs() > profile.step
     }) {
@@ -28,6 +28,9 @@ fn beats(p: &Preparation, count: f64, fallback: f64) -> f64 {
     } else {
         fallback
     }
+}
+pub fn minimum_passage(p: &Preparation) -> f64 {
+    beats(p, 32., 16.).max(12.)
 }
 /// Explicitly marked drops/hooks take priority over build-up labels.
 pub fn marked_entry(p: &Preparation) -> Option<f64> {
@@ -74,7 +77,7 @@ pub fn entry(p: &Preparation) -> Option<f64> {
     let threshold = low + (high - low) * 0.65;
     let before = (4. / profile.step).ceil().max(1.) as usize;
     let hold = (8. / profile.step).ceil().max(2.) as usize;
-    let minimum = beats(p, 32., 16.).max(12.);
+    let minimum = minimum_passage(p);
     let mut candidates = Vec::new();
     for i in before..profile.curve.len().saturating_sub(hold) {
         let at = i as f64 * profile.step;
@@ -125,7 +128,7 @@ pub fn exit(p: &Preparation, transition: f64) -> Option<f64> {
     if !transition.is_finite() || transition < 0. {
         return None;
     }
-    let minimum = beats(p, 32., 16.).max(12.);
+    let minimum = minimum_passage(p);
     let bound = p
         .cue_out
         .or_else(|| p.analysis.as_ref().map(|a| a.duration))
@@ -174,6 +177,20 @@ pub fn exit(p: &Preparation, transition: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn android_portable_plan_matches_the_core_section_policy() {
+        let mut p: Preparation =
+            serde_json::from_str(include_str!("../tests/fixtures/mix-sections-v1.json")).unwrap();
+        p.validate().unwrap();
+        let plan = p.extensions["auto_mix_sections"].clone();
+        assert_eq!(entry(&p), plan["entry"].as_f64());
+        p.cue_in = entry(&p).unwrap();
+        assert_eq!(exit(&p, 3.), plan["exit"].as_f64());
+        assert_eq!(
+            minimum_passage(&p),
+            plan["minimum_passage"].as_f64().unwrap()
+        );
+    }
     fn song(curve: Vec<f64>) -> Preparation {
         let duration = curve.len() as f64 * 2.;
         let profile = crate::energy_profile::Profile {
