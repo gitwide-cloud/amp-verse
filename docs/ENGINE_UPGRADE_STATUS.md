@@ -33,6 +33,13 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   of discarding later lulls when the first is too soon for the current fade.
 - Default desktop arcs have their own playlist counter, reset on a new source
   and restored through session recovery independently of transition-effect counts.
+- Default preparation ordering now refines its greedy seed with at most four
+  local-move passes and an eight-position radius. It retains native tempo/key
+  costs, the first song and repeated entries; explicit energy targets bypass
+  refinement. Provisional target/jump weights address reproduced Hype release
+  and Steady step regressions. This is a local recommendation, not a guaranteed
+  energy arc or proof of musical quality. It does not complete live Android or
+  indefinite-station ordering qualification.
 
 ## Still required
 
@@ -49,6 +56,11 @@ update catalogs remain RC33 until the platform and listening gates qualify.
   was solely a test race.
 - Human-reviewed song annotations and actual transition listening. No musical
   accuracy or physical speaker result is claimed by compilation/unit tests.
+- Android native transport still fails qualification: the service can remain
+  foreground with both decks playing while its notification references the prior
+  deck. A combined-tree run also reproduced an actual PCM capacity rejection.
+  These are release blockers. A test-only provider trace and audio-priority
+  consumer change are being evaluated; no larger buffer is used to hide failure.
 - Optional neural Tasks 6–10 and remaining master queue tasks are requirements,
   not implemented features. No models have been bundled by this candidate.
 
