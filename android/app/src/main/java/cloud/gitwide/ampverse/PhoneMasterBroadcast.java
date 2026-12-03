@@ -33,6 +33,8 @@ final class PhoneMasterBroadcast implements AutoCloseable {
   private volatile boolean onAir;
   private volatile Job current;
   private volatile String status = "Phone broadcast stopped";
+  private volatile Throwable failure;
+  Throwable failure(){return failure;}
   private boolean closed;
 
   PhoneMasterBroadcast(OwnedPcmMixer mixer, Encoders encoders, Consumer<String> events) {
@@ -54,6 +56,7 @@ final class PhoneMasterBroadcast implements AutoCloseable {
       throw new IOException("Stop the current phone broadcast before choosing another source");
     if (!stillSelected.getAsBoolean())
       throw new IOException("Playback or host selection changed; choose the source again");
+    failure=null;
     Job job = new Job(session, stillSelected, eligible);
     current = job;
     update("Preparing this phone’s master broadcast");
@@ -75,7 +78,7 @@ final class PhoneMasterBroadcast implements AutoCloseable {
   synchronized void stop() {
     Job job = current;
     if (job != null && job.cancelled.compareAndSet(false, true)) {
-      job.session.cancel();
+      job.session.cancel();job.encodingCancelled.set(true);
       Encoder encoder = job.encoder;
       if (encoder != null) encoder.cancel();
     }
@@ -94,6 +97,7 @@ final class PhoneMasterBroadcast implements AutoCloseable {
   private void run(Job job) {
     try {
       for (int attempt = 0; !job.cancelled.get(); attempt++) {
+        job.encodingCancelled.set(false);
         MasterPcmQueue queue = new MasterPcmQueue(OwnedPcmMixer.RATE / 4);
         Encoder encoder = null;
         try {
@@ -111,31 +115,17 @@ final class PhoneMasterBroadcast implements AutoCloseable {
           }
           if (job.cancelled.get()) break;
           mixer.fanout(queue);
-          encoder.encode(
-              queue,
-              job.cancelled,
-              (packet, count) -> {
-                if (job.cancelled.get())
-                  throw new PhoneLiveSession.Rejected("Phone broadcast cancelled");
-                if (!job.eligible.getAsBoolean())
-                  throw new PhoneLiveSession.Rejected("Phone switched to receiving a station");
-                // Claim the host only after a real encoded packet exists. Startup failure preserves
-                // its program.
-                if (job.session.state() == PhoneLiveSession.State.IDLE) {
-                  if (!job.selected.getAsBoolean())
-                    throw new PhoneLiveSession.Rejected(
-                        "Playback source changed during preparation");
-                  // Keep the proof packet, but do not queue local audio while the
-                  // first server claim waits on control I/O. Capture resumes at now.
-                  queue.suspendCapture();
-                  try { job.session.begin(); }
-                  finally { queue.resumeCapture(); }
-                }
-                job.session.send(packet, count);
-                synchronized(PhoneMasterBroadcast.this){if(current==job&&!job.cancelled.get())onAir(true); }
-                update("This phone’s master is broadcasting");
-              });
-          if (!job.cancelled.get()) throw new IOException("Phone encoder stopped unexpectedly");
+          Encoder activeEncoder=encoder;
+          try(PhoneMasterUpload uploads=new PhoneMasterUpload(job.session,queue,job.encodingCancelled,
+              job.selected,job.eligible,activeEncoder::cancel,()->{
+                synchronized(PhoneMasterBroadcast.this){if(current==job&&!job.cancelled.get())onAir(true);}
+                update("This phone's master is broadcasting");
+              })){
+            try{encoder.encode(queue,job.encodingCancelled,uploads::packet);}
+            catch(IOException error){IOException uploadError=uploads.failure();if(uploadError!=null)throw uploadError;throw error;}
+            IOException uploadError=uploads.failure();if(uploadError!=null)throw uploadError;
+            if(!job.cancelled.get())throw new IOException("Phone encoder stopped unexpectedly");
+          }
           break;
         } catch (IOException error) {
           onAir(false);
@@ -159,8 +149,10 @@ final class PhoneMasterBroadcast implements AutoCloseable {
         }
       }
     } catch (IOException | RuntimeException error) {
-      if (!job.cancelled.get())
+      if (!job.cancelled.get()){
+        failure=error;
         update("Phone broadcast stopped. Playback continues locally; reconnect explicitly.");
+      }
     } finally {
       onAir(false);
       job.session.finish();
@@ -181,6 +173,7 @@ final class PhoneMasterBroadcast implements AutoCloseable {
     final PhoneLiveSession session;
     final BooleanSupplier selected, eligible;
     final AtomicBoolean cancelled = new AtomicBoolean();
+    final AtomicBoolean encodingCancelled = new AtomicBoolean();
     volatile Encoder encoder;
 
     Job(PhoneLiveSession session, BooleanSupplier selected, BooleanSupplier eligible) {

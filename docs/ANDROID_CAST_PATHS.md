@@ -139,3 +139,43 @@ API gate: actual Android lint correctly identified bounded pipe-size control as 
 GitHub native run [45324642211](https://github.com/gitwide-cloud/amp-verse/actions/runs/45324642211) passed at feature head `19fb4996`, tested PR merge `6bc3d92f61fec00f0a29cb1a00f4c0f616c52eb3`. The complete edition/module/unit/lint build and actual isolated server build passed. The native instrumentation test ran (10.691 seconds), and the host decoded 207,405 received MP3 bytes into 8.616 seconds of PCM, RMS 1406.95. Uploaded JUnit reports total 140 tests with zero failures/errors/skips. The server binary SHA256 is `f55e2841f42a99f0e36cc67aa225129ac6ba0978fab2e943d61ded91093d9232`; evidence artifact 14889367737 digest is `04b91c4316e1ec2dce88d4fd282b4834d163c5b61f6f115024f081f5f9467b02`. Beta packaging run 45324642109 also passed.
 
 This qualifies the generated-PCM Android native encoder/virtual AudioTrack/protocol path, including stale-owner rejection and cleanup. It does not qualify physical speakers, real-phone background/foreground-service continuity, sampler file decoding/UI gesture integration or LAN latency. The candidate remains off by default pending those checks. A final, tested idempotent-stop change prevents repeated Stop/close from aborting the sender's own guarded cleanup; current focused coverage is 53 tests. Final canonical-source CI is rerun before release integration. No APK has been installed or published by this work.
+
+
+### Upload/notification correction candidate (2026-12-03)
+
+This is source under qualification, not a published or installed app update.
+A real fixture caught a 662 ms upload acknowledgment blocking the MP3 reader and
+then overflowing the quarter-second PCM export ring. `PhoneMasterUpload` now
+owns ordered HTTP work on a separate worker. Encoding offers packets without
+waiting for HTTP; the network worker blocks on its queue rather than polling.
+
+The encoded queue is capped at 32 KiB and 64 packets, plus one logical in-flight
+packet of at most 8 KiB. At 192 kbps the queued payload represents about 1.37 seconds.
+Session retry copies and codec/HTTP working buffers are additional; these numbers
+are queue limits, not a whole-process memory or end-to-end latency guarantee.
+Sustained overflow fails explicitly instead of dropping encoded bytes or growing
+without a bound. The local audio render path does not wait for this worker.
+
+The first real Layer III proof still precedes a host claim. During initial control
+I/O, PCM export is gated and resumed only after its consumer discards old ring
+occupancy. Every already encoded byte is retained in order, including pipe reads
+split across frame boundaries. No MP3 byte holes are introduced at startup.
+Upload cleanup joins its worker; if a pending request requires cancellation, it
+joins again before allowing replacement or reports a fatal cleanup failure.
+Fatal sender diagnostics retain the underlying failure; ordinary UI wording
+remains about playback and reconnection.
+
+Focused coverage now has 47 passing JVM checks, including stalled-upload/render
+independence (failed before this change), full-queue capture-resume ordering,
+packet copy/order/bounds, delayed-claim split MP3 frames, no-proof/no-claim,
+rejected ownership and abort-then-join cleanup. Post-delivery fault fixtures
+explicitly wait for the real acknowledgment before injecting their fault.
+The actual Android codec/HTTP receiver and media controls must still pass on
+this source. Physical speakers, real-phone background operation and LAN latency
+are separate acceptance gates.
+
+The notification candidate uses one slot for the current room source. Private
+cue players are local audition paths, not public platform sessions. Pause/resume
+batches keep notification focus stable; a retired deck's Stop cannot reset the
+current deck. Only the selected session's event is forwarded to Media3's own
+notification controller; playback-state changes explicitly refresh that source.

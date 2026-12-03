@@ -216,7 +216,7 @@ public final class OwnedMasterNativeDeviceTest {
         }
         Thread.sleep(10);
       }
-      Throwable problem = encoderFailure.get();
+      Throwable problem = broadcast.failure()!=null?broadcast.failure():encoderFailure.get();
       String diagnostic = "";
       for (int depth = 0; problem != null && depth < 4; depth++, problem = problem.getCause())
         diagnostic += " / " + problem;

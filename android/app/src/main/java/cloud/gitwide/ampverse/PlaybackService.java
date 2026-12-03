@@ -24,7 +24,7 @@ public final class PlaybackService extends MediaSessionService {
         if(djOwner&&dj!=null){
             if(dj.notificationTransportBatch())return;
             String selected="dj-"+dj.notificationDeck();
-            for(MediaSession candidate:getSessions())if(candidate.getId().equals(selected)){changed=candidate;break;}
+            if(!changed.getId().equals(selected))return;
         }
         Player source=changed.getPlayer();
         if(source.getMediaItemCount()==0||source.getPlaybackState()==Player.STATE_IDLE){
