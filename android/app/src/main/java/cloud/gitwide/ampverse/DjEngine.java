@@ -150,6 +150,8 @@ final class DjEngine {
             decks[i].setHandleAudioBecomingNoisy(true);decks[i].setWakeMode(C.WAKE_MODE_LOCAL);
             final int deck=i;
             decks[i].addListener(new Player.Listener(){@Override public void onPlaybackStateChanged(int state){if(deck<2)PlaybackService.phoneStateChanged();}@Override public void onMediaMetadataChanged(androidx.media3.common.MediaMetadata metadata){if(deck<2)PlaybackService.phoneStateChanged();}@Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(ready&&decks[deck].getPlayWhenReady()){if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);if(deck<2)PlaybackService.claimDj();}}@Override public void onPlayerError(PlaybackException error){if(scratch!=null)scratch.invalidate(deck);message=title(deck)+": "+error.getErrorCodeName();}@Override public void onMediaItemTransition(MediaItem item,int reason){if(sectionLoops[deck]!=null&&!sectionLoops[deck].source.equals(loopSource(deck)))cancelSectionLoop(deck);if(deck<2)PlaybackService.phoneSourceChanged();if(scratch!=null)scratch.invalidate(deck);}@Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){if(deck<2)PlaybackService.phoneControlChanged();if(scratch!=null&&scratch.busy(deck))scratch.invalidate(deck);}});
+            // Private cue decks are local audition paths, never platform media sessions.
+            if(i<2){
             // Remote/notification commands silence scratch before the normal player can run.
             Player guarded=new ForwardingPlayer(decks[i]){
                 private void stopScratch(){if(scratch!=null)scratch.invalidate(deck);}
@@ -161,6 +163,7 @@ final class DjEngine {
                 @Override public void stop(){stopScratch();if(deck<2)stopFromNotification();else super.stop();}
             };
             MediaSession session=new MediaSession.Builder(service,guarded).setId("dj-"+i).setCallback(service.mediaCommands()).build();sessions.add(session);service.addSession(session);
+            }
         }
         scratch=new VinylScratch(service,decks,text->message=text,PlaybackService::claimDjForScratch);
         OwnedAudioOutput owned=PlaybackService.ownedOutput();

@@ -107,7 +107,7 @@ public final class OwnedMixerSettingsDeviceTest {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
     assertEquals(
-        "Never alter household settings in this fixture", "http://10.0.2.2:28987", endpoint);
+        "Never alter household settings in this fixture", "http://127.0.0.1:28987", endpoint);
     assertEquals("full", BuildConfig.EDITION);
     assertTrue(android.os.Build.VERSION.SDK_INT >= 30);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -259,7 +259,7 @@ public final class OwnedMixerSettingsDeviceTest {
       throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
-    assertEquals("http://10.0.2.2:28987", endpoint);
+    assertEquals("http://127.0.0.1:28987", endpoint);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     context.stopService(new Intent(context, PlaybackService.class));
     AtomicBoolean retired = new AtomicBoolean();
@@ -362,7 +362,7 @@ public final class OwnedMixerSettingsDeviceTest {
   public void playerDjFocusHandoffsKeepTheSharedHardwareClockMoving() throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
-    assertEquals("http://10.0.2.2:28987", endpoint);
+    assertEquals("http://127.0.0.1:28987", endpoint);
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
     boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
@@ -379,7 +379,15 @@ public final class OwnedMixerSettingsDeviceTest {
       home = ActivityScenario.launch(MainActivity.class);
       await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
       assertNotNull(PlaybackService.ownedOutput());
-      main(PlaybackService::dj);
+      main(()->{
+        PlaybackService.dj();
+        try{
+          java.lang.reflect.Field owner=PlaybackService.class.getDeclaredField("instance");owner.setAccessible(true);
+          PlaybackService service=(PlaybackService)owner.get(null);
+          for(androidx.media3.session.MediaSession transport:service.getSessions())
+            assertFalse("Private cue must not publish a platform transport",transport.getId().equals("dj-2")||transport.getId().equals("dj-3"));
+        }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+      });
       main(() -> PlaybackService.player().addListener(new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
           if(state==Player.STATE_IDLE)android.util.Log.w("AMPMixerFixture","Focus fixture Player became idle",new Throwable("Player stop origin"));
