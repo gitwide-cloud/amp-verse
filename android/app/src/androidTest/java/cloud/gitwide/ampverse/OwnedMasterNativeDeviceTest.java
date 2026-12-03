@@ -226,8 +226,12 @@ public final class OwnedMasterNativeDeviceTest {
               + " preparationMs=" + preparationMs.get() + " firstPacketMs=" + firstPacketMs.get()
               + " maxControlMs=" + maxControlMs.get() + " maxUploadMs=" + maxUploadMs.get() + "]",
           uploads.get() > 50);
-      assertTrue(broadcast.active());
-      assertTrue(status().optBoolean("on_air"));
+      assertTrue("Sender stopped after delivery: " + lastEvent.get() + diagnostic
+          + " [uploads=" + uploads.get() + " starts=" + starts.get()
+          + " maxControlMs=" + maxControlMs.get() + " maxUploadMs=" + maxUploadMs.get() + "]",
+          broadcast.active());
+      assertTrue("Server went off air after delivery: " + lastEvent.get() + diagnostic,
+          status().optBoolean("on_air"));
       // An explicitly replaced session must survive the old sender's upload/cleanup.
       PhoneLiveSession replacement =
           new PhoneLiveSession(identity, new PhoneLiveHttpTransport(SERVER, PASSWORD, identity));

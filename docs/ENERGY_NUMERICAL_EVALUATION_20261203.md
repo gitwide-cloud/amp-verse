@@ -52,3 +52,31 @@ transition listening records remain outstanding. These results do not establish
 semantic chorus/drop detection, physical speaker output or completion of Tasks
 3â€“10. See [candidate status](ENGINE_UPGRADE_STATUS.md) and the
 [annotation protocol](../evaluation/structure/README.md).
+
+## Broader tag-stratified smoke check
+
+Ten additional private MP3 copies passed fresh analysis with the same binary
+hash above. Existing tags were used only to choose samples; they are not verified
+genre labels. Each source and copy retained its SHA-256, and each track score
+matched its duration-weighted section mean. No household preparation was written.
+
+| Unverified sampling tag | Track activity (1–10) | Sections |
+| --- | ---: | ---: |
+| Rock | 4.535 | 6 |
+| Classical | 5.214 | 27 |
+| Country | 4.526 | 4 |
+| Hip-hop | 5.074 | 6 |
+| Pop | 4.837 | 5 |
+| Reggae | 4.692 | 7 |
+| Latin | 5.367 | 2 |
+| R&B | 4.728 | 3 |
+| Jazz | 3.678 | 3 |
+| Soundtrack | 5.177 | 3 |
+
+No eligible Gospel sample was selected. All downbeat hypotheses remained unknown.
+The sample is small and selected by existing tags, not random or human reviewed.
+A Classical-tagged sample scoring above Pop is a reason to inspect the actual
+recordings, not evidence that either score is correct. No weights were tuned to
+force a genre ordering. Musical calibration and listening acceptance remain open.
+The sampling harness rejects fewer than eight tag groups; an initial empty run
+caused by selecting audio keys instead of preparation keys is not counted.
