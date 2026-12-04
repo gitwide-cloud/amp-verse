@@ -8,7 +8,7 @@ Owner request, 2026-12-04: expose Requests in the web UI opened from AMP Verse, 
 - Desktop Remote web has Requests in the existing authenticated connection. It searches `resources?scope=all`, rather than downloading or filtering only the active playlist. The standalone Requests page also searches artist and album and displays identifying metadata.
 - Android Remote has a visible Requests action above the advanced DJ fold, title/artist search and a one-tap Request action. Advanced load/cue controls remain available for desktop hosts.
 - Android-hosted DJ advertises song-request support. Remote searches its saved local library plus the active streamed DJ collection. Requests use the existing phone DJ queue; no Player takeover or media-file endpoint was added.
-- Normal desktop Auto Mix playlists can accept requests as well as Smart Playlists. Requests do not rewrite saved playlist membership, preparation or cues.
+- Desktop normal Auto Mix playlists and manual DJ sessions can accept requests as well as Smart Playlists. Phone manual sessions can also queue a request without starting Auto Mix. Requests do not rewrite saved playlist membership, preparation or cues.
 
 Active Smart Playlist genre/analysis filters and exclusions still apply. Search deliberately includes the whole library, so a visible result can be rejected with an explanation when it conflicts with those rules. A manual request does not silently remove the owner's filtering protections.
 

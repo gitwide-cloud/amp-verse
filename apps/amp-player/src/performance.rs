@@ -1711,9 +1711,6 @@ impl Player {
                 if !(1..=5).contains(&within) {
                     return Err("Request window must be 1–5 songs".into());
                 }
-                if self.run.profile.is_none() && !self.run.has_regular_playlist() {
-                    return Err("Load an Auto Mix playlist before accepting requests".into());
-                }
                 let index = self.find_song(&song)?;
                 let track = &self.library.as_ref().unwrap().tracks[index];
                 let id = show::song_id(track);
@@ -4435,6 +4432,20 @@ mod tests {
             })
             .unwrap();
         assert_eq!(player.run.requests.len(), 1);
+        assert_eq!(serde_json::to_value(&player.run.settings).unwrap(), saved);
+        player.run.requests.clear();
+        player.run.regular = None;
+        let owner = player.playback_owner;
+        player
+            .execute_control(Action::RequestSong {
+                song: "Song 1".into(),
+                within: 5,
+            })
+            .unwrap();
+        assert_eq!(player.run.requests.len(), 1);
+        assert!(!player.run.auto);
+        assert!(player.run.profile.is_none());
+        assert_eq!(player.playback_owner, owner);
         assert_eq!(serde_json::to_value(&player.run.settings).unwrap(), saved);
     }
     #[test]
