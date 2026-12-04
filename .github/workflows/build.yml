@@ -148,6 +148,8 @@ jobs:
           python tests/sag65/generate_sag65_fixtures.py --out-dir target/sag65-fixtures
           cargo test -p amp-core -p amp-player -p amp-cast f10 --locked -- --ignored --nocapture --test-threads=1
           cargo test -p amp-core --test sag65_vectors --locked -- --nocapture --test-threads=1
+          cargo test -p amp-core --features analysis --test loudness_playback --locked -- --ignored --nocapture --test-threads=1
+          cargo test -p amp-player --bin amp-player f11_live_encoder --locked -- --ignored --nocapture --test-threads=1
       - name: Verify Smart station full playable cycle with generated real audio
         run: cargo test -p amp-cast --lib smart_cycle_station --locked -- --ignored --test-threads=1
       - name: Verify finite server Player queues with generated real audio

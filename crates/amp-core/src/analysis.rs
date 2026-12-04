@@ -611,11 +611,31 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         return Err("Audio changed while it was being analyzed".into());
     }
     let mut p = decoded?;
+    let profile_value = if let Some(proposal) = p.extensions.get("analysis_recommendation") {
+        proposal.get(crate::energy_profile::FIELD)
+    } else {
+        p.extensions.get(crate::energy_profile::FIELD)
+    }
+    .ok_or("Section profile unavailable for main-section loudness")?;
+    let profile: crate::energy_profile::Profile = serde_json::from_value(profile_value.clone())
+        .map_err(|e| format!("Invalid proposed section profile: {e}"))?;
+    crate::background::checkpoint()?;
+    let mix_loudness = crate::loudness::measure_mix(input, &profile)?;
+    let after_loudness = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if before.len() != after_loudness.len()
+        || before.modified().ok() != after_loudness.modified().ok()
+    {
+        return Err("Audio changed while main-section loudness was measured".into());
+    }
     p.extensions.insert(
         "audio_sha256".into(),
         serde_json::json!(format!("{:x}", audio_hash.finalize())),
     );
     for (key, value) in [
+        (
+            crate::loudness::MIX_FIELD,
+            Some(serde_json::to_value(mix_loudness).map_err(|e| e.to_string())?),
+        ),
         (
             "loudness",
             loudness.and_then(|l| serde_json::to_value(l).ok()),

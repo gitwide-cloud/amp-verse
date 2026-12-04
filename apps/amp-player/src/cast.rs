@@ -470,7 +470,7 @@ impl Dashboard {
             changed = ui
                 .checkbox(
                     &mut self.normalize,
-                    "Normalize broadcast volume (adds buffering)",
+                    "Protect broadcast peaks",
                 )
                 .changed();
         });

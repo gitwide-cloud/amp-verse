@@ -1,0 +1,57 @@
+# Task 24 — playback loudness (in progress)
+
+This source candidate starts Task 24; it is not a released update or a claim
+that the whole task is finished.
+
+## Implemented in this pass
+
+- Prepared desktop and server playback use a common -14 LUFS target, with
+  automatic gain bounded to -12 / +9 dB. The existing lookahead limiter handles
+  peaks instead of preventing dynamic recordings from receiving their boost.
+  Manual deck trims remain separate.
+- Explicit analysis measures main-section loudness into `mix_loudness` v1.
+  It samples the upper half of sections by duration, ranked by normalized energy,
+  bounded to 120 seconds / 128 intervals. The actual ranges are stored. Whole-song
+  `loudness` remains available for display and older preparation remains readable.
+  A malformed new measurement is rejected, rather than selecting another one.
+- New measurements on protected preparation go into the existing review proposal;
+  saved cues, manual choices and reviewed preparation stay intact. No automatic
+  library reanalysis is triggered. The section-analysis engine ID is unchanged;
+  the new loudness field has its own version.
+- The optional live-broadcast volume filter is now peak protection, without a
+  second -16 LUFS follower. Its saved setting is retained and its label describes
+  the actual function. Lab export normalization is a separate user-requested edit.
+
+The measurement runs outside the audio callback. It seeks to the first selected
+range and stops after the last, suppressing per-frame meter logs. Scattered ranges
+still require decoding their intervening span. This is an additional analysis pass,
+not a claim that library preparation becomes faster.
+
+## Verification
+
+```sh
+cargo test -p amp-core --lib loudness --locked
+cargo test -p amp-core --features analysis --test loudness_playback --locked -- --ignored --nocapture --test-threads=1
+cargo test -p amp-player --bin amp-player f11_live_encoder --locked -- --ignored --nocapture --test-threads=1
+```
+
+The generated fixtures cover loud and dynamic recordings, a quieter intro,
+main-section selection, existing preparation/proposal protection, and rendered
+true peaks. A separate real MP3 encoder test checks that manual level changes
+survive broadcast with or without peak protection. CI runs these explicitly on
+Windows and Linux. Generated tones do not establish musical quality on real songs.
+
+## Remaining before Task 24 is complete
+
+- A bounded, cancellable on-load measurement for unprepared songs, with visible
+  failure handling; no synchronous measuring on the UI or audio callback.
+- Android gain/limiter parity on both local and owned casting output, including
+  scratch and source-clock/latency acceptance.
+- One user-facing target setting carried consistently through playback and sync.
+  The validated common-target API exists; that setting is not wired yet.
+- Actual heavy-limiting telemetry in transition reports (not an estimated claim).
+- Ten-transition stream-level acceptance and listening/short-term LUFS checks on
+  representative real recordings. Physical phone/speaker checks remain separate.
+
+Do not remove peak protection, overwrite preparation, or mark Task 24 complete to
+make the remaining acceptance checks pass.

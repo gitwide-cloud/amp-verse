@@ -96,6 +96,8 @@ those 2 with all fields filled; the log survives an app restart.
 
 ## Task 24 — Volume normalization still uneven
 
+Source work is in progress; see [current implementation and remaining checks](LOUDNESS_PLAYBACK.md).
+
 Heard on RC34: levels between songs are still a little off.
 Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
 `apps/amp-player/src/live_mix.rs` and `apps/amp-cast/src/{radio,studio}.rs`

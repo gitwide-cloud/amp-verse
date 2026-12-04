@@ -44,6 +44,13 @@ pub fn assign_numbers(p: &mut Preparation) {
     }
 }
 pub fn validate(p: &Preparation) -> Result<(), String> {
+    if let Some(value) = p.extensions.get(crate::loudness::MIX_FIELD) {
+        let measured: crate::loudness::MixLoudness = serde_json::from_value(value.clone())
+            .map_err(|_| "Invalid main-section loudness measurement".to_string())?;
+        if !measured.valid() {
+            return Err("Invalid main-section loudness measurement".into());
+        }
+    }
     if p.schema_version.is_some_and(|v| v != 1) {
         return Err("Unsupported preparation schema".into());
     }

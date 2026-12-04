@@ -164,7 +164,12 @@ fn encoder(sample_rate: u32, normalize: bool) -> Result<Child, String> {
         .arg(sample_rate.to_string())
         .args(["-ac", "2", "-i", "pipe:0"]);
     if normalize {
-        command.args(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]);
+        // The master is already normalized before this tap. Protect peaks
+        // without applying a second loudness follower across transitions.
+        command.args([
+            "-af",
+            "alimiter=limit=0.84139514:attack=5:release=60:level=false:latency=true",
+        ]);
     }
     command
         .args([
@@ -774,6 +779,81 @@ mod tests {
     #[ignore = "requires native audio and FFmpeg; output muted"]
     fn normalized_master_tap_encodes_and_streams_through_real_cast_server() {
         check_stream(true);
+    }
+    #[test]
+    #[ignore = "requires FFmpeg; real MP3 level preservation, no audio hardware"]
+    fn f11_live_encoder_preserves_manual_level_changes_without_a_loudness_follower() {
+        use std::io::{Read, Write};
+        let root = tempfile::tempdir().unwrap();
+        let mut pcm = Vec::new();
+        for i in 0..48000 * 12 {
+            let level = if i < 48000 * 6 { 0.12 } else { 0.24 };
+            let value = level * (std::f32::consts::TAU * 440. * i as f32 / 48000.).sin();
+            for _ in 0..2 {
+                pcm.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let raw = root.path().join("manual-levels.raw");
+        std::fs::write(&raw, &pcm).unwrap();
+        let original = root.path().join("manual-levels.wav");
+        assert!(
+            amp_core::command("ffmpeg")
+                .args([
+                    "-v", "error", "-y", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i"
+                ])
+                .arg(&raw)
+                .arg(&original)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for protect in [false, true] {
+            let mut child = encoder(48000, protect).unwrap();
+            let mut input = child.stdin.take().unwrap();
+            let data = pcm.clone();
+            let writer = std::thread::spawn(move || input.write_all(&data));
+            let mut mp3 = Vec::new();
+            child.stdout.take().unwrap().read_to_end(&mut mp3).unwrap();
+            writer.join().unwrap().unwrap();
+            assert!(child.wait().unwrap().success());
+            let output = root.path().join(format!("protected-{protect}.mp3"));
+            std::fs::write(&output, mp3).unwrap();
+            for first in [true, false] {
+                let profile = amp_core::energy_profile::Profile {
+                    version: 2,
+                    duration: 12.,
+                    step: 1.,
+                    curve: vec![0.5; 12],
+                    sections: vec![
+                        amp_core::energy_profile::Section {
+                            id: "quiet".into(),
+                            name: "Quiet".into(),
+                            start: 0.,
+                            end: 6.,
+                            energy: if first { 0.9 } else { 0.1 },
+                        },
+                        amp_core::energy_profile::Section {
+                            id: "loud".into(),
+                            name: "Loud".into(),
+                            start: 6.,
+                            end: 12.,
+                            energy: if first { 0.1 } else { 0.9 },
+                        },
+                    ],
+                };
+                let before = amp_core::loudness::measure_mix(&original, &profile)
+                    .unwrap()
+                    .loudness;
+                let after = amp_core::loudness::measure_mix(&output, &profile)
+                    .unwrap()
+                    .loudness;
+                assert!(
+                    (after.integrated_lufs - before.integrated_lufs).abs() <= 0.5,
+                    "protect={protect}, quiet={first}: {before:?} -> {after:?}"
+                );
+                assert!(after.true_peak_dbtp <= -1.);
+            }
+        }
     }
     fn check_stream(normalize: bool) {
         let root = tempfile::tempdir().unwrap();
