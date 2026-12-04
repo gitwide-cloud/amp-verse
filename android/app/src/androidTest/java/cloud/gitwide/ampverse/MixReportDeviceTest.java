@@ -43,7 +43,7 @@ public class MixReportDeviceTest {
             assertEquals("mix-9",restarted.lastId());CountDownLatch exported=new CountDownLatch(1);
             AtomicReference<File> file=new AtomicReference<>();AtomicReference<String> error=new AtomicReference<>();
             restarted.export(false,(result,failure)->{file.set(result);error.set(failure);exported.countDown();});await(exported);
-            assertNull(error.get());JSONArray rows=new JSONObject(new String(Files.readAllBytes(file.get().toPath()),StandardCharsets.UTF_8)).getJSONArray("records");
+            assertNull(error.get());JSONArray rows=new JSONArray(new String(Files.readAllBytes(file.get().toPath()),StandardCharsets.UTF_8));
             assertEquals(2,rows.length());assertEquals("mix-2",rows.getJSONObject(0).getString("id"));assertEquals("completed",rows.getJSONObject(0).getString("phase"));
             assertEquals("beats_off",rows.getJSONObject(0).getJSONObject("flag").getString("reason"));
             JSONObject history=new JSONObject(new String(Files.readAllBytes(new File(fixture,"mixreports/history.json").toPath()),StandardCharsets.UTF_8));

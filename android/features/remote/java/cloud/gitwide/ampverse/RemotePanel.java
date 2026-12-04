@@ -24,7 +24,8 @@ final class RemotePanel extends LinearLayout {
     private LinearLayout connectionOptions,transport,libraryCard,basicControls;
     private Switch basicAutoMix;private boolean basicRemote;
     private TextView connectedHost,outputRoute,deckStatus,diagnosticDetails,passwordPrompt;
-    private Button shuffle,repeat;
+    private Button shuffle,repeat,flagMix;
+    private TextView mixReportStatus;
     private String connectedName="Connected computer";
     private final Map<String,String> hostNames=new HashMap<>(),hostSessions=new HashMap<>();
     private Switch autoMix; private boolean updatingAutoMix;
@@ -60,6 +61,9 @@ final class RemotePanel extends LinearLayout {
         repeat=button("Repeat",()->{JSONObject amp=latestState.optJSONObject("amp");if(amp!=null&&amp.has("repeat"))command("player_options","repeat",!amp.optBoolean("repeat"));else status.setText("Repeat state is unavailable. Refresh the host connection.");});row(transport,shuffle,repeat);
         row(controls,button("Restart cue",()->command("restart_cue","deck",deck)),button("Preload next",()->command("preload_next")),button("Mix next",()->command("mix_next","immediate",true)));
         autoMix=new Switch(a);autoMix.setMinHeight(dp(48));autoMix.setText("Auto Mix");autoMix.setTextColor(colors.text);Chrome.toggle(autoMix,colors);autoMix.setContentDescription("Auto Mix on uses the engine; off is manual");autoMix.setOnCheckedChangeListener((view,enabled)->{if(!updatingAutoMix)command("auto_dj","enabled",enabled);});controls.addView(autoMix);
+        mixReportStatus=label("Mix reports unavailable on this host.",14);controls.addView(mixReportStatus);
+        flagMix=button("Flag last mix",()->flagLastMix(null));flagMix.setEnabled(false);flagMix.setContentDescription("Flag last remote mix");
+        flagMix.setOnLongClickListener(view->{String[] names={"Repeat song","Beats off","Bad timing","Volume jump","Energy jump","Vocal clash"},reasons={"repeat_song","beats_off","bad_timing","volume_jump","energy_jump","vocal_clash"};new AlertDialog.Builder(activity).setTitle("Flag last mix on "+connectedName).setItems(names,(dialog,index)->flagLastMix(reasons[index])).show();return true;});controls.addView(flagMix);
         transport.addView(button("Change playlist",this::choosePlaylist));
         controls.addView(label("Crossfader · A ↔ B",15));SeekBar fader=new SeekBar(a);Chrome.slider(fader,colors.accent);fader.setMax(100);fader.setMinimumHeight(dp(48));fader.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){command("set_crossfader","value",b.getProgress()/100.);}public void onProgressChanged(SeekBar b,int value,boolean user){}});controls.addView(fader);
         int advancedStart=controls.getChildCount();
@@ -229,9 +233,17 @@ final class RemotePanel extends LinearLayout {
         if(socket!=null){socket.cancel();socket=null;}pendingConnection("Disconnected · "+connectedName);
         libraryCard.setVisibility(GONE);diagnosticDetails.setText(describe(error));status.setText("Disconnected · "+describe(error)+". Select Connect to subscribe again.");
     }
+    private void flagLastMix(String reason){if(!flagMix.isEnabled())return;if(reason==null)command("flag_last_transition");else command("flag_last_transition","reason",reason);}
+    private void showMixReport(JSONObject amp){
+        JSONObject report=amp==null?null:amp.optJSONObject("mix_report");
+        boolean failed=report!=null&&!report.isNull("error")&&!report.optString("error").isEmpty();
+        boolean available=report!=null&&report.optBoolean("ready")&&!report.isNull("last_id")&&!report.optString("last_id").isEmpty()&&!failed;
+        flagMix.setEnabled(available);
+        mixReportStatus.setText(failed?"Mix report: "+report.optString("error"):available?"Last mix: "+report.optString("outgoing")+" → "+report.optString("incoming")+(report.optBoolean("flagged")?" · Flagged":""):report==null?"Mix reports unavailable on this host.":report.optBoolean("ready")?"No mix recorded yet.":"Mix history is loading.");
+    }
     private void showState(JSONObject state){
         if(state!=null)latestState=state;
-        JSONObject amp=state==null?null:state.optJSONObject("amp");if(amp==null){now.setText("Playback status unavailable");shuffle.setEnabled(false);repeat.setEnabled(false);shuffle.setText("Shuffle unavailable");repeat.setText("Repeat unavailable");return;}
+        JSONObject amp=state==null?null:state.optJSONObject("amp");showMixReport(amp);if(amp==null){now.setText("Playback status unavailable");shuffle.setEnabled(false);repeat.setEnabled(false);shuffle.setText("Shuffle unavailable");repeat.setText("Repeat unavailable");return;}
         updatingAutoMix=true;autoMix.setChecked(amp.optBoolean("auto_dj_enabled"));if(basicAutoMix!=null)basicAutoMix.setChecked(amp.optBoolean("auto_dj_enabled"));updatingAutoMix=false;
         StringBuilder text=new StringBuilder(amp.isNull("current_song")?"No track":amp.optString("current_song"));
         text.append(" · ").append(amp.optString("playback_state","stopped")).append(" · ").append(amp.optBoolean("auto_dj_enabled")?"Auto Mix ON":"Auto Mix OFF");

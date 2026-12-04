@@ -26,6 +26,7 @@ public class MixReportJournalTest {
         MixReportJournal restored=MixReportJournal.read(journal.json(false));
         JSONArray flags=new JSONObject(restored.json(true)).getJSONArray("records");
         assertEquals(2,flags.length());assertEquals("beats_off",flags.getJSONObject(0).getJSONObject("flag").getString("reason"));
+        assertEquals(2,new JSONArray(restored.flaggedJson()).length());
         assertEquals("completed",flags.getJSONObject(0).getString("phase"));assertEquals(99.,flags.getJSONObject(0).getDouble("exit_seconds"),0.);
         assertEquals("mix-9",restored.lastId());assertEquals(unchanged,source.toString());
         String csv=restored.csv();assertTrue(csv.contains("record_json"));assertTrue(csv.contains("Song, \"\"0\"\""));

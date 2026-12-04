@@ -319,6 +319,40 @@ mod tests {
         }
     }
     #[test]
+    fn explicit_download_reads_flags_in_event_order_without_an_export_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("history.json"));
+        for index in 0..10 {
+            store.record(transition(index)).unwrap();
+        }
+        store
+            .flag("mix-2".into(), Some(Reason::BeatsOff), 20)
+            .unwrap();
+        store.flag("mix-9".into(), None, 30).unwrap();
+        let bytes = store.flagged_bytes(ExportFormat::Json).unwrap();
+        let exported: Vec<Transition> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(exported.len(), 2);
+        assert_eq!(exported[0].id, "mix-2");
+        assert_eq!(exported[1].id, "mix-9");
+        assert_eq!(
+            String::from_utf8(store.flagged_bytes(ExportFormat::Csv).unwrap())
+                .unwrap()
+                .lines()
+                .count(),
+            3
+        );
+        assert!(!dir.path().join("flagged-mixes.json").exists());
+    }
+    #[test]
+    fn damaged_history_download_returns_error_without_replacing_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        std::fs::write(&path, b"damaged history").unwrap();
+        let store = Store::at(path.clone());
+        assert!(store.flagged_bytes(ExportFormat::Json).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"damaged history");
+    }
+    #[test]
     fn flag_during_active_mix_survives_completion_and_cancellation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.json");

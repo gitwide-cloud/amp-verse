@@ -82,7 +82,7 @@ final class PhoneMixReports {
                 File exports=new File(directory,"exports");
                 if(!exports.isDirectory()&&!exports.mkdirs())throw new IOException("Cannot create report export");
                 result=new File(exports,csv?"flagged-mixes.csv":"flagged-mixes.json");
-                byte[] bytes=(csv?journal.csv():journal.json(true)).getBytes(StandardCharsets.UTF_8);
+                byte[] bytes=(csv?journal.csv():journal.flaggedJson()).getBytes(StandardCharsets.UTF_8);
                 AtomicFile target=new AtomicFile(result);FileOutputStream out=null;
                 try{out=target.startWrite();out.write(bytes);target.finishWrite(out);}
                 catch(Exception error){if(out!=null)target.failWrite(out);throw error;}

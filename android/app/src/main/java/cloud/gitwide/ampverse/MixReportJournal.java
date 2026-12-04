@@ -80,6 +80,7 @@ final class MixReportJournal {
         for(JSONObject row:records)if(!flagged||!row.isNull("flag"))rows.put(new JSONObject(row.toString()));
         return new JSONObject().put("version",1).put("records",rows).toString();
     }
+    String flaggedJson()throws JSONException {return new JSONObject(json(true)).getJSONArray("records").toString();}
     String csv()throws JSONException {
         StringBuilder out=new StringBuilder("id,timestamp_ms,outgoing,incoming,style,phase,entry_seconds,exit_seconds,reason,record_json\r\n");
         for(JSONObject row:records)if(!row.isNull("flag")){

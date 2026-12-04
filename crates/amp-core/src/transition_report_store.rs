@@ -47,6 +47,10 @@ enum Event {
         format: ExportFormat,
     },
     Flush(mpsc::SyncSender<Result<(), String>>),
+    Bytes {
+        format: ExportFormat,
+        done: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
 }
 pub struct Store {
     sender: mpsc::SyncSender<Event>,
@@ -88,6 +92,14 @@ impl Store {
                             flushes.push(done);
                             return;
                         }
+                        if let Event::Bytes { format, done } = event {
+                            let result = match &read_error {
+                                Some(error) => Err(error.clone()),
+                                None => export_bytes(&journal, format),
+                            };
+                            let _ = done.try_send(result);
+                            return;
+                        }
                         if matches!(event,Event::DismissErrors){operation_errors.clear();return;}
                         if read_error.is_some() {
                             return;
@@ -109,19 +121,14 @@ impl Store {
                                 dirty = true;
                             }),
                             Event::Export { path: destination, format } => {
-                                let bytes = match format {
-                                    ExportFormat::Json => journal.flagged_json(),
-                                    ExportFormat::Csv => {
-                                        journal.flagged_csv().map(String::into_bytes)
-                                    }
-                                };
+                                let bytes = export_bytes(&journal, format);
                                 (|| {
                                     let lock=PathBuf::from(format!("{}.lock",path.display()));
                                     if same_location(&path,&destination)? || same_location(&lock,&destination)? {return Err("Choose an export file separate from transition history and its ownership lock".into());}
                                     bytes.and_then(|bytes|write_export(&destination,&bytes)).map(|()|exported=Some(destination))
                                 })()
                             }
-                            Event::Flush(_) | Event::DismissErrors => Ok(()),
+                            Event::Flush(_) | Event::Bytes { .. } | Event::DismissErrors => Ok(()),
                         };
                         if let Err(failure) = result {
                             operation_errors.push_back(failure);
@@ -207,12 +214,26 @@ impl Store {
     pub fn export(&self, path: PathBuf, format: ExportFormat) -> Result<(), String> {
         self.send(Event::Export { path, format })
     }
+    /// Blocking request for an explicit download. Never call from an audio/UI thread.
+    pub fn flagged_bytes(&self, format: ExportFormat) -> Result<Vec<u8>, String> {
+        let (done, reply) = mpsc::sync_channel(1);
+        self.send(Event::Bytes { format, done })?;
+        reply
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "Transition report export did not finish".to_string())?
+    }
     pub fn flush(&self) -> Result<(), String> {
         let (done, reply) = mpsc::sync_channel(1);
         self.send(Event::Flush(done))?;
         reply
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| "Transition report save did not finish")?
+    }
+}
+fn export_bytes(journal: &Journal, format: ExportFormat) -> Result<Vec<u8>, String> {
+    match format {
+        ExportFormat::Json => journal.flagged_json(),
+        ExportFormat::Csv => journal.flagged_csv().map(String::into_bytes),
     }
 }
 impl Drop for Store {

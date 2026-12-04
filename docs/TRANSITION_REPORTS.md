@@ -2,8 +2,9 @@
 
 The shared report format, background storage, desktop capture, desktop controls
 and Remote web feedback are implemented in this source candidate. Android local
-capture and controls are implemented but still need device qualification;
-server-owned radio transitions remain pending. This is not a released feature.
+capture and controls have passed the candidate Android workflow. Native Android
+Remote flagging and server-owned radio reports are now implemented; their new
+qualification results must be recorded separately. This is not a released feature.
 
 Desktop DJ has a Flag last mix button; its context menu offers quick reasons.
 DJ Settings opens Mix reports, with flagged JSON and CSV exports. Remote uses the
@@ -86,3 +87,28 @@ CSV escaping, duplicate/damaged history, invalid reasons and unchanged input.
 A real Android AtomicFile/worker restart test is included in the card workflow.
 Source type-checks do not replace APK builds, lint, device controls or listening
 acceptance. This candidate is not a released phone update.
+## Server and native Remote candidate
+
+The native Android Remote screen uses the existing authenticated command and
+pushed desktop status to flag the last transition. Missing or failed report
+status disables the action. It does not discover another source or alter audio.
+
+Server radio records the first successfully written mixed PCM block, then marks
+the transition completed or cancelled. Decode and scheduling alone do not create
+a record. Report persistence uses the same bounded background journal, under the
+configured device-local server settings directory. Pending terminal events retry
+on worker completion notifications; there is no report polling. Energy profiles
+are parsed once per transition rather than once per audio block.
+
+The server studio offers a reason, Flag last mix, and explicit JSON/CSV downloads.
+The authenticated routes are POST `/api/mix-reports/flag` (stable transition ID)
+and GET `/api/mix-reports/export/{json|csv}`. Exports contain only flagged records,
+are non-cacheable, and are generated in memory on a blocking worker; no export
+files are left on the server. All platforms export a JSON array of transitions;
+the private persisted journal remains a versioned object.
+
+New tests cover ten admitted handoffs/two flags, cancellation, damaged history,
+authentication, and unchanged playback/preparation. The existing ignored real
+FFmpeg handoff test also checks a server report and export after actual encoded
+audio. These synthetic and isolated checks do not qualify physical speakers,
+LAN reliability or musical quality on the owner's tracks.
