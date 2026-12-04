@@ -100,6 +100,7 @@ pub struct Controls {
     pub intent_generation: [AtomicU64; 6],
     pub level_fading: AtomicBool,
     pub fade_progress: AtomicU32,
+    pub fade_started: AtomicBool,
     pub play: [AtomicBool; 6],
     pub loaded: [AtomicBool; 6],
     pub ready: [AtomicBool; 6],
@@ -227,6 +228,7 @@ impl Default for Controls {
             intent_generation: std::array::from_fn(|_| AtomicU64::new(0)),
             level_fading: AtomicBool::new(false),
             fade_progress: atom(0.),
+            fade_started: AtomicBool::new(false),
             play: std::array::from_fn(|_| AtomicBool::new(false)),
             loaded: std::array::from_fn(|_| AtomicBool::new(false)),
             ready: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -738,6 +740,7 @@ impl Mixer {
                     });
                     set(&self.controls.fade_progress, 0.);
                     self.controls.fading.store(true, Relaxed);
+                    self.controls.fade_started.store(false, Relaxed);
                 }
                 Command::Mashup {
                     to,
@@ -764,6 +767,7 @@ impl Mixer {
                     set(&self.controls.fade_progress, 0.);
                     self.controls.fading.store(true, Relaxed);
                     self.controls.mashup_active.store(true, Relaxed);
+                    self.controls.fade_started.store(false, Relaxed);
                 }
                 Command::ScheduledFade {
                     to,
@@ -771,6 +775,7 @@ impl Mixer {
                     grid,
                     at,
                 } => {
+                    self.controls.fade_started.store(false, Relaxed);
                     set(&self.controls.fade_progress, 0.);
                     self.fade = Some(Fade {
                         handoff_mode: std::mem::take(&mut self.pending_handoff),
@@ -869,6 +874,7 @@ impl Mixer {
                     self.controls.fading.store(false, Relaxed);
                 }
                 Command::Fade { to, seconds } => {
+                    self.controls.fade_started.store(false, Relaxed);
                     set(&self.controls.fade_progress, 0.);
                     self.fade = Some(Fade {
                         handoff_mode: std::mem::take(&mut self.pending_handoff),
@@ -1218,6 +1224,7 @@ impl Mixer {
                 if !fade.started && due && c.ready[fade.incoming].load(Relaxed) {
                     c.play[fade.incoming].store(true, Relaxed);
                     fade.started = true;
+                    c.fade_started.store(true, Relaxed);
                     let bpm = get(&c.bpm[outgoing]) as f64;
                     let rate = c.effective_rate(outgoing) as f64;
                     if bpm > 0. && rate > 0. {
@@ -2769,6 +2776,15 @@ impl Engine {
     pub fn channel_level(&self, d: usize) -> f32 {
         get(&self.controls.gain[d])
     }
+    /// Applied normalization, trim and channel volume before crossfader/master.
+    pub fn deck_gain_db(&self, deck: usize) -> Option<f64> {
+        let gain = get(self.controls.gain.get(deck)?) as f64;
+        (gain > 0.).then(|| {
+            20. * gain.log10()
+                + get(&self.controls.trim_db[deck]) as f64
+                + get(&self.controls.auto_gain_db[deck]) as f64
+        })
+    }
     pub fn level_fade(
         &self,
         slot: usize,
@@ -3436,7 +3452,11 @@ mod tests {
             },
         })
         .unwrap();
-        mixer.render(8999, |_, _| {});
+        mixer.render(999, |_, _| {});
+        assert!(c.fading.load(Relaxed));
+        assert!(!c.fade_started.load(Relaxed));
+        mixer.render(8000, |_, _| {});
+        assert!(c.fade_started.load(Relaxed));
         assert!(c.fading.load(Relaxed));
         assert!(c.play[0].load(Relaxed));
         mixer.render(3, |_, _| {});

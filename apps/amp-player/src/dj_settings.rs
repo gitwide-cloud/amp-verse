@@ -104,7 +104,10 @@ impl Player {
                 ui.ctx().data_mut(|d| d.remove::<Cached>(id));
             }
         });
-        if let Some(error) = self.run.trick_history_failure() {
+        if ui.button("Mix reports…").clicked() {
+            self.reports.open();
+        }
+        if let Some(error) = self.reports.failure() {
             ui.weak(format!("Technique history: {error}"));
         }
         if !self.run.trick_decision.reason.is_empty() {

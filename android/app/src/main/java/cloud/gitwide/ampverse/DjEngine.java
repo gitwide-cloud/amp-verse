@@ -61,6 +61,10 @@ final class DjEngine {
     int fadeSeconds=3;
     private int mixOutgoing;
     private boolean mixing,closed;
+    final PhoneMixReportCapture mixReports;
+    private boolean mixReportStarted;
+    private String reportStyle;
+    private boolean reportAutomatic;
     private long notificationPauseAt;
     private final boolean[] notificationResume=new boolean[2];
     private int notificationFocus;
@@ -118,6 +122,9 @@ final class DjEngine {
     private JSONObject autoRules=new JSONObject();
     private boolean liveStyleOverride;
     private int plannedAuto=-1;
+    private DjLogic.Selection reportSelection;
+    private String reportSelectionOutgoing="";
+    private long reportSelectionRevision;
     String mixStyle(){String value=autoRules.optString("style","Steady");return value.equalsIgnoreCase("Hype")?"Hype":value.equalsIgnoreCase("Chill")?"Chill":"Steady";}
     /** Session-only controls: never edit the playlist or interrupt either live deck. */
     void mixStyle(String style){
@@ -145,7 +152,9 @@ final class DjEngine {
             if((!Double.isFinite(target)||target<0||target>1)&&rankingRules.optJSONObject("energy_progression")==null)
                 rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),(nextAuto+1)/(double)Math.max(1,autoQueue.size())));
         }catch(JSONException error){message="Upcoming mix settings could not be read.";return;}
-        MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other));
+        reportSelection=DjLogic.rank(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other));
+        reportSelectionOutgoing=decks[current].getCurrentMediaItem()==null?"":decks[current].getCurrentMediaItem().mediaId;reportSelectionRevision=styleRevision;
+        MediaItem next=reportSelection.item;
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
     }
     private boolean prepareAutoDeck(int deck){
@@ -177,7 +186,7 @@ final class DjEngine {
     int destination=0;
     String message="Load a song into A or B. Cue decks are independent.";
     DjEngine(PlaybackService service) {
-        context=service;prefs=service.getSharedPreferences("dj",Context.MODE_PRIVATE);fadeSeconds=Math.max(1,Math.min(30,prefs.getInt("fade-seconds",3)));
+        context=service;mixReports=new PhoneMixReportCapture(service);prefs=service.getSharedPreferences("dj",Context.MODE_PRIVATE);fadeSeconds=Math.max(1,Math.min(30,prefs.getInt("fade-seconds",3)));
         manager=(AudioManager)service.getSystemService(Context.AUDIO_SERVICE);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()).setOnAudioFocusChangeListener(change->{if(change<0&&PlaybackService.djOwnsOutput(this)){PlaybackService.suppressOwnedOutput(true);pauseAll();}},handler).build();
         for(int i=0;i<4;i++) {
@@ -280,7 +289,8 @@ final class DjEngine {
     void stop(int deck){cancelSectionLoop(deck);if(scratch!=null)scratch.invalidate(deck);if(deck<2)cancelMix();decks[deck].pause();decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));}
     void seek(int deck,long value){if(scratch!=null)scratch.invalidate(deck);decks[deck].seekTo(Math.max(0,value));checkpoint();}
     void setFader(float value){int previousNotificationDeck=notificationDeck();boolean remoteChanged=remoteMaster!=master||remoteFader!=Math.max(0,Math.min(1,value));remoteMaster=master;remoteFader=Math.max(0,Math.min(1,value));if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}if(remoteChanged)PlaybackService.phoneStateChanged();if(previousNotificationDeck!=notificationDeck())PlaybackService.djNotificationChanged();}
-    void cancelMix(){mixing=false;handler.removeCallbacks(mixTick);}
+    void cancelMix(){if(mixing&&mixReportStarted)mixReports.end(decks[mixOutgoing].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),false);mixReportStarted=false;mixing=false;handler.removeCallbacks(mixTick);}
+    void flagLastMix(String reason){message=mixReports.flag(reason)?"Mix flag queued":mixReports.reports.ready()&&!mixReports.hasHistory()?"No mix has been recorded yet":mixReports.reports.status();}
     boolean mixing(){return mixing;}
     void mixNext(){
         if(scratch!=null&&scratch.any()){message="Release the vinyl before starting a mix.";return;}
@@ -296,7 +306,7 @@ final class DjEngine {
     }
     private void beginMixTo(int outgoing,int next){
         if(auto&&PhoneSongIdentity.same(decks[outgoing].getCurrentMediaItem(),decks[next].getCurrentMediaItem())){message="Auto Mix skipped the same song; current deck retained.";return;}
-        mixOutgoing=outgoing;
+        mixOutgoing=outgoing;mixReportStarted=false;reportStyle=mixStyle();reportAutomatic=auto;
         if(auto)decks[next].setPlaybackParameters(new PlaybackParameters(DjLogic.tempoRatio(decks[mixOutgoing].getCurrentMediaItem(),decks[next].getCurrentMediaItem(),decks[mixOutgoing].getPlaybackParameters().speed),1));
         play(next);if(!active(next))return;mixFrom=fader;mixTo=next;mixStarted=0;mixWaitingSince=SystemClock.uptimeMillis();mixing=true;
         if(auto&&nextAuto<autoQueue.size()&&autoQueue.get(nextAuto).mediaId.equals(decks[next].getCurrentMediaItem().mediaId)){requests.remove(autoQueue.get(nextAuto).mediaId);rememberAuto(autoQueue.get(nextAuto));nextAuto++;}
@@ -319,7 +329,8 @@ final class DjEngine {
         if(!decks[incoming].isPlaying()){if(decks[incoming].getPlayerError()!=null||decks[incoming].getPlaybackState()==Player.STATE_ENDED||SystemClock.uptimeMillis()-mixWaitingSince>15000){cancelMix();decks[incoming].pause();message="Could not prepare the next song; current deck retained.";}else handler.postDelayed(mixTick,30);return;}
         if(mixStarted==0){mixStarted=SystemClock.uptimeMillis();long incomingDuration=decks[incoming].getDuration(),outgoingRemaining=decks[mixOutgoing].getDuration()-decks[mixOutgoing].getCurrentPosition();mixDuration=(long)(SharedDjLogic.fade(fadeSeconds,outgoingRemaining>0?outgoingRemaining/1000.:Double.NaN)*1000);if(incomingDuration>0)mixDuration=Math.min(mixDuration,Math.max(250,incomingDuration-decks[incoming].getCurrentPosition()-100));if(outgoingRemaining>0)mixDuration=Math.min(mixDuration,Math.max(250,outgoingRemaining));}float progress=Math.min(1,(SystemClock.uptimeMillis()-mixStarted)/(float)mixDuration);
         setFader(mixFrom+(mixTo-mixFrom)*progress);
-        if(progress>=1){decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
+        if(!mixReportStarted&&decks[incoming].getVolume()>0&&progress>0){mixReportStarted=true;String error=mixReports.begin(decks[mixOutgoing].getCurrentMediaItem(),decks[incoming].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),decks[incoming].getCurrentPosition(),reportStyle,master,reportAutomatic,reportSelectionRevision==styleRevision&&decks[mixOutgoing].getCurrentMediaItem()!=null&&reportSelectionOutgoing.equals(decks[mixOutgoing].getCurrentMediaItem().mediaId)?reportSelection:null);if(error!=null)message=error;}
+        if(progress>=1){if(mixReportStarted)mixReports.end(decks[mixOutgoing].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),true);mixReportStarted=false;decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
     }
     void dislike(int deck){
         MediaItem item=decks[deck].getCurrentMediaItem();
@@ -453,5 +464,5 @@ final class DjEngine {
     void releaseScratches(){if(scratch!=null)scratch.releaseAll();}
     long scratchPosition(int deck){return scratch==null?decks[deck].getCurrentPosition():scratch.position(deck);}
     void checkpoint(){SharedPreferences.Editor edit=prefs.edit();for(int i=0;i<4;i++){MediaItem item=decks[i].getCurrentMediaItem();if(item!=null&&item.localConfiguration!=null)edit.putString("prepared-uri-"+i,item.localConfiguration.uri.toString()).putString("prepared-title-"+i,String.valueOf(item.mediaMetadata.title)).putString("prepared-id-"+i,item.mediaId).putLong("prepared-position-"+i,decks[i].getCurrentPosition()).putString("prepared-metadata-"+i,preparation(item).toString());else edit.remove("prepared-uri-"+i).remove("prepared-title-"+i).remove("prepared-id-"+i).remove("prepared-position-"+i);}edit.apply();}
-    void close(PlaybackService service){closed=true;for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();}
+    void close(PlaybackService service){closed=true;for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();mixReports.close();}
 }

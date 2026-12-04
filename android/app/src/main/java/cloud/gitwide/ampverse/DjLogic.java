@@ -11,7 +11,11 @@ final class DjLogic {
     static long entry(MediaItem item,JSONObject rules){return PhoneSmartRules.entry(item,rules);}
     static List<MediaItem> repeatCandidates(List<MediaItem> source,Collection<String> recent,String current,int avoid){return PhoneSmartRules.repeatCandidates(source,recent,current,avoid);}
     /** One pass over already eligible songs, using the shared tempo/key/energy scoring. */
-    static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<MediaItem> recent,Collection<MediaItem> loaded){
+    static final class Scored {final MediaItem item;final double score;Scored(MediaItem item,double score){this.item=item;this.score=score;}}
+    static final class Selection {final MediaItem item;final List<Scored> candidates;final double target;Selection(MediaItem item,List<Scored> candidates,double target){this.item=item;this.candidates=Collections.unmodifiableList(candidates);this.target=target;}}
+    static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<MediaItem> recent,Collection<MediaItem> loaded){return rank(context,outgoing,candidates,rules,recent,loaded).item;}
+    static Selection rank(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<MediaItem> recent,Collection<MediaItem> loaded){
+        List<Scored> scored=new ArrayList<>();
         MediaItem best=null;double bestCost=Double.POSITIVE_INFINITY;
         Set<String> blocked=new HashSet<>(PhoneSongIdentity.keys(outgoing)),heard=new HashSet<>();
         for(MediaItem item:loaded)blocked.addAll(PhoneSongIdentity.keys(item));
@@ -29,9 +33,11 @@ final class DjLogic {
             double cost=SharedDjLogic.pairCost(fromTempo,PhonePlaylists.bpm(context,item),fromEnergy,energy,target,SharedDjLogic.keyCode(fromKey),SharedDjLogic.keyCode(details.getString(item.mediaId+":key",DjEngine.preparation(item).optString("harmonic_key",""))));
             if(Double.isFinite(fromEnergy)&&Double.isFinite(energy)){if(style.equalsIgnoreCase("hype"))cost+=Math.max(0,fromEnergy-energy);if(style.equalsIgnoreCase("chill"))cost+=Math.max(0,energy-fromEnergy);}
             if(PhoneSmartRules.contains(rules.optJSONArray("preferred"),item.mediaId))cost-=.15;
+            if(Double.isFinite(cost))scored.add(new Scored(item,cost));
             if(cost<bestCost){bestCost=cost;best=item;}
         }
-        return best;
+        scored.sort(Comparator.comparingDouble(value->value.score));
+        return new Selection(best,new ArrayList<>(scored.subList(0,Math.min(20,scored.size()))),target);
     }
     static float tempoRatio(MediaItem outgoing,MediaItem incoming,float outgoingSpeed){
         double a=DjEngine.preparation(outgoing).optDouble("bpm",0),b=DjEngine.preparation(incoming).optDouble("bpm",0);
