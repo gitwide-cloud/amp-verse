@@ -661,7 +661,17 @@ async fn request_songs(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::resp
                 songs
                     .iter()
                     .filter_map(|song| {
-                        Some(json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?,"artist":song["artist"],"album":song["album"]}))
+                        let mut compact =
+                            json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?});
+                        for field in ["artist", "album"] {
+                            if let Some(value) = song[field]
+                                .as_str()
+                                .filter(|value| !value.trim().is_empty())
+                            {
+                                compact[field] = json!(value);
+                            }
+                        }
+                        Some(compact)
                     })
                     .collect::<Vec<_>>()
             })
@@ -1057,7 +1067,7 @@ mod tests {
             Some("secret".into()),
         )
         .unwrap();
-        control.catalog(json!({"songs":[{"id":"song-one","title":"A song","path":"private/path.mp3","cues":[1,2]}]}));
+        control.catalog(json!({"songs":[{"id":"song-one","title":"A song","path":"private/path.mp3","cues":[1,2]},{"id":"tagged-song","title":"Tagged song","artist":"Known artist","album":"Known album","path":"private/other.mp3"}]}));
         let base = format!("http://{}", control.address);
         let html = ureq::get(&format!("{base}/requests"))
             .call()
@@ -1104,7 +1114,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             catalog["songs"],
-            json!([{"id":"song-one","title":"A song"}])
+            json!([{"id":"song-one","title":"A song"},{"id":"tagged-song","title":"Tagged song","artist":"Known artist","album":"Known album"}])
         );
         assert_eq!(catalog["session"], session);
         assert!(

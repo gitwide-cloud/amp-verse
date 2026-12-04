@@ -18,7 +18,7 @@ Server requests carry the library identity, station generation and a per-process
 
 The server consumes requests at its next available selection boundary, preserving audio already staged for the next transition. It prepares the requested song directly and identifies it as an explicit request in the transition report; it does not substitute another song and call the request fulfilled. Decode failures remain explicit errors under the existing station error policy.
 
-Desktop and phone use their existing 1–5 song request window, with the one-tap action choosing five. Existing staged/current playback is preserved. Search requests follow typing events with a short debounce; there is no periodic catalog/status polling or automatic request retry. Late search results and closed connections cannot replace the current view.
+Desktop and phone use their existing 1–5 song request window, with the one-tap action choosing five. Current playback and live transitions are preserved. Phone DJ can re-stage a stopped incoming deck using its existing request behavior. Search requests follow typing events with a short debounce; there is no periodic catalog/status polling or automatic request retry. Late search results and closed connections cannot replace the current view.
 
 ## Verification boundary
 

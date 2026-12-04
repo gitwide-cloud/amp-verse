@@ -263,7 +263,9 @@ final class DjEngine {
     static long cueOut(MediaItem item,long duration){return DjLogic.cueOut(item,duration);}
     void fadeSeconds(int value){fadeSeconds=Math.max(1,Math.min(30,value));prefs.edit().putInt("fade-seconds",fadeSeconds).apply();}
     List<MediaItem> requestItems(){return new ArrayList<>(autoSource);}
-    boolean request(MediaItem item,int within){
+    // Keep the existing add-on call signature; Remote needs an explicit result.
+    void request(MediaItem item,int within){requestChecked(item,within);}
+    boolean requestChecked(MediaItem item,int within){
         if(within<1||within>5){message="Choose 1–5 songs.";return false;}
         if(autoQueue.isEmpty()){message="Load an Auto DJ playlist first.";return false;}
         if(!PhoneSmartRules.matches(context,item,autoRules)){message="That song does not match this playlist's filters or is excluded.";return false;}
