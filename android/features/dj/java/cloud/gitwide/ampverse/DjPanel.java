@@ -60,6 +60,9 @@ final class DjPanel extends LinearLayout {
         row(toolbar,mixStyles);
         status=label(engine.message,13);status.setTextColor(colors.muted);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);toolbar.addView(status);
         if(wide){toolbar.setOrientation(HORIZONTAL);toolbar.setPadding(dp(8),dp(4),dp(8),dp(4));quick.setLayoutParams(new LayoutParams(0,-2,2));toolbar.getChildAt(1).setLayoutParams(new LayoutParams(0,-2,1.25f));status.setMaxLines(2);status.setLayoutParams(new LayoutParams(0,-2,1));}
+        Button flagMix=button("Flag last mix",colors.text,()->engine.flagLastMix(null));
+        flagMix.setOnLongClickListener(v->{String[] labels={"Repeat song","Beats off","Bad timing","Volume jump","Energy jump","Vocal clash"};String[] reasons={"repeat_song","beats_off","bad_timing","volume_jump","energy_jump","vocal_clash"};new AlertDialog.Builder(activity).setTitle("Flag last mix").setItems(labels,(dialog,index)->engine.flagLastMix(reasons[index])).show();return true;});
+        row(this,flagMix,button("Mix reports",colors.text,this::mixReports));
         LinearLayout mains=new LinearLayout(activity);mains.setOrientation(wide?HORIZONTAL:VERTICAL);addView(mains);
         if(!wide){Button a=button("DECK A",DjEngine.AMBER,()->{visibleDeck=0;engine.destination(0);draw();}),b=button("DECK B",DjEngine.CYAN,()->{visibleDeck=1;engine.destination(1);draw();});deckSelectors[0]=a;deckSelectors[1]=b;Button selected=visibleDeck==0?a:b;selected.setSelected(true);selected.setBackground(Chrome.highlighted(colors,visibleDeck==0?DjEngine.AMBER:DjEngine.CYAN));a.setTag("deck-select-a");b.setTag("deck-select-b");a.setMaxLines(2);b.setMaxLines(2);row(mains,a,b);}
         for(int deck=0;deck<2;deck++){if(!wide&&deck!=visibleDeck)continue;LinearLayout column=new LinearLayout(activity);column.setOrientation(VERTICAL);mains.addView(column,new LayoutParams(wide?0:-1,-2,wide?1:0));deck(column,deck);}
@@ -82,6 +85,22 @@ final class DjPanel extends LinearLayout {
         LinearLayout songs=new LinearLayout(activity);songs.setOrientation(VERTICAL);library.addView(songs);
         Runnable filter=()->renderSongs(songs,search.getText().toString());
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int s,int c,int a){}public void onTextChanged(CharSequence t,int s,int b,int c){filter.run();}public void afterTextChanged(android.text.Editable e){}});filter.run();refresh();
+    }
+    private void mixReports(){
+        new AlertDialog.Builder(activity).setTitle("Mix reports").setMessage(engine.mixReports.reports.status()+"\n\nHold Flag last mix to choose a reason. Exports include flagged mixes only, with song details. Share them only with someone you choose.")
+            .setPositiveButton("Export JSON",(dialog,which)->exportMixReports(false))
+            .setNeutralButton("Export CSV",(dialog,which)->exportMixReports(true)).setNegativeButton("Close",null).show();
+    }
+    private void exportMixReports(boolean csv){
+        engine.mixReports.reports.export(csv,(file,error)->{
+            if(activity.isFinishing()||activity.isDestroyed())return;
+            if(error!=null){new AlertDialog.Builder(activity).setTitle("Report export failed").setMessage(error).setPositiveButton("Close",null).show();return;}
+            try{
+                android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(activity,activity.getPackageName()+".updates",file);
+                Intent send=new Intent(Intent.ACTION_SEND).setType(csv?"text/csv":"application/json").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri("Flagged mixes",uri));activity.startActivity(Intent.createChooser(send,"Save or share mix report"));
+            }catch(Exception failure){new AlertDialog.Builder(activity).setTitle("Could not share report").setMessage(failure.getMessage()).setPositiveButton("Close",null).show();}
+        });
     }
     private void mixerSettings(){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));form.setBackground(Chrome.panel(colors,false));form.addView(label("Master volume",16));slider(form,100,(int)(engine.master*100),p->{engine.master=p/100f;engine.setFader(engine.fader);});TextView timing=label("Crossfade · "+engine.fadeSeconds+" seconds",16);form.addView(timing);row(form,button("−1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds-1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}),button("+1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds+1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}));form.addView(button("Equalizer",colors.text,host::equalizer));ScrollView scroll=new ScrollView(activity);scroll.addView(form);new AlertDialog.Builder(activity).setTitle("DJ mixer").setView(scroll).setPositiveButton("Done",null).show();}
     private void deck(LinearLayout parent,int index){

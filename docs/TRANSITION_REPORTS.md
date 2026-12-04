@@ -1,8 +1,9 @@
 # Transition reports — Task 23, in progress
 
 The shared report format, background storage, desktop capture, desktop controls
-and Remote web feedback are implemented in this source candidate. Android and
-server-owned radio transitions are still pending. This is not a released feature.
+and Remote web feedback are implemented in this source candidate. Android local
+capture and controls are implemented but still need device qualification;
+server-owned radio transitions remain pending. This is not a released feature.
 
 Desktop DJ has a Flag last mix button; its context menu offers quick reasons.
 DJ Settings opens Mix reports, with flagged JSON and CSV exports. Remote uses the
@@ -58,3 +59,30 @@ ten completed report records, two flags, both exports and unchanged fixture audi
 and preparation. It is ignored in ordinary unit runs; run it explicitly with
 FFmpeg and a clocked silent audio output. Synthetic checks do not qualify musical
 quality on the owner's tracks or physical phone playback.
+
+## Android candidate
+
+The phone DJ has Flag last mix (hold for a reason) and Mix reports. JSON/CSV
+exports use Android's share/save chooser. Only the exports folder is exposed by
+the file provider; private history and pairing data stay private.
+
+Capture starts when the incoming deck is playing and the crossfade has advanced
+to nonzero volume. Staging/loading is not a transition. Completion/cancellation
+updates preserve earlier flags. Worker completion notifications retry terminal
+updates under backpressure; there is no history polling. Local journal writes
+use AtomicFile and an ownership lock. Invalid existing history is retained and
+reported instead of replaced. A flag uses the admitted transition identity even
+before its background write finishes. Close drains accepted events before
+releasing ownership.
+
+Live Android ranking records the same candidate costs used for selection,
+bound to the outgoing identity, selected incoming identity and style revision.
+Explicit requests, fixed order and unmatched traces carry a clear explanation
+and no invented scores. Deck gain is the phone master gain before the moving
+equal-power fader; unknown energy stays null.
+
+Local model tests cover ten mixes/two flags, restart/export, bounded retention,
+CSV escaping, duplicate/damaged history, invalid reasons and unchanged input.
+A real Android AtomicFile/worker restart test is included in the card workflow.
+Source type-checks do not replace APK builds, lint, device controls or listening
+acceptance. This candidate is not a released phone update.
