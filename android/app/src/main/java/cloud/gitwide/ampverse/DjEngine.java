@@ -145,7 +145,7 @@ final class DjEngine {
             if((!Double.isFinite(target)||target<0||target>1)&&rankingRules.optJSONObject("energy_progression")==null)
                 rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),(nextAuto+1)/(double)Math.max(1,autoQueue.size())));
         }catch(JSONException error){message="Upcoming mix settings could not be read.";return;}
-        MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems());
+        MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other));
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
     }
     private boolean prepareAutoDeck(int deck){
@@ -168,9 +168,9 @@ final class DjEngine {
     private final List<MediaItem> autoSource=new ArrayList<>();
     private final Deque<String> recentAuto=new ArrayDeque<>();
     private final Deque<MediaItem> recentAutoItems=new ArrayDeque<>();
-    private List<MediaItem> loadedAutoItems(){List<MediaItem> result=new ArrayList<>();for(ExoPlayer deck:decks)if(deck.getCurrentMediaItem()!=null)result.add(deck.getCurrentMediaItem());return result;}
+    private List<MediaItem> loadedAutoItems(int destination){List<MediaItem> result=new ArrayList<>();for(int n=0;n<decks.length;n++)if(n!=destination&&decks[n].getCurrentMediaItem()!=null)result.add(decks[n].getCurrentMediaItem());return result;}
     private void rememberAuto(MediaItem item){if(item==null)return;recentAuto.addLast(item.mediaId);recentAutoItems.addLast(item);int limit=Math.max(1,autoRules.optInt("recent_repeat",5));while(recentAuto.size()>limit)recentAuto.removeFirst();while(recentAutoItems.size()>limit)recentAutoItems.removeFirst();}
-    private boolean refillAuto(){if(!autoRules.optBoolean("smart")||autoRules.optString("fallback","relax_recent").equals("stop")||autoSource.isEmpty())return false;MediaItem current=decks[fader<.5?0:1].getCurrentMediaItem();List<MediaItem> next=PhoneSmartRules.repeatCandidates(autoSource,recentAutoItems,current,loadedAutoItems(),autoRules.optInt("recent_repeat",5));if(next.isEmpty())return false;autoQueue.clear();autoQueue.addAll(next);nextAuto=0;plannedAuto=-1;return true;}
+    private boolean refillAuto(){if(!autoRules.optBoolean("smart")||autoRules.optString("fallback","relax_recent").equals("stop")||autoSource.isEmpty())return false;int active=fader<.5?0:1;MediaItem current=decks[active].getCurrentMediaItem();List<MediaItem> next=PhoneSmartRules.repeatCandidates(autoSource,recentAutoItems,current,loadedAutoItems(1-active),autoRules.optInt("recent_repeat",5));if(next.isEmpty())return false;autoQueue.clear();autoQueue.addAll(next);nextAuto=0;plannedAuto=-1;return true;}
 
     private final Runnable autoTick=this::advanceAuto;
     float fader=0,master=.75f;
@@ -337,8 +337,8 @@ final class DjEngine {
         if(!live||!active(other)){
             if(nextAuto>=autoQueue.size())refillAuto();
             List<MediaItem> pending=new ArrayList<>(autoQueue.subList(Math.min(nextAuto,autoQueue.size()),autoQueue.size()));
-            MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAutoItems,loadedAutoItems());
-            if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList(),loadedAutoItems());
+            MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAutoItems,loadedAutoItems(target));
+            if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList(),loadedAutoItems(target));
             if(replacement==null){if(!live){pause(target);decks[target].clearMediaItems();checkpoint();}message="Removed from this playlist. No eligible replacement is available.";return;}
             int index=autoQueue.indexOf(replacement);autoQueue.remove(index);autoQueue.add(nextAuto,replacement);
             pause(target);load(target,replacement,DjLogic.entry(replacement,autoRules));
