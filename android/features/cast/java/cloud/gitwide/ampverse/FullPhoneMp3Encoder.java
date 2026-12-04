@@ -91,6 +91,21 @@ final class FullPhoneMp3Encoder implements PhoneMasterBroadcast.Encoder {
         }
       }
       if (input == null) return;
+      // Opening the FIFO only proves a reader exists. Wait for a complete encoded
+      // frame before the caller attaches real-time PCM. Discard all probe output.
+      PhoneEncoderStartup.prepare(new PhoneEncoderStartup.Pipe() {
+        public int write(byte[] silence,int offset,int length)throws IOException {
+          try{return Os.write(input,silence,offset,length);}
+          catch(ErrnoException error){if(error.errno==OsConstants.EAGAIN)return 0;throw new IOException("Codec startup input failed",error);}
+        }
+        public int read(byte[] encoded)throws IOException {
+          try{return Os.read(output,encoded,0,encoded.length);}
+          catch(ErrnoException error){if(error.errno==OsConstants.EAGAIN)return 0;throw new IOException("Codec startup output failed",error);}
+        }
+      },new PhoneEncoderStartup.Clock(){
+        public long nanos(){return System.nanoTime();}
+        public void pause()throws IOException {FullPhoneMp3Encoder.pause();}
+      },stopped::get);
     } catch (ErrnoException error) {
       throw new IOException("Phone encoder pipe preparation failed", error);
     }
