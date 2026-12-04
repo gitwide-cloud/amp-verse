@@ -12,8 +12,12 @@ pub struct SmartCycle {
     heard: HashSet<String>,
     failed: HashSet<String>,
     seed: u64,
+    last_scored: Vec<(f64, usize)>,
 }
 impl SmartCycle {
+    pub fn last_scored(&self) -> &[(f64, usize)] {
+        &self.last_scored
+    }
     fn bind(&mut self, library: &str, playlist: &str) {
         let scope = format!("{library}\0{playlist}");
         if self.scope != scope {
@@ -65,6 +69,7 @@ impl SmartCycle {
         context: show::RankingContext<'_>,
     ) -> Vec<usize> {
         self.bind(library, &p.id);
+        self.last_scored.clear();
         let known: HashSet<_> = tracks.iter().map(show::song_id).collect();
         self.played.retain(|id| known.contains(id));
         self.failed.retain(|id| known.contains(id));
@@ -118,6 +123,7 @@ impl SmartCycle {
             let bytes = hash.finalize();
             u64::from_le_bytes(bytes[..8].try_into().unwrap())
         });
+        self.last_scored = ranked.iter().take(12).copied().collect();
         ranked.into_iter().map(|(_, index)| index).collect()
     }
 }

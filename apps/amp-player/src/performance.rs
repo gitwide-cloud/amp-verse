@@ -87,7 +87,6 @@ pub struct Run {
     pub choice: String,
     pub transition_trace: Option<amp_core::transition_plan::TransitionDecision>,
     pub trick_decision: crate::transition_styles::Decision,
-    trick_history: crate::trick_history::History,
     pub profile: Option<show::SmartPlaylist>,
     regular: Option<RegularRun>,
     pub settings: show::Settings,
@@ -131,7 +130,6 @@ impl Default for Run {
             choice: String::new(),
             transition_trace: None,
             trick_decision: Default::default(),
-            trick_history: crate::trick_history::History::load(),
             profile: None,
             regular: None,
             settings: Default::default(),
@@ -164,8 +162,8 @@ impl Default for Run {
     }
 }
 impl Run {
-    pub(super) fn trick_history_failure(&self) -> Option<String> {
-        self.trick_history.failure()
+    pub(super) fn smart_cycle_scores(&self) -> &[(f64, usize)] {
+        self.smart_cycle.last_scored()
     }
     pub(super) fn has_regular_playlist(&self) -> bool {
         self.profile.is_none() && self.regular.is_some()
@@ -537,15 +535,7 @@ impl Player {
         incoming: usize,
         decision: crate::transition_styles::Decision,
     ) {
-        let pair = self
-            .loaded_track(outgoing)
-            .cloned()
-            .zip(self.loaded_track(incoming).cloned());
-        if let Some((out, next)) = pair
-            && let Err(error) = self.run.trick_history.record(&out, &next, decision.clone())
-        {
-            self.status = error;
-        }
+        self.stage_transition_report(outgoing, incoming, &decision);
         self.run.trick_decision = decision;
     }
     fn mashup_pair_plan(
@@ -1021,6 +1011,11 @@ impl Player {
         );
         while let Some(index) = self.run.future_candidates.pop_front() {
             if cycle_candidates.contains(&index) {
+                self.remember_transition_selection(
+                    index,
+                    target,
+                    "Prepared queue order; musical eligibility checked",
+                );
                 return self.call_track(index, None, Deck::Auto, Execution::LoadOnly);
             }
         }
@@ -1098,6 +1093,11 @@ impl Player {
             if !self.remote_asset_ready(index)? {
                 return Err(crate::library_remote::BUFFERING.into());
             }
+            self.remember_transition_selection(
+                index,
+                target,
+                "Ranked by tempo, key and entry-section energy",
+            );
             match self.call_track(index, None, Deck::Auto, Execution::LoadOnly) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
@@ -1395,6 +1395,7 @@ impl Player {
             return self.output_admission.local_allowed();
         }
         match action {
+            Action::FlagLastTransition { reason } => self.reports.flag_last(reason)?,
             Action::SaveMusicScene { name } => self.save_music_scene(&name)?,
             Action::RecallMusicScene { scene, execution } => {
                 self.recall_music_scene(&scene, execution)?
@@ -2373,6 +2374,13 @@ impl Player {
     }
     pub(super) fn performance_tick(&mut self) {
         self.enforce_playback_owner();
+        let reporting_active = self.run.transition.is_some() || self.run.pending.is_some();
+        let reporting_audible = self
+            .audio
+            .as_ref()
+            .is_some_and(|a| a.fading() && a.controls.fade_started.load(Relaxed))
+            || self.run.effect_bridge.as_ref().is_some_and(|e| e.engaged);
+        self.sync_transition_report(reporting_active, reporting_audible);
         if self.cancel_changed_regular_queue() {
             return;
         }
@@ -2824,6 +2832,15 @@ impl Player {
                                 Ok(())
                             }
                             Err(e) => {
+                                trick_decision
+                                    .skipped
+                                    .push(crate::transition_styles::Attempt {
+                                        style: crate::transition_styles::Style::Mashup,
+                                        reason: e.clone(),
+                                    });
+                                trick_decision.chosen = None;
+                                trick_decision.reason =
+                                    "Mashup command rejected; clean blend selected".into();
                                 self.status = format!("Mashup skipped: {e}; using normal blend");
                                 a.crossfade(seconds)
                             }
@@ -2898,13 +2915,22 @@ impl Player {
                     match result {
                         Ok(()) => {
                             self.run.transition_trace = decision.clone();
-                            self.record_trick_decision(outgoing, incoming, trick_decision);
                             self.run.force_mashup = false;
                             if chosen == Some(crate::transition_styles::Style::Mashup)
                                 && mashup_plan.is_none()
                             {
+                                trick_decision
+                                    .skipped
+                                    .push(crate::transition_styles::Attempt {
+                                        style: crate::transition_styles::Style::Mashup,
+                                        reason: "No compatible prepared mashup plan".into(),
+                                    });
+                                trick_decision.chosen = None;
+                                trick_decision.reason =
+                                    "Mashup unavailable; clean blend selected".into();
                                 self.status="Mashup skipped: prepare both stem sets and use compatible tempo, tuning and grids; using normal blend".into();
                             }
+                            self.record_trick_decision(outgoing, incoming, trick_decision);
                             self.run.transition = Some(incoming);
                             if let Some((style, grain)) = effect_plan {
                                 self.run.effect_bridge = Some(EffectBridge {
@@ -3074,6 +3100,7 @@ impl Player {
         }
     }
     fn complete_change(&mut self, incoming: usize) {
+        self.finish_transition_report(incoming);
         self.commit_regular(incoming);
         if self.run.auto
             && self.run.transitions.tempo_recovery
@@ -3127,7 +3154,7 @@ impl Player {
             json!({"transition_decision": self.run.transition_trace.as_ref(),"deck":crate::deck_rack::NAMES[d],"key_lock":a.is_some_and(|a|a.controls.key_lock[d].load(Relaxed)),"key_lock_available":a.is_some_and(|a|a.controls.key_lock_available[d].load(Relaxed)),"stem_levels":std::array::from_fn::<_,3,_>(|i|a.map_or(1.,|a|f32::from_bits(a.controls.stem_level[d][i].load(Relaxed)))),"stems_ready":a.is_some_and(|a|a.controls.stems_loaded[d].load(Relaxed)),"sync":a.is_some_and(|a|a.controls.synced[d].load(Relaxed)),"looping":a.is_some_and(|a|a.controls.looping[d].load(Relaxed)),"gain":a.map_or(0.,|a|a.channel_level(d)),"underruns":a.map_or(0,|a|a.controls.underruns[d].load(Relaxed)),"loaded":engine_loaded,"ready":engine_loaded&&a.is_some_and(|a|a.controls.ready[d].load(Relaxed)),"playing":playing,"state":if playing{"playing"}else if engine_loaded{"paused"}else{"stopped"},"song_id":if engine_loaded{t.map(show::song_id)}else{None},"title":if engine_loaded{t.map(|t|t.title.as_str())}else{None},"artist":if engine_loaded{t.and_then(|t|t.preparation.extensions.get("artist")).cloned()}else{None},"position":if engine_loaded{a.map(|a|a.source_position(d))}else{None},"remaining":if engine_loaded{a.and_then(|a|a.remaining(d)).or_else(||t.and_then(|t|t.preparation.extensions.get("duration_seconds")).and_then(|v|v.as_f64()).map(|duration|(duration-a.map_or(0.,|a|a.source_position(d))).max(0.) as f32))}else{None}})
         }).collect();
         let fading = a.is_some_and(|a| a.fading() || a.controls.level_fading.load(Relaxed));
-        json!({"version":1,"amp":{"playback_owner":self.playback_owner,"preparation_paused":crate::preparation_speed::paused(),"preparation_throttled":crate::preparation_speed::throttled(),"preparation_playback_policy":crate::preparation_speed::policy().label(),"preparation_speed":crate::preparation_speed::mode().label(),"connected":true,"status":self.status,"playback_state":tracks[active]["state"],"recognition_context":self.run.recognition_context,"current_song":tracks[active]["title"],"current_artist":tracks[active]["artist"],"current_cue":if tracks[active]["loaded"]==true{self.loaded_track(active).and_then(|t|a.and_then(|a|t.preparation.manual_cues.iter().chain(&t.preparation.cues).find(|c|(c.seconds-(a.source_position(active)-a.position(active))).abs()<0.001).map(|c|c.id.clone())))}else{None},"active_deck":if active.is_multiple_of(2){"A"}else{"B"},"next_song":self.run.preloaded.and_then(|(_,i)|self.library.as_ref()?.tracks.get(i)).map(|t|t.title.clone()),"remaining_time":tracks[active]["remaining"],"playlist":self.run.playlist,"mix_style":self.run.style,"target_energy":self.run.progression.as_ref().map(|p|p.target).or(self.run.planned_progression.as_ref().map(|p|p.target)).or(self.run.target),"current_energy":self.current_energy(),"progression_remaining":self.run.progression.as_ref().map_or(0,|p|p.remaining()),"auto_dj_enabled":self.run.auto,"auto_dj_paused":self.run.paused,"auto_crossfade_enabled":self.run.crossfade,"fade_state":if fading{"running"}else{"idle"},"fade_progress":a.map_or(0.,|a|f32::from_bits(a.controls.fade_progress.load(Relaxed))),"position":tracks[active]["position"],"crossfader":a.map_or(0.5,|a|a.fader()),"master_level":a.map_or(self.volume as f32/100.,|a|a.master_level()),"shuffle":self.shuffle,"repeat":self.repeat_one,"manual_dj_locked":false},"samplers":[self.sampler.snapshot(a),self.right_sampler.snapshot(self.right_sample_audio.as_ref())],"google_cast":self.cast.get().map(|c|c.google.snapshot()).unwrap_or_else(||crate::google_cast::Output::default().snapshot()),"live_broadcast":self.live_mix.as_ref().map(|b|json!({"running":b.running(),"source":if b.player_only{"player"}else{"dj"},"levels":b.levels(),"status":b.status.lock().ok().map(|s|s.clone())})),"deck_layers":tracks,"selected_decks":self.rack.live.map(|d|crate::deck_rack::NAMES[d]),"crossfade_pair":self.pair().map(|d|crate::deck_rack::NAMES[d]),"clock":{"bpm":a.map_or(120.,|a|f32::from_bits(a.controls.master_bpm.load(Relaxed))),"quantization":a.map_or(4,|a|a.controls.quantization.load(Relaxed)),"sample_frames":a.map_or(0,|a|a.controls.rendered.load(Relaxed)),"sample_rate":a.map_or(48000,|a|a.sample_rate),"beat":a.map_or(0.,|a|a.controls.beat_at(a.controls.rendered.load(Relaxed),a.sample_rate))},"decks":self.rack.live.map(|d|{let mut v=tracks[d].clone();v["deck"]=json!(if d%2==0{"A"}else{"B"});v}),"cue_decks":self.sides.iter().map(|side|side.snapshot()).collect::<Vec<_>>()})
+        json!({"version":1,"amp":{"playback_owner":self.playback_owner,"preparation_paused":crate::preparation_speed::paused(),"preparation_throttled":crate::preparation_speed::throttled(),"preparation_playback_policy":crate::preparation_speed::policy().label(),"preparation_speed":crate::preparation_speed::mode().label(),"connected":true,"status":self.status,"mix_report":self.reports.snapshot(),"playback_state":tracks[active]["state"],"recognition_context":self.run.recognition_context,"current_song":tracks[active]["title"],"current_artist":tracks[active]["artist"],"current_cue":if tracks[active]["loaded"]==true{self.loaded_track(active).and_then(|t|a.and_then(|a|t.preparation.manual_cues.iter().chain(&t.preparation.cues).find(|c|(c.seconds-(a.source_position(active)-a.position(active))).abs()<0.001).map(|c|c.id.clone())))}else{None},"active_deck":if active.is_multiple_of(2){"A"}else{"B"},"next_song":self.run.preloaded.and_then(|(_,i)|self.library.as_ref()?.tracks.get(i)).map(|t|t.title.clone()),"remaining_time":tracks[active]["remaining"],"playlist":self.run.playlist,"mix_style":self.run.style,"target_energy":self.run.progression.as_ref().map(|p|p.target).or(self.run.planned_progression.as_ref().map(|p|p.target)).or(self.run.target),"current_energy":self.current_energy(),"progression_remaining":self.run.progression.as_ref().map_or(0,|p|p.remaining()),"auto_dj_enabled":self.run.auto,"auto_dj_paused":self.run.paused,"auto_crossfade_enabled":self.run.crossfade,"fade_state":if fading{"running"}else{"idle"},"fade_progress":a.map_or(0.,|a|f32::from_bits(a.controls.fade_progress.load(Relaxed))),"position":tracks[active]["position"],"crossfader":a.map_or(0.5,|a|a.fader()),"master_level":a.map_or(self.volume as f32/100.,|a|a.master_level()),"shuffle":self.shuffle,"repeat":self.repeat_one,"manual_dj_locked":false},"samplers":[self.sampler.snapshot(a),self.right_sampler.snapshot(self.right_sample_audio.as_ref())],"google_cast":self.cast.get().map(|c|c.google.snapshot()).unwrap_or_else(||crate::google_cast::Output::default().snapshot()),"live_broadcast":self.live_mix.as_ref().map(|b|json!({"running":b.running(),"source":if b.player_only{"player"}else{"dj"},"levels":b.levels(),"status":b.status.lock().ok().map(|s|s.clone())})),"deck_layers":tracks,"selected_decks":self.rack.live.map(|d|crate::deck_rack::NAMES[d]),"crossfade_pair":self.pair().map(|d|crate::deck_rack::NAMES[d]),"clock":{"bpm":a.map_or(120.,|a|f32::from_bits(a.controls.master_bpm.load(Relaxed))),"quantization":a.map_or(4,|a|a.controls.quantization.load(Relaxed)),"sample_frames":a.map_or(0,|a|a.controls.rendered.load(Relaxed)),"sample_rate":a.map_or(48000,|a|a.sample_rate),"beat":a.map_or(0.,|a|a.controls.beat_at(a.controls.rendered.load(Relaxed),a.sample_rate))},"decks":self.rack.live.map(|d|{let mut v=tracks[d].clone();v["deck"]=json!(if d%2==0{"A"}else{"B"});v}),"cue_decks":self.sides.iter().map(|side|side.snapshot()).collect::<Vec<_>>()})
     }
 }
 
@@ -4578,6 +4605,11 @@ mod tests {
                 &amp_core::Preparation {
                     cue_in: 0.1,
                     cue_out: Some(10.),
+                    extensions: [
+                        ("energy".into(), serde_json::json!(0.7)),
+                        ("artist".into(), serde_json::json!("Fixture artist")),
+                    ]
+                    .into(),
                     ..Default::default()
                 },
             )
@@ -4586,7 +4618,9 @@ mod tests {
         let mut player = Player {
             root: music.clone(),
             library: Some(amp_core::scan(&music).unwrap()),
-            channel_gain: [0.; 6],
+            volume: 0,
+            channel_gain: [1.; 6],
+            reports: crate::transition_reports::Reports::at(dir.path().join("reports.json")),
             fade_seconds: 1.,
             ..Default::default()
         };
@@ -4612,6 +4646,17 @@ mod tests {
             wait(&mut player, |p| {
                 p.run.effect_bridge.as_ref().is_some_and(|e| e.engaged)
             });
+            // Publish on the next transport tick, then flag the currently heard mix.
+            player.performance_tick();
+            player.reports.flush_for_test();
+            assert_eq!(player.reports.snapshot()["count"], completed + 1);
+            if completed == 2 || completed == 7 {
+                player
+                    .execute_control(Action::FlagLastTransition {
+                        reason: Some(amp_core::transition_report::Reason::BadTiming),
+                    })
+                    .unwrap();
+            }
             assert!(matches!(
                 player.run.trick_decision.chosen,
                 Some(
@@ -4630,6 +4675,56 @@ mod tests {
             assert!(player.run.auto);
         }
         assert!(grid_skips > 0);
+        use amp_core::transition_report::{ExportFormat, Journal, Phase, Transition};
+        player
+            .reports
+            .export(dir.path().join("flagged.json"), ExportFormat::Json)
+            .unwrap();
+        player
+            .reports
+            .export(dir.path().join("flagged.csv"), ExportFormat::Csv)
+            .unwrap();
+        player.reports.flush_for_test();
+        let journal: Journal =
+            serde_json::from_slice(&std::fs::read(dir.path().join("reports.json")).unwrap())
+                .unwrap();
+        assert_eq!(journal.records.len(), 10);
+        for report in &journal.records {
+            assert_eq!(report.phase, Phase::Completed);
+            assert_ne!(report.outgoing.id, report.incoming.id);
+            assert_eq!(report.outgoing.artist.as_deref(), Some("Fixture artist"));
+            assert!(report.outgoing.path.starts_with(music.to_str().unwrap()));
+            assert!(report.exit_seconds.unwrap() > report.entry_seconds);
+            assert_eq!(report.outgoing_energy, Some(7.3));
+            assert_eq!(report.incoming_energy, Some(7.3));
+            assert_eq!(report.outgoing_gain_db, Some(0.));
+            assert!(!report.selection_reason.is_empty());
+        }
+        let flags: Vec<Transition> =
+            serde_json::from_slice(&std::fs::read(dir.path().join("flagged.json")).unwrap())
+                .unwrap();
+        assert_eq!(flags.len(), 2);
+        assert_eq!(flags[0].id, journal.records[2].id);
+        assert_eq!(flags[1].id, journal.records[7].id);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("flagged.csv"))
+                .unwrap()
+                .lines()
+                .count(),
+            3
+        );
+        for index in 0..6 {
+            assert_eq!(
+                std::fs::read(&fixture).unwrap(),
+                std::fs::read(music.join(format!("song{index}.wav"))).unwrap()
+            );
+            assert_eq!(
+                amp_core::preparation::load(&music.join(format!("song{index}.wav")))
+                    .unwrap()
+                    .cue_out,
+                Some(10.)
+            );
+        }
     }
     #[test]
     fn smart_playlist_id_wins_over_another_playlists_name() {

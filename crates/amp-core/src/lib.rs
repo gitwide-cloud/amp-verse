@@ -32,6 +32,7 @@ pub mod smart;
 pub mod smart_cycle;
 pub mod smart_filters;
 pub mod song_identity;
+pub mod transition_report;
 // Compatibility names keep existing integrations on the same implementation.
 pub use dj_engine::{stem_archive, stem_mix};
 pub use dj_logic::{dj_phrasing, hype_sections, mix_schedule, transition_plan};

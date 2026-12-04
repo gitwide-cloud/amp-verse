@@ -46,6 +46,10 @@ pub enum Execution {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    FlagLastTransition {
+        #[serde(default)]
+        reason: Option<amp_core::transition_report::Reason>,
+    },
     SaveMusicScene {
         name: String,
     },

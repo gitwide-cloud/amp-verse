@@ -76,6 +76,8 @@ jobs:
           node-version: '20'
       - name: Verify Studio browser session flow
         run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs
+      - name: Verify Remote mix feedback
+        run: node --test tools/test_remote_mix_report.cjs
       - name: Validate open third-party module contract
         run: cargo run -p amp-plugin --bin amp-plugin-conformance -- plugins/amp-community-tuner/plugin.json
       - run: cargo fmt --all --check

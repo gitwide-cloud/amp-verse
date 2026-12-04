@@ -107,8 +107,8 @@ mod theme;
 mod track_columns;
 mod track_sort;
 mod transition_controls;
+mod transition_reports;
 mod transition_styles;
-mod trick_history;
 #[allow(dead_code)] // Shared implementation also used by the standalone installer binary.
 mod update_package;
 mod v1_profile;
@@ -223,6 +223,7 @@ struct Player {
     player_mode: u8,
     player_on_top: bool,
     run: performance::Run,
+    reports: transition_reports::Reports,
     show_editor: show_editor::Editor,
     playlist_sync: playlist_sync::Client,
     server_library: library_remote::Remote,
@@ -349,6 +350,7 @@ impl Default for Player {
             player_mode: 0,
             player_on_top: load_player_on_top(),
             run: Default::default(),
+            reports: Default::default(),
             show_editor: Default::default(),
             playlist_sync: Default::default(),
             server_library: Default::default(),
@@ -1652,6 +1654,7 @@ impl Player {
             2 => {
                 self.dj_ui(ui);
                 self.dj_settings_window(ui.ctx());
+                self.reports.window(ui.ctx());
             }
             3 => {
                 let action = self.lab.show(ui, &self.root, self.library.as_ref());
@@ -2673,7 +2676,7 @@ impl Player {
             ui.weak("|");
             ui.label(kind);
             ui.weak("|");
-            let width = (ui.available_width() - 190.).clamp(80., 360.);
+            let width = (ui.available_width() - 340.).clamp(80., 360.);
             ui.scope(|ui| {
                 ui.set_max_width(width);
                 ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
@@ -2696,6 +2699,7 @@ impl Player {
         if settings.clicked() {
             self.open_dj_settings(ui.ctx());
         }
+        self.reports.button(ui);
     }
     fn performance_mix_options(&mut self, ui: &mut egui::Ui) {
         ui.weak("Auto Mix ON uses the engine. OFF leaves the decks under manual control.");
@@ -3809,6 +3813,7 @@ impl eframe::App for Player {
         let _ = onnx_stem_worker::shutdown();
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.reports.attach(ctx);
         if !cfg!(test) {
             static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
             NETWORK_STARTED.get_or_init(|| {

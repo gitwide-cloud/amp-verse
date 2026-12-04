@@ -1,0 +1,60 @@
+# Transition reports — Task 23, in progress
+
+The shared report format, background storage, desktop capture, desktop controls
+and Remote web feedback are implemented in this source candidate. Android and
+server-owned radio transitions are still pending. This is not a released feature.
+
+Desktop DJ has a Flag last mix button; its context menu offers quick reasons.
+DJ Settings opens Mix reports, with flagged JSON and CSV exports. Remote uses the
+same authenticated command connection and change-driven state events. Export file
+selection runs outside the UI thread.
+
+Scheduled fades become flaggable only after the render-side fade progress starts,
+not when a future fade is queued. Reports retain active, completed and cancelled
+states; finishing a mix preserves a flag applied during it. Terminal updates wait
+through queue backpressure and retry on worker notifications, without a timer.
+Candidate evidence is tied to the selected song and library generation; a manually
+loaded handoff without that evidence explicitly has no ranking trace.
+
+A report holds the outgoing and incoming song identities, names, artists and
+paths; mix style and technique; target and measured energy; entry/exit positions;
+deck gains; candidate scores and the selection reason. Unknown measurements are
+null rather than invented zeros. A fixed playlist order or direct request has no
+musical ranking score.
+
+The journal retains the last 500 transitions. Flags identify one stable transition
+and optionally record repeat song, beats off, bad timing, volume jump, energy jump
+or vocal clash. JSON and CSV exports contain flagged transitions only. Neither
+reporting nor flagging changes song preparation.
+
+The bounded worker receives events; it does not poll. Disk work stays off the
+handoff caller. It processes at most 16 queued events per batch, writes exports
+without accumulating snapshots, and retains dirty data for a subsequent save.
+Failures stay visible instead of being erased by a later successful operation.
+Damaged existing history is retained without replacement.
+
+One canonical journal identity owns the file lock for the worker's lifetime.
+Exporting over that journal or its ownership lock is rejected. Notifications also
+deliver the current state when a consumer first attaches.
+
+Verification commands:
+
+```sh
+cargo test -p amp-core --lib transition_report::tests
+cargo clippy -p amp-core --all-targets -- -D warnings
+node --test tools/test_remote_mix_report.cjs
+cargo test -p amp-player --bin amp-player transition_reports::tests
+```
+
+The tests exercise ten records/two flags, restart and export, 500-record retention,
+damaged history, export collisions, late notification attachment, failed saves and
+retry, asynchronous error visibility, and oversized flag rejection. Linux also
+checks aliases sharing the same ownership lock. Platform results and end-to-end
+mixing acceptance must be recorded separately.
+
+The existing clocked-audio test
+`ten_ungridded_auto_handoffs_apply_time_effects_and_record_grid_skips` also checks
+ten completed report records, two flags, both exports and unchanged fixture audio
+and preparation. It is ignored in ordinary unit runs; run it explicitly with
+FFmpeg and a clocked silent audio output. Synthetic checks do not qualify musical
+quality on the owner's tracks or physical phone playback.
