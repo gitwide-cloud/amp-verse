@@ -132,3 +132,55 @@ beat_this.model.postprocessor.deduplicate_peaks(peaks, width=1)
 Use the public `__call__` on full-piece **1D logits**; it creates a boolean all-valid mask and returns `(beat_times, downbeat_times)` as numpy arrays in seconds, in that order. Lower-level `postp_minimal` expects batched logits/mask; `_postp_minimal_item` expects boolean peaks rather than logits. Adjacent peak means can be fractional frame positions, so compare timestamp arrays as well as raw detected indices. [Pinned postprocessor](https://github.com/CPJKU/beat_this/blob/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c/beat_this/model/postprocessor.py).
 
 Current primary package metadata additionally reports **soxr 1.2.0** (Python >=3.9) and **numpy 2.5.5** (Python >=3.12). The latter narrows the proposed latest-package candidate to Python 3.12+; use a separately pinned older numpy if choosing Python 3.11. These are availability metadata, not a verified numerical environment. [soxr](https://pypi.org/pypi/soxr/json), [numpy](https://pypi.org/pypi/numpy/json).
+
+## Native seam: frontend defaults and ort rc.15 source APIs
+
+Root reports the separate first Python conversion experiment passed in 54.8 seconds, peak 1.43 GiB on GitHub. That result was not run or independently inspected by this research task; it does not establish native frontend or Rust parity.
+
+The exact effective frontend combines pinned Beat This explicit kwargs with **TorchAudio v2.11.1** defaults:
+
+| Setting | Effective value |
+|---|---|
+| sample_rate / n_fft / hop_length | 22050 / 1024 / 441 |
+| f_min / f_max / n_mels | 30 / 11000 / 128 |
+| mel_scale / norm | `"slaney"` / **None** |
+| power / normalized | 1 (magnitude) / `"frame_length"` |
+| win_length / window_fn / wkwargs | 1024 / `torch.hann_window` / None |
+| window periodicity | True (Hann function default) |
+| center / pad_mode / pad | True / `"reflect"` / 0 |
+| onesided | True internally; MelSpectrogram's public `onesided` argument is ignored |
+| final transform/layout | `log1p(1000 * mel).T`, `(frames,128)` |
+
+**Do not add `norm="slaney"`:** the frequency scale is Slaney, but the triangular filters have no area normalization. `normalized="frame_length"` enables STFT normalization (divide by sqrt(n_fft)=32 here), not the window-energy normalization used by boolean `normalized=True`. Centering adds 512 reflected samples at each side; reflect padding excludes the endpoint sample. Very short waveform reflection limits remain a caller input gate. [Versioned transform defaults and forwarding](https://github.com/pytorch/audio/blob/v2.11.1/src/torchaudio/transforms/_transforms.py), [normalization dispatch/STFT](https://github.com/pytorch/audio/blob/v2.11.1/src/torchaudio/functional/functional.py), [Hann periodicity default](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/_torch_docs.py).
+
+For an isolated native inference worker, the source-supported dependency declaration is:
+
+```toml
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+```
+
+`std` is redundant because `load-dynamic` enables it; explicit inclusion documents intent. `load-dynamic` enables libloading/preload-dylibs and disables linking in ort-sys; `api-31` selects the expected native API. No ndarray, download-binaries, fetch-models, copy-dylibs, TLS or accelerator feature is needed for this path. No automatic binary or model acquisition feature is enabled. Requires Rust >=1.92. [Versioned feature declarations](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/Cargo.toml).
+
+The following is a **source-verified API sketch, uncompiled by this research task**; `runtime_path` and `model_path` must identify explicitly provisioned files, `flat` is owned contiguous time-major `Vec<f32>` and `frames` is the chunk length:
+
+```rust
+use ort::{ep, session::Session, value::Tensor};
+
+let env = ort::init_from(runtime_path)?
+    .with_name("beat-this-parity")
+    .with_telemetry(false)
+    .build()?;
+let mut session = Session::builder(&env)?
+    .with_execution_providers([ep::CPU::default().build()])?
+    .with_intra_threads(2)?
+    .with_inter_threads(1)?
+    .commit_from_file(model_path)?;
+let input = Tensor::from_array(([1usize, frames, 128], flat))?;
+let outputs = session.run(ort::inputs!["spectrogram" => input])?;
+let (beat_shape, beat) = outputs["beat_logits"].try_extract_tensor::<f32>()?;
+let (downbeat_shape, downbeat) = outputs["downbeat_logits"].try_extract_tensor::<f32>()?;
+```
+
+Call `init_from` **before every other ort API** in a fresh worker process; rc.15 permits only one environment per process. It returns `Result<EnvironmentBuilder, LoadDynamicError>`; `.build()` returns an Environment, **not** the older global `.commit()` API. Session builder requires `&env`. CPU provider is always available; sequential graph execution is the default, so inter-op count 1 needs no parallel-mode option. [Environment source](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/environment.rs), [CPU source](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/ep/cpu.rs), [session options](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/session/builder/impl_options.rs).
+
+Owned `(shape, Vec<T>)` and `(shape, Box<[T]>)` tensors do not require ndarray. Extraction returns `(&Shape, &[f32])`, borrowing outputs; validate shape `[1,frames]`, finite values and lengths, then copy if retaining beyond output lifetime. Named indexing panics for absent names; production validation should prefer `outputs.get("beat_logits")` returning Option and handle missing names explicitly. [Owned tensor source](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/value/impl_tensor/create.rs), [named-input macro](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/session/input.rs), [extraction](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/value/impl_tensor/extract.rs), [output lookup](https://github.com/pykeio/ort/blob/v2.0.0-rc.15/src/session/output.rs). Use a caller error type that can represent both LoadDynamicError and ordinary ort errors. This verifies API availability, not successful compilation/link/loading on any target.
