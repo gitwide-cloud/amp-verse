@@ -1,10 +1,11 @@
 'use strict';
 (() => {
 const $=id=>document.getElementById(id), state={signedIn:false,serverQueueRunning:false,playerStarting:false,serverSpeakers:false,tracks:[],offset:0,total:0,limit:40,queue:[],draft:[],playlistEdit:null,playlistSaving:false,ticket:'',ticketUntil:0,bootstrap:null,lab:null,revision:null,prep:{},decks:[],context:null,preview:null};
-let statusStream;
+let statusStream,djRequests=null;
+async function openDjRequests(){if(!djRequests)djRequests=new globalThis.AmpDjRequests({input:$('dj-requests-search'),results:$('dj-requests-results'),status:$('dj-requests-status'),refresh:$('dj-requests-refresh'),target:$('dj-requests-host'),search:q=>api('studio/tracks?q='+encodeURIComponent(q)+'&limit=25'),host:()=>{requireServerEvents();return api('station/requests');},request:body=>{requireServerEvents();return api('station/requests',body);}});await djRequests.open();}
 const pendingWaves=new Map(),pendingExports=new Map();let updateInitialized=false,updateReading=false,updateQueued=false;
 function requireServerEvents(){if(!statusStream?.active)throw Error('Disconnected: connect live updates before controlling this server.');}
-function setServerAccess(ready){state.reportAccess=ready;renderMixReports(state.liveStatus);for(const id of ['remote-source-stop','player-server-stop','station-start','station-stop','listen','google-cast-start','google-cast-stop','analysis-control','server-update'])$(id).disabled=!ready;$('library-reload').disabled=!statusStream?.active;}
+function setServerAccess(ready){if(!ready)djRequests?.close();state.reportAccess=ready;renderMixReports(state.liveStatus);for(const id of ['remote-source-stop','player-server-stop','station-start','station-stop','listen','google-cast-start','google-cast-stop','analysis-control','server-update'])$(id).disabled=!ready;$('library-reload').disabled=!statusStream?.active;if(ready&&djRequests&&location.hash==='#dj')run(openDjRequests)();}
 const CAST_IDENTITY_PANELS=['player','station'];
 function castIdentity(s){
  const c=s?.casting, outputs=c?.outputs;
@@ -47,7 +48,7 @@ async function audioURL(track){const url='/api/player/audio?library_id='+encodeU
 const name=t=>t.title||t.name||'Untitled song';
 const seconds=n=>n!==null&&n!==undefined&&Number.isFinite(+n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
 function action(text,fn){const b=node('button',text);b.type='button';b.onclick=run(fn);return b;}
-function view(id){for(const s of document.querySelectorAll('.module'))s.hidden=s.id!==id;for(const b of $('navigation').children)b.setAttribute('aria-current',b.dataset.module===id?'page':'false');if(id==='dj')createDecks();if(id==='cast')run(loadPlaylists)();if(id==='podcasts')run(loadPodcasts)();history.replaceState(null,'','#'+id);const heading=$(id).querySelector?.('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
+function view(id){for(const s of document.querySelectorAll('.module'))s.hidden=s.id!==id;for(const b of $('navigation').children)b.setAttribute('aria-current',b.dataset.module===id?'page':'false');if(id==='dj'){createDecks();run(openDjRequests)();}else if(djRequests)djRequests.close();if(id==='cast')run(loadPlaylists)();if(id==='podcasts')run(loadPodcasts)();history.replaceState(null,'','#'+id);const heading=$(id).querySelector?.('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
 for(const label of modules){const id=label.toLowerCase().replace('-','');const b=action(label,()=>view(id));b.dataset.module=id;$('navigation').append(b);}
 const remoteSourceControl=new URLSearchParams(location.search).get('control')==='source';
 $('remote-source-stop').hidden=!remoteSourceControl;$('remote-source-stop').disabled=true;if(remoteSourceControl)$('player-server-stop').hidden=true;
@@ -175,7 +176,7 @@ function sourceDisconnected(error){renderCastIdentity(null);setServerAccess(fals
 statusStream=new AmpStatusStream({snapshot:s=>{status(s).catch(e=>message(e.message,true));if(state.reloadRequested&&s.catalog_state==='ready'){state.reloadRequested=false;run(connect)();}},ready:()=>{setServerAccess(state.signedIn);status().catch(e=>message(e.message,true));refreshTasks();readServerUpdate();},changed:changes=>{if(changes.tasks)refreshTasks();if(changes.update)readServerUpdate(true);},disconnected:sourceDisconnected});
 $('live-connect').onclick=()=>statusStream.connect();
 $('library-reload').onclick=run(async()=>{requireServerEvents();const current=state.liveStatus,server=current?.server_id;if(!server)throw Error('Connect to this server before reconnecting its Library.');if(current.catalog_state==='ready'){if(!current.library_id)throw Error('This Library is not ready.');await api('library/peers/reconnect',{},$('password').value||undefined,{headers:{'x-amp-server':server,'x-amp-library':current.library_id}});message('Library server discovery finished.');return;}state.reloadRequested=true;try{await api('library/reload',{},$('password').value||undefined,{headers:{'x-amp-server':server}});}catch(error){state.reloadRequested=false;throw error;}message('Library reload requested · waiting for its result.');});
-window.addEventListener?.('pagehide',()=>statusStream.close());
+window.addEventListener?.('pagehide',()=>{djRequests?.close();statusStream.close();});
 view(modules.map(x=>x.toLowerCase().replace('-','')).includes(location.hash.slice(1))?location.hash.slice(1):'player');statusStream.connect();run(connect)();
 // Only initial connection and actual updater mutations read private update state.
 async function readServerUpdate(force=false){if(!state.signedIn||!statusStream?.active||(!force&&updateInitialized))return;if(updateReading){updateQueued|=force;return;}updateReading=true;updateInitialized=true;try{const result=await api('update');$('server-update').disabled=result.busy||!result.available;$('server-update-cancel').hidden=!result.busy;$('server-update-status').textContent=result.update?.status||('Installed '+result.version+'. Update checks the official release channel.');}catch(error){$('server-update-status').textContent='Update status unavailable: '+error.message;}finally{updateReading=false;if(updateQueued){updateQueued=false;readServerUpdate(true);}}}

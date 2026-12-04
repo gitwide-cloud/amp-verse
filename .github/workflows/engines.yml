@@ -5,6 +5,7 @@ on:
     paths:
       - 'crates/**'
       - 'apps/amp-cast/**'
+      - 'assets/web/**'
       - 'apps/amp-engine/**'
       - 'apps/amp-server-manager/**'
       - 'Cargo.toml'
@@ -21,6 +22,7 @@ on:
     paths:
       - 'crates/**'
       - 'apps/amp-cast/**'
+      - 'assets/web/**'
       - 'apps/amp-engine/**'
       - 'apps/amp-server-manager/**'
       - 'Cargo.toml'

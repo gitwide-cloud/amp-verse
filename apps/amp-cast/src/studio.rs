@@ -65,6 +65,15 @@ fn media_allowed(cast: &Cast, headers: &HeaderMap, query: &Params) -> bool {
 }
 pub fn routes() -> Router<Arc<Cast>> {
     Router::new()
+        .route(
+            "/dj-requests.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../../../assets/web/dj-requests.js"),
+                )
+            }),
+        )
         .route("/api/studio/bootstrap", get(bootstrap))
         .route("/api/studio/session", post(session))
         .route("/api/studio/session/logout", post(logout))
@@ -145,7 +154,7 @@ async fn bootstrap(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
     if !cast.authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(json!({"password_required":cast.password.is_some(),"browser_session_persistent":cast.config_dir.lock().unwrap().is_some(),"library_id":cast.library_id,"server_name":cast.station_name,"smart_playlist_template":amp_core::show::Settings::default().playlists.into_iter().next(),"tracks":cast.tracks.len(),"capabilities":{"status_events":1,"library":true,"server_output_control":true,"preparation":true,"waveform":true,"lab_export":true,"playlists":true,"smart_playlists":true,"google_cast":true,"google_cast_server_owned":true,"dj":false,"stems":false,"arrangement":false},"modules":[{"id":"library","available":true},{"id":"preparation","available":true},{"id":"lab","available":true},{"id":"dj","available":false},{"id":"stems","available":false},{"id":"arrangement","available":false}]})).into_response()
+    Json(json!({"password_required":cast.password.is_some(),"browser_session_persistent":cast.config_dir.lock().unwrap().is_some(),"library_id":cast.library_id,"server_name":cast.station_name,"smart_playlist_template":amp_core::show::Settings::default().playlists.into_iter().next(),"tracks":cast.tracks.len(),"capabilities":{"status_events":1,"library":true,"song_requests":1,"server_output_control":true,"preparation":true,"waveform":true,"lab_export":true,"playlists":true,"smart_playlists":true,"google_cast":true,"google_cast_server_owned":true,"dj":false,"stems":false,"arrangement":false},"modules":[{"id":"library","available":true},{"id":"preparation","available":true},{"id":"lab","available":true},{"id":"dj","available":false},{"id":"stems","available":false},{"id":"arrangement","available":false}]})).into_response()
 }
 async fn tracks(
     State(cast): State<Arc<Cast>>,

@@ -75,7 +75,7 @@ jobs:
         with:
           node-version: '20'
       - name: Verify Studio browser session flow
-        run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs
+        run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs apps/amp-cast/web/dj-requests.test.cjs tools/test-remote-web.cjs tools/test-request-web.cjs
       - name: Verify Remote mix feedback
         run: node --test tools/test_remote_mix_report.cjs
       - name: Validate open third-party module contract

@@ -449,6 +449,15 @@ impl Control {
                     .route("/", get(request_page))
                     .route("/remote", get(remote_page))
                     .route("/remote.js", get(remote_script))
+                    .route(
+                        "/dj-requests.js",
+                        get(|| async {
+                            (
+                                [("content-type", "text/javascript; charset=utf-8")],
+                                include_str!("../../../assets/web/dj-requests.js"),
+                            )
+                        }),
+                    )
                     .route("/requests", get(request_page))
                     .route("/requests.js", get(request_script))
                     .route("/api/v1/request-songs", get(request_songs))
@@ -652,7 +661,7 @@ async fn request_songs(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::resp
                 songs
                     .iter()
                     .filter_map(|song| {
-                        Some(json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?}))
+                        Some(json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?,"artist":song["artist"],"album":song["album"]}))
                     })
                     .collect::<Vec<_>>()
             })

@@ -1,5 +1,7 @@
 # AMP Verse continuation handoff — 2026-12-04
 
+Latest additional owner request: Requests must be available in server Studio DJ and Remote, searching the full host library as the user types. Source branch `fix/remote-dj-requests` extends the Balanced branch. See `REMOTE_DJ_REQUESTS.md` for the implemented paths and the remaining release qualification. Do not lose the separate uncommitted Task 24 volume work while integrating this branch.
+
 ## Release boundary
 
 Public release remains RC34. Work below is source-only in draft PRs; no household app restart, installation or release is claimed. Continue the owner's current `AUTO_MIX_ENERGY_TASKS.md` queue. Task 24 remains open.
