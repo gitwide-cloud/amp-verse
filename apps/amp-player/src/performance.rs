@@ -887,12 +887,38 @@ impl Player {
     fn preload_smart(&mut self) -> Result<(), String> {
         self.preload_variant(0)
     }
+    fn auto_loaded_conflict(&self, candidate: &amp_core::Track) -> bool {
+        // Reuse the inactive destination's retained song; never create another
+        // copy on top of any other loaded deck, including the four side decks.
+        self.loaded_track(self.active_deck())
+            .is_some_and(|playing| amp_core::song_identity::same_song(candidate, playing))
+            || self
+                .auto_loaded_conflict_except(candidate, Some(self.requested_deck(Deck::Auto, true)))
+    }
+    fn auto_loaded_conflict_except(
+        &self,
+        candidate: &amp_core::Track,
+        except: Option<usize>,
+    ) -> bool {
+        (0..self.loaded.len())
+            .filter(|deck| Some(*deck) != except)
+            .filter_map(|deck| self.loaded_track(deck))
+            .any(|loaded| amp_core::song_identity::same_song(candidate, loaded))
+    }
     fn preload_variant(&mut self, alternate: usize) -> Result<(), String> {
         self.commit_smart_audible();
         if self.cancel_changed_regular_queue() {
             return Err(self.status.clone());
         }
-        if self.run.preloaded.is_some() {
+        if let Some((deck, _)) = self.run.preloaded {
+            if self
+                .loaded_track(deck)
+                .is_some_and(|track| self.auto_loaded_conflict_except(track, Some(deck)))
+            {
+                return Err(
+                    "Auto Mix stopped: the staged song is already loaded on another deck".into(),
+                );
+            }
             return Ok(());
         }
         while let Some(id) = self.run.requests.front().cloned() {
@@ -900,6 +926,9 @@ impl Player {
                 .library
                 .as_ref()
                 .and_then(|l| l.tracks.iter().position(|t| show::song_id(t) == id))
+                .filter(|index| {
+                    !self.auto_loaded_conflict(&self.library.as_ref().unwrap().tracks[*index])
+                })
                 .filter(|index| {
                     self.run.profile.as_ref().is_none_or(|p| {
                         let track = &self.library.as_ref().unwrap().tracks[*index];
@@ -945,6 +974,15 @@ impl Player {
             .clone();
         p.style = self.run.style;
         p.excluded.extend(self.run.failed_songs.iter().cloned());
+        if let Some(library) = &self.library {
+            p.excluded.extend(
+                library
+                    .tracks
+                    .iter()
+                    .filter(|track| self.auto_loaded_conflict(track))
+                    .map(show::song_id),
+            );
+        }
         if let Some(library) = &self.library {
             p.excluded.extend(
                 library
@@ -1221,7 +1259,10 @@ impl Player {
             .filter_map(|(slot, &index)| {
                 tracks
                     .get(index)
-                    .filter(|t| !self.run.failed_songs.contains(&show::song_id(t)))
+                    .filter(|t| {
+                        !self.run.failed_songs.contains(&show::song_id(t))
+                            && !self.auto_loaded_conflict(t)
+                    })
                     .map(|_| (slot, index))
             })
             .collect();
@@ -2398,6 +2439,14 @@ impl Player {
         }
         self.run.active = self.active_deck();
         if let Some((incoming, started)) = self.run.pending {
+            if self
+                .loaded_track(incoming)
+                .is_some_and(|track| self.auto_loaded_conflict_except(track, Some(incoming)))
+            {
+                self.run.cancel_automation();
+                self.status = "Auto Mix stopped: this song is already loaded on another deck; current audio retained".into();
+                return;
+            }
             let feedback_skip = self.run.feedback_handoff == Some(started);
             let ready = self.audio.as_ref().is_some_and(|a| {
                 a.load_current(incoming)
@@ -3084,6 +3133,29 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn automatic_repeat_guard_checks_each_of_the_six_loaded_snapshots() {
+        let candidate = amp_core::Track {
+            path: "song.mp3".into(),
+            title: "Song".into(),
+            preparation: Default::default(),
+        };
+        for deck in 0..6 {
+            let mut player = Player::default();
+            player.loaded_snapshot[deck] = Some(candidate.clone());
+            assert!(
+                player.auto_loaded_conflict_except(&candidate, None),
+                "deck {deck} must be excluded even outside the live pair"
+            );
+            assert_eq!(
+                player.auto_loaded_conflict(&candidate),
+                deck == player.active_deck() || deck != player.requested_deck(Deck::Auto, true),
+                "only the reusable destination may retain this song for a later occurrence"
+            );
+            player.loaded_snapshot[deck] = None;
+            assert!(!player.auto_loaded_conflict_except(&candidate, None));
+        }
+    }
     fn takeover_effect(style: crate::transition_styles::Style) -> EffectBridge {
         EffectBridge {
             deck: 2,

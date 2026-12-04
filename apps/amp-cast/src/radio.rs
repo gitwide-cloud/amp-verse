@@ -264,11 +264,18 @@ fn pick(
         show::choose(p, &cast.tracks, current, recent, target, 0)
             .ok_or_else(|| "No eligible songs remain in Smart Playlist".into())
     } else {
-        let index = *indices
-            .get(*cursor % indices.len().max(1))
-            .ok_or("Playlist is empty")?;
-        *cursor += 1;
-        Ok(index)
+        for _ in 0..indices.len() {
+            let index = indices[*cursor % indices.len()];
+            *cursor += 1;
+            if !current
+                .and_then(|i| cast.tracks.get(i))
+                .zip(cast.tracks.get(index))
+                .is_some_and(|(out, next)| amp_core::song_identity::same_song(out, next))
+            {
+                return Ok(index);
+            }
+        }
+        Err("No distinct next song remains in this playlist".into())
     }
 }
 /// A corrupt/missing candidate must not take an otherwise healthy station down.
@@ -318,6 +325,12 @@ async fn prepare_next(
             .take(indices.len())
             .copied()
             .filter(|i| !failed.contains(i))
+            .filter(|i| {
+                !current
+                    .and_then(|current| cast.tracks.get(current))
+                    .zip(cast.tracks.get(*i))
+                    .is_some_and(|(out, next)| amp_core::song_identity::same_song(out, next))
+            })
             .collect();
         if candidates.is_empty() {
             break;
