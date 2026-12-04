@@ -16,8 +16,9 @@ Open bounded pipes → encode bounded silence → observe complete MP3 frame
 ```
 
 The probe uses at most 32,000 PCM bytes (one sixth of a second), fixed small
-buffers and a two-second startup deadline. It never reads music, saves audio or
-sends probe output to a receiver. Cancellation stops the probe. Failure remains
+buffers and a two-second startup deadline. It never reads music or saves audio. Bytes observed during the probe are
+discarded before live capture; the codec may still have up to one sixth of a
+second of priming silence in its pipeline. Cancellation stops the probe. Failure remains
 an explicit startup error; it does not switch encoders, destinations or modes.
 The live PCM write deadline, ring size, queue policy and upload checks stay
 unchanged. MP3's existing frame delay still applies.
