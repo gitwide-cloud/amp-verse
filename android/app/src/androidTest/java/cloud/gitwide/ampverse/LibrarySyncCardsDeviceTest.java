@@ -36,6 +36,12 @@ public class LibrarySyncCardsDeviceTest {
             accept=new Thread(()->{while(!server.isClosed())try{Socket socket=server.accept();clients.execute(()->serve(socket));}catch(Exception error){if(!server.isClosed())failure.compareAndSet(null,error);}},"library-download-fixture");accept.start();
         }
         String base(){return "http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort();}
+        final Map<String,byte[]> audioVariants=new HashMap<>();
+        synchronized byte[] audio(String path){
+            // Distinct fixture songs must contain distinct PCM now that repeat
+            // detection compares audio rather than just their different paths.
+            return audioVariants.computeIfAbsent(path,key->{byte[] data=wave.clone();double frequency=220+110*audioVariants.size();ByteBuffer pcm=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);for(int n=44;n+1<data.length;n+=2)pcm.putShort(n,(short)(500*Math.sin(2*Math.PI*frequency*((n-44)/2)/44100.)));return data;});
+        }
         JSONObject ref(String path)throws Exception{return new JSONObject().put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path).put("library_id",library);}
         JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav")).put(ref("a.wav"))));}
         JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1"));}
@@ -60,14 +66,14 @@ public class LibrarySyncCardsDeviceTest {
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
                 body=new JSONObject().put("server_id",identity).put("library_id",library).put("path",song).put("track_key",PlaylistSyncModel.trackKey(song))
-                    .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(wave)))
+                    .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(audio(song))))
                     .put("preparation_available",true).put("preparation_current",true).put("revision","fixture-analysis")
                     .put("preparation",new JSONObject().put("bpm",128).put("key","8A").put("cues",new JSONArray()));
             }
             else if(path.startsWith("/api/player/audio?")){
                 if(first.startsWith("GET ")&&failAfter>=0&&audioReads.getAndIncrement()>=failAfter)return;
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
-                boolean second="b.wav".equals(android.net.Uri.parse(base()+path).getQueryParameter("path"));if(second&&failSecond){code=503;body=new JSONObject().put("error","Fixture song unavailable");}else{audio=wave;if(second&&slowSecond){OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "+wave.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();blocked.countDown();release.await(12,TimeUnit.SECONDS);try{out.write(wave);out.flush();}catch(IOException cancelled){}return;}}
+                String song=android.net.Uri.parse(base()+path).getQueryParameter("path");boolean second="b.wav".equals(song);if(second&&failSecond){code=503;body=new JSONObject().put("error","Fixture song unavailable");}else{audio=audio(song);if(second&&slowSecond){OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "+audio.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();blocked.countDown();release.await(12,TimeUnit.SECONDS);try{out.write(audio);out.flush();}catch(IOException cancelled){}return;}}
             }else{failure.compareAndSet(null,new AssertionError("Unexpected request "+first));code=404;body=new JSONObject();}
             byte[] payload=audio!=null?audio:body.toString().getBytes(StandardCharsets.UTF_8);OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 "+code+" OK\r\nContent-Type: "+(audio==null?"application/json":"audio/wav")+"\r\nContent-Length: "+payload.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));if(!first.startsWith("HEAD "))out.write(payload);out.flush();
         }catch(Throwable error){if(!server.isClosed())failure.compareAndSet(null,error);}}
@@ -165,6 +171,7 @@ public class LibrarySyncCardsDeviceTest {
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences locals=c.getSharedPreferences("phone-playlists",0);String drafts=locals.getString("lists",null);locals.edit().putString("lists","[]").commit();
         JSONObject[] lists=new JSONObject[2];File original=new File(c.getCacheDir(),"qa-original-kept.wav");
         try(Fixture fixture=new Fixture(30)){
+            assertFalse("Fixture songs represent distinct audio",Arrays.equals(fixture.audio("a.wav"),fixture.audio("b.wav")));
             try(FileOutputStream out=new FileOutputStream(original)){out.write(fixture.wave);}
             PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);lists[0]=list(c,"Office mix");lists[1]=list(c,"edm");
             try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP DJ"))){

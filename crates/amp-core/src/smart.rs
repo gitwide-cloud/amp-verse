@@ -59,6 +59,9 @@ pub(crate) fn cost_with_sections(
     exit: Option<f64>,
     entry: Option<f64>,
 ) -> f64 {
+    if crate::song_identity::same_preparation(a, b) {
+        return 1_000_000.;
+    }
     let confidence = |p: &Preparation| {
         if p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed) {
             1.
@@ -139,7 +142,41 @@ pub fn order_with_style(
     if target.is_none() {
         refine_style_order(songs, &mut result, style);
     }
+    separate_adjacent_repeats(songs, &mut result);
     result
+}
+
+fn separate_adjacent_repeats(songs: &[&Preparation], route: &mut Vec<usize>) {
+    // Only repair a collision. Keep the energy order and anchor otherwise. Moving
+    // one repeated occurrence into a clean gap reduces collisions and loses no entries.
+    loop {
+        let mut moved = false;
+        for from in 1..route.len() {
+            if !crate::song_identity::same_preparation(songs[route[from - 1]], songs[route[from]]) {
+                continue;
+            }
+            if let Some(to) = (1..route.len()).find(|&to| {
+                from != to
+                    && !crate::song_identity::same_preparation(
+                        songs[route[from]],
+                        songs[relocated_index(route, from, to, to - 1)],
+                    )
+                    && (to + 1 == route.len()
+                        || !crate::song_identity::same_preparation(
+                            songs[route[from]],
+                            songs[relocated_index(route, from, to, to + 1)],
+                        ))
+            }) {
+                let value = route.remove(from);
+                route.insert(to, value);
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
 }
 
 /// Whole-set shaping needs to reserve songs for the release after a peak. A short
@@ -316,6 +353,58 @@ pub fn curate_with_soft_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regular_order_preserves_repeated_entries_without_adjacent_edits() {
+        let song = |title: &str| {
+            let mut p = Preparation::default();
+            p.extensions
+                .insert("artist".into(), serde_json::json!("Artist"));
+            p.extensions
+                .insert("title".into(), serde_json::json!(title));
+            p
+        };
+        let songs = [
+            song("Song (Radio Edit)"),
+            song("Song (Extended Mix)"),
+            song("Other"),
+            song("Last"),
+        ];
+        let refs: Vec<_> = songs.iter().collect();
+        let ordered = order(&refs);
+        let mut all = ordered.clone();
+        all.sort_unstable();
+        assert_eq!(all, vec![0, 1, 2, 3]);
+        assert!(
+            ordered
+                .windows(2)
+                .all(|pair| !crate::song_identity::same_preparation(
+                    &songs[pair[0]],
+                    &songs[pair[1]]
+                ))
+        );
+        let songs = [
+            song("A"),
+            song("B"),
+            song("C"),
+            song("D"),
+            song("A (Radio-Edit)"),
+            song("A (Club_Remix)"),
+        ];
+        let refs: Vec<_> = songs.iter().collect();
+        let ordered = order_with_style(&refs, amp_dj_policy::EnergyStyle::Steady, Some(0.5));
+        assert_eq!(ordered[0], 0);
+        let mut all = ordered.clone();
+        all.sort_unstable();
+        assert_eq!(all, vec![0, 1, 2, 3, 4, 5]);
+        assert!(
+            ordered
+                .windows(2)
+                .all(|pair| !crate::song_identity::same_preparation(
+                    &songs[pair[0]],
+                    &songs[pair[1]]
+                ))
+        );
+    }
     #[test]
     fn generated_legacy_energy_is_unknown_but_manual_values_survive() {
         let mut p = Preparation::default();

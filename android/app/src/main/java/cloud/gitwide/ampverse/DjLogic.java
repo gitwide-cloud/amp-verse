@@ -11,16 +11,19 @@ final class DjLogic {
     static long entry(MediaItem item,JSONObject rules){return PhoneSmartRules.entry(item,rules);}
     static List<MediaItem> repeatCandidates(List<MediaItem> source,Collection<String> recent,String current,int avoid){return PhoneSmartRules.repeatCandidates(source,recent,current,avoid);}
     /** One pass over already eligible songs, using the shared tempo/key/energy scoring. */
-    static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<String> recent){
+    static MediaItem replacement(android.content.Context context,MediaItem outgoing,List<MediaItem> candidates,JSONObject rules,Collection<MediaItem> recent,Collection<MediaItem> loaded){
         MediaItem best=null;double bestCost=Double.POSITIVE_INFINITY;
+        Set<String> blocked=new HashSet<>(PhoneSongIdentity.keys(outgoing)),heard=new HashSet<>();
+        for(MediaItem item:loaded)blocked.addAll(PhoneSongIdentity.keys(item));
+        for(MediaItem item:recent)heard.addAll(PhoneSongIdentity.keys(item));
         android.content.SharedPreferences details=context.getSharedPreferences("phone-track-details",0);
         double fromTempo=outgoing==null?0:PhonePlaylists.bpm(context,outgoing),fromEnergy=outgoing==null?Double.NaN:PhonePlaylists.knownEnergy(context,outgoing);
         String fromKey=outgoing==null?"":details.getString(outgoing.mediaId+":key",DjEngine.preparation(outgoing).optString("harmonic_key",""));
         double target=rules.optDouble("energy",-1);if(!Double.isFinite(target)||target<0||target>1)target=fromEnergy;
         String style=rules.optString("style","steady");
         for(MediaItem item:candidates){
-            if(outgoing!=null&&(item.mediaId.equals(outgoing.mediaId)||!PhonePlaylistDislike.serverKey(outgoing).isEmpty()&&PhonePlaylistDislike.serverKey(outgoing).equals(PhonePlaylistDislike.serverKey(item))))continue;
-            if(recent.contains(item.mediaId))continue;
+            Set<String> identity=PhoneSongIdentity.keys(item);
+            if(!Collections.disjoint(identity,blocked)||!Collections.disjoint(identity,heard))continue;
             double energy=PhoneMixSections.sectionEnergy(DjEngine.preparation(item),entry(item,rules));
             if(!Double.isFinite(energy))energy=PhonePlaylists.knownEnergy(context,item);
             double cost=SharedDjLogic.pairCost(fromTempo,PhonePlaylists.bpm(context,item),fromEnergy,energy,target,SharedDjLogic.keyCode(fromKey),SharedDjLogic.keyCode(details.getString(item.mediaId+":key",DjEngine.preparation(item).optString("harmonic_key",""))));
