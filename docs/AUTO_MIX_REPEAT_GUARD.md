@@ -54,3 +54,8 @@ Android unit cases cover normalization and hash identity. `SongIdentityDeviceTes
 uses actual MediaItems to check removed-source snapshots, history relaxation and
 loaded-deck replacement; it runs in the existing Android card emulator workflow.
 CI and physical-device results must be recorded separately from source completion.
+
+Local base-engine verification: 211 tests passed, with two explicit codec cases
+excluded from the ordinary unit run. Strict Clippy passed for all core, desktop
+and server targets. The codec case is run separately with the optional `analysis`
+feature enabled; a zero-test filter is not counted as a passing codec check.
