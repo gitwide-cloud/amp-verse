@@ -86,6 +86,8 @@ pub struct Run {
     effect_done: Option<Instant>,
     pub choice: String,
     pub transition_trace: Option<amp_core::transition_plan::TransitionDecision>,
+    pub trick_decision: crate::transition_styles::Decision,
+    trick_history: crate::trick_history::History,
     pub profile: Option<show::SmartPlaylist>,
     regular: Option<RegularRun>,
     pub settings: show::Settings,
@@ -128,6 +130,8 @@ impl Default for Run {
             effect_done: None,
             choice: String::new(),
             transition_trace: None,
+            trick_decision: Default::default(),
+            trick_history: crate::trick_history::History::load(),
             profile: None,
             regular: None,
             settings: Default::default(),
@@ -160,6 +164,9 @@ impl Default for Run {
     }
 }
 impl Run {
+    pub(super) fn trick_history_failure(&self) -> Option<String> {
+        self.trick_history.failure()
+    }
     pub(super) fn has_regular_playlist(&self) -> bool {
         self.profile.is_none() && self.regular.is_some()
     }
@@ -523,6 +530,23 @@ impl Player {
             },
             plan.seconds as f32,
         ))
+    }
+    fn record_trick_decision(
+        &mut self,
+        outgoing: usize,
+        incoming: usize,
+        decision: crate::transition_styles::Decision,
+    ) {
+        let pair = self
+            .loaded_track(outgoing)
+            .cloned()
+            .zip(self.loaded_track(incoming).cloned());
+        if let Some((out, next)) = pair
+            && let Err(error) = self.run.trick_history.record(&out, &next, decision.clone())
+        {
+            self.status = error;
+        }
+        self.run.trick_decision = decision;
     }
     fn mashup_pair_plan(
         &self,
@@ -2396,36 +2420,76 @@ impl Player {
                 if self.run.auto {
                     self.match_auto_pair(outgoing, incoming);
                 }
-                let chosen = if feedback_skip {
-                    None
-                } else if self.run.force_mashup {
-                    Some(crate::transition_styles::Style::Mashup)
-                } else if self.run.auto && self.run.effect_done != Some(started) {
-                    self.loaded_track(outgoing)
-                        .zip(self.loaded_track(incoming))
-                        .and_then(|(a, b)| {
-                            self.run.transitions.pick_for_pair(
-                                self.run.completed_handoffs,
-                                &a.preparation,
-                                &b.preparation,
-                            )
-                        })
-                } else {
-                    None
-                };
-                let flourish =
-                    !self.run.auto && chosen == Some(crate::transition_styles::Style::Scratch);
-                let safe = self.audio.as_ref().is_some_and(|a| {
-                    a.playing(outgoing)
-                        && a.position(outgoing) > 0.3
-                        && !a.controls.looping[outgoing].load(Relaxed)
-                        && a.remaining(outgoing).is_none_or(|r| r > 0.9)
-                });
+                let unsafe_reason =
+                    self.audio
+                        .as_ref()
+                        .map_or(Some("Audio output is unavailable"), |audio| {
+                            if !audio.playing(outgoing) {
+                                Some("Outgoing deck is paused")
+                            } else if audio.position(outgoing) <= 0.3 {
+                                Some("Outgoing deck has just started")
+                            } else if audio.controls.looping[outgoing].load(Relaxed) {
+                                Some("Outgoing deck is looping")
+                            } else if audio.remaining(outgoing).is_some_and(|r| r <= 0.9) {
+                                Some("Outgoing song has less than one second left")
+                            } else {
+                                None
+                            }
+                        });
+                let safe = unsafe_reason.is_none();
                 let beat = self
                     .loaded_track(outgoing)
                     .and_then(|t| t.preparation.bpm)
                     .filter(|bpm| bpm.is_finite() && (40. ..=240.).contains(bpm))
                     .map(|bpm| (60. / (bpm * (self.deck_rate(outgoing)))) as f32);
+                let mut trick_decision = if feedback_skip {
+                    crate::transition_styles::Decision {
+                        reason: "Feedback skip: clean handoff".into(),
+                        ..Default::default()
+                    }
+                } else if self.run.force_mashup
+                    || (self.run.auto && self.run.effect_done != Some(started))
+                {
+                    self.loaded_track(outgoing).zip(self.loaded_track(incoming)).map(|(out, next)| {
+                        let mut settings = self.run.transitions;
+                        let completed = if self.run.force_mashup {
+                            settings.enabled = true; settings.every = 1; settings.style = crate::transition_styles::Style::Mashup; settings.mashup = true; 0
+                        } else { self.run.completed_handoffs };
+                        settings.decide_for_pair(completed, &out.preparation, &next.preparation, |style| {
+                            use crate::transition_styles::Style;
+                            if let Some(reason) = unsafe_reason { return Err(reason.into()); }
+                            let audio = self.audio.as_ref().ok_or("Audio output is unavailable")?;
+                            match style {
+                                Style::Scratch => {
+                                    let grid = crate::mix_schedule::safe_grid_at_rates(&out.preparation, &next.preparation,
+                                        audio.source_position(incoming), audio.source_position(outgoing)-audio.position(outgoing),
+                                        self.run.transitions.timing, self.deck_rate(outgoing), self.deck_rate(incoming))
+                                        .ok_or("Matched grids and quantized timing are required")?;
+                                    audio.scratch_plan(self.fade_seconds, grid, beat.ok_or("Outgoing BPM is missing")?).map(|_| ())
+                                }
+                                Style::LoopBuild if !beat.is_some_and(|beat| self.fade_seconds >= beat*6. && audio.remaining(outgoing).is_some_and(|r| r > beat*4.+0.3)) => Err("Not enough beats for a loop buildup".into()),
+                                Style::StemSwap if !audio.controls.pair_indices().iter().all(|d| audio.controls.stems_loaded[*d].load(Relaxed)) => Err("Both stem sets must be ready".into()),
+                                Style::StemSwap | Style::BassSwap => {
+                                    use amp_core::transition_plan::*;
+                                    let requested = if style == Style::StemSwap { Handoff::StemSwap } else { Handoff::BassSwap };
+                                    let remaining = audio.remaining(outgoing).map(|tail| if self.run.auto { self.automatic_exit(outgoing).map_or(tail, |end| tail.min(((end-audio.source_position(outgoing))/self.deck_rate(outgoing)).max(0.) as f32)) } else { tail });
+                                    let plan = plan_transition(timing_snapshot(&out.preparation, audio.controls.stems_loaded[outgoing].load(Relaxed)), timing_snapshot(&next.preparation, audio.controls.stems_loaded[incoming].load(Relaxed)), requested_timing(self.run.transitions.timing), requested, self.deck_rate(outgoing), 0.16, self.fade_seconds as f64, remaining.map_or(f64::NAN, f64::from));
+                                    if plan.handoff == requested { Ok(()) } else { Err("Handoff needs matched beat grids, quantized timing and enough transition time".into()) }
+                                }
+                                Style::Mashup if self.mashup_pair_plan(outgoing, incoming).is_none() => Err("Mashup needs prepared stems, compatible tempo, tuning and grids".into()),
+                                _ => Ok(()),
+                            }
+                        })
+                    }).unwrap_or_else(|| crate::transition_styles::Decision { reason: "A loaded song snapshot is missing".into(), ..Default::default() })
+                } else {
+                    crate::transition_styles::Decision {
+                        reason: "Manual handoff or effect already performed".into(),
+                        ..Default::default()
+                    }
+                };
+                let chosen = trick_decision.chosen;
+                let flourish =
+                    !self.run.auto && chosen == Some(crate::transition_styles::Style::Scratch);
                 let effect_plan =
                     if safe && chosen == Some(crate::transition_styles::Style::LoopBuild) {
                         beat.filter(|beat| {
@@ -2455,20 +2519,23 @@ impl Player {
                         && matches!(
                             chosen,
                             Some(
-                                crate::transition_styles::Style::Stutter
-                                    | crate::transition_styles::Style::Brake
+                                crate::transition_styles::Style::Brake
                                     | crate::transition_styles::Style::Filter
+                            )
+                        )
+                    {
+                        // These are time-based envelopes, not beat-loop captures.
+                        Some((chosen.unwrap(), 0.125))
+                    } else if safe
+                        && matches!(
+                            chosen,
+                            Some(
+                                crate::transition_styles::Style::Stutter
                                     | crate::transition_styles::Style::BassSwap
                             )
                         )
                     {
-                        self.loaded_track(outgoing)
-                            .filter(|t| amp_core::mix_schedule::timing_reliable(&t.preparation))
-                            .and_then(|t| t.preparation.bpm)
-                            .map(|bpm| {
-                                let bpm = bpm * self.deck_rate(outgoing);
-                                (chosen.unwrap(), (60. / bpm / 4.).clamp(0.03, 0.25) as f32)
-                            })
+                        beat.map(|beat| (chosen.unwrap(), (beat / 4.).clamp(0.03, 0.25)))
                     } else {
                         None
                     };
@@ -2534,6 +2601,10 @@ impl Player {
                     a.controls.play[self.other_deck(incoming)].store(false, Relaxed);
                     a.controls.play[incoming].store(true, Relaxed);
                     a.set_fader((incoming % 2) as f32);
+                    trick_decision.chosen = None;
+                    trick_decision.reason =
+                        "Outgoing song ended; direct handoff without a trick".into();
+                    self.record_trick_decision(outgoing, incoming, trick_decision);
                     self.complete_change(incoming);
                 } else if incoming != self.pair()[1 - usize::from(a.fader() >= 0.5)] {
                     self.status =
@@ -2722,6 +2793,15 @@ impl Player {
                                 Ok(())
                             }
                             Err(error) => {
+                                trick_decision
+                                    .skipped
+                                    .push(crate::transition_styles::Attempt {
+                                        style: crate::transition_styles::Style::Scratch,
+                                        reason: error.clone(),
+                                    });
+                                trick_decision.chosen = None;
+                                trick_decision.reason =
+                                    "Scratch command rejected; clean blend selected".into();
                                 self.status =
                                     format!("Scratch-in skipped: {error}; using clean blend");
                                 if let Some(grid) = grid {
@@ -2769,6 +2849,7 @@ impl Player {
                     match result {
                         Ok(()) => {
                             self.run.transition_trace = decision.clone();
+                            self.record_trick_decision(outgoing, incoming, trick_decision);
                             self.run.force_mashup = false;
                             if chosen == Some(crate::transition_styles::Style::Mashup)
                                 && mashup_plan.is_none()
@@ -4392,6 +4473,91 @@ mod tests {
                 .iter()
                 .all(|v| !v.load(Relaxed))
         );
+    }
+    #[test]
+    #[ignore = "requires ffmpeg and a clocked silent audio output"]
+    fn ten_ungridded_auto_handoffs_apply_time_effects_and_record_grid_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.wav");
+        assert!(
+            amp_core::command("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=220:duration=12",
+                    "-y"
+                ])
+                .arg(&fixture)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let music = dir.path().join("music");
+        std::fs::create_dir(&music).unwrap();
+        for i in 0..6 {
+            let path = std::path::PathBuf::from(format!("song{i}.wav"));
+            std::fs::copy(&fixture, music.join(&path)).unwrap();
+            amp_core::preparation::save(
+                &music,
+                &path,
+                &amp_core::Preparation {
+                    cue_in: 0.1,
+                    cue_out: Some(10.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let mut player = Player {
+            root: music.clone(),
+            library: Some(amp_core::scan(&music).unwrap()),
+            channel_gain: [0.; 6],
+            fade_seconds: 1.,
+            ..Default::default()
+        };
+        player.run.transitions.every = 1;
+        player
+            .execute_control(Action::LoadSmartPlaylist {
+                playlist: "demo".into(),
+                execution: Execution::PlayNow,
+                style: Some(Style::Steady),
+                energy: None,
+            })
+            .unwrap();
+        let mut grid_skips = 0;
+        for completed in 0..10 {
+            wait(&mut player, |p| {
+                p.audio
+                    .as_ref()
+                    .is_some_and(|a| a.position(p.active_deck()) > 0.35)
+            });
+            player
+                .execute_control(Action::MixNext { immediate: true })
+                .unwrap();
+            wait(&mut player, |p| {
+                p.run.effect_bridge.as_ref().is_some_and(|e| e.engaged)
+            });
+            assert!(matches!(
+                player.run.trick_decision.chosen,
+                Some(
+                    crate::transition_styles::Style::Brake
+                        | crate::transition_styles::Style::Filter
+                )
+            ));
+            grid_skips += player
+                .run
+                .trick_decision
+                .skipped
+                .iter()
+                .filter(|a| a.reason.contains("grid"))
+                .count();
+            wait(&mut player, |p| p.run.completed_handoffs > completed);
+            assert!(player.run.auto);
+        }
+        assert!(grid_skips > 0);
     }
     #[test]
     fn smart_playlist_id_wins_over_another_playlists_name() {

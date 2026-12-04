@@ -1693,8 +1693,13 @@ mod tests {
     #[test]
     fn live_start_waits_for_capability_and_times_out_readably() {
         let temp = tempfile::tempdir().unwrap();
-        let mut dashboard = Dashboard::default();
+        let (mut dashboard, commands, _) = mock_dashboard();
         dashboard.request_live(true);
+        assert!(matches!(commands.recv().unwrap(), Command::Connect(..)));
+        assert!(
+            dashboard.worker_guard.is_none(),
+            "Timeout checks must not contact a real station"
+        );
         assert!(dashboard.busy);
         assert!(dashboard.live_player_only);
         assert_eq!(dashboard.endpoint().0, "127.0.0.1:8787");

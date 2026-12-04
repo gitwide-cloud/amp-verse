@@ -108,6 +108,7 @@ mod track_columns;
 mod track_sort;
 mod transition_controls;
 mod transition_styles;
+mod trick_history;
 #[allow(dead_code)] // Shared implementation also used by the standalone installer binary.
 mod update_package;
 mod v1_profile;

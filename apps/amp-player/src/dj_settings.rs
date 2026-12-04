@@ -1,6 +1,119 @@
 //! One settings window for top-level DJ choices; no nested selection menus.
 use super::*;
 impl Player {
+    fn trick_grid_summary(&mut self, ui: &mut egui::Ui) {
+        type Cached = (String, u64, u64, std::sync::Arc<Vec<PathBuf>>, usize);
+        let id = egui::Id::unique("trick-grid-summary");
+        let key = format!(
+            "{}:{:?}:{:?}:{}",
+            self.root.display(),
+            self.run.playlist,
+            self.run.profile.as_ref().map(|p| &p.id),
+            self.queue.len()
+        );
+        let cached = ui.ctx().data(|d| d.get_temp::<Cached>(id));
+        let cached = cached.filter(|(old, generation, revision, _, _)| {
+            old == &key
+                && *generation == self.library_generation
+                && *revision == self.preparer.grid.revision
+        });
+        let (_, _, _, paths, reliable) = cached.unwrap_or_else(|| {
+            let paths: Vec<PathBuf> = self
+                .library
+                .as_ref()
+                .map(|lib| {
+                    if let Some(profile) = &self.run.profile {
+                        lib.tracks
+                            .iter()
+                            .filter(|t| amp_core::show::eligible(profile, t))
+                            .map(|t| t.path.clone())
+                            .collect()
+                    } else if self.run.has_regular_playlist() {
+                        self.playlist_snapshot
+                            .as_ref()
+                            .filter(|(_, p)| self.run.playlist.as_deref() == Some(p.name.as_str()))
+                            .map(|(_, p)| p.tracks.clone())
+                            .unwrap_or_else(|| {
+                                self.queue
+                                    .iter()
+                                    .filter_map(|i| lib.tracks.get(*i).map(|t| t.path.clone()))
+                                    .collect()
+                            })
+                    } else {
+                        Vec::new()
+                    }
+                })
+                .unwrap_or_default();
+            let reliable = self
+                .library
+                .as_ref()
+                .map(|lib| {
+                    let tracks: std::collections::HashMap<_, _> = lib
+                        .tracks
+                        .iter()
+                        .map(|t| {
+                            (
+                                &t.path,
+                                amp_core::mix_schedule::timing_reliable(&t.preparation),
+                            )
+                        })
+                        .collect();
+                    paths
+                        .iter()
+                        .filter(|p| tracks.get(p).copied().unwrap_or(false))
+                        .count()
+                })
+                .unwrap_or(0);
+            let value = (
+                key,
+                self.library_generation,
+                self.preparer.grid.revision,
+                std::sync::Arc::new(paths),
+                reliable,
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(id, value.clone()));
+            value
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Reliable beat grids: {reliable} / {} songs",
+                paths.len()
+            ));
+            if ui
+                .add_enabled(!paths.is_empty(), egui::Button::new("Review grids…"))
+                .clicked()
+                && let Some(lib) = &self.library
+                && let Some(track) = paths
+                    .iter()
+                    .filter_map(|p| lib.tracks.iter().find(|t| &t.path == p))
+                    .find(|t| amp_core::grid_review::status(&t.preparation).needs_review())
+                    .or_else(|| {
+                        paths
+                            .first()
+                            .and_then(|p| lib.tracks.iter().find(|t| &t.path == p))
+                    })
+            {
+                self.preparer
+                    .grid
+                    .select(&self.root, track, paths.as_ref().clone());
+                self.library_open = true;
+                self.library_page = 0;
+                self.workspace.pane = 1;
+            }
+            if ui.button("Refresh count").clicked() {
+                ui.ctx().data_mut(|d| d.remove::<Cached>(id));
+            }
+        });
+        if let Some(error) = self.run.trick_history_failure() {
+            ui.weak(format!("Technique history: {error}"));
+        }
+        if !self.run.trick_decision.reason.is_empty() {
+            ui.label(format!("Last mix: {}", self.run.trick_decision.reason));
+            for attempt in &self.run.trick_decision.skipped {
+                ui.weak(format!("{}: {}", attempt.style.label(), attempt.reason));
+            }
+        }
+    }
     pub(super) fn open_dj_settings(&self, ctx: &egui::Context) {
         ctx.data_mut(|d| {
             d.insert_temp(egui::Id::unique("dj-settings-open"), true);
@@ -34,6 +147,7 @@ impl Player {
             if old!=self.fade_seconds && let Err(error)=crossfade_settings::save(self.fade_seconds){self.status=error.to_string();}
             ui.separator();
             egui::CollapsingHeader::new("Transitions and effects").show(ui, |ui| {
+                self.trick_grid_summary(ui);
                 let previous = self.run.transitions;
                 if transition_controls::inline(ui, &mut self.run.transitions, &mut self.wave_span,
                     self.run.auto && self.run.pending.is_none() && !self.audio.as_ref().is_some_and(|a| a.fading())) {
