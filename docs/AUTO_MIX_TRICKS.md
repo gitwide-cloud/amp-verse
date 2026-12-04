@@ -20,8 +20,10 @@ grid count, a Review grids shortcut, and the latest technique decision with
 skipped requirements. The count updates on library/grid/source changes and
 can be refreshed explicitly; it does not poll a server.
 
-Technique decisions are recorded once per admitted handoff in the local
-`transition-tricks.json` settings file. It keeps the last 500 records across
+Technique decisions are queued without blocking once per admitted handoff. An
+event-driven worker batches local disk writes to the
+`transition-tricks.json` settings file. Admission is bounded; a full queue
+is reported without delaying audio. It keeps the last 500 records across
 restarts and records song IDs, titles, time and selection/rejection reasons.
 A damaged log is reported and retained. This is selection evidence, not a
 claim of audible success. Task 23 still owns the full transition report,

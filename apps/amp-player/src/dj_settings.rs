@@ -104,6 +104,9 @@ impl Player {
                 ui.ctx().data_mut(|d| d.remove::<Cached>(id));
             }
         });
+        if let Some(error) = self.run.trick_history_failure() {
+            ui.weak(format!("Technique history: {error}"));
+        }
         if !self.run.trick_decision.reason.is_empty() {
             ui.label(format!("Last mix: {}", self.run.trick_decision.reason));
             for attempt in &self.run.trick_decision.skipped {

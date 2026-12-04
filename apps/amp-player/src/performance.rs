@@ -164,6 +164,9 @@ impl Default for Run {
     }
 }
 impl Run {
+    pub(super) fn trick_history_failure(&self) -> Option<String> {
+        self.trick_history.failure()
+    }
     pub(super) fn has_regular_playlist(&self) -> bool {
         self.profile.is_none() && self.regular.is_some()
     }
@@ -2444,15 +2447,15 @@ impl Player {
                         reason: "Feedback skip: clean handoff".into(),
                         ..Default::default()
                     }
-                } else if self.run.force_mashup {
-                    crate::transition_styles::Decision {
-                        chosen: Some(crate::transition_styles::Style::Mashup),
-                        reason: "Requested mashup".into(),
-                        ..Default::default()
-                    }
-                } else if self.run.auto && self.run.effect_done != Some(started) {
+                } else if self.run.force_mashup
+                    || (self.run.auto && self.run.effect_done != Some(started))
+                {
                     self.loaded_track(outgoing).zip(self.loaded_track(incoming)).map(|(out, next)| {
-                        self.run.transitions.decide_for_pair(self.run.completed_handoffs, &out.preparation, &next.preparation, |style| {
+                        let mut settings = self.run.transitions;
+                        let completed = if self.run.force_mashup {
+                            settings.enabled = true; settings.every = 1; settings.style = crate::transition_styles::Style::Mashup; settings.mashup = true; 0
+                        } else { self.run.completed_handoffs };
+                        settings.decide_for_pair(completed, &out.preparation, &next.preparation, |style| {
                             use crate::transition_styles::Style;
                             if let Some(reason) = unsafe_reason { return Err(reason.into()); }
                             let audio = self.audio.as_ref().ok_or("Audio output is unavailable")?;
@@ -2466,6 +2469,13 @@ impl Player {
                                 }
                                 Style::LoopBuild if !beat.is_some_and(|beat| self.fade_seconds >= beat*6. && audio.remaining(outgoing).is_some_and(|r| r > beat*4.+0.3)) => Err("Not enough beats for a loop buildup".into()),
                                 Style::StemSwap if !audio.controls.pair_indices().iter().all(|d| audio.controls.stems_loaded[*d].load(Relaxed)) => Err("Both stem sets must be ready".into()),
+                                Style::StemSwap | Style::BassSwap => {
+                                    use amp_core::transition_plan::*;
+                                    let requested = if style == Style::StemSwap { Handoff::StemSwap } else { Handoff::BassSwap };
+                                    let remaining = audio.remaining(outgoing).map(|tail| if self.run.auto { self.automatic_exit(outgoing).map_or(tail, |end| tail.min(((end-audio.source_position(outgoing))/self.deck_rate(outgoing)).max(0.) as f32)) } else { tail });
+                                    let plan = plan_transition(timing_snapshot(&out.preparation, audio.controls.stems_loaded[outgoing].load(Relaxed)), timing_snapshot(&next.preparation, audio.controls.stems_loaded[incoming].load(Relaxed)), requested_timing(self.run.transitions.timing), requested, self.deck_rate(outgoing), 0.16, self.fade_seconds as f64, remaining.map_or(f64::NAN, f64::from));
+                                    if plan.handoff == requested { Ok(()) } else { Err("Handoff needs matched beat grids, quantized timing and enough transition time".into()) }
+                                }
                                 Style::Mashup if self.mashup_pair_plan(outgoing, incoming).is_none() => Err("Mashup needs prepared stems, compatible tempo, tuning and grids".into()),
                                 _ => Ok(()),
                             }

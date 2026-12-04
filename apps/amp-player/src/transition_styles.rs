@@ -140,10 +140,12 @@ impl Settings {
                     | Style::LoopBuild
                     | Style::Beatmatch
                     | Style::BassSwap
+                    | Style::StemSwap
+                    | Style::Mashup
             );
             let reason = if beat_synced && !timed(outgoing) {
                 Err("Outgoing grid is not reliable".into())
-            } else if beat_synced && chosen != Style::BassSwap && !timed(incoming) {
+            } else if beat_synced && !timed(incoming) {
                 Err("Incoming grid is not reliable".into())
             } else {
                 permit(chosen)
@@ -298,6 +300,29 @@ mod tests {
         assert_eq!(decision.skipped.len(), 1);
         assert_eq!(decision.skipped[0].style, Style::Scratch);
         assert_eq!(decision.skipped[0].reason, "Drum stems are not ready");
+    }
+    #[test]
+    fn both_handoff_grids_are_checked_before_trying_the_enabled_filter() {
+        let reviewed = amp_core::Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            manual_override: true,
+            ..Default::default()
+        };
+        let unknown = amp_core::Preparation::default();
+        for style in [Style::BassSwap, Style::StemSwap] {
+            let settings = Settings {
+                every: 1,
+                style,
+                techniques: [false, false, false, true, style == Style::BassSwap, false],
+                stem_swap: style == Style::StemSwap,
+                ..Default::default()
+            };
+            let decision = settings.decide_for_pair(0, &reviewed, &unknown, |_| Ok(()));
+            assert_eq!(decision.chosen, Some(Style::Filter));
+            assert_eq!(decision.skipped[0].style, style);
+            assert_eq!(decision.skipped[0].reason, "Incoming grid is not reliable");
+        }
     }
     #[test]
     fn rhythmic_effects_require_both_grids_without_changing_preferences() {
