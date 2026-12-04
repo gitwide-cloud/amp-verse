@@ -468,10 +468,7 @@ impl Dashboard {
         let mut changed = false;
         ui.add_enabled_ui(!self.live_active, |ui| {
             changed = ui
-                .checkbox(
-                    &mut self.normalize,
-                    "Protect broadcast peaks",
-                )
+                .checkbox(&mut self.normalize, "Protect broadcast peaks")
                 .changed();
         });
         if changed
