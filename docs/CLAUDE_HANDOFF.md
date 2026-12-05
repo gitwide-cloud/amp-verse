@@ -36,9 +36,9 @@ saturates PCM16. Do not claim normalization/limiting is active on Android.
 
 ## Checks this turn
 
-- Core probe: two tests passed, including actual child cancellation; two explicit
-  fixture-only tests excluded from the ordinary run. Generated FFmpeg f12 probe
-  test separately passed, preserving preparation.
+- Core loudness: five tests passed, including actual child cancellation; two
+  explicit fixture-only tests excluded from the ordinary run. Generated FFmpeg
+  f12 probe test separately passed, preserving preparation.
 - Android owned audio suite: 86 tests passed, including six new limiter tests.
   Independent 16x / 64-tap Blackman reconstruction checks the generated hot signal
   below -1 dBTP (distinct from the limiter's own detector).
@@ -49,10 +49,27 @@ saturates PCM16. Do not claim normalization/limiting is active on Android.
   finally/cancel to release the gate, and retains a bounded overall test timeout.
   Production broadcast code is unchanged. Failed evidence is retained beside
   the final passing suite log, not discarded as an unchanged rerun.
-- Native desktop/server final requalification is still being recorded. An initial
-  compiler launch failed with Windows error 193 before executing rustc; rustc
-  version invocation worked. Follow-up uses one build job. Do not report that
-  environment failure as a passing code check.
+- Desktop mixer: 57 tests passed, 8 explicitly ignored; Source ownership and
+  cancellation regressions also separately passed. An initial compiler launch
+  failed with Windows error 193 before executing rustc; direct version invocation
+  worked and the single-job rebuild completed. Two mistakenly named filters
+  selected zero tests and were not counted. The corrected `dj_engine::tests::`
+  run is captured in `task24-native/mixer.log` (13.09 s).
+- Server rerun initially returned 145 passed, 1 failed, 13 ignored: its Cast
+  event/heartbeat test used 2 ms heartbeats and a 100 ms real-time deadline and
+  unexpectedly hit that heartbeat deadline under load. Evidence:
+  `task24-native/server-before-clock-fix.json`. The session now accepts a monotonic
+  clock; production supplies `Instant::now` with unchanged timeout values, while
+  this fixture advances time deterministically on receives. A new silent-receiver
+  test proves the heartbeat deadline still expires without status polling.
+  All 12 Cast tests passed, followed by the complete server suite: 147 passed,
+  13 explicitly ignored (17.88 s). A direct test launch initially omitted FFmpeg
+  from PATH and failed three media tests; after restoring the same test-only
+  tool path used by the build wrapper, all passed. Retained failed fixture log:
+  `task24-native/server-missing-ffmpeg.log`; final proof: `task24-native/server.log`.
+  Strict server all-target Clippy also passed (`-D warnings`).
+- Before the clock-only change, exact-source GitHub engines, Android beta and
+  native broadcast gates passed; UI and Windows/Linux were still running.
 
 Evidence is on the NAS: `V:\AMPVerse\Build\task24-owned-pcm\test.log` and
 `V:\AMPVerse\Build\task24-limiter`. Release proofs remain separately under
