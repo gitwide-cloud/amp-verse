@@ -22,6 +22,15 @@ Desktop and phone use their existing 1–5 song request window, with the one-tap
 
 ## Verification boundary
 
+Broadcast qualification exposed a separate startup race: attaching the master capture
+before the encoder consumer's first read could overflow the 250 ms queue before any
+upload. The deterministic delayed-consumer regression reproduced the same 480-frame
+capacity rejection. Capture now stays suspended until the consumer acknowledges its
+first read, then starts with current audio. This does not enlarge the queue, retry
+failed audio, or suppress capacity failures after capture starts. All 12 broadcast
+unit tests and seven phone HTTP tests pass locally; native codec execution remains
+a separate required gate.
+
 Local browser tests cover full-host search, identifying metadata, stale replies, unchanged playback, shared credentials/session, retry identity and no idle polling. Phone control API tests cover authentication, stale sessions, request search and duplicate submission. Full Android Java source type-check includes the changed DJ and Remote code. Server request tests cover bounded queues, duplicate IDs, stale station ownership and unchanged current playback.
 
 This is source-only work. Cross-platform CI, packaged UI/device interaction and listening qualification must be recorded before release or claiming it is installed. No household app was restarted or updated for this change.
