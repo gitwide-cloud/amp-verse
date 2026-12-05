@@ -332,8 +332,11 @@ public final class PhoneMasterBroadcastTest {
                       AtomicBoolean stop,
                       PhoneMasterBroadcast.PacketSink packets)
                       throws IOException {
-                    encoding.countDown();
                     short[] data = new short[960];
+                    // Signal readiness after acknowledging the startup capture gate,
+                    // not merely after entering encode(). This fixture renders once.
+                    assertEquals(0, pcm.read(data, 480));
+                    encoding.countDown();
                     while (!stop.get()) {
                       if (pcm.read(data, 480) > 0) packets.packet(new byte[] {1, 2}, 2);
                       try {
