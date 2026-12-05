@@ -251,14 +251,14 @@ jobs:
           python tools/test_live_stems.py --module dist/addons/stems-live --requests 3 --max-pair-seconds 30
           python tools/verify_live_stem_player.py --module dist/addons/stems-live
       - name: Qualify the packaged CPU stem worker for the release
-        if: github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.ref, 'refs/tags/v')
+        if: github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.head_ref, 'release/rc') || startsWith(github.ref_name, 'release/rc') || startsWith(github.ref, 'refs/tags/v')
         timeout-minutes: 15
         shell: bash
         run: |
           python -m unittest discover -s tools -p test_verify_live_stem_player.py
           python tools/verify_live_stem_player.py --module dist/addons/stems-live --sustained-cpu --log-dir stem-qualification --export-test-binary
       - name: Upload sustained CPU stem evidence
-        if: ${{ always() && (github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.ref, 'refs/tags/v')) }}
+        if: ${{ always() && (github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.head_ref, 'release/rc') || startsWith(github.ref_name, 'release/rc') || startsWith(github.ref, 'refs/tags/v')) }}
         uses: actions/upload-artifact@v4
         with:
           name: stem-qualification-${{ runner.os }}-${{ github.sha }}
