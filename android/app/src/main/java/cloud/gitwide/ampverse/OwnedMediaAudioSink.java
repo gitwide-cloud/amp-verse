@@ -41,6 +41,7 @@ final class OwnedMediaAudioSink implements AudioSink {
     if (anchorUs == C.TIME_UNSET && pendingFormat == null) {
       loudness = next;
       dsp.streamGain(next.linear);
+      voice.loudness(next);
     } else if (!next.source.equals(loudness.source) || !java.util.Objects.equals(next.gainDb,loudness.gainDb)) pendingLoudness = next;
   }
 
@@ -129,6 +130,7 @@ final class OwnedMediaAudioSink implements AudioSink {
         loudness = pendingLoudness;
         pendingLoudness = null;
         dsp.streamGain(loudness.linear);
+        voice.loudness(loudness);
       }
       Format next = pendingFormat == null ? format : pendingFormat;
       try {

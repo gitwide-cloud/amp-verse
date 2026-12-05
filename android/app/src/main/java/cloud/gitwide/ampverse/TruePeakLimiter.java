@@ -41,6 +41,7 @@ final class TruePeakLimiter {
   }
 
   int latencyFrames() { return delay.length; }
+  float currentGain() { return gain; }
   float left() { return left; }
   float right() { return right; }
   long limitedFrames() { return limitedFrames; }

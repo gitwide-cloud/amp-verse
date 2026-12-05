@@ -9,7 +9,9 @@ import org.junit.Test;
 
 public final class OwnedMediaAudioSinkTest {
   static final class Output implements OwnedPcmOutput {
-    final OwnedPcmMixer bus = new OwnedPcmMixer();
+    final OwnedPcmMixer bus;
+    Output(){this(false);}
+    Output(boolean limited){bus=new OwnedPcmMixer(limited);}
     long presented;
 
     public OwnedPcmMixer mixer() {
@@ -329,5 +331,20 @@ public final class OwnedMediaAudioSinkTest {
     sink.handleBuffer(pcm(480,2),5000000,1);
     for(short sample:out.render(480,true))assertEquals(1995,sample);
     sink.release();
+  }
+  @Test public void normalizedLimitedSinkKeepsClockTailAndEndOfStream() throws Exception {
+    Output out=new Output(true);
+    OwnedMediaAudioSink sink=new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    try {
+      sink.bindStream(new StreamLoudness("boosted",9.0));sink.configure(format(48000,2),0,null);sink.play();
+      ByteBuffer input=ByteBuffer.allocate(720*4).order(ByteOrder.LITTLE_ENDIAN);
+      while(input.hasRemaining())input.putShort((short)20000);input.flip();
+      assertTrue(sink.handleBuffer(input,1000000,1));short[] first=out.render(480,true);
+      for(short sample:first)assertTrue(Math.abs((int)sample)<=27572);
+      assertEquals(1010000,sink.getCurrentPositionUs(false));assertTrue(sink.hasPendingData());
+      sink.playToEndOfStream();short[] tail=out.render(240,true);for(short sample:tail)assertTrue(sample>0);
+      assertEquals(1015000,sink.getCurrentPositionUs(true));assertTrue(sink.isEnded());
+      assertTrue(out.bus.limitedFrames()>0);
+    } finally {sink.release();}
   }
 }

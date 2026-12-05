@@ -4722,7 +4722,12 @@ mod tests {
             assert!(report.exit_seconds.unwrap() > report.entry_seconds);
             assert_eq!(report.outgoing_energy, Some(7.3));
             assert_eq!(report.incoming_energy, Some(7.3));
-            assert_eq!(report.outgoing_gain_db, Some(0.));
+            // The generated sine measures about -22 LUFS. Unprepared playback
+            // now probes it and logs the applied +8 dB, rather than pretending
+            // that an unknown recording received a neutral gain.
+            for gain in [report.outgoing_gain_db, report.incoming_gain_db] {
+                assert!((gain.expect("measured deck gain") - 8.).abs() < 0.15);
+            }
             assert!(!report.selection_reason.is_empty());
         }
         let flags: Vec<Transition> =
@@ -4739,6 +4744,10 @@ mod tests {
             3
         );
         for index in 0..6 {
+            let saved =
+                amp_core::preparation::load(&music.join(format!("song{index}.wav"))).unwrap();
+            assert!(!saved.extensions.contains_key("loudness"));
+            assert!(!saved.extensions.contains_key("mix_loudness"));
             assert_eq!(
                 std::fs::read(&fixture).unwrap(),
                 std::fs::read(music.join(format!("song{index}.wav"))).unwrap()

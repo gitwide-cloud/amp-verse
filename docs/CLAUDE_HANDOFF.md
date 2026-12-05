@@ -7,10 +7,12 @@ Do not publish another release until the batch is fully verified AND the owner
 explicitly approves it. Do not modify music files, cues, playlists or household
 installs without asking. Background builds do not authorize device/app takeover.
 
-Continue Task 24, then Task 30, Task 25, Task 26, remaining Task 28, Task 0
-(pure file split), Part 2 engines, then Task 27. Task 30's contract and this
-priority update are in draft PR 51 (`feature/genre-review`); it is currently
-documentation only. Do not confuse recording requirements with implementing them.
+Continue Task 24, then 25, 26 and remaining Task28. Finish Task6 before the pure
+Task0 file split, then Tasks7–10 and27. PartB Tasks31–38 follow engines/tricks,
+then LAN, reliability and meeting controls. Task30's genre review contract (draft
+PR51, docs only) is now folded into Task37. The single queue is
+`docs/AMP_VERSE_IMPROVEMENT_QUEUE.md`; its latest owner revision governs order.
+
 
 ## Task 24 â€” active draft PR 47
 
@@ -116,3 +118,11 @@ Sink gain changes drain old processors/queued audio through the presentation clo
 Qualification:96 actualMedia3/fakehardware tests passed7.961s, including main-section precedence, malformed/unknown/stale metadata, snapshot immutability, gain bounds, old/new tail and seek, plus Media3 timestamp-queue propagation. Complete application sources compile against cached pinned Android/Media3 APIs (UTF8). Initial source compiler invocation used Windows default encoding and failed existing Unicode source; explicitUTF8 fixed the tool invocation; failed log retained. Evidence V:\AMPVerse\Build\task24-stream-gain. These are not real decoder callbacks/device/packagedAPK acceptance.
 Standards review: no hard violation, duplicated cross-platform metadata validation noted as adapter-maintenance risk. Spec review: no concrete lifecycle bug; officialMedia3 1.8.1 source confirms timestamped Format propagation. Neither review ran a device test.
 Task24 remains incomplete: master limiter integration with delayed markers/tail/owner/clear parity; legacy normalization/master topology; shared target UI/sync (owned snapshot currently default-14); Android unanalyzed-onload probe; actual limiter telemetry and ten real-music transition measurements/listening. Positive gain is in draft source only; do not release before limiter qualification. No release or household/data changes.
+
+## December 5 â€” owned master limiter, transport parity and measured reports
+OwnedAudioOutput now enables a common queued-preview true-peak master. Each non-ended voice retains240decoded frames for five-millisecond lookahead; EOF releases all retained frames. Only actual audible source consumption advances media markers. Peeked frames stay in the SPSC ring, so seek/clear/pause/owner changes can invalidate future audio without discarding another voice. Limited queues of240frames or fewer are rejected rather than deadlocking. Fixed buffers and bounded arithmetic; no render locks, allocations, I/O or callbacks.
+Master uses the existing four-phase detector/-1.5dB ceiling. An independent16x/64tap meter caught a +0.45dBTP transient across forced phase changes; added64-sample(1.33ms) raised-cosine transport de-click and kept this failing evidence. The short control tail extends presentation-pending state without adding media time. Tests include full EOS tail, underflow, pause/resume, source clear, ownership, scratch takeover, postlimiter local/fanout equality, reconstructed hot/abrupt-change peaks, and short-EOS de-click timing. These are fakehardware/actualMedia3 tests, not physical listening.
+Limiter interval counters and explicit session-wide maximum now reach completed/cancelled transition records and JSON/CSV export. Applied normalization snapshots come from the actual voices, separately marking unknown measurement. Legacy and unavailable owned paths are labeled; legacy output is not claimed master-limited. Counter snapshots use two preallocated banks with AtomicLong versions and volatile payloads, published per render block; report-side copies allocate only outside rendering. Snapshot unavailability/encoding problems are recorded as explicit limiter errors rather than blocking audio or inventing numbers.
+Current local suite111passed10.068s; allAndroid application and instrumented-test sources compile. Focus-output finite fixture now explicitly declaresEOS. A cancellationHTTP fixture hit its2second scheduling timeout under concurrent native rebuild; bounded test-only limits became5seconds, production deadlines unchanged. A concurrent-counter fixture initially finished before its reader started; explicit first-publication/release latches fix the test race. Failed evidence retained under Build/task24-master-limiter.
+Full GitHub checks at prior ffbad34: AndroidcardUI, Androidbeta, engines and nativebroadcast succeeded; Windowsfulltests/Clippy/build succeeded. Linux fulljob failed only a stale ten-transition gain assertion expecting0dB after onloadprobing now applies~+8dB to the generated-22LUFS sine. Updated it to verify both measured gains within0.15dB and assert no loudness metadata was persisted. The actual ignored native ten-handoff test now passes14.06s locally; ordinary cargo first selected it as ignored and is NOT counted. Source test build took10m34s on NAS. Exact next-head Linux/full gates still required.
+Task24 still open: legacy common-master topology, shared configurable target/UI/sync, Android missing-measurement probe, scratch normalization parity, ten real-music transitions and owner/device listening. Owned setting remains opt-in; no household app setting changed, release or music modification performed. Continue work rather than treating this component checkpoint as completion.

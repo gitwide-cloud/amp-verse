@@ -67,8 +67,10 @@ final class PhoneMixReports {
         final String text=record.toString();
         return submit(()->{journal.record(new JSONObject(text));lastId=journal.lastId();save();status="Mix recorded";},false);
     }
-    boolean end(String id,String phase,double exit,Double energy){
-        return submit(()->{journal.end(id,phase,exit,energy);save();status="Mix recorded";},false);
+    boolean end(String id,String phase,double exit,Double energy){return end(id,phase,exit,energy,null);}
+    boolean end(String id,String phase,double exit,Double energy,JSONObject limiter){
+        final String meter=limiter==null?null:limiter.toString();
+        return submit(()->{journal.end(id,phase,exit,energy,meter==null?null:new JSONObject(meter));save();status="Mix recorded";},false);
     }
     boolean flag(String id,String reason){
         long time=System.currentTimeMillis();
