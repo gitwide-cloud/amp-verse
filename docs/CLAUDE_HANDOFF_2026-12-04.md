@@ -1,5 +1,10 @@
 # AMP Verse continuation handoff — 2026-12-04
 
+**Historical checkpoint, superseded by `CLAUDE_HANDOFF.md` (2026-12-05).**
+RC35 is now published/frozen. The on-load Task 24 work described below as
+uncommitted was subsequently committed and pushed. Use the current handoff for
+status and the owner's source-only/no-release authorization boundary.
+
 Latest additional owner request: Requests must be available in server Studio DJ and Remote, searching the full host library as the user types. Source branch `fix/remote-dj-requests` extends the Balanced branch. See `REMOTE_DJ_REQUESTS.md` for the implemented paths and the remaining release qualification. Do not lose the separate uncommitted Task 24 volume work while integrating this branch.
 
 ## Release boundary
