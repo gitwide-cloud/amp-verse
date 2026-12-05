@@ -5,7 +5,12 @@ on a separate branch.
 
 This file is the single work queue. Work top to bottom; keep each task in its
 own draft PR, source-only, and publish an app release only when the owner
-asks or a batch of fixes is fully verified.
+explicitly approves publication after a batch of fixes is fully verified.
+
+Owner priority update (2026-12-05): keep published RC35 frozen. Finish Task 24,
+then Task 30 below, Task 25, Task 26, the rest of Task 28, Task 0 (pure file
+split), then Part 2 engines and Task 27. One draft PR per task, source-only.
+Do not alter household installs, music files, cues or playlists without asking.
 
 Build order (owner priority):
 A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
@@ -93,6 +98,36 @@ automatically.
 those 2 with all fields filled; the log survives an app restart.
 
 ---
+
+## Task 30 — Reviewed genre overrides and mismatch review
+
+DJ-pool files can carry incorrect genre tags; genre matching itself is correct.
+Known examples: Rihanna "Only Girl (Liam Keegan Mix)" tagged R&B at 128 BPM,
+"Ante Up (Robbin Hoodz Theory)" tagged Soul and R&B, and "Yeah Look At Me Now
+(Transition Dirty)" tagged R&B with spam/multi-genre metadata.
+
+- Flag likely mismatches with visible reasons: remix/mix/edit/transition/
+  bootleg/mashup/intro/quick-hit markers, conflicting or spam genre tags, and
+  measured musical evidence inconsistent with the tag. An R&B-tagged track
+  at 124–132 BPM with measured four-on-the-floor kick and high energy is a
+  review candidate, not proof of another genre. Never infer missing analysis.
+- Library review list (desktop; Remote when practical): preview, Keep, Change
+  genre using library genres, or Exclude from this playlist. Allow explicit
+  bulk review for a DJ pack/folder and show the affected songs first.
+- Persist reviewed genre overrides in library data, separately from preparation.
+  Never rewrite MP3 tags without explicit "Write to file". Preserve audio
+  identity, cues, preparation, playlist references and revision checks. Do not
+  route bulk genre edits through the preparation write API.
+- Smart playlists use reviewed genres when present. Add a per-playlist option
+  "Exclude unreviewed songs flagged as mismatched". Keep acknowledges a flag;
+  flags alone never silently rewrite genres or exclude songs by default.
+- Support undo, including revision-conflict handling so undo cannot overwrite
+  someone else's later review.
+
+Acceptance: all three examples appear with reasons. Change genre removes them
+from the R&B smart-playlist result without changing audio/cues/preparation.
+Undo restores the previous result. Prove with isolated library fixtures;
+household data is read-only until the owner authorizes an actual review action.
 
 ## Task 24 — Volume normalization still uneven
 
