@@ -107,7 +107,21 @@ final class OwnedPcmMixer {
     return clippedSamples;
   }
 
+  StreamLoudness preparedLoudness(Source source,String mediaId) {
+    StreamLoudness found=null;
+    for(Voice voice:voices)if(voice!=null&&!voice.closed&&voice.source==source) {
+      StreamLoudness snapshot=voice.loudness;
+      if(snapshot.mediaId.equals(mediaId)) {
+        if(found!=null)return null;
+        found=snapshot;
+      }
+    }
+    return found;
+  }
+
   StreamLoudness sourceLoudness(Source source) {
+    if(source==Source.DECK_A&&active(voices,Source.SCRATCH_A,owner))return sourceLoudness(Source.SCRATCH_A);
+    if(source==Source.DECK_B&&active(voices,Source.SCRATCH_B,owner))return sourceLoudness(Source.SCRATCH_B);
     StreamLoudness found = null;
     for (Voice voice : voices) if (voice != null && !voice.closed && voice.active && voice.source == source) {
       if (found != null) return null; // Ambiguous ownership must not invent a deck measurement.

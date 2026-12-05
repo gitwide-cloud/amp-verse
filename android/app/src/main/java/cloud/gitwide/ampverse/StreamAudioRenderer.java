@@ -38,7 +38,7 @@ final class StreamAudioRenderer extends MediaCodecAudioRenderer {
         Timeline.Period current = timeline.getPeriodByUid(period.periodUid, new Timeline.Period());
         MediaItem item = timeline.getWindow(current.windowIndex, new Timeline.Window()).mediaItem;
         StreamLoudness measured = StreamLoudness.from(item, -14);
-        inputGain = new StreamLoudness(token, measured.gainDb);
+        inputGain = new StreamLoudness(token, measured.mediaId, measured.gainDb);
       } else inputGain = new StreamLoudness(token, null);
     }
     if (holder.format != null) holder.format = stamp(holder.format, inputGain);
@@ -58,7 +58,7 @@ final class StreamAudioRenderer extends MediaCodecAudioRenderer {
 
   static Format stamp(Format format, StreamLoudness gain) {
     try {
-      JSONObject payload = new JSONObject().put("source", gain.source)
+      JSONObject payload = new JSONObject().put("source", gain.source).put("media_id",gain.mediaId)
           .put("gain_db", gain.gainDb == null ? JSONObject.NULL : gain.gainDb);
       BinaryFrame frame = new BinaryFrame(FRAME, payload.toString().getBytes(StandardCharsets.UTF_8));
       Metadata metadata = format.metadata == null ? new Metadata(frame)
@@ -74,7 +74,7 @@ final class StreamAudioRenderer extends MediaCodecAudioRenderer {
       if (entry instanceof BinaryFrame && FRAME.equals(((BinaryFrame)entry).id)) {
         try {
           JSONObject data = new JSONObject(new String(((BinaryFrame)entry).data, StandardCharsets.UTF_8));
-          snapshot = new StreamLoudness(data.getString("source"), data.isNull("gain_db") ? null : data.getDouble("gain_db"));
+          snapshot = new StreamLoudness(data.getString("source"),data.getString("media_id"), data.isNull("gain_db") ? null : data.getDouble("gain_db"));
         } catch (Exception invalid) { throw new IllegalStateException("Invalid session loudness snapshot", invalid); }
       }
     }

@@ -6,21 +6,26 @@ import org.json.JSONObject;
 
 /** Immutable, session-only measurement snapshot. Never writes preparation or invents LUFS. */
 final class StreamLoudness {
-  final String source;
+  final String source,mediaId;
   final Double gainDb;
   final float linear;
 
-  StreamLoudness(String source, Double gainDb) {
-    if (source == null || source.isEmpty() || source.length() > 4096
+  StreamLoudness(String source, Double gainDb) { this(source,source,gainDb); }
+  StreamLoudness(String source,String mediaId,Double gainDb) {
+    if (source == null || source.isEmpty() || source.length() > 4096 || mediaId==null || mediaId.isEmpty() || mediaId.length()>4096
         || gainDb != null && (!Double.isFinite(gainDb) || gainDb < -12 || gainDb > 9))
       throw new IllegalArgumentException("Invalid stream loudness");
     this.source = source;
+    this.mediaId = mediaId;
     this.gainDb = gainDb;
     linear = gainDb == null ? 1 : (float)Math.pow(10, gainDb / 20);
   }
 
+  static String identity(MediaItem item) {
+    return !item.mediaId.isEmpty()?item.mediaId:item.localConfiguration==null?"unidentified-stream":item.localConfiguration.uri.toString();
+  }
   static StreamLoudness from(MediaItem item, double target) {
-    String source = item.mediaId.isEmpty() ? "unidentified-stream" : item.mediaId;
+    String source = identity(item);
     JSONObject preparation;
     try {
       preparation = new JSONObject(item.mediaMetadata.extras == null ? "{}"

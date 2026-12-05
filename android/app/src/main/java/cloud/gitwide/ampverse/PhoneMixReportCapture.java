@@ -44,6 +44,8 @@ final class PhoneMixReportCapture {
             OwnedPcmMixer mixer=output==null||!output.ready()?null:output.mixer;
             StreamLoudness outgoingGain=mixer==null?null:mixer.sourceLoudness(outgoingSide==0?OwnedPcmMixer.Source.DECK_A:OwnedPcmMixer.Source.DECK_B);
             StreamLoudness incomingGain=mixer==null?null:mixer.sourceLoudness(incomingSide==0?OwnedPcmMixer.Source.DECK_A:OwnedPcmMixer.Source.DECK_B);
+            if(outgoingGain!=null&&!outgoingGain.mediaId.equals(StreamLoudness.identity(outgoing)))outgoingGain=null;
+            if(incomingGain!=null&&!incomingGain.mediaId.equals(StreamLoudness.identity(incoming)))incomingGain=null;
             LimiterReport limiter=mixer==null?null:new LimiterReport(mixer);
             JSONObject record=new JSONObject().put("id",id).put("timestamp_ms",System.currentTimeMillis())
                 .put("phase","active").put("outgoing",song(outgoing)).put("incoming",song(incoming)).put("style",style)
@@ -51,7 +53,7 @@ final class PhoneMixReportCapture {
                 .put("skipped_techniques",new JSONArray()).put("target_energy",ranked&&Double.isFinite(selection.target)?1+9*selection.target:JSONObject.NULL)
                 .put("outgoing_energy",nullable(energy(outgoing,exit/1000.))).put("incoming_energy",nullable(energy(incoming,entry/1000.)))
                 .put("exit_seconds",exit/1000.).put("entry_seconds",entry/1000.)
-                .put("outgoing_gain_db",appliedGain(master,outgoingGain)).put("incoming_gain_db",appliedGain(master,incomingGain))
+                .put("outgoing_gain_db",appliedGain(master,outgoingGain,output==null)).put("incoming_gain_db",appliedGain(master,incomingGain,output==null))
                 .put("outgoing_loudness_known",outgoingGain!=null&&outgoingGain.gainDb!=null)
                 .put("incoming_loudness_known",incomingGain!=null&&incomingGain.gainDb!=null)
                 .put("output_path",output==null?"legacy_android_mixer":mixer==null?"owned_output_unavailable":"owned_limited")
@@ -62,7 +64,7 @@ final class PhoneMixReportCapture {
             return reports.status();
         }catch(JSONException error){return "Mix report could not be recorded: "+error.getMessage();}
     }
-    private static Object appliedGain(float master,StreamLoudness snapshot){return master>0?20*Math.log10(master)+(snapshot==null||snapshot.gainDb==null?0:snapshot.gainDb):JSONObject.NULL;}
+    private static Object appliedGain(float master,StreamLoudness snapshot,boolean legacy){return master>0&&(legacy||snapshot!=null)?20*Math.log10(master)+(snapshot==null||snapshot.gainDb==null?0:snapshot.gainDb):JSONObject.NULL;}
     private static Object nullable(Double value){return value==null?JSONObject.NULL:value;}
     void end(MediaItem outgoing,long exit,boolean completed){
         if(activeId==null)return;

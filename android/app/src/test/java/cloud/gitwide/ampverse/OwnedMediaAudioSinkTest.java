@@ -347,4 +347,19 @@ public final class OwnedMediaAudioSinkTest {
       assertTrue(out.bus.limitedFrames()>0);
     } finally {sink.release();}
   }
+  @Test public void pausedScratchCanOnlyCaptureThePreparedSongsOwnSnapshot() throws Exception {
+    Output out=new Output();out.bus.owner(OwnedPcmMixer.Owner.DJ);OwnedMediaAudioSink sink=new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.DECK_A,false);
+    try{
+      sink.bindStream(new StreamLoudness("period-one","song-one",6.0));sink.configure(format(48000,2),0,null);
+      assertEquals(6,out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-one").gainDb,0);
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two"));
+      assertNull(out.bus.sourceLoudness(OwnedPcmMixer.Source.DECK_A));
+      sink.play();sink.handleBuffer(pcm(480,2),1000000,1);
+      sink.bindStream(new StreamLoudness("period-two","song-two",-3.0));
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two"));
+      out.render(480,true);assertTrue(sink.handleBuffer(pcm(480,2),2000000,1));
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-one"));
+      assertEquals(-3,out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two").gainDb,0);
+    }finally{sink.release();}
+  }
 }
