@@ -20,9 +20,11 @@ final class AudioDsp extends BaseAudioProcessor {
     static Spectrum spectrum(OwnedPcmMixer.Source source){return spectra.get(source.ordinal());}
     private final OwnedPcmMixer.Source source;
     private final boolean playerFade;
+    private final boolean floatingOutput;
     AudioDsp(){this(false);}
     AudioDsp(boolean playerFade){this(playerFade,playerFade?OwnedPcmMixer.Source.PLAYER:OwnedPcmMixer.Source.PRIVATE_CUE);}
-    AudioDsp(boolean playerFade,OwnedPcmMixer.Source source){this.playerFade=playerFade;this.source=source;}
+    AudioDsp(boolean playerFade,OwnedPcmMixer.Source source){this(playerFade,source,false);}
+    AudioDsp(boolean playerFade,OwnedPcmMixer.Source source,boolean floatingOutput){this.playerFade=playerFade;this.source=source;this.floatingOutput=floatingOutput;}
     private static volatile float[] gains=new float[5];
     private static volatile boolean enabled;
     private float[] applied;
@@ -33,7 +35,7 @@ final class AudioDsp extends BaseAudioProcessor {
     private double[][] coefficients;
     private double[][][] memory;
     static void load(SharedPreferences prefs){float[] next=new float[5];for(int i=0;i<5;i++)next[i]=Math.max(-12,Math.min(12,prefs.getInt("eq-band-"+i,0)));gains=next;enabled=prefs.getBoolean("eq-enabled",false);}
-    @Override protected AudioFormat onConfigure(AudioFormat format){rate=format.sampleRate;channels=format.channelCount;applied=null;return format.encoding==C.ENCODING_PCM_16BIT?format:AudioFormat.NOT_SET;}
+    @Override protected AudioFormat onConfigure(AudioFormat format){rate=format.sampleRate;channels=format.channelCount;applied=null;return format.encoding==C.ENCODING_PCM_16BIT?(floatingOutput?new AudioFormat(rate,channels,C.ENCODING_PCM_FLOAT):format):AudioFormat.NOT_SET;}
     private void configure(){
         applied=gains;active=enabled;coefficients=new double[5][5];memory=new double[channels][5][2];
         for(int i=0;i<5;i++){
@@ -43,12 +45,15 @@ final class AudioDsp extends BaseAudioProcessor {
     }
     @Override public void queueInput(ByteBuffer input){
         if(applied!=gains||active!=enabled)configure();
-        input.order(ByteOrder.LITTLE_ENDIAN);ByteBuffer output=replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN);
+        input.order(ByteOrder.LITTLE_ENDIAN);ByteBuffer output=replaceOutputBuffer(input.remaining()*(floatingOutput?2:1)).order(ByteOrder.LITTLE_ENDIAN);
         while(input.remaining()>=2){
             double value=input.getShort()/32768.;
             if(active)for(int band=0;band<5;band++){double[] c=coefficients[band],m=memory[frameChannel][band];double filtered=c[0]*value+m[0];m[0]=c[1]*value-c[3]*filtered+m[1];m[1]=c[2]*value-c[4]*filtered;value=filtered;}
             if(playerFade)value*=playerEnvelope;
-            value=Math.max(-1,Math.min(32767./32768.,value));output.putShort((short)Math.round(value*32768));sum+=value;
+            if(!Double.isFinite(value))value=0;
+            if(floatingOutput)output.putFloat((float)value);
+            else{value=Math.max(-1,Math.min(32767./32768.,value));output.putShort((short)Math.round(value*32768));}
+            sum+=value;
             if(++frameChannel==channels){samples[count++]=sum/channels;frameChannel=0;sum=0;if(count==samples.length){if(visible)analyze(samples,rate,source);count=0;}}
         }
         output.flip();

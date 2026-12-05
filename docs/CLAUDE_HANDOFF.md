@@ -100,3 +100,10 @@ R&B mismatch evidence remains unchanged: Liam Keegan's Only Girl mix, Ante Up
 DJ-pool tags. Do not rewrite tags or preparation. Task 30 calls for preview,
 reasoned flags, Keep/Change/Exclude, reviewed overrides, revision-safe undo, and
 an opt-in smart-playlist exclusion policy. Household data remains untouched.
+
+## December 5 Android floating headroom increment — Task 24 remains incomplete
+The owned playback sink now runs gapless trim and Sonic rate conversion before EQ, then carries floating PCM into float voice rings. EQ and Player envelopes no longer saturate at an intermediate PCM16 boundary; common master gain/fader is applied before the existing final saturation. Legacy playback and sampler DSP remain unchanged. No user mixer setting was switched.
+Tests: 88 Java/actual Media3 checks pass (fake hardware, not a phone). New regressions prove >0 dBFS DSP samples survive until an attenuated master, retired generations cannot publish float PCM, playback position remains correct, and no clipping occurs for the headroom fixture. Existing EOS, pause, resampling, scratch ownership and broadcast checks remain green. Evidence: V:\AMPVerse\Build\task24-float-path\java.log.
+Float rings double per-voice sample storage (default stereo half-second ring: 192000 bytes, formerly96000; max24 default voices~4.4MiB); bounds unchanged. EQ now runs at the common48k output rate after Sonic, rather than before time stretching. Real-music listening still needs qualification.
+Remaining: immutable per-stream gain binding, legacy gain/limiter topology, common master lookahead with per-voice seek/clear/ownership/marker/tail parity, target setting and telemetry, independent ten-transition music measurements and owner listening. The limiter primitive is still NOT integrated. No release, installed-app changes, or music changes made.
+The owner's replacement queue is copied verbatim; Task30 is folded into37. RC35 remains frozen.

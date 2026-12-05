@@ -276,4 +276,27 @@ public final class OwnedMediaAudioSinkTest {
     }
     sink.release();
   }
+  @Test
+  public void dspHeadroomReachesMasterBeforeFinalQuantization() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out, OwnedPcmMixer.Source.PLAYER, true);
+    float previous = AudioDsp.playerEnvelope;
+    try {
+      AudioDsp.playerEnvelope = 2f;
+      sink.configure(format(48000, 2), 0, null);
+      sink.setVolume(.25f);
+      sink.play();
+      ByteBuffer data = ByteBuffer.allocate(480 * 4).order(ByteOrder.LITTLE_ENDIAN);
+      while(data.hasRemaining())data.putShort((short)20000);
+      data.flip();
+      assertTrue(sink.handleBuffer(data, 1000000, 1));
+      short[] rendered = out.render(480, true);
+      for(short sample:rendered)assertEquals(10000,sample);
+      assertEquals(0,out.bus.clippedSamples());
+      assertEquals(1010000,sink.getCurrentPositionUs(false));
+    } finally {
+      AudioDsp.playerEnvelope = previous;
+      sink.release();
+    }
+  }
 }
