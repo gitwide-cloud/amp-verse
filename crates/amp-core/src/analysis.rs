@@ -4,6 +4,7 @@ use crate::{
     Preparation,
     preparation::{self, AnalysisInfo, Cue},
 };
+use sha2::{Digest, Sha256};
 use std::{io::Read, path::Path, process::Stdio};
 const RATE: f64 = 11025.;
 const BLOCK: usize = 110;
@@ -474,6 +475,8 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
+    let mut audio_hash = Sha256::new();
+    audio_hash.update(b"amp-decoded-mono-f32le-11025-v1\0");
     let decoded = (|| {
         let mut stream =
             std::io::BufReader::new(child.stdout.take().ok_or("Decoder output unavailable")?);
@@ -520,6 +523,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             if samples.iter().any(|v| !v.is_finite()) {
                 return Err("Non-finite decoded audio".into());
             }
+            audio_hash.update(&buffer[..n]);
             total += samples.len();
             if total as f64 > RATE * 21600. {
                 return Err("Preparation currently supports tracks up to six hours".into());
@@ -607,7 +611,31 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         return Err("Audio changed while it was being analyzed".into());
     }
     let mut p = decoded?;
+    let profile_value = if let Some(proposal) = p.extensions.get("analysis_recommendation") {
+        proposal.get(crate::energy_profile::FIELD)
+    } else {
+        p.extensions.get(crate::energy_profile::FIELD)
+    }
+    .ok_or("Section profile unavailable for main-section loudness")?;
+    let profile: crate::energy_profile::Profile = serde_json::from_value(profile_value.clone())
+        .map_err(|e| format!("Invalid proposed section profile: {e}"))?;
+    crate::background::checkpoint()?;
+    let mix_loudness = crate::loudness::measure_mix(input, &profile)?;
+    let after_loudness = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if before.len() != after_loudness.len()
+        || before.modified().ok() != after_loudness.modified().ok()
+    {
+        return Err("Audio changed while main-section loudness was measured".into());
+    }
+    p.extensions.insert(
+        "audio_sha256".into(),
+        serde_json::json!(format!("{:x}", audio_hash.finalize())),
+    );
     for (key, value) in [
+        (
+            crate::loudness::MIX_FIELD,
+            Some(serde_json::to_value(mix_loudness).map_err(|e| e.to_string())?),
+        ),
         (
             "loudness",
             loudness.and_then(|l| serde_json::to_value(l).ok()),
@@ -939,6 +967,24 @@ mod tests {
         let p = analyze(&path, &Preparation::default()).unwrap();
         assert!((p.analysis.as_ref().unwrap().duration - 3.).abs() < 0.02);
         assert_eq!(p.source_sha256.as_ref().unwrap().len(), 64);
+        let tagged = dir.path().join("tagged.wav");
+        assert!(
+            crate::command("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-c", "copy", "-metadata", "comment=different tags"])
+                .arg(&tagged)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let copy = analyze(&tagged, &Preparation::default()).unwrap();
+        assert_ne!(p.source_sha256, copy.source_sha256);
+        assert_eq!(
+            p.extensions.get("audio_sha256"),
+            copy.extensions.get("audio_sha256")
+        );
+        assert!(p.extensions.contains_key("audio_sha256"));
         preparation::save(dir.path(), Path::new("tone.wav"), &p).unwrap();
         let mut loaded = preparation::load(&path).unwrap();
         loaded.extensions.remove("_amp_sync");

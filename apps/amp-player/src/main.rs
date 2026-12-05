@@ -29,6 +29,7 @@ mod engine;
 mod engine_download;
 mod genre_picker;
 mod google_cast;
+mod grid_editor;
 mod hot_cues;
 mod icons;
 mod key_lock;
@@ -106,6 +107,7 @@ mod theme;
 mod track_columns;
 mod track_sort;
 mod transition_controls;
+mod transition_reports;
 mod transition_styles;
 #[allow(dead_code)] // Shared implementation also used by the standalone installer binary.
 mod update_package;
@@ -221,6 +223,7 @@ struct Player {
     player_mode: u8,
     player_on_top: bool,
     run: performance::Run,
+    reports: transition_reports::Reports,
     show_editor: show_editor::Editor,
     playlist_sync: playlist_sync::Client,
     server_library: library_remote::Remote,
@@ -347,6 +350,7 @@ impl Default for Player {
             player_mode: 0,
             player_on_top: load_player_on_top(),
             run: Default::default(),
+            reports: Default::default(),
             show_editor: Default::default(),
             playlist_sync: Default::default(),
             server_library: Default::default(),
@@ -1650,6 +1654,7 @@ impl Player {
             2 => {
                 self.dj_ui(ui);
                 self.dj_settings_window(ui.ctx());
+                self.reports.window(ui.ctx());
             }
             3 => {
                 let action = self.lab.show(ui, &self.root, self.library.as_ref());
@@ -2671,7 +2676,7 @@ impl Player {
             ui.weak("|");
             ui.label(kind);
             ui.weak("|");
-            let width = (ui.available_width() - 190.).clamp(80., 360.);
+            let width = (ui.available_width() - 340.).clamp(80., 360.);
             ui.scope(|ui| {
                 ui.set_max_width(width);
                 ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
@@ -2694,6 +2699,7 @@ impl Player {
         if settings.clicked() {
             self.open_dj_settings(ui.ctx());
         }
+        self.reports.button(ui);
     }
     fn performance_mix_options(&mut self, ui: &mut egui::Ui) {
         ui.weak("Auto Mix ON uses the engine. OFF leaves the decks under manual control.");
@@ -3807,6 +3813,7 @@ impl eframe::App for Player {
         let _ = onnx_stem_worker::shutdown();
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.reports.attach(ctx);
         if !cfg!(test) {
             static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
             NETWORK_STARTED.get_or_init(|| {
@@ -3905,6 +3912,15 @@ impl eframe::App for Player {
                 }
                 self.catalog_updated = std::time::Instant::now();
             }
+        }
+        let grid_revision = self.preparer.grid.revision;
+        let grid_blocked =
+            !self.library_open || self.library_preview_blocked() || self.smart_preview.active();
+        self.preparer
+            .grid
+            .show(ui.ctx(), &self.root, self.library.as_mut(), grid_blocked);
+        if self.preparer.grid.revision != grid_revision {
+            self.library_generation = self.library_generation.wrapping_add(1);
         }
         if let Some((path, seconds)) = self.preparer.preview.take() {
             if self.library_preview_blocked() {

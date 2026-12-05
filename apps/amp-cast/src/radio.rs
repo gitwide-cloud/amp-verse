@@ -13,6 +13,7 @@ struct Decoded {
     index: usize,
     preparation: Preparation,
     rate: f64,
+    candidates: Vec<amp_core::transition_report::Candidate>,
 }
 struct AbortTask<T>(tokio::task::JoinHandle<T>);
 impl<T> Drop for AbortTask<T> {
@@ -150,6 +151,7 @@ async fn decode(
         index,
         preparation,
         rate,
+        candidates: Vec::new(),
     })
 }
 struct Clock {
@@ -264,11 +266,18 @@ fn pick(
         show::choose(p, &cast.tracks, current, recent, target, 0)
             .ok_or_else(|| "No eligible songs remain in Smart Playlist".into())
     } else {
-        let index = *indices
-            .get(*cursor % indices.len().max(1))
-            .ok_or("Playlist is empty")?;
-        *cursor += 1;
-        Ok(index)
+        for _ in 0..indices.len() {
+            let index = indices[*cursor % indices.len()];
+            *cursor += 1;
+            if !current
+                .and_then(|i| cast.tracks.get(i))
+                .zip(cast.tracks.get(index))
+                .is_some_and(|(out, next)| amp_core::song_identity::same_song(out, next))
+            {
+                return Ok(index);
+            }
+        }
+        Err("No distinct next song remains in this playlist".into())
     }
 }
 /// A corrupt/missing candidate must not take an otherwise healthy station down.
@@ -296,7 +305,31 @@ async fn prepare_next(
         )
         .await;
         match result {
-            Ok(Ok(decoded)) => return Ok(decoded),
+            Ok(Ok(mut decoded)) => {
+                if let Some(cycle) = &cycle
+                    && let Ok(history) = cycle.cycle.lock()
+                    && history
+                        .last_scored()
+                        .iter()
+                        .any(|(_, selected)| *selected == decoded.index)
+                {
+                    decoded.candidates = history
+                        .last_scored()
+                        .iter()
+                        .take(8)
+                        .filter_map(|(score, index)| {
+                            cast.tracks
+                                .get(*index)
+                                .filter(|_| score.is_finite())
+                                .map(|track| amp_core::transition_report::Candidate {
+                                    song: super::transition_reports::song(&cast.root, track),
+                                    score: Some(*score),
+                                })
+                        })
+                        .collect();
+                }
+                return Ok(decoded);
+            }
             Ok(Err(error)) => errors.push(error),
             Err(_) => errors.push(format!(
                 "Audio preparation timed out: {}",
@@ -318,6 +351,12 @@ async fn prepare_next(
             .take(indices.len())
             .copied()
             .filter(|i| !failed.contains(i))
+            .filter(|i| {
+                !current
+                    .and_then(|current| cast.tracks.get(current))
+                    .zip(cast.tracks.get(*i))
+                    .is_some_and(|(out, next)| amp_core::song_identity::same_song(out, next))
+            })
             .collect();
         if candidates.is_empty() {
             break;
@@ -698,14 +737,19 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         if let Some(plan) = &progression {
             target = Some(plan.next());
         }
-        let candidate = if let Some(p) = &profile {
-            // Continuous stations shape a thirty-minute audible-time cycle;
-            // explicit user targets/progression always take precedence.
-            let target = target.or_else(|| {
+        let selection_target = profile.as_ref().and_then(|p| {
+            target.or_else(|| {
                 let progress = (clock.frames as f64 / RATE as f64).rem_euclid(1800.) / 1800.;
                 show::style_target(p.style, progress)
-            });
-            cycle.pick(&cast, p, Some(current.index), target)
+            })
+        });
+        let requested_song = super::song_requests::take(&cast, owner)?;
+        let candidate = if let Some(index) = requested_song {
+            Ok(index)
+        } else if let Some(p) = &profile {
+            // Continuous stations shape a thirty-minute audible-time cycle;
+            // explicit user targets/progression always take precedence.
+            cycle.pick(&cast, p, Some(current.index), selection_target)
         } else {
             pick(
                 &cast,
@@ -732,17 +776,35 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             .bpm
             .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
             .map(|b| b * current.rate);
-        let mut prefetch = AbortTask(tokio::spawn(prepare_next(
-            source,
-            next_index,
-            rules,
-            indices.clone(),
-            Some(current.index),
-            recent.clone(),
-            target,
-            bpm,
-            Some(cycle.clone()),
-        )));
+        let pending_indices = indices.clone();
+        let pending_recent = recent.clone();
+        let pending_cycle = cycle.clone();
+        let outgoing_index = current.index;
+        let mut prefetch = AbortTask(tokio::spawn(async move {
+            if requested_song.is_some() {
+                // An explicit request may be outside the active playlist. Never
+                // silently substitute another song and mark the request played.
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(120),
+                    decode(source, next_index, rules, target, bpm),
+                )
+                .await
+                .map_err(|_| "Requested song preparation timed out".to_string())?
+            } else {
+                prepare_next(
+                    source,
+                    next_index,
+                    rules,
+                    pending_indices,
+                    Some(outgoing_index),
+                    pending_recent,
+                    target,
+                    bpm,
+                    Some(pending_cycle),
+                )
+                .await
+            }
+        }));
         let fade_seconds = fade_seconds();
         let fade = (fade_seconds * RATE as f64) as u64;
         let tail = fade.min(current.frames.saturating_sub(consumed) / 2);
@@ -795,6 +857,53 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         let overlap = tail.min(next.frames / 2);
         let extra = tail - overlap;
         emit(&mut current, extra, &mut input, &mut clock).await?;
+        let exit_start = current.preparation.cue_in
+            + (consumed + before + extra) as f64 / RATE as f64 * current.rate;
+        let report = amp_core::transition_report::Transition {
+            id: amp_core::coordination::token(),
+            timestamp_ms: 0,
+            phase: amp_core::transition_report::Phase::Active,
+            outgoing: super::transition_reports::song(&cast.root, &cast.tracks[current.index]),
+            incoming: super::transition_reports::song(&cast.root, &cast.tracks[next.index]),
+            style: format!("{:?}", profile.as_ref().map_or(Style::Steady, |p| p.style))
+                .to_lowercase(),
+            technique: Some("crossfade".into()),
+            technique_reason: "Server PCM crossfade; no deck effect was applied".into(),
+            skipped_techniques: Vec::new(),
+            target_energy: if next.index == next_index {
+                selection_target.or(target)
+            } else {
+                target
+            },
+            outgoing_energy: super::transition_reports::energy(&current.preparation, exit_start),
+            incoming_energy: super::transition_reports::energy(
+                &next.preparation,
+                next.preparation.cue_in,
+            ),
+            exit_seconds: Some(exit_start),
+            entry_seconds: next.preparation.cue_in,
+            outgoing_gain_db: Some(f64::from(amp_core::loudness::auto_gain_db(
+                &current.preparation,
+            ))),
+            incoming_gain_db: Some(f64::from(amp_core::loudness::auto_gain_db(
+                &next.preparation,
+            ))),
+            candidates: next.candidates.clone(),
+            selection_reason: if requested_song.is_some() {
+                "Explicit remote song request from the host library"
+            } else if profile.is_none() {
+                "Next playable song in the requested station order"
+            } else if next.candidates.is_empty() {
+                "Prepared Smart cycle selection; matching candidate trace unavailable"
+            } else {
+                "Smart cycle selected an eligible prepared entry using tempo, key and energy"
+            }
+            .into(),
+            flag: None,
+        };
+        let mut rendered = super::transition_reports::Rendered::new(cast.reports.clone(), report);
+        let rendered_energy = amp_core::energy_profile::mixing_profile(&current.preparation);
+        let track_energy = show::energy(&current.preparation);
         let mut remaining = overlap;
         let mut offset = 0;
         let mut a = [0u8; 8192];
@@ -823,9 +932,19 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                 }
             }
             clock.write(&mut input, &mut a[..n]).await?;
+            let exit = exit_start + (offset + frames) as f64 / RATE as f64 * current.rate;
+            rendered.wrote(
+                exit,
+                rendered_energy
+                    .as_ref()
+                    .and_then(|profile| profile.at(exit))
+                    .map(|value| 1. + 9. * value)
+                    .or(track_energy),
+            );
             offset += frames;
             remaining -= frames;
         }
+        rendered.complete();
         if let Some(plan) = &mut progression {
             plan.completed += 1;
             if plan.remaining() == 0 && !plan.hold {
@@ -1045,6 +1164,9 @@ mod reliability_tests {
             amp_core::scan(root.path()).unwrap(),
             None,
         );
+        let history = tempfile::tempdir().unwrap();
+        *cast.config_dir.lock().unwrap() = Some(history.path().into());
+        let original = std::fs::read(root.path().join("a.wav")).unwrap();
         let mut receiver = cast.audio.subscribe();
         let response = router(cast.clone())
             .oneshot(
@@ -1075,6 +1197,46 @@ mod reliability_tests {
         cast.shutdown().await;
         assert!(!cast.station.lock().await.running);
         assert!(changes >= 4, "Only {changes} handoffs");
+        let view = cast.reports.snapshot();
+        assert!(
+            view["count"].as_u64().unwrap_or(0) >= 3,
+            "Missing rendered mix history: {view}"
+        );
+        let id = view["last_id"].as_str().unwrap();
+        let app = router(cast.clone());
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::post("/api/mix-reports/flag")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"id":id,"reason":"bad_timing"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .oneshot(
+                axum::http::Request::get("/api/mix-reports/export/json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let report_bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+            .await
+            .unwrap();
+        let flags: Vec<amp_core::transition_report::Transition> =
+            serde_json::from_slice(&report_bytes).unwrap();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].id, id);
+        assert_eq!(flags[0].technique.as_deref(), Some("crossfade"));
+        assert!(flags[0].exit_seconds.is_some());
+        assert_eq!(std::fs::read(root.path().join("a.wav")).unwrap(), original);
+
         let mp3 = root.path().join("captured.mp3");
         std::fs::write(&mp3, &bytes).unwrap();
         let decoded = amp_core::command("ffmpeg")

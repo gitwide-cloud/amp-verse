@@ -46,6 +46,10 @@ pub enum Execution {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    FlagLastTransition {
+        #[serde(default)]
+        reason: Option<amp_core::transition_report::Reason>,
+    },
     SaveMusicScene {
         name: String,
     },
@@ -445,6 +449,15 @@ impl Control {
                     .route("/", get(request_page))
                     .route("/remote", get(remote_page))
                     .route("/remote.js", get(remote_script))
+                    .route(
+                        "/dj-requests.js",
+                        get(|| async {
+                            (
+                                [("content-type", "text/javascript; charset=utf-8")],
+                                include_str!("../../../assets/web/dj-requests.js"),
+                            )
+                        }),
+                    )
                     .route("/requests", get(request_page))
                     .route("/requests.js", get(request_script))
                     .route("/api/v1/request-songs", get(request_songs))
@@ -648,7 +661,17 @@ async fn request_songs(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::resp
                 songs
                     .iter()
                     .filter_map(|song| {
-                        Some(json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?}))
+                        let mut compact =
+                            json!({"id":song["id"].as_str()?,"title":song["title"].as_str()?});
+                        for field in ["artist", "album"] {
+                            if let Some(value) = song[field]
+                                .as_str()
+                                .filter(|value| !value.trim().is_empty())
+                            {
+                                compact[field] = json!(value);
+                            }
+                        }
+                        Some(compact)
                     })
                     .collect::<Vec<_>>()
             })
@@ -1044,7 +1067,7 @@ mod tests {
             Some("secret".into()),
         )
         .unwrap();
-        control.catalog(json!({"songs":[{"id":"song-one","title":"A song","path":"private/path.mp3","cues":[1,2]}]}));
+        control.catalog(json!({"songs":[{"id":"song-one","title":"A song","path":"private/path.mp3","cues":[1,2]},{"id":"tagged-song","title":"Tagged song","artist":"Known artist","album":"Known album","path":"private/other.mp3"}]}));
         let base = format!("http://{}", control.address);
         let html = ureq::get(&format!("{base}/requests"))
             .call()
@@ -1091,7 +1114,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             catalog["songs"],
-            json!([{"id":"song-one","title":"A song"}])
+            json!([{"id":"song-one","title":"A song"},{"id":"tagged-song","title":"Tagged song","artist":"Known artist","album":"Known album"}])
         );
         assert_eq!(catalog["session"], session);
         assert!(

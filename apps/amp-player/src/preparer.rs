@@ -20,6 +20,7 @@ struct Update {
 #[derive(Default)]
 pub struct Preparer {
     pub revision: u64,
+    pub grid: crate::grid_editor::Editor,
     analysis_summary: Option<(PathBuf, std::time::Instant, usize, usize, usize)>,
     saved_stats_root: PathBuf,
     saved_stats_failures: usize,
@@ -111,6 +112,13 @@ impl Preparer {
             ui.weak("Select a song below to prepare its waveform and energy sections.");
             return;
         };
+        if ui.button("Review beat grid…").clicked() {
+            let batch = library
+                .as_ref()
+                .map(|l| l.tracks.iter().map(|t| t.path.clone()).collect())
+                .unwrap_or_default();
+            self.grid.select(root, track, batch);
+        }
         if !self.busy()
             && !self.title.is_empty()
             && !self.selected_track(root, track)
@@ -537,6 +545,7 @@ impl Preparer {
     pub fn guard_preview(&mut self, blocked: bool) {
         self.preview_blocked = blocked;
         if blocked {
+            self.grid.stop();
             self.stem_preview = None;
         }
     }

@@ -5,6 +5,6 @@
 <script src="/requests.js" defer></script></head><body>
 <h1>AMP⚡VERSE · Request a song</h1><p>Search this DJ’s library, select a song, then send your request.</p>
 <section><div class="row"><label for="password">DJ password</label><input id="password" type="password" placeholder="If required" autocomplete="off"><button id="connect">Connect / Refresh</button></div><p id="dj">Not connected</p></section>
-<section><label for="search">Song title</label><input id="search" type="search" placeholder="Type any part of the song name…" autocomplete="off" disabled><small id="count"></small><ul id="songs" aria-label="Matching songs"></ul></section>
+<section><label for="search">Title, artist or album</label><input id="search" type="search" placeholder="Type part of a title, artist or album…" autocomplete="off" disabled><small id="count"></small><ul id="songs" aria-label="Matching songs"></ul></section>
 <section><p id="selected">Select a song above.</p><div class="row"><label for="within">Within the next</label><input id="within" type="number" min="1" max="5" value="3"><span>songs</span><button id="send" disabled>Send request</button></div><p id="status" role="status" aria-live="polite"></p></section>
 </body></html>

@@ -6,6 +6,8 @@ impl Player {
                 && r.folder == self.folder
                 && r.general == self.search
                 && r.tracks == self.library_builder.tracks
+                && r.needs_grid_review == self.library_builder.needs_grid_review
+                && r.grid_revision == self.preparer.grid.revision
                 && r.refreshed.elapsed() < Duration::from_secs(1)
         });
         if !fresh {
@@ -20,6 +22,7 @@ impl Player {
                             (!self.search.trim().is_empty() || t.path.starts_with(&self.folder))
                                 && matches_track(t, &self.search)
                                 && matches_track(t, &self.library_builder.tracks)
+                                && (!self.library_builder.needs_grid_review || amp_core::grid_review::status(&t.preparation).needs_review())
                         })
                         .map(|(i, _)| i)
                         .collect()
@@ -30,6 +33,8 @@ impl Player {
                 folder: self.folder.clone(),
                 general: self.search.clone(),
                 tracks: self.library_builder.tracks.clone(),
+                needs_grid_review: self.library_builder.needs_grid_review,
+                grid_revision: self.preparer.grid.revision,
                 refreshed: std::time::Instant::now(),
                 indices,
             });
@@ -159,6 +164,35 @@ impl Player {
                 self.folder = PathBuf::new();
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.library_builder.needs_grid_review, "Needs grid review");
+            if ui.button("Review grids in these results…").clicked() {
+                let indices = self.library_browser_results();
+                if let Some(lib) = &self.library && let Some(track) = indices.first().and_then(|i| lib.tracks.get(*i)) {
+                    self.preparer.grid.select(&self.root, track, indices.iter().map(|i| lib.tracks[*i].path.clone()).collect());
+                }
+            }
+            ui.menu_button("Review playlist grids…", |ui| {
+                for (_, playlist) in &self.dj_browser.playlists {
+                    if ui.button(&playlist.name).clicked() {
+                        if let Some(lib) = &self.library && let Some(track) = playlist.tracks.iter().find_map(|p| lib.tracks.iter().find(|t| &t.path == p)) {
+                            self.preparer.grid.select(&self.root, track, playlist.tracks.clone());
+                        }
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                for playlist in &self.run.settings.playlists {
+                    if ui.button(format!("{} · Smart", playlist.name)).clicked() {
+                        if let Some(lib) = &self.library {
+                            let batch: Vec<_> = lib.tracks.iter().filter(|t| amp_core::show::eligible(playlist, t)).collect();
+                            if let Some(track) = batch.first() { self.preparer.grid.select(&self.root, track, batch.iter().map(|t| t.path.clone()).collect()); }
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
         let mut filtered = self.library_browser_results();
         let checked = self.checked_library_indices().len();
         ui.horizontal_wrapped(|ui| {
@@ -271,7 +305,7 @@ impl Player {
                     let title_width = (row_width*0.29).max(190.);
                     ui.horizontal(|ui| {
                         ui.add_sized([28.,20.],egui::Label::new("✓"));
-                        for (key,label,w) in [("title","Title",title_width),("artist","Artist",155.),("album","Album / Genre",180.),("length","Length / BPM / Key",155.)] { crate::track_sort::button(ui,"library-picker",key,label,w); }
+                        for (key,label,w) in [("title","Title",title_width),("artist","Artist",155.),("album","Album / Genre",180.),("length","Length / BPM / Key / Grid",155.)] { crate::track_sort::button(ui,"library-picker",key,label,w); }
                     });
                     if let Some(lib)=&self.library {
                         let order=crate::track_sort::rows(ui.ctx(),"library-picker",self.library_generation,lib,&filtered);
@@ -295,7 +329,7 @@ impl Player {
                                 if row.double_clicked() { if editing { preview=Some(index); } else { play=Some(index); } }
                                 ui.add_sized([155.,44.],egui::Label::new(track_columns::cell(track,"artist")).truncate());
                                 ui.add_sized([180.,44.],egui::Label::new(format!("{}\n{}",track_columns::cell(track,"album"),track_columns::cell(track,"genre"))).truncate());
-                                ui.add_sized([155.,44.],egui::Label::new(format!("{} · {} · {}",track_columns::cell(track,"length"),track_columns::cell(track,"bpm"),track_columns::cell(track,"key"))).truncate());
+                                ui.add_sized([155.,44.],egui::Label::new(format!("{} · {} · {}\nGrid: {}",track_columns::cell(track,"length"),track_columns::cell(track,"bpm"),track_columns::cell(track,"key"),amp_core::grid_review::status(&track.preparation).label())).truncate());
                                 if ui.button("Preview").clicked() { preview=Some(index); }
                             });
                         }}

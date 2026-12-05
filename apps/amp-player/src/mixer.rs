@@ -78,6 +78,9 @@ pub struct Controls {
     intent_identity: u64,
     pub(crate) output_gate: Arc<crate::output_admission::Gate>,
     pub broadcast_player_only: AtomicBool,
+    pub grid_click: AtomicBool,
+    pub grid_click_bpm: AtomicU64,
+    pub grid_click_anchor: AtomicU64,
     pub pair: [AtomicU32; 2],
     pub master_bpm: AtomicU32,
     clock_origin_frame: AtomicU64,
@@ -97,6 +100,7 @@ pub struct Controls {
     pub intent_generation: [AtomicU64; 6],
     pub level_fading: AtomicBool,
     pub fade_progress: AtomicU32,
+    pub fade_started: AtomicBool,
     pub play: [AtomicBool; 6],
     pub loaded: [AtomicBool; 6],
     pub ready: [AtomicBool; 6],
@@ -201,6 +205,9 @@ impl Default for Controls {
         Self {
             output_gate: crate::output_admission::current(),
             broadcast_player_only: AtomicBool::new(false),
+            grid_click: AtomicBool::new(false),
+            grid_click_bpm: AtomicU64::new(120f64.to_bits()),
+            grid_click_anchor: AtomicU64::new(0),
             pair: [AtomicU32::new(0), AtomicU32::new(1)],
             key_lock: std::array::from_fn(|_| AtomicBool::new(false)),
             key_lock_available: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -221,6 +228,7 @@ impl Default for Controls {
             intent_generation: std::array::from_fn(|_| AtomicU64::new(0)),
             level_fading: AtomicBool::new(false),
             fade_progress: atom(0.),
+            fade_started: AtomicBool::new(false),
             play: std::array::from_fn(|_| AtomicBool::new(false)),
             loaded: std::array::from_fn(|_| AtomicBool::new(false)),
             ready: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -732,6 +740,7 @@ impl Mixer {
                     });
                     set(&self.controls.fade_progress, 0.);
                     self.controls.fading.store(true, Relaxed);
+                    self.controls.fade_started.store(false, Relaxed);
                 }
                 Command::Mashup {
                     to,
@@ -758,6 +767,7 @@ impl Mixer {
                     set(&self.controls.fade_progress, 0.);
                     self.controls.fading.store(true, Relaxed);
                     self.controls.mashup_active.store(true, Relaxed);
+                    self.controls.fade_started.store(false, Relaxed);
                 }
                 Command::ScheduledFade {
                     to,
@@ -765,6 +775,7 @@ impl Mixer {
                     grid,
                     at,
                 } => {
+                    self.controls.fade_started.store(false, Relaxed);
                     set(&self.controls.fade_progress, 0.);
                     self.fade = Some(Fade {
                         handoff_mode: std::mem::take(&mut self.pending_handoff),
@@ -863,6 +874,7 @@ impl Mixer {
                     self.controls.fading.store(false, Relaxed);
                 }
                 Command::Fade { to, seconds } => {
+                    self.controls.fade_started.store(false, Relaxed);
                     set(&self.controls.fade_progress, 0.);
                     self.fade = Some(Fade {
                         handoff_mode: std::mem::take(&mut self.pending_handoff),
@@ -1212,6 +1224,7 @@ impl Mixer {
                 if !fade.started && due && c.ready[fade.incoming].load(Relaxed) {
                     c.play[fade.incoming].store(true, Relaxed);
                     fade.started = true;
+                    c.fade_started.store(true, Relaxed);
                     let bpm = get(&c.bpm[outgoing]) as f64;
                     let rate = c.effective_rate(outgoing) as f64;
                     if bpm > 0. && rate > 0. {
@@ -1622,6 +1635,18 @@ impl Mixer {
                         c.scratching[d].load(Relaxed)
                             || scratch_read.is_some_and(|(deck, _)| deck == d),
                     );
+                }
+                if d == 0 && c.grid_click.load(Relaxed) {
+                    let seconds = source.position / self.rate as f64
+                        + f64::from_bits(c.source_origin[d].load(Relaxed));
+                    let click = amp_core::grid_review::click(
+                        seconds,
+                        f64::from_bits(c.grid_click_bpm.load(Relaxed)),
+                        f64::from_bits(c.grid_click_anchor.load(Relaxed)),
+                    );
+                    for sample in &mut frame {
+                        *sample += click;
+                    }
                 }
                 v.gain += (get(&c.gain[d]).clamp(0., 1.) - v.gain) * 0.004;
                 v.trim += (trims[d] - v.trim) * 0.004;
@@ -2751,6 +2776,15 @@ impl Engine {
     pub fn channel_level(&self, d: usize) -> f32 {
         get(&self.controls.gain[d])
     }
+    /// Applied normalization, trim and channel volume before crossfader/master.
+    pub fn deck_gain_db(&self, deck: usize) -> Option<f64> {
+        let gain = get(self.controls.gain.get(deck)?) as f64;
+        (gain > 0.).then(|| {
+            20. * gain.log10()
+                + get(&self.controls.trim_db[deck]) as f64
+                + get(&self.controls.auto_gain_db[deck]) as f64
+        })
+    }
     pub fn level_fade(
         &self,
         slot: usize,
@@ -3161,12 +3195,12 @@ impl Engine {
             grid,
         })
     }
-    pub fn scratch_crossfade(
+    pub fn scratch_plan(
         &self,
         seconds: f32,
         mut grid: crate::mix_schedule::Grid,
         beat: f32,
-    ) -> Result<(), String> {
+    ) -> Result<crate::mix_schedule::Grid, String> {
         let incoming = self.controls.pair_indices()[usize::from(self.fader() < 0.5)];
         let outgoing = self.controls.other(incoming);
         if !seconds.is_finite()
@@ -3210,13 +3244,24 @@ impl Engine {
         {
             return Err("Not enough audio for a scratch-in".into());
         }
+        Ok(grid)
+    }
+    pub fn scratch_crossfade(
+        &self,
+        seconds: f32,
+        grid: crate::mix_schedule::Grid,
+        beat: f32,
+    ) -> Result<(), String> {
+        let grid = self.scratch_plan(seconds, grid, beat)?;
+        let incoming = self.controls.pair_indices()[usize::from(self.fader() < 0.5)];
         self.send(Command::ScratchFade {
             to: (incoming % 2) as f32,
-            seconds,
+            seconds: seconds.min(beat),
             beat,
             grid,
         })
     }
+
     pub fn scheduled_crossfade(
         &self,
         seconds: f32,
@@ -3363,6 +3408,29 @@ fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 mod tests {
     use super::*;
     #[test]
+    fn grid_review_click_is_sample_clocked_and_silent_when_paused_or_disabled() {
+        let run = |enabled: bool, playing: bool, block: usize| {
+            let controls = Arc::new(Controls::default());
+            controls.grid_click.store(enabled, Relaxed);
+            controls.grid_click_bpm.store(120f64.to_bits(), Relaxed);
+            let (tx, rx) = mpsc::sync_channel(32);
+            let mut mixer = Mixer::new(8000, rx, controls);
+            tx.send(Command::Load(0, source(0., 16000), playing, 1))
+                .unwrap();
+            let mut result = Vec::new();
+            for _ in 0..8000 / block {
+                mixer.render(block, |_, f| result.push(f));
+            }
+            result
+        };
+        let one = run(true, true, 1);
+        assert!(one.iter().any(|f| f[0].abs() > 0.01));
+        assert_eq!(one, run(true, true, 100));
+        for frames in [run(false, true, 100), run(true, false, 100)] {
+            assert!(frames.iter().all(|f| *f == [0.; 2]));
+        }
+    }
+    #[test]
     fn buildup_handoff_reaches_the_new_drop_on_the_audio_clock() {
         let c = Arc::new(Controls::default());
         let (tx, rx) = mpsc::sync_channel(32);
@@ -3384,7 +3452,11 @@ mod tests {
             },
         })
         .unwrap();
-        mixer.render(8999, |_, _| {});
+        mixer.render(999, |_, _| {});
+        assert!(c.fading.load(Relaxed));
+        assert!(!c.fade_started.load(Relaxed));
+        mixer.render(8000, |_, _| {});
+        assert!(c.fade_started.load(Relaxed));
         assert!(c.fading.load(Relaxed));
         assert!(c.play[0].load(Relaxed));
         mixer.render(3, |_, _| {});

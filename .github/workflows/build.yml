@@ -75,7 +75,9 @@ jobs:
         with:
           node-version: '20'
       - name: Verify Studio browser session flow
-        run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs
+        run: node --test apps/amp-cast/web/studio-session.test.cjs apps/amp-cast/web/studio-playlists.test.cjs apps/amp-cast/web/dj-requests.test.cjs tools/test-remote-web.cjs tools/test-request-web.cjs
+      - name: Verify Remote mix feedback
+        run: node --test tools/test_remote_mix_report.cjs
       - name: Validate open third-party module contract
         run: cargo run -p amp-plugin --bin amp-plugin-conformance -- plugins/amp-community-tuner/plugin.json
       - run: cargo fmt --all --check
@@ -132,6 +134,7 @@ jobs:
           done
           pactl info
           cargo test -p amp-player --bin amp-player dj_logic::tests::regular_playlist_automatic_preload_shuffle_cancel_and_handoff --locked -- --ignored --exact --test-threads=1 --nocapture
+          cargo test -p amp-player --bin amp-player dj_logic::tests::ten_ungridded_auto_handoffs_apply_time_effects_and_record_grid_skips --locked -- --ignored --exact --test-threads=1 --nocapture
           cargo test -p amp-player --bin amp-player dj_logic::tests::dislike_regular_skips_immediately_and_persists_membership --locked -- --ignored --exact --test-threads=1 --nocapture
           cargo test -p amp-player --bin amp-player dj_logic::tests::smart_cycle_only_consumes_audible_loads_not_cancelled_preloads --locked -- --ignored --exact --test-threads=1
           cargo test -p amp-player --bin amp-player deck_rack::cards::tests::actual_live_button_preserves_three_clocked_sources_and_manual_state --locked -- --ignored --exact --test-threads=1 --nocapture
@@ -145,6 +148,8 @@ jobs:
           python tests/sag65/generate_sag65_fixtures.py --out-dir target/sag65-fixtures
           cargo test -p amp-core -p amp-player -p amp-cast f10 --locked -- --ignored --nocapture --test-threads=1
           cargo test -p amp-core --test sag65_vectors --locked -- --nocapture --test-threads=1
+          cargo test -p amp-core --features analysis --test loudness_playback --locked -- --ignored --nocapture --test-threads=1
+          cargo test -p amp-player --bin amp-player f11_live_encoder --locked -- --ignored --nocapture --test-threads=1
       - name: Verify Smart station full playable cycle with generated real audio
         run: cargo test -p amp-cast --lib smart_cycle_station --locked -- --ignored --test-threads=1
       - name: Verify finite server Player queues with generated real audio
@@ -246,14 +251,14 @@ jobs:
           python tools/test_live_stems.py --module dist/addons/stems-live --requests 3 --max-pair-seconds 30
           python tools/verify_live_stem_player.py --module dist/addons/stems-live
       - name: Qualify the packaged CPU stem worker for the release
-        if: github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.ref, 'refs/tags/v')
+        if: github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.head_ref, 'release/rc') || startsWith(github.ref_name, 'release/rc') || startsWith(github.ref, 'refs/tags/v')
         timeout-minutes: 15
         shell: bash
         run: |
           python -m unittest discover -s tools -p test_verify_live_stem_player.py
           python tools/verify_live_stem_player.py --module dist/addons/stems-live --sustained-cpu --log-dir stem-qualification --export-test-binary
       - name: Upload sustained CPU stem evidence
-        if: ${{ always() && (github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.ref, 'refs/tags/v')) }}
+        if: ${{ always() && (github.head_ref == 'release/thanksgiving-20261126' || github.ref_name == 'release/thanksgiving-20261126' || startsWith(github.head_ref, 'release/rc') || startsWith(github.ref_name, 'release/rc') || startsWith(github.ref, 'refs/tags/v')) }}
         uses: actions/upload-artifact@v4
         with:
           name: stem-qualification-${{ runner.os }}-${{ github.sha }}

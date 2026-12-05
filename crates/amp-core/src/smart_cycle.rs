@@ -9,10 +9,15 @@ use std::collections::HashSet;
 pub struct SmartCycle {
     scope: String,
     played: HashSet<String>,
+    heard: HashSet<String>,
     failed: HashSet<String>,
     seed: u64,
+    last_scored: Vec<(f64, usize)>,
 }
 impl SmartCycle {
+    pub fn last_scored(&self) -> &[(f64, usize)] {
+        &self.last_scored
+    }
     fn bind(&mut self, library: &str, playlist: &str) {
         let scope = format!("{library}\0{playlist}");
         if self.scope != scope {
@@ -26,6 +31,7 @@ impl SmartCycle {
     pub fn played(&mut self, library: &str, playlist: &str, track: &Track) {
         self.bind(library, playlist);
         self.played.insert(show::song_id(track));
+        self.heard.extend(crate::song_identity::keys(track));
     }
     pub fn failed(&mut self, library: &str, playlist: &str, track: &Track) {
         self.bind(library, playlist);
@@ -63,6 +69,7 @@ impl SmartCycle {
         context: show::RankingContext<'_>,
     ) -> Vec<usize> {
         self.bind(library, &p.id);
+        self.last_scored.clear();
         let known: HashSet<_> = tracks.iter().map(show::song_id).collect();
         self.played.retain(|id| known.contains(id));
         self.failed.retain(|id| known.contains(id));
@@ -75,26 +82,31 @@ impl SmartCycle {
         if pool.is_empty() {
             return vec![];
         }
-        if pool.is_subset(&self.played) {
+        if tracks
+            .iter()
+            .filter(|t| pool.contains(&show::song_id(t)))
+            .all(|t| {
+                crate::song_identity::keys(t)
+                    .iter()
+                    .any(|key| self.heard.contains(key))
+            })
+        {
             if p.fallback == show::Fallback::Stop {
                 return Vec::new();
             }
             self.played.clear();
+            self.heard.clear();
             self.seed = self.seed.wrapping_add(0x9e3779b97f4a7c15);
         }
         let mut rules = p.clone();
         rules.recent_repeat = 0;
         rules.excluded.extend(self.failed.iter().cloned());
         let mut ranked = show::ranked_candidates(&rules, tracks, current, &[], target, context);
-        ranked.retain(|(_, i)| !self.played.contains(&show::song_id(&tracks[*i])));
-        if ranked.is_empty()
-            && pool.len() == 1
-            && let Some(index) = tracks.iter().position(|t| {
-                pool.contains(&show::song_id(t)) && !self.played.contains(&show::song_id(t))
-            })
-        {
-            ranked.push((0., index));
-        }
+        ranked.retain(|(_, i)| {
+            !crate::song_identity::keys(&tracks[*i])
+                .iter()
+                .any(|key| self.heard.contains(key))
+        });
         // Randomize only equal-cost choices. A small library must not make an
         // energy/key/tempo mismatch beat the actual best candidate.
         let window = ranked.first().map_or(0, |(best, _)| {
@@ -111,6 +123,7 @@ impl SmartCycle {
             let bytes = hash.finalize();
             u64::from_le_bytes(bytes[..8].try_into().unwrap())
         });
+        self.last_scored = ranked.iter().take(12).copied().collect();
         ranked.into_iter().map(|(_, index)| index).collect()
     }
 }
@@ -121,6 +134,30 @@ fn entropy() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alternate_edits_do_not_prevent_a_completed_cycle_from_restarting() {
+        let mut songs = tracks(3);
+        for (i, title) in ["Song (Radio Edit)", "Song (Extended Mix)", "Other"]
+            .iter()
+            .enumerate()
+        {
+            songs[i]
+                .preparation
+                .extensions
+                .insert("artist".into(), serde_json::json!("Artist"));
+            songs[i]
+                .preparation
+                .extensions
+                .insert("title".into(), serde_json::json!(title));
+        }
+        let p = show::Settings::default().playlists.remove(0);
+        let mut cycle = SmartCycle::default();
+        cycle.played("l", &p.id, &songs[0]);
+        cycle.played("l", &p.id, &songs[2]);
+        let next = cycle.ranked("l", &p, &songs, Some(2), None, None);
+        assert!(!next.is_empty());
+        assert!(next.iter().all(|&i| i != 2));
+    }
     #[test]
     fn small_pool_keeps_energy_ranking_and_explicit_exit_context() {
         let mut songs = tracks(3);
@@ -258,9 +295,14 @@ mod tests {
                 "a repeated query must not restart a completed Stop cycle"
             );
             p.fallback = show::Fallback::RelaxRecent;
-            let next = cycle.ranked("l", &p, &tracks, current, None, None)[0];
+            let next = cycle.ranked("l", &p, &tracks, current, None, None);
             if count > 1 {
-                assert_ne!(Some(next), current);
+                assert_ne!(Some(next[0]), current);
+            } else {
+                assert!(
+                    next.is_empty(),
+                    "Relaxing recent history must never replay the current song"
+                );
             }
         }
     }
@@ -291,7 +333,7 @@ mod tests {
         assert!(cycle.ranked("l", &p, &[], None, None, None).is_empty());
         let one = tracks(1);
         for _ in 0..3 {
-            assert_eq!(cycle.ranked("l", &p, &one, Some(0), None, None), vec![0]);
+            assert!(cycle.ranked("l", &p, &one, Some(0), None, None).is_empty());
             cycle.played("l", &p.id, &one[0]);
         }
         let two = tracks(2);

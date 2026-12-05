@@ -517,20 +517,35 @@ pub(crate) fn ranked_candidates(
     let playing = context
         .preparation
         .or_else(|| current.and_then(|i| tracks.get(i)).map(|t| &t.preparation));
+    let recent_ids: std::collections::HashSet<_> =
+        recent.iter().rev().take(p.recent_repeat).collect();
+    let recent_keys: std::collections::HashSet<_> = tracks
+        .iter()
+        .filter(|t| recent_ids.contains(&song_id(t)))
+        .flat_map(crate::song_identity::keys)
+        .collect();
     let mut candidates: Vec<_> = tracks
         .iter()
         .enumerate()
-        .filter(|(i, t)| Some(*i) != current && eligible(p, t))
+        .filter(|(i, t)| {
+            Some(*i) != current
+                && eligible(p, t)
+                && !current
+                    .and_then(|i| tracks.get(i))
+                    .is_some_and(|out| crate::song_identity::same_song(out, t))
+                && !context
+                    .preparation
+                    .is_some_and(|out| crate::song_identity::matches_preparation(t, out))
+        })
         .collect();
     let fresh: Vec<_> = candidates
         .iter()
         .copied()
         .filter(|(_, t)| {
-            !recent
-                .iter()
-                .rev()
-                .take(p.recent_repeat)
-                .any(|id| *id == song_id(t))
+            !recent_ids.contains(&song_id(t))
+                && !crate::song_identity::keys(t)
+                    .iter()
+                    .any(|key| recent_keys.contains(key))
         })
         .collect();
     if !fresh.is_empty() {
@@ -665,6 +680,66 @@ impl Progression {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn repeat_track(path: &str, title: &str, hash: &str) -> Track {
+        let mut preparation = Preparation::default();
+        preparation
+            .extensions
+            .insert("artist".into(), serde_json::json!("Artist"));
+        preparation
+            .extensions
+            .insert("title".into(), serde_json::json!(title));
+        preparation
+            .extensions
+            .insert("audio_sha256".into(), serde_json::json!(hash));
+        Track {
+            path: path.into(),
+            title: title.into(),
+            preparation,
+        }
+    }
+    #[test]
+    fn playing_identity_is_never_relaxed_into_another_index_or_edit() {
+        let playlist = Settings::default().playlists.remove(0);
+        let tracks = vec![
+            repeat_track("one.mp3", "Song (Radio Edit)", &"a".repeat(64)),
+            repeat_track("one.mp3", "Song (Radio Edit)", &"a".repeat(64)),
+            repeat_track("copy.mp3", "Different metadata", &"a".repeat(64)),
+            repeat_track("edit.mp3", "Song (Extended Mix)", &"b".repeat(64)),
+        ];
+        assert_eq!(choose(&playlist, &tracks, Some(0), &[], None, 0), None);
+        assert_eq!(
+            choose_with_snapshot(
+                &playlist,
+                &tracks,
+                None,
+                &[],
+                None,
+                0,
+                Some(&tracks[0].preparation)
+            ),
+            None
+        );
+    }
+    #[test]
+    fn recent_identity_covers_another_edit_when_alternatives_exist() {
+        let playlist = Settings::default().playlists.remove(0);
+        let tracks = vec![
+            repeat_track("old.mp3", "Song (Radio Edit)", &"a".repeat(64)),
+            repeat_track("edit.mp3", "Song (Extended Mix)", &"b".repeat(64)),
+            repeat_track("next.mp3", "Another song", &"c".repeat(64)),
+        ];
+        assert_eq!(
+            ranked_with_snapshot(
+                &playlist,
+                &tracks,
+                Some(0),
+                &[song_id(&tracks[0])],
+                None,
+                None
+            ),
+            vec![2]
+        );
+    }
     #[test]
     fn f07_arcs_advance_only_on_completed_handoffs_and_legacy_defaults() {
         let legacy: EnergyPlan =

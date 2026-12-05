@@ -61,6 +61,10 @@ final class DjEngine {
     int fadeSeconds=3;
     private int mixOutgoing;
     private boolean mixing,closed;
+    final PhoneMixReportCapture mixReports;
+    private boolean mixReportStarted;
+    private String reportStyle;
+    private boolean reportAutomatic;
     private long notificationPauseAt;
     private final boolean[] notificationResume=new boolean[2];
     private int notificationFocus;
@@ -118,6 +122,9 @@ final class DjEngine {
     private JSONObject autoRules=new JSONObject();
     private boolean liveStyleOverride;
     private int plannedAuto=-1;
+    private DjLogic.Selection reportSelection;
+    private String reportSelectionOutgoing="";
+    private long reportSelectionRevision;
     String mixStyle(){String value=autoRules.optString("style","Steady");return value.equalsIgnoreCase("Hype")?"Hype":value.equalsIgnoreCase("Chill")?"Chill":"Steady";}
     /** Session-only controls: never edit the playlist or interrupt either live deck. */
     void mixStyle(String style){
@@ -145,28 +152,41 @@ final class DjEngine {
             if((!Double.isFinite(target)||target<0||target>1)&&rankingRules.optJSONObject("energy_progression")==null)
                 rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),(nextAuto+1)/(double)Math.max(1,autoQueue.size())));
         }catch(JSONException error){message="Upcoming mix settings could not be read.";return;}
-        MediaItem next=DjLogic.replacement(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList());
+        reportSelection=DjLogic.rank(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other));
+        reportSelectionOutgoing=decks[current].getCurrentMediaItem()==null?"":decks[current].getCurrentMediaItem().mediaId;reportSelectionRevision=styleRevision;
+        MediaItem next=reportSelection.item;
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
     }
-    private void prepareAutoDeck(int deck){
+    private boolean prepareAutoDeck(int deck){
+        int selected=-1;
+        for(int candidate=nextAuto;candidate<autoQueue.size();candidate++){
+            boolean conflict=false;
+            for(int other=0;other<decks.length;other++)if(other!=deck)conflict|=PhoneSongIdentity.same(autoQueue.get(candidate),decks[other].getCurrentMediaItem());
+            if(!conflict){selected=candidate;break;}
+        }
+        if(selected<0){auto=false;message="No distinct next song is available; current deck retained.";return false;}
+        if(selected!=nextAuto){MediaItem distinct=autoQueue.remove(selected);autoQueue.add(nextAuto,distinct);plannedAuto=-1;}
         MediaItem next=autoQueue.get(nextAuto),loaded=decks[deck].getCurrentMediaItem();
         if(!active(deck)&&(loaded==null||!next.mediaId.equals(loaded.mediaId)||loadedStyleRevision[deck]!=styleRevision))
             load(deck,next,DjLogic.entry(next,autoRules));
+        return true;
     }
     private boolean autoStreamed;
     String playlistName(){if(autoSource.isEmpty())return "";String name=autoRules.optString("name","").trim();JSONObject envelope=autoRules.optJSONObject("_sync_envelope");if(name.isEmpty()&&envelope!=null){JSONObject document=envelope.optJSONObject("document");if(document!=null)name=document.optString("name","").trim();}return name.isEmpty()?"Playlist":name;}
     boolean playlistStreamed(){return !autoSource.isEmpty()&&autoStreamed;}
     private final List<MediaItem> autoSource=new ArrayList<>();
     private final Deque<String> recentAuto=new ArrayDeque<>();
-    private void rememberAuto(MediaItem item){if(item==null)return;recentAuto.addLast(item.mediaId);while(recentAuto.size()>Math.max(1,autoRules.optInt("recent_repeat",5)))recentAuto.removeFirst();}
-    private boolean refillAuto(){if(!autoRules.optBoolean("smart")||autoRules.optString("fallback","relax_recent").equals("stop")||autoSource.isEmpty())return false;String current=decks[fader<.5?0:1].getCurrentMediaItem()==null?"":decks[fader<.5?0:1].getCurrentMediaItem().mediaId;List<MediaItem> next=DjLogic.repeatCandidates(autoSource,recentAuto,current,autoRules.optInt("recent_repeat",5));if(next.isEmpty())return false;autoQueue.clear();autoQueue.addAll(next);nextAuto=0;plannedAuto=-1;return true;}
+    private final Deque<MediaItem> recentAutoItems=new ArrayDeque<>();
+    private List<MediaItem> loadedAutoItems(int destination){List<MediaItem> result=new ArrayList<>();for(int n=0;n<decks.length;n++)if(n!=destination&&decks[n].getCurrentMediaItem()!=null)result.add(decks[n].getCurrentMediaItem());return result;}
+    private void rememberAuto(MediaItem item){if(item==null)return;recentAuto.addLast(item.mediaId);recentAutoItems.addLast(item);int limit=Math.max(1,autoRules.optInt("recent_repeat",5));while(recentAuto.size()>limit)recentAuto.removeFirst();while(recentAutoItems.size()>limit)recentAutoItems.removeFirst();}
+    private boolean refillAuto(){if(!autoRules.optBoolean("smart")||autoRules.optString("fallback","relax_recent").equals("stop")||autoSource.isEmpty())return false;int active=fader<.5?0:1;MediaItem current=decks[active].getCurrentMediaItem();List<MediaItem> next=PhoneSmartRules.repeatCandidates(autoSource,recentAutoItems,current,loadedAutoItems(1-active),autoRules.optInt("recent_repeat",5));if(next.isEmpty())return false;autoQueue.clear();autoQueue.addAll(next);nextAuto=0;plannedAuto=-1;return true;}
 
     private final Runnable autoTick=this::advanceAuto;
     float fader=0,master=.75f;
     int destination=0;
     String message="Load a song into A or B. Cue decks are independent.";
     DjEngine(PlaybackService service) {
-        context=service;prefs=service.getSharedPreferences("dj",Context.MODE_PRIVATE);fadeSeconds=Math.max(1,Math.min(30,prefs.getInt("fade-seconds",3)));
+        context=service;mixReports=new PhoneMixReportCapture(service);prefs=service.getSharedPreferences("dj",Context.MODE_PRIVATE);fadeSeconds=Math.max(1,Math.min(30,prefs.getInt("fade-seconds",3)));
         manager=(AudioManager)service.getSystemService(Context.AUDIO_SERVICE);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()).setOnAudioFocusChangeListener(change->{if(change<0&&PlaybackService.djOwnsOutput(this)){PlaybackService.suppressOwnedOutput(true);pauseAll();}},handler).build();
         for(int i=0;i<4;i++) {
@@ -242,15 +262,20 @@ final class DjEngine {
     static long cueIn(MediaItem item){return DjLogic.cueIn(item);}
     static long cueOut(MediaItem item,long duration){return DjLogic.cueOut(item,duration);}
     void fadeSeconds(int value){fadeSeconds=Math.max(1,Math.min(30,value));prefs.edit().putInt("fade-seconds",fadeSeconds).apply();}
-    void request(MediaItem item,int within){
-        if(within<1||within>5){message="Choose 1–5 songs.";return;}
-        if(autoQueue.isEmpty()){message="Load an Auto DJ playlist first.";return;}
-        if(requests.contains(item.mediaId)){message="That song is already requested.";return;}
+    List<MediaItem> requestItems(){return new ArrayList<>(autoSource);}
+    // Keep the existing add-on call signature; Remote needs an explicit result.
+    void request(MediaItem item,int within){requestChecked(item,within);}
+    boolean requestChecked(MediaItem item,int within){
+        if(within<1||within>5){message="Choose 1–5 songs.";return false;}
+        if(!PhoneSmartRules.matches(context,item,autoRules)){message="That song does not match this playlist's filters or is excluded.";return false;}
+        if(requests.contains(item.mediaId)){message="That song is already requested.";return false;}
         int slot=requests.size()+1+(mixing?1:0);
-        if(slot>within){message="That request window is full; wait for a song to play.";return;}
+        if(slot>within){message="That request window is full; wait for a song to play.";return false;}
+        if(autoQueue.isEmpty())nextAuto=0;
         for(int i=nextAuto;i<autoQueue.size();i++)if(autoQueue.get(i).mediaId.equals(item.mediaId)){autoQueue.remove(i);break;}
         autoQueue.add(Math.min(autoQueue.size(),nextAuto+requests.size()),item);requests.add(item.mediaId);plannedAuto=-1;
         message="Requested "+item.mediaMetadata.title+" within "+slot+" songs.";
+        return true;
     }
 
     String title(int deck){MediaItem item=decks[deck].getCurrentMediaItem();return item==null?"No track loaded":String.valueOf(item.mediaMetadata.title);}
@@ -269,7 +294,8 @@ final class DjEngine {
     void stop(int deck){cancelSectionLoop(deck);if(scratch!=null)scratch.invalidate(deck);if(deck<2)cancelMix();decks[deck].pause();decks[deck].seekTo(cueIn(decks[deck].getCurrentMediaItem()));}
     void seek(int deck,long value){if(scratch!=null)scratch.invalidate(deck);decks[deck].seekTo(Math.max(0,value));checkpoint();}
     void setFader(float value){int previousNotificationDeck=notificationDeck();boolean remoteChanged=remoteMaster!=master||remoteFader!=Math.max(0,Math.min(1,value));remoteMaster=master;remoteFader=Math.max(0,Math.min(1,value));if(Math.max(0,Math.min(1,value))!=fader)PlaybackService.phoneControlChanged();if(ownedSamples!=null)ownedSamples.master(master);fader=Math.max(0,Math.min(1,value));decks[0].setVolume((float)Math.cos(fader*Math.PI/2)*master);decks[1].setVolume((float)Math.sin(fader*Math.PI/2)*master);if(scratch!=null){scratch.gain(0,decks[0].getVolume());scratch.gain(1,decks[1].getVolume());}if(remoteChanged)PlaybackService.phoneStateChanged();if(previousNotificationDeck!=notificationDeck())PlaybackService.djNotificationChanged();}
-    void cancelMix(){mixing=false;handler.removeCallbacks(mixTick);}
+    void cancelMix(){if(mixing&&mixReportStarted)mixReports.end(decks[mixOutgoing].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),false);mixReportStarted=false;mixing=false;handler.removeCallbacks(mixTick);}
+    void flagLastMix(String reason){message=mixReports.flag(reason)?"Mix flag queued":mixReports.reports.ready()&&!mixReports.hasHistory()?"No mix has been recorded yet":mixReports.reports.status();}
     boolean mixing(){return mixing;}
     void mixNext(){
         if(scratch!=null&&scratch.any()){message="Release the vinyl before starting a mix.";return;}
@@ -278,13 +304,14 @@ final class DjEngine {
         if(auto){
             if(nextAuto>=autoQueue.size()&&!refillAuto()){message="No next song available in this playlist.";return;}
             planAuto(mixOutgoing,next);
-            prepareAutoDeck(next);
+            if(!prepareAutoDeck(next))return;
         }
         if(decks[next].getCurrentMediaItem()==null){message="Load the other deck before mixing.";return;}
         beginMixTo(mixOutgoing,next);
     }
     private void beginMixTo(int outgoing,int next){
-        mixOutgoing=outgoing;
+        if(auto&&PhoneSongIdentity.same(decks[outgoing].getCurrentMediaItem(),decks[next].getCurrentMediaItem())){message="Auto Mix skipped the same song; current deck retained.";return;}
+        mixOutgoing=outgoing;mixReportStarted=false;reportStyle=mixStyle();reportAutomatic=auto;
         if(auto)decks[next].setPlaybackParameters(new PlaybackParameters(DjLogic.tempoRatio(decks[mixOutgoing].getCurrentMediaItem(),decks[next].getCurrentMediaItem(),decks[mixOutgoing].getPlaybackParameters().speed),1));
         play(next);if(!active(next))return;mixFrom=fader;mixTo=next;mixStarted=0;mixWaitingSince=SystemClock.uptimeMillis();mixing=true;
         if(auto&&nextAuto<autoQueue.size()&&autoQueue.get(nextAuto).mediaId.equals(decks[next].getCurrentMediaItem().mediaId)){requests.remove(autoQueue.get(nextAuto).mediaId);rememberAuto(autoQueue.get(nextAuto));nextAuto++;}
@@ -296,7 +323,7 @@ final class DjEngine {
         int outgoing=fader<.5?0:1,other=1-outgoing;if(active(other)){message="The other main deck is already playing.";return false;}
         if(auto){mixNext();return mixing;}
         int queued=nextAuto;MediaItem current=decks[outgoing].getCurrentMediaItem();
-        while(queued<autoQueue.size()&&current!=null&&autoQueue.get(queued).mediaId.equals(current.mediaId))queued++;
+        while(queued<autoQueue.size()&&PhoneSongIdentity.same(autoQueue.get(queued),current))queued++;
         if(queued<autoQueue.size()){MediaItem next=autoQueue.get(queued);load(other,next,DjLogic.entry(next,autoRules));if(decks[other].getCurrentMediaItem()==null||!next.mediaId.equals(decks[other].getCurrentMediaItem().mediaId))return false;}
         else if(!autoQueue.isEmpty()||decks[other].getCurrentMediaItem()==null){message="No next song is available.";return false;}
         mixNext();if(mixing&&queued<autoQueue.size())nextAuto=queued+1;return mixing;
@@ -307,7 +334,8 @@ final class DjEngine {
         if(!decks[incoming].isPlaying()){if(decks[incoming].getPlayerError()!=null||decks[incoming].getPlaybackState()==Player.STATE_ENDED||SystemClock.uptimeMillis()-mixWaitingSince>15000){cancelMix();decks[incoming].pause();message="Could not prepare the next song; current deck retained.";}else handler.postDelayed(mixTick,30);return;}
         if(mixStarted==0){mixStarted=SystemClock.uptimeMillis();long incomingDuration=decks[incoming].getDuration(),outgoingRemaining=decks[mixOutgoing].getDuration()-decks[mixOutgoing].getCurrentPosition();mixDuration=(long)(SharedDjLogic.fade(fadeSeconds,outgoingRemaining>0?outgoingRemaining/1000.:Double.NaN)*1000);if(incomingDuration>0)mixDuration=Math.min(mixDuration,Math.max(250,incomingDuration-decks[incoming].getCurrentPosition()-100));if(outgoingRemaining>0)mixDuration=Math.min(mixDuration,Math.max(250,outgoingRemaining));}float progress=Math.min(1,(SystemClock.uptimeMillis()-mixStarted)/(float)mixDuration);
         setFader(mixFrom+(mixTo-mixFrom)*progress);
-        if(progress>=1){decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
+        if(!mixReportStarted&&decks[incoming].getVolume()>0&&progress>0){mixReportStarted=true;String error=mixReports.begin(decks[mixOutgoing].getCurrentMediaItem(),decks[incoming].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),decks[incoming].getCurrentPosition(),reportStyle,master,reportAutomatic,reportSelectionRevision==styleRevision&&decks[mixOutgoing].getCurrentMediaItem()!=null&&reportSelectionOutgoing.equals(decks[mixOutgoing].getCurrentMediaItem().mediaId)?reportSelection:null);if(error!=null)message=error;}
+        if(progress>=1){if(mixReportStarted)mixReports.end(decks[mixOutgoing].getCurrentMediaItem(),decks[mixOutgoing].getCurrentPosition(),true);mixReportStarted=false;decks[mixOutgoing].pause();mixing=false;message="Mix complete.";}else handler.postDelayed(mixTick,30);
     }
     void dislike(int deck){
         MediaItem item=decks[deck].getCurrentMediaItem();
@@ -325,8 +353,8 @@ final class DjEngine {
         if(!live||!active(other)){
             if(nextAuto>=autoQueue.size())refillAuto();
             List<MediaItem> pending=new ArrayList<>(autoQueue.subList(Math.min(nextAuto,autoQueue.size()),autoQueue.size()));
-            MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAuto);
-            if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList());
+            MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAutoItems,loadedAutoItems(target));
+            if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList(),loadedAutoItems(target));
             if(replacement==null){if(!live){pause(target);decks[target].clearMediaItems();checkpoint();}message="Removed from this playlist. No eligible replacement is available.";return;}
             int index=autoQueue.indexOf(replacement);autoQueue.remove(index);autoQueue.add(nextAuto,replacement);
             pause(target);load(target,replacement,DjLogic.entry(replacement,autoRules));
@@ -348,7 +376,7 @@ final class DjEngine {
         try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
         notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);
         liveStyleOverride=false;plannedAuto=-1;styleRevision++;
-        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
+        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();recentAutoItems.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
     }
     /** Explicit playlist playback, unlike staging a queue or loading a manual deck. */
     boolean startPlaylist(List<MediaItem> items,JSONObject rules){
@@ -377,7 +405,7 @@ final class DjEngine {
             if(sectionLoops[current]!=null){handler.postDelayed(autoTick,200);return;}
             if(nextAuto>=autoQueue.size()&&!refillAuto()){if(!active(current)){auto=false;message="Playlist finished.";}else handler.postDelayed(autoTick,200);return;}
             planAuto(current,other);
-            prepareAutoDeck(other);
+            if(!prepareAutoDeck(other))return;
             long duration=PhoneMixSections.exit(preparation(decks[current].getCurrentMediaItem()),autoRules,loadedEntry[current],cueOut(decks[current].getCurrentMediaItem(),decks[current].getDuration()),fadeSeconds*decks[current].getPlaybackParameters().speed);if(duration>0&&duration-decks[current].getCurrentPosition()<=fadeSeconds*1000L*decks[current].getPlaybackParameters().speed){mixNext();}
             else if(decks[current].getPlaybackState()==Player.STATE_ENDED){mixNext();}
         }
@@ -441,5 +469,5 @@ final class DjEngine {
     void releaseScratches(){if(scratch!=null)scratch.releaseAll();}
     long scratchPosition(int deck){return scratch==null?decks[deck].getCurrentPosition():scratch.position(deck);}
     void checkpoint(){SharedPreferences.Editor edit=prefs.edit();for(int i=0;i<4;i++){MediaItem item=decks[i].getCurrentMediaItem();if(item!=null&&item.localConfiguration!=null)edit.putString("prepared-uri-"+i,item.localConfiguration.uri.toString()).putString("prepared-title-"+i,String.valueOf(item.mediaMetadata.title)).putString("prepared-id-"+i,item.mediaId).putLong("prepared-position-"+i,decks[i].getCurrentPosition()).putString("prepared-metadata-"+i,preparation(item).toString());else edit.remove("prepared-uri-"+i).remove("prepared-title-"+i).remove("prepared-id-"+i).remove("prepared-position-"+i);}edit.apply();}
-    void close(PlaybackService service){closed=true;for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();}
+    void close(PlaybackService service){closed=true;for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();mixReports.close();}
 }

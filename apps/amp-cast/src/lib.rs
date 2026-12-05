@@ -19,10 +19,12 @@ mod radio;
 mod recovery;
 mod server_output;
 pub mod sharing;
+mod song_requests;
 pub mod startup_catalog;
 mod station_control;
 mod status_events;
 pub mod studio;
+mod transition_reports;
 pub mod updater;
 use amp_core::{Library, Track};
 use axum::{
@@ -85,6 +87,7 @@ pub struct Cast {
     server_id: String,
     library_id: Option<String>,
     pub config_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
+    reports: Arc<transition_reports::Reports>,
     station_id: String,
     station_name: String,
     pub analysis: Arc<analysis_worker::Worker>,
@@ -99,6 +102,7 @@ pub struct Cast {
     hls: Arc<hls::Hls>,
     selection: Arc<status_events::Tracked<Option<serde_json::Value>>>,
     mix: Arc<status_events::Tracked<station_control::MixSettings>>,
+    requests: Arc<status_events::Tracked<song_requests::Queue>>,
 }
 impl Cast {
     pub fn new(root: PathBuf, library: Library, password: Option<String>) -> Arc<Self> {
@@ -142,6 +146,8 @@ impl Cast {
     ) -> Arc<Self> {
         let (audio, _) = broadcast::channel(256);
         let status_events = status_events::Hub::new();
+        let config_dir = Arc::new(std::sync::Mutex::new(None));
+        let reports = transition_reports::Reports::new(config_dir.clone(), status_events.clone());
         let cast = Arc::new(Self {
             status_events: status_events.clone(),
             updater: Arc::new(Default::default()),
@@ -159,7 +165,8 @@ impl Cast {
                 status_events::Topic::Status,
             )),
             library_id,
-            config_dir: Arc::new(std::sync::Mutex::new(None)),
+            config_dir,
+            reports,
             server_id,
             station_id,
             station_name,
@@ -175,6 +182,11 @@ impl Cast {
             hls: Arc::new(Default::default()),
             selection: Arc::new(status_events::Tracked::new(
                 None,
+                &status_events,
+                status_events::Topic::Status,
+            )),
+            requests: Arc::new(status_events::Tracked::new(
+                Default::default(),
                 &status_events,
                 status_events::Topic::Status,
             )),
@@ -255,6 +267,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(updater::routes())
         .merge(playlist_sync::routes())
         .merge(player_control::routes())
+        .merge(transition_reports::routes())
         .merge(google_cast::routes())
         .merge(casting::routes())
         .route(
@@ -297,6 +310,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(hls::routes())
         .merge(knowledge::routes())
         .merge(station_control::routes())
+        .merge(song_requests::routes())
         .route("/api/status", get(status))
         .merge(status_events::routes())
         .route(
@@ -331,7 +345,7 @@ async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
             .pause_for_radio
             .load(std::sync::atomic::Ordering::Relaxed);
     Json(
-        serde_json::json!({"server_role":"library_server","casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"full_web_ui":1,"status_events":1,"library_events":1,"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
+        serde_json::json!({"server_role":"library_server","mix_report":cast.reports.snapshot(),"casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"mix_reports":1,"full_web_ui":1,"status_events":1,"library_events":1,"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"song_requests":1,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
     )
 }
 async fn pause_analysis(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {

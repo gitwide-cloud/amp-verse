@@ -71,8 +71,14 @@ pub fn exit(p: &Preparation, style: Style, pace: Pace, duration: f64, fade: f64)
     {
         return cue.seconds;
     }
+    // Balanced keeps a substantial listening passage before an automatic lull.
+    // Explicit saved exit cues above still take precedence.
+    let balanced_minimum = ((end - p.cue_in) * 0.70).min(150.);
     if style == Style::Hype
-        && let Some(lull) = crate::hype_sections::exit(p, fade).filter(|at| *at <= end)
+        && let Some(lull) = crate::hype_sections::exit(p, fade).filter(|at| {
+            *at <= end
+                && (pace != Pace::Balanced || *at - fade.max(0.) >= p.cue_in + balanced_minimum)
+        })
     {
         return lull;
     }
@@ -94,10 +100,18 @@ pub fn exit(p: &Preparation, style: Style, pace: Pace, duration: f64, fade: f64)
     let budget = match (pace, style) {
         (Pace::Quick, Style::Hype) => 60.,
         (Pace::Quick, _) => 90.,
-        (_, Style::Hype) => 100.,
-        (_, Style::Steady) => 130.,
-        (_, Style::Chill) => 180.,
+        (_, Style::Hype) => ((end - p.cue_in) * 0.70).clamp(150., 210.),
+        (_, Style::Steady) => ((end - p.cue_in) * 0.75).clamp(180., 240.),
+        (_, Style::Chill) => ((end - p.cue_in) * 0.80).clamp(210., 300.),
     };
+    if pace == Pace::Balanced {
+        // A distant early section boundary must not override the listening
+        // budget merely because it has a higher candidate priority.
+        first = first.max(p.cue_in + budget - phrase.unwrap_or(12.));
+        if first + 8. >= end {
+            return end;
+        }
+    }
     let desired = (p.cue_in + budget).max(first).min(end - 8.);
     let last = (desired + phrase.unwrap_or(12.)).min(end - 4.);
     let mut candidates = Vec::new();
@@ -153,10 +167,39 @@ mod tests {
         let saved = p.clone();
         let balanced = exit(&p, Style::Steady, Pace::Balanced, 300., 3.);
         let quick = exit(&p, Style::Hype, Pace::Quick, 300., 3.);
-        assert!(quick >= 120. && balanced < 200.);
+        assert!(quick >= 120. && (210. ..250.).contains(&balanced));
         assert_eq!(balanced % 16., 0.);
         assert_eq!(p, saved);
         assert_eq!(exit(&p, Style::Hype, Pace::Full, 300., 3.), 300.);
+    }
+    #[test]
+    fn balanced_plays_more_of_each_song_for_every_style() {
+        let p = Preparation::default();
+        for style in [Style::Hype, Style::Steady, Style::Chill] {
+            let quick = exit(&p, style, Pace::Quick, 300., 5.);
+            let balanced = exit(&p, style, Pace::Balanced, 300., 5.);
+            assert!(balanced >= 200. && balanced > quick);
+            assert!(balanced < 300.);
+            assert!(exit(&p, style, Pace::Balanced, 120., 5.) >= 112.);
+            assert_eq!(exit(&p, style, Pace::Full, 300., 5.), 300.);
+        }
+    }
+    #[test]
+    fn balanced_does_not_choose_an_early_section_over_its_listening_window() {
+        let mut p = Preparation::default();
+        p.manual_cues.push(crate::preparation::Cue {
+            id: "early-section".into(),
+            seconds: 80.,
+            kind: "section_end".into(),
+            ..Default::default()
+        });
+        let saved = p.clone();
+        assert!(exit(&p, Style::Steady, Pace::Balanced, 300., 5.) >= 210.);
+        // A deliberately saved mix-out still wins over the automatic budget.
+        p.manual_cues[0].kind = "mix_out".into();
+        assert_eq!(exit(&p, Style::Steady, Pace::Balanced, 300., 5.), 80.);
+        p.manual_cues[0].kind = "section_end".into();
+        assert_eq!(p, saved);
     }
     #[test]
     fn manual_mix_out_and_short_tracks_are_respected() {
