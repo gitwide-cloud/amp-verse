@@ -133,6 +133,10 @@ mod codec_acceptance {
                     .unwrap();
             }
             let source = Source {
+                normalization_gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+                normalization: None,
+                normalization_controls: None,
+                _probe_cancel: None,
                 key_lock: None,
                 ring: consumer,
                 duration: Arc::new(AtomicU64::new((pcm.len() / 2) as u64)),

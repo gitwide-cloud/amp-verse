@@ -14,6 +14,7 @@ struct Decoded {
     preparation: Preparation,
     rate: f64,
     candidates: Vec<amp_core::transition_report::Candidate>,
+    normalization: amp_core::loudness::probe::Decision,
 }
 struct AbortTask<T>(tokio::task::JoinHandle<T>);
 impl<T> Drop for AbortTask<T> {
@@ -95,6 +96,12 @@ async fn decode(
     {
         preparation.cue_out = Some(lull);
     }
+    let normalization = amp_core::loudness::probe::prepare(
+        &path,
+        &preparation,
+        amp_core::loudness::DEFAULT_TARGET_LUFS,
+    )
+    .await?;
     let temp = tempfile::NamedTempFile::new()
         .map_err(|e| e.to_string())?
         .into_temp_path();
@@ -113,10 +120,7 @@ async fn decode(
         .arg("-i")
         .arg(&path)
         .args(["-vn", "-ac", "2", "-ar", "44100", "-af"])
-        .arg(format!(
-            "atempo={rate},volume={}dB",
-            amp_core::loudness::auto_gain_db(&preparation)
-        ))
+        .arg(format!("atempo={rate},volume={}dB", normalization.gain_db))
         .args(["-f", "f32le"])
         .arg(temp.as_os_str());
     let result = tokio::process::Command::from(command)
@@ -145,6 +149,7 @@ async fn decode(
         return Err(format!("No audio in {}", track.title));
     }
     Ok(Decoded {
+        normalization,
         file,
         _temp: temp,
         frames,
@@ -847,7 +852,10 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             style: format!("{:?}", profile.as_ref().map_or(Style::Steady, |p| p.style))
                 .to_lowercase(),
             technique: Some("crossfade".into()),
-            technique_reason: "Server PCM crossfade; no deck effect was applied".into(),
+            technique_reason: format!(
+                "Server PCM crossfade; no deck effect was applied. Outgoing: {}; incoming: {}",
+                current.normalization.basis, next.normalization.basis
+            ),
             skipped_techniques: Vec::new(),
             target_energy: if next.index == next_index {
                 selection_target.or(target)
@@ -861,12 +869,8 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             ),
             exit_seconds: Some(exit_start),
             entry_seconds: next.preparation.cue_in,
-            outgoing_gain_db: Some(f64::from(amp_core::loudness::auto_gain_db(
-                &current.preparation,
-            ))),
-            incoming_gain_db: Some(f64::from(amp_core::loudness::auto_gain_db(
-                &next.preparation,
-            ))),
+            outgoing_gain_db: Some(f64::from(current.normalization.gain_db)),
+            incoming_gain_db: Some(f64::from(next.normalization.gain_db)),
             candidates: next.candidates.clone(),
             selection_reason: if profile.is_none() {
                 "Next playable song in the requested station order"

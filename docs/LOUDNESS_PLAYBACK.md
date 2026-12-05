@@ -43,8 +43,15 @@ Windows and Linux. Generated tones do not establish musical quality on real song
 
 ## Remaining before Task 24 is complete
 
-- A bounded, cancellable on-load measurement for unprepared songs, with visible
-  failure handling; no synchronous measuring on the UI or audio callback.
+- Native unprepared-song measurement is now implemented: at most three 10-second
+  excerpts, an eight-second overall deadline, and child-process cancellation when
+  the source is replaced or cleared. It remains session-only. A pending source
+  cannot consume PCM; its owned gain is adopted before reporting ready, and an old
+  worker cannot change a replacement deck. Server decode uses the same decision.
+  Invalid metadata and measurement failures remain errors. This portion passed
+  six core tests, the actual FFmpeg silent-intro fixture, 57 mixer tests, 144 server
+  tests, and strict native Clippy locally. Cross-platform qualification of this
+  follow-up and UI failure presentation remain required.
 - Android gain/limiter parity on both local and owned casting output, including
   scratch and source-clock/latency acceptance.
 - One user-facing target setting carried consistently through playback and sync.
