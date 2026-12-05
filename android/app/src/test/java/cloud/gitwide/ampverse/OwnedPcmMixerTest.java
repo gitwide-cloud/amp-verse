@@ -406,4 +406,15 @@ public final class OwnedPcmMixerTest {
     org.junit.Assert.assertEquals(0, voice.writeFloat(new float[]{1f,1f},0,1,generation));
     org.junit.Assert.assertEquals(0,mixer.clippedSamples());
   }
+  @org.junit.Test
+  public void invalidFloatSamplesCannotPoisonOtherVoices() {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    OwnedPcmMixer.Voice invalid = mixer.voice(OwnedPcmMixer.Source.PLAYER, 4);
+    OwnedPcmMixer.Voice valid = mixer.voice(OwnedPcmMixer.Source.PLAYER, 4);
+    invalid.play(); valid.play(); invalid.gain(0);
+    invalid.writeFloat(new float[]{Float.MAX_VALUE, -Float.MAX_VALUE,Float.NaN,Float.POSITIVE_INFINITY},0,2,invalid.generation());
+    valid.write(new short[]{123,456,789,1000},0,2,valid.generation());
+    short[] output = new short[4]; mixer.render(output,2);
+    org.junit.Assert.assertArrayEquals(new short[]{123,456,789,1000},output);
+  }
 }

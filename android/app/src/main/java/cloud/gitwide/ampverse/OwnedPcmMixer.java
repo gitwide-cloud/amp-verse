@@ -261,12 +261,17 @@ final class OwnedPcmMixer {
       for (int i = 0; i < accepted; i++) {
         int at = (int) ((write + i) % capacity) * 2;
         float left = input[(offsetFrames + i) * 2], right = input[(offsetFrames + i) * 2 + 1];
-        b.pcm[at] = Float.isFinite(left) ? left * 32768f : 0;
-        b.pcm[at + 1] = Float.isFinite(right) ? right * 32768f : 0;
+        b.pcm[at] = sampleUnits(left);
+        b.pcm[at + 1] = sampleUnits(right);
       }
       if (closed || buffer != b) return 0;
       b.write = write + accepted;
       return accepted;
+    }
+
+    private static float sampleUnits(float normalized) {
+      float scaled = normalized * 32768f;
+      return Float.isFinite(scaled) ? scaled : 0;
     }
 
     /** Control/decoder operation: a retired decoder cannot publish into the new ring. */
