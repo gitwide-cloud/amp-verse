@@ -276,4 +276,58 @@ public final class OwnedMediaAudioSinkTest {
     }
     sink.release();
   }
+  @Test
+  public void dspHeadroomReachesMasterBeforeFinalQuantization() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out, OwnedPcmMixer.Source.PLAYER, true);
+    float previous = AudioDsp.playerEnvelope;
+    try {
+      AudioDsp.playerEnvelope = 2f;
+      sink.configure(format(48000, 2), 0, null);
+      sink.setVolume(.25f);
+      sink.play();
+      ByteBuffer data = ByteBuffer.allocate(480 * 4).order(ByteOrder.LITTLE_ENDIAN);
+      while(data.hasRemaining())data.putShort((short)20000);
+      data.flip();
+      assertTrue(sink.handleBuffer(data, 1000000, 1));
+      short[] rendered = out.render(480, true);
+      for(short sample:rendered)assertEquals(10000,sample);
+      assertEquals(0,out.bus.clippedSamples());
+      assertEquals(1010000,sink.getCurrentPositionUs(false));
+    } finally {
+      AudioDsp.playerEnvelope = previous;
+      sink.release();
+    }
+  }
+  @Test
+  public void changingStreamGainWaitsForOldAudioAndUnknownResetsIt() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("old",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    assertTrue(sink.handleBuffer(pcm(480,2),1000000,1));
+    sink.bindStream(new StreamLoudness("new",null));
+    ByteBuffer next = pcm(480,2);
+    assertFalse(sink.handleBuffer(next,2000000,1));
+    assertEquals(0,next.position());
+    short[] old = out.render(480,true);
+    for(short sample:old)assertEquals(1995,sample);
+    assertTrue(sink.handleBuffer(next,2000000,1));
+    for(short sample:out.render(480,true))assertEquals(1000,sample);
+    assertEquals(2010000,sink.getCurrentPositionUs(false));
+    sink.release();
+  }
+
+  @Test
+  public void seekRetainsCurrentStreamGainButDropsUncommittedNextGain() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("playing",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    sink.handleBuffer(pcm(480,2),1000000,1);
+    sink.bindStream(new StreamLoudness("not-started",-6.0));sink.flush();
+    sink.handleBuffer(pcm(480,2),5000000,1);
+    for(short sample:out.render(480,true))assertEquals(1995,sample);
+    sink.release();
+  }
 }

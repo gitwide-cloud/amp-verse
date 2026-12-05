@@ -250,6 +250,30 @@ final class OwnedPcmMixer {
       return accepted;
     }
 
+    /** Normalized floating PCM retains headroom until the common master output. */
+    int writeFloat(float[] input, int offsetFrames, int frames, long generation) {
+      if (offsetFrames < 0 || frames < 0 || ((long) offsetFrames + frames) * 2 > input.length)
+        throw new IllegalArgumentException("Invalid PCM range");
+      Buffer b = buffer;
+      if (closed || generation != b.generation || b.ended) return 0;
+      long write = b.write, read = b.read;
+      int accepted = (int) Math.min(frames, capacity - (write - read));
+      for (int i = 0; i < accepted; i++) {
+        int at = (int) ((write + i) % capacity) * 2;
+        float left = input[(offsetFrames + i) * 2], right = input[(offsetFrames + i) * 2 + 1];
+        b.pcm[at] = sampleUnits(left);
+        b.pcm[at + 1] = sampleUnits(right);
+      }
+      if (closed || buffer != b) return 0;
+      b.write = write + accepted;
+      return accepted;
+    }
+
+    private static float sampleUnits(float normalized) {
+      float scaled = normalized * 32768f;
+      return Float.isFinite(scaled) ? scaled : 0;
+    }
+
     /** Control/decoder operation: a retired decoder cannot publish into the new ring. */
     synchronized long flush() {
       long next = epoch.incrementAndGet();
@@ -295,7 +319,7 @@ final class OwnedPcmMixer {
   private static final class Buffer {
     final int capacity;
     final long generation;
-    final short[] pcm;
+    final float[] pcm;
     volatile long read, write, lastOutputFrame;
     volatile boolean ended;
     long consumed;
@@ -308,7 +332,7 @@ final class OwnedPcmMixer {
       this.capacity = capacity;
       this.generation = generation;
       lastOutputFrame = frame;
-      pcm = new short[capacity * 2];
+      pcm = new float[capacity * 2];
     }
 
     void marker(long output, long media, int count) {

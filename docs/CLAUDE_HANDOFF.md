@@ -1,0 +1,118 @@
+# AMP Verse continuation — 2026-12-05
+
+## Owner's current order and boundaries
+
+RC35 is published and frozen. Work is source-only, one draft PR per task.
+Do not publish another release until the batch is fully verified AND the owner
+explicitly approves it. Do not modify music files, cues, playlists or household
+installs without asking. Background builds do not authorize device/app takeover.
+
+Continue Task 24, then Task 30, Task 25, Task 26, remaining Task 28, Task 0
+(pure file split), Part 2 engines, then Task 27. Task 30's contract and this
+priority update are in draft PR 51 (`feature/genre-review`); it is currently
+documentation only. Do not confuse recording requirements with implementing them.
+
+## Task 24 — active draft PR 47
+
+Source: NAS `V:\AMPVerse\Source`, branch `fix/shared-loudness`. Base checkpoint
+`8bcbd7879547c35fbd869afbca6f3d3085307c7d` already includes published RC35.
+Contrary to the earlier dated handoff, on-load loudness work was committed and
+pushed before this turn (4c5c1ad, ee056f7); it is not lost/uncommitted work.
+
+- Core session-only probe measures three bounded excerpts, cancels its actual
+  child when dropped, and never writes preparation. Prepared data uses its own
+  measurement. Invalid measurements fail explicitly; songs are not substituted.
+- Gain belongs to the loaded desktop Source. Pending sources do not consume
+  frames; replaced/cancelled sources cannot alter a replacement's gain.
+- Server decode/reporting uses the same actual gain decision and basis.
+- Measured readiness breaks ties only between equal musical scores. Explicit
+  preferred-song requests retain priority.
+
+New Android `TruePeakLimiter` is a floating-point, allocation-free render primitive:
+5 ms lookahead, stereo-linked four-phase windowed-sinc detector, -1.5 dB ceiling,
+60 ms release, reduction/heavy-limiting counters, explicit reset. It is qualified
+in isolation but **not wired into playback yet**. Existing Android master still
+saturates PCM16. Do not claim normalization/limiting is active on Android.
+
+## Checks this turn
+
+- Core loudness: five tests passed, including actual child cancellation; two
+  explicit fixture-only tests excluded from the ordinary run. Generated FFmpeg
+  f12 probe test separately passed, preserving preparation.
+- Android owned audio suite: 86 tests passed, including six new limiter tests.
+  Independent 16x / 64-tap Blackman reconstruction checks the generated hot signal
+  below -1 dBTP (distinct from the limiter's own detector).
+- Tests use actual Media3 processors with a fake hardware clock. They do not
+  qualify a handset, Android encoder, speakers, or musical quality.
+- A subsequent suite run exposed an existing cold-encoder fixture's 500 ms
+  scheduling race. It now awaits the preparation gate before rendering, uses
+  finally/cancel to release the gate, and retains a bounded overall test timeout.
+  Production broadcast code is unchanged. Failed evidence is retained beside
+  the final passing suite log, not discarded as an unchanged rerun.
+- Desktop mixer: 57 tests passed, 8 explicitly ignored; Source ownership and
+  cancellation regressions also separately passed. An initial compiler launch
+  failed with Windows error 193 before executing rustc; direct version invocation
+  worked and the single-job rebuild completed. Two mistakenly named filters
+  selected zero tests and were not counted. The corrected `dj_engine::tests::`
+  run is captured in `task24-native/mixer.log` (13.09 s).
+- Server rerun initially returned 145 passed, 1 failed, 13 ignored: its Cast
+  event/heartbeat test used 2 ms heartbeats and a 100 ms real-time deadline and
+  unexpectedly hit that heartbeat deadline under load. Evidence:
+  `task24-native/server-before-clock-fix.json`. The session now accepts a monotonic
+  clock; production supplies `Instant::now` with unchanged timeout values, while
+  this fixture advances time deterministically on receives. A new silent-receiver
+  test proves the heartbeat deadline still expires without status polling.
+  All 12 Cast tests passed, followed by the complete server suite: 147 passed,
+  13 explicitly ignored (17.88 s). A direct test launch initially omitted FFmpeg
+  from PATH and failed three media tests; after restoring the same test-only
+  tool path used by the build wrapper, all passed. Retained failed fixture log:
+  `task24-native/server-missing-ffmpeg.log`; final proof: `task24-native/server.log`.
+  Strict server all-target Clippy also passed (`-D warnings`).
+- Before the clock-only change, exact-source GitHub engines, Android beta and
+  native broadcast gates passed; UI and Windows/Linux were still running.
+
+Evidence is on the NAS: `V:\AMPVerse\Build\task24-owned-pcm\test.log` and
+`V:\AMPVerse\Build\task24-limiter`. Release proofs remain separately under
+`V:\AMPVerse\Build\rc35-delivery`; do not rebuild, retag or replace RC35.
+
+## Next implementation and risks
+
+1. Bind normalization to each decoder stream/Source, before the first PCM16
+   quantization, in legacy and owned playback. A mutable global deck gain can
+   race auto-advance. ExoPlayer volume above one clamps and is not a solution.
+2. Integrate the floating master limiter with delayed media markers and EOS tail.
+   Clearing/seeking/closing one voice must discard its delayed audio without
+   discarding another deck. Pause, ownership changes, scratch and fanout need
+   parity tests; merely adding 240 to a position is insufficient.
+3. Legacy separate AudioTracks are mixed by Android: per-deck limiters cannot
+   guarantee master true peaks. Resolve this explicitly, without silently
+   switching the user's mixer mode or claiming per-deck protection is master
+   protection.
+4. Wire shared target setting/UI/sync and actual limiter telemetry into reports.
+5. Complete ten real-music transitions with independent short-term LUFS and
+   true-peak measurements, then ask for the owner's listening test. Listening
+   remains necessary for pumping/level jumps; synthetic tests cannot prove it.
+
+## Genre review
+
+R&B mismatch evidence remains unchanged: Liam Keegan's Only Girl mix, Ante Up
+(Robbin Hoodz Theory), and Yeah Look At Me Now (Transition Dirty) have conflicting
+DJ-pool tags. Do not rewrite tags or preparation. Task 30 calls for preview,
+reasoned flags, Keep/Change/Exclude, reviewed overrides, revision-safe undo, and
+an opt-in smart-playlist exclusion policy. Household data remains untouched.
+
+## December 5 Android floating headroom increment — Task 24 remains incomplete
+The owned playback sink now runs gapless trim and Sonic rate conversion before EQ, then carries floating PCM into float voice rings. EQ and Player envelopes no longer saturate at an intermediate PCM16 boundary; common master gain/fader is applied before the existing final saturation. Legacy playback and sampler DSP remain unchanged. No user mixer setting was switched.
+Tests: 88 Java/actual Media3 checks pass (fake hardware, not a phone). New regressions prove >0 dBFS DSP samples survive until an attenuated master, retired generations cannot publish float PCM, playback position remains correct, and no clipping occurs for the headroom fixture. Existing EOS, pause, resampling, scratch ownership and broadcast checks remain green. Evidence: V:\AMPVerse\Build\task24-float-path\java.log.
+Float rings double per-voice sample storage (default stereo half-second ring: 192000 bytes, formerly96000; max24 default voices~4.4MiB); bounds unchanged. EQ now runs at the common48k output rate after Sonic, rather than before time stretching. Real-music listening still needs qualification.
+Remaining: immutable per-stream gain binding, legacy gain/limiter topology, common master lookahead with per-voice seek/clear/ownership/marker/tail parity, target setting and telemetry, independent ten-transition music measurements and owner listening. The limiter primitive is still NOT integrated. No release, installed-app changes, or music changes made.
+The owner's replacement queue is copied verbatim; Task30 is folded into37. RC35 remains frozen.
+Review follow-up: conversion now rejects non-finite values after float scaling as well as before it, preventing extreme input × zero gain from poisoning another voice. Added an invalid/extreme-input mixed-voice regression; final suite89passed7.934s. Standards review found no hard violation and noted producer-loop duplication as a maintenance judgment; spec review found no concrete regression in this increment. Neither review qualifies fullTask24 or handset behavior.
+
+## December 5 — owned Android per-period loudness binding
+Implemented immutable StreamLoudness snapshots matching native target/bounds and main-section precedence. Invalid new measurement stays unknown rather than selecting old whole-track data; stale synced-source measurements are not reused. Unknown is preserved as null, with neutral playback gain. No preparation or file writes occur.
+Owned StreamAudioRenderer stamps the snapshot into input Format metadata before Media3's onInputFormatChanged, so Media3's timestamped format queue associates gain with decoded output (including PCM bypass), not the UI's current item. Renderer input snapshot is per media period, excludes ad periods, survives adaptive format changes, and clears output cache on seek. PlaybackService uses this renderer only for owned PCM; legacy rendering remains unchanged.
+Sink gain changes drain old processors/queued audio through the presentation clock before applying the incoming snapshot; initial gain binds before the first PCM, unknown resets neutral, seek retains the active measurement and clears an uncommitted next gain. Multiplier applies before floating output, independently of fader/manual deck volume.
+Qualification:96 actualMedia3/fakehardware tests passed7.961s, including main-section precedence, malformed/unknown/stale metadata, snapshot immutability, gain bounds, old/new tail and seek, plus Media3 timestamp-queue propagation. Complete application sources compile against cached pinned Android/Media3 APIs (UTF8). Initial source compiler invocation used Windows default encoding and failed existing Unicode source; explicitUTF8 fixed the tool invocation; failed log retained. Evidence V:\AMPVerse\Build\task24-stream-gain. These are not real decoder callbacks/device/packagedAPK acceptance.
+Standards review: no hard violation, duplicated cross-platform metadata validation noted as adapter-maintenance risk. Spec review: no concrete lifecycle bug; officialMedia3 1.8.1 source confirms timestamped Format propagation. Neither review ran a device test.
+Task24 remains incomplete: master limiter integration with delayed markers/tail/owner/clear parity; legacy normalization/master topology; shared target UI/sync (owned snapshot currently default-14); Android unanalyzed-onload probe; actual limiter telemetry and ten real-music transition measurements/listening. Positive gain is in draft source only; do not release before limiter qualification. No release or household/data changes.

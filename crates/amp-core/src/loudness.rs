@@ -1,6 +1,9 @@
 //! Offline BS.1770 metadata and session-only gain. No sidecars are written here.
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "playback")]
+#[path = "loudness_probe.rs"]
+pub mod probe;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Loudness {
     pub integrated_lufs: f64,
@@ -154,7 +157,17 @@ fn measure_filter(
     if !output.status.success() {
         return Err("Loudness measurement failed".into());
     }
-    let text = String::from_utf8_lossy(&output.stderr);
+    parse_meter(&output.stderr)
+}
+pub(super) fn parse_meter(bytes: &[u8]) -> Result<Loudness, String> {
+    let result = meter_values(bytes)?;
+    result
+        .valid()
+        .then_some(result)
+        .ok_or_else(|| "Non-finite loudness (silence)".into())
+}
+pub(super) fn meter_values(bytes: &[u8]) -> Result<Loudness, String> {
+    let text = String::from_utf8_lossy(bytes);
     let summary = text
         .rsplit("Summary:")
         .next()
@@ -168,15 +181,11 @@ fn measure_filter(
                 .ok()
         })
     };
-    let result = Loudness {
+    Ok(Loudness {
         integrated_lufs: value("I:").ok_or("No integrated loudness")?,
         true_peak_dbtp: value("Peak:").ok_or("No true peak")?,
         lra_lu: value("LRA:").ok_or("No LRA")?,
-    };
-    result
-        .valid()
-        .then_some(result)
-        .ok_or_else(|| "Non-finite loudness (silence)".into())
+    })
 }
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,9 @@
 # AMP Verse — improvement task list
 
-Status (RC34): Tasks 1–5 and 15 are done and released. Task 6 is in progress
-on a separate branch.
+Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
+(grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
+Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
+review) is in Codex's own queue and is folded into Task 37 below.
 
 This file is the single work queue. Work top to bottom; keep each task in its
 own draft PR, source-only, and publish an app release only when the owner
@@ -15,9 +17,11 @@ A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
 0. **Task 0 — split the giant files.** After Task 6 finishes and before
    Tasks 7–10, because Tasks 9–10 work inside these files.
 1. **Engines** — Part 2 (Tasks 6–10), then Task 27 (DJ tricks).
-2. **LAN library and remote playing** — Part 4 (Tasks 17–21).
-3. **Reliability** — Task 16, before relying on long unattended runs.
-4. **Companion / meeting show control** — Part 3 (Tasks 11–14), last.
+2. **Library and playlists rebuild** — Part B (Tasks 31–38), in order.
+   Task 31 (permanent song IDs) is the foundation for everything after it.
+3. **LAN library and remote playing** — Part 4 (Tasks 17–21).
+4. **Reliability** — Task 16, before relying on long unattended runs.
+5. **Companion / meeting show control** — Part 3 (Tasks 11–14), last.
 
 ---
 
@@ -95,8 +99,6 @@ those 2 with all fields filled; the log survives an app restart.
 ---
 
 ## Task 24 — Volume normalization still uneven
-
-Source work is in progress; see [current implementation and remaining checks](LOUDNESS_PLAYBACK.md).
 
 Heard on RC34: levels between songs are still a little off.
 Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
@@ -884,6 +886,321 @@ finds no remaining download code paths (docs/history mentions are fine).
 
 ---
 
+# Part B — Library and playlists rebuild (Tasks 31–38)
+
+Owner design sessions, 2026-12-05. Build in this order; each task is its own
+draft PR. Protect audio files, cues, preparation and playlist membership in
+every step; anything that moves, rewrites or deletes is review-first with
+undo.
+
+**Current state (RC35 code survey):**
+- Song IDs are a hash of the file **path** (`show::song_id`); moving or
+  renaming a file changes the ID. A separate repeat identity (artist + title)
+  exists only for repeat protection.
+- "Organise library" (`consolidate.rs`) already does review-first,
+  content-verified copying into a new library with optional Artist naming,
+  and remaps IDs inside smart playlists.
+- Library UI is duplicated: `organized_library.rs` (normal Library),
+  `library_cards.rs` (cards), `dj_browser.rs` (DJ library, owner likes it),
+  Lab's music source, Android, Remote, server Studio.
+- Smart playlists (`show::SmartPlaylist`, `ampdj/smart-playlists.json`) are
+  **live** rule sets: genres (separate OR picker), filters, folders, playlist
+  sources, allowed/restrict, excluded, preferred, style, energy plan, etc.
+  No crates, single-song sources, snapshots, suggestions or list stems.
+- Filters already include Clean, Instrumental, Acappella, BPM, Key, Energy,
+  Duration, analysis/grid/cue/section fields, Artist, Album, Year, Rating…
+- Regular playlists are JSON queue snapshots; cue in/out is stored **on the
+  song**, not per playlist entry.
+- Media kind (music/podcast/speech/audiobook) is already detected.
+
+**Vocabulary (use these exact meanings in code and UI):**
+- **Folder** = real folder on disk, storage only.
+- **Crate** = saved filter, always live, for browsing (label it
+  "Crates (filters)" — in Serato crates are hand-picked).
+- **Playlist** = hand-picked songs in the owner's order.
+- **Smart playlist** = generated **snapshot** for playback/Auto Mix, built
+  from sources + filters; changes only through Update + review.
+
+---
+
+## Task 31 — Permanent song IDs (foundation)
+
+**Do:**
+1. Give every song a permanent ID that survives moves and renames (e.g.
+   stored ID keyed by audio content hash, with path as a lookup only).
+2. Migrate all references: regular playlists, smart playlists (allowed,
+   excluded, preferred, sources), cues/regions, playlist-entry in/out
+   (Task 35), transition log, Companion buttons, offline bundles, server and
+   Android sync.
+3. Moving/renaming a file outside AMP is detected on rescan and re-linked by
+   content, not treated as a new song.
+4. Keep `consolidate.rs` remapping as a safety net and extend it to every
+   reference above.
+
+**Acceptance:** move and rename 20 songs on disk; after rescan every
+playlist, cue, smart playlist entry and log reference still points to the
+same songs; no duplicates created.
+
+---
+
+## Task 32 — One shared Library for every module
+
+Start from the **DJ library** and the **card view** (the parts the owner
+likes); retire the weak normal Library view.
+
+**Views:**
+- **Sources:** playlists, smart playlists etc. as cards (keep current).
+- **Crates:** crates as **cards** (name, song count, artwork collage, quick
+  play / load / open actions; a "New crate" card). Replaces the current
+  "Folders" genre-category cards.
+- **Folders:** a real expandable **tree** of the Music folder on disk
+  (Music → Artist → Album …); selecting a folder lists its songs (option to
+  include sub-folders).
+- **Playlists / Smart playlists:** as today, using the new builder (Task 34).
+- **Artist view is virtual:** a song appears under every credited artist
+  (main, featured, joint, remixer) even though the file sits in one folder.
+
+**Shared behavior:**
+- One component embedded in Player, DJ, Lab, Cast/Studio, Android and
+  Remote, with the same search, columns, sorting and right-click menu.
+  Each module adds only its own actions (Player: play/queue; DJ: load to
+  deck; Lab: open in editor; Cast: send to room; Sampler: add to bank).
+- **Playable sources everywhere:** crates, smart playlists, playlists and
+  single songs.
+- **DJ is music-only:** podcasts/speech/audiobooks are hidden from DJ
+  sources; the Player plays them.
+- Edits (tags, playlists, exclusions, save-to-playlist) show up in every
+  module and device right away.
+
+**Acceptance:** the same playlist/crate/folder opens with identical
+contents in Player, DJ, Lab and Remote; DJ never lists a podcast; first
+step of the PR is a written survey of every current library implementation
+and how each maps to the shared component.
+
+---
+
+## Task 33 — Crates (saved filters)
+
+**Do:**
+1. Crates are named saved filters, always live.
+2. Filter set = every metadata and analysis field. **Genre becomes a normal
+   filter** (not a separate picker). A clear **Clean** control:
+   Clean only / Avoid explicit / Any.
+3. Live song count while editing; crates usable as sources everywhere.
+4. Starter crates created on day one from the owner's current genre folders
+   (crate "R&B" = genre R&B), plus a built-in **"Long Mixes"** crate.
+
+**Acceptance:** creating a crate from filters lists matching songs; a tag
+edit moves a song in/out of the crate immediately; starter crates match the
+old genre folders.
+
+---
+
+## Task 34 — Smart playlist builder and snapshot model
+
+Replaces the current confusing smart playlist / filter screen. Same builder
+on desktop, Android and Remote.
+
+**1. Sources**
+- **Full Library** selected by default with a **+/−** button
+  (+ = pull songs from it, − = leave them out).
+- **Add** → a crate, playlist, folder or single song; each source has its
+  own +/− and a × to remove. Example: "Crate Hip-Hop + Playlist Bangers −
+  Playlist Never Play".
+
+**2. Filters** — same filter set as crates (Task 33), incl. Genre and the
+Clean control; live count.
+
+**3. Stems (DJ only)** — one list-wide stem preset used when the DJ plays
+this list: **Full** (default), **Instrumental**, **Vocals low**,
+**Acapella moments allowed**. Ignored by the Player.
+
+**4. Generate list (snapshot)**
+- Builds the full list once; it then stays fixed (new songs and tag edits
+  don't change it by themselves).
+- Each song: checkbox to select/deselect (deselected = excluded), preview
+  play, **Exclude** button (also multi-select + keyboard shortcut),
+  **Pin** to keep a song even if it stops matching.
+- "Excluded (n)" and "Pinned (n)" views with Restore.
+- Exclude also works from the decks/Player while the list plays (on-air song
+  fades to the next).
+- Excluding affects only this smart playlist, never the library or other
+  lists.
+
+**5. Suggest music — near-misses**
+- Button at the bottom of the list. Suggests songs **not in the list that
+  just miss the filters but fit the list's sound** (alternate mixes/remixes
+  of songs in the list, slightly outside BPM/energy, different genre tag
+  that sounds the same, mildly explicit in a clean list).
+- Each shows **why** it's outside the filters ("BPM 108, range 90–105",
+  "explicit: 1 word").
+- **5 at a time**, each with preview play, **+ = include** (exception, stays
+  through updates) and **− = reject** (blocked from this list for good;
+  never suggested or pulled in again; not removed from the library). A new
+  suggestion replaces a rejected one.
+- Button greys out when there are no more; **Close suggestions** at the
+  bottom exits suggestion mode.
+- v1 fit score can reuse the DJ ranking costs (energy, BPM/key, genre,
+  sound features); explain the score in a tooltip.
+
+**6. Update (review first)**
+- **Update** re-runs everything like a brand-new list (sources, filters,
+  suggestions) but **never applies right away**: a review screen shows
+  "+12 new, −3 no longer match" with reasons and previews; accept/reject
+  each or all, then **Apply**; Cancel changes nothing.
+- Memory always carries over: rejects, excludes, includes and pins.
+- Show "last updated" and a hint when sources changed ("40 new songs since
+  last update — Update?"). Never updates by itself.
+- Generated order is kept until the next Update; Auto DJ still picks its own
+  play order.
+
+**Data:** extend `SmartPlaylist` (map `excluded` → Rejected/Excluded,
+`preferred`/`allowed` → Included/Pinned), add crate and single-song
+sources, snapshot list, suggestion rejects, stems preset; migrate existing
+smart playlists by generating their first snapshot (with review).
+
+**Acceptance:** build a list from Full Library − one playlist + Clean only;
+exclude 3, pin 1, include 2 suggestions, reject 2; Update shows a review
+with new songs and keeps all of those decisions; Cancel leaves the list
+unchanged.
+
+---
+
+## Task 35 — Playlist entries with cue in/out (Player), DJ and Auto DJ cue rules
+
+**Player — per-entry in/out:**
+- Regular playlists store **entries**: song ID + optional in-cue + out-cue +
+  fade-in/out. Default = full song. The same song can have different in/out
+  in different playlists. Companion intro regions (Task 11) use the same
+  structure.
+- Each playlist row shows a badge: `1/6` (in Cue 1, out Cue 6), `-/-`
+  (full song), `2/-` (from Cue 2 to the end), `-/5` (start to Cue 5).
+- A toggle expands the row into a **mini DJ-deck cue editor**: waveform
+  with numbered, colored cue markers, play/scrub, zoom, cue pads 1–8,
+  **Set In / Set Out**, add/rename/recolor/nudge/delete cue (snaps to the
+  grid when reviewed), preview the cut (lead into Out, start from In),
+  fade lengths. Preview plays through headphones/cue output, not the room.
+- Cues created in the editor are saved to the song (shared with DJ and
+  Library); the In/Out choice is saved only on that playlist entry.
+- Same look and controls as the DJ deck cue section.
+
+**DJ:** the Hype / Steady / Chill buttons decide default entry/exit points;
+Player in/out choices don't affect DJ mixing.
+
+**Auto DJ:** picks entry/exit from the energy style; the song's manual cues
+stay on the cue pad, and pressing one jumps there — Auto DJ continues from
+that point instead of snapping back.
+
+**Acceptance:** a playlist with `2/5` on one entry plays only Cue 2 → Cue 5
+in the Player with fades; the same song in another playlist plays in full;
+DJ mixing of that song is unchanged; a manual cue press during Auto DJ is
+respected.
+
+---
+
+## Task 36 — Save the playing song to a playlist
+
+- **Save to playlist** button on the Player, every DJ deck (main and mini,
+  plus the deck "…" menu), Android Player/DJ, Remote now-playing, and later a
+  Companion action.
+- Picker: recent playlists first, search, "New playlist…"; smart playlists
+  shown greyed out (they're generated).
+- Up to **4 pinned quick-save playlists** as one-tap buttons.
+- Duplicate check by permanent song ID ("already in playlist").
+- Toast naming the song with **Undo**; in DJ mode a global "Save what's
+  playing" saves the audible (louder) deck.
+- Android/Remote saves sync to the server; offline saves queue and sync
+  later. Never changes audio, cues or other playlists.
+
+**Acceptance:** from each surface, save to a chosen playlist and a quick
+slot; song appears once on all devices; Undo works.
+
+---
+
+## Task 37 — Review inbox: AI tag editor, genre review, library health
+
+One Library screen with tabs; replaces separate tools. Includes Codex
+**Task 30 (genre review queue)** — merge it here.
+
+**Tabs:**
+- **Tags (AI editor):** select songs/folder → AI proposes title, artist,
+  featured artists, version (Radio Edit / Extended / Remix by / Clean /
+  Dirty / Intro / Transition), genre, mood, explicit, year; cleans DJ-pool
+  spam ("www…", "Quick Hit/", "[DjStarski]"). Sources: existing tags,
+  file/folder names, MusicBrainz/AcoustID, AMP analysis. Old → new side by
+  side with reason and confidence; accept one/all or edit; undo history.
+  Choose "AMP library only" or "also write to file". Local vs cloud AI is an
+  open decision — start with a pluggable interface.
+- **Genre:** Task 30 rules (tag/sound mismatches with reasons; Keep / Change
+  genre / Exclude from playlist; bulk by pack/folder).
+- **Folders:** save each song's current **genre folder** as a genre/category
+  before any move; flag songs that don't fit their folder's category.
+- **Duplicates:** same audio or same song in several edits; choose which to
+  keep; repoint playlists/cues to the kept copy (Task 31 IDs).
+- **Broken / quality:** unreadable, zero-length, very low bitrate.
+- **Missing info:** no artist/title, inconsistent artist spellings
+  ("Jay-Z" vs "JAY Z"), junk tags.
+- **Analysis:** never analyzed, failed, grid needs review, explicit unknown.
+- **Unused:** songs in no playlist / never played (optional archive);
+  empty folders, stray non-audio files.
+
+Rules: nothing changes without approval; deletes go to a holding folder
+first; never touches audio, cues, preparation or playlist membership except
+through the approved action.
+
+**Acceptance:** each tab lists real examples with reasons; accepting a tag
+change updates the library (and file only if chosen) with undo; Task 30's
+three example tracks appear in the Genre tab.
+
+---
+
+## Task 38 — Reorganize the music folder by artist
+
+Build on the existing organizer (`consolidate.rs`), after Tasks 31 and 37.
+
+**Layout:**
+```
+Music/
+  Rihanna/
+    Loud (2010)/            original album tracks
+    Singles/                originals with no album
+    Live/                   live recordings
+    Remixes & Edits/        remixes, extended/intro/clean/dirty DJ edits,
+                            mashups and bootlegs of Rihanna songs
+  Jay-Z & Kanye West/       joint releases, named as the release credits them
+    Watch the Throne (2011)/
+  Long Mixes/
+    DJ Name/                continuous DJ mixes, grouped by the mixing DJ
+      Mix Title.mp3
+    Unknown DJ/
+```
+
+**Rules:**
+1. File under the **releasing artist** (album artist). Featured artists
+   don't get the file ("Umbrella (feat. Jay-Z)" → Rihanna).
+2. **Joint releases** get their own folder named exactly as credited.
+3. **Remixes belong to the original artist**; remixer kept in tags.
+4. No "Various Artists" folder; compilation songs go under their own artist
+   (album kept in tags).
+5. Album folders include the year when known.
+6. **Long mixes:** about 10+ minutes **and** a mix word ("mix", "megamix",
+   "minimix", "continuous", "set", "live set") or many artists in one file →
+   `Long Mixes/<DJ>/` (unknown DJ → `Unknown DJ/`). Extended songs (6–9 min)
+   are not long mixes. Mark media kind **"DJ mix"**: Auto DJ skips them by
+   default; the Player plays them start to finish; they can be added to
+   playlists.
+7. Anything uncertain (version, album, artist, mix or not) goes to the
+   review inbox (Task 37), never a guessed folder.
+8. Clean artist names first (Task 37), then **preview the whole move**
+   (old path → new path), then move only after approval. Old files are kept
+   until the new layout is verified (organizer behavior).
+
+**Acceptance:** preview on a copy of the owner's library shows every move
+with reasons; after applying, all playlists, cues, smart playlists, crates
+and Companion references still work (Task 31); starter crates still match.
+
+---
+
 # Part 4 — LAN music library ("iTunes, but on the LAN") and remote playing
 
 Goal: the server library is the home of the music, playlists and analysis.
@@ -993,8 +1310,9 @@ The MP3 downloader is a separate app. AMP only needs a clean drop-off point.
 **Do:**
 1. Watched **Inbox** folder on the server library: new files are hashed,
    deduplicated against the library, tagged via the existing MusicBrainz
-   lookup (plus AcoustID fingerprint when tags are missing), moved to
-   `Artist/Album/Artist - Title.ext`, and queued for analysis.
+   lookup (plus AcoustID fingerprint when tags are missing), moved into the
+   Task 38 layout (`Artist/Album (Year)/…`, `Remixes & Edits`, `Long Mixes`),
+   and queued for analysis.
 2. Never overwrite or rename a file that already has preparation or is
    referenced by a playlist/cue/Companion button; renames go through the
    library so song IDs are updated everywhere.

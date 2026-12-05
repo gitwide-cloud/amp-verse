@@ -281,6 +281,10 @@ impl Default for Controls {
     }
 }
 struct Source {
+    normalization_gain: Arc<AtomicU32>,
+    normalization: Option<f32>,
+    normalization_controls: Option<(usize, Arc<Controls>)>,
+    _probe_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     key_lock: Option<Box<crate::key_lock::Processor>>,
     ring: Consumer<DeckFrame>,
     duration: Arc<AtomicU64>,
@@ -295,11 +299,35 @@ struct Source {
     stem_knobs: [f32; 3],
 }
 impl Source {
-    fn buffered(&self, rate: u32) -> bool {
+    fn buffered(&mut self, rate: u32) -> bool {
+        if self.gain().is_none() {
+            return false;
+        }
         self.ring.slots() >= rate as usize / 4
             || (self.done.load(std::sync::atomic::Ordering::Acquire) && self.ring.slots() > 1)
     }
+    fn gain(&mut self) -> Option<f32> {
+        let gain = match self.normalization {
+            Some(gain) => gain,
+            None => {
+                let gain = f32::from_bits(
+                    self.normalization_gain
+                        .load(std::sync::atomic::Ordering::Acquire),
+                );
+                if !gain.is_finite() {
+                    return None;
+                }
+                self.normalization = Some(gain);
+                if let Some((deck, controls)) = &self.normalization_controls {
+                    set(&controls.auto_gain_db[*deck], 20. * gain.max(1e-20).log10());
+                }
+                gain
+            }
+        };
+        Some(gain)
+    }
     fn next(&mut self, rate: f32) -> Option<DeckFrame> {
+        let gain = self.gain()?;
         if rate.abs() < 0.0001 {
             return Some([0.; 8]);
         }
@@ -321,7 +349,7 @@ impl Source {
         let frame =
             std::array::from_fn(|channel| a[channel] + (b[channel] - a[channel]) * fraction);
         self.position = (self.position + rate as f64).max(self.history_start as f64);
-        Some(frame)
+        Some(frame.map(|sample| sample * gain))
     }
 }
 struct Loop {
@@ -434,7 +462,8 @@ enum Command {
         hold: f32,
         grid: crate::mix_schedule::Grid,
     },
-    Section(usize, SectionChange),
+    // The decoded section payload is allocated by the loading thread, not render.
+    Section(usize, Box<SectionChange>),
     CancelSection(usize),
     Cancel,
     Loop(usize, Option<Vec<DeckFrame>>),
@@ -711,7 +740,7 @@ impl Mixer {
                     self.controls.section_state[d].store(0, Relaxed);
                 }
                 Command::Section(d, s) => {
-                    self.sections[d] = Some(s);
+                    self.sections[d] = Some(*s);
                     self.controls.section_state[d].store(1, Relaxed);
                 }
                 Command::ScratchFade {
@@ -1089,7 +1118,7 @@ impl Mixer {
             })
         });
         let trims = std::array::from_fn::<_, 6, _>(|d| {
-            10f32.powf((get(&c.trim_db[d]).clamp(-12., 12.) + get(&c.auto_gain_db[d])) / 20.)
+            10f32.powf(get(&c.trim_db[d]).clamp(-12., 12.) / 20.)
         });
         let sweeps = std::array::from_fn::<_, 6, _>(|d| get(&c.sweep[d]).clamp(-1., 1.));
         let sweep_alpha = std::array::from_fn::<_, 6, _>(|d| {
@@ -1779,6 +1808,10 @@ mod vinyl_tests {
                 .unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: Some(Box::new(crate::key_lock::Processor::new(48000).unwrap())),
             ring: consumer,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -1922,6 +1955,10 @@ mod vinyl_tests {
         }
         let done = Arc::new(AtomicBool::new(false));
         let source = Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: Some(Box::new(crate::key_lock::Processor::new(48000).unwrap())),
             ring: consumer,
             duration: Arc::new(AtomicU64::new(24000)),
@@ -2439,10 +2476,6 @@ impl Engine {
         }
         if section.is_none() {
             self.cancel_section(deck);
-            set(
-                &self.controls.auto_gain_db[deck],
-                amp_core::loudness::auto_gain_db(&track.preparation),
-            );
             self.controls.source_origin[deck].store(track.preparation.cue_in.to_bits(), Relaxed);
             set(
                 &self.controls.bpm[deck],
@@ -2471,6 +2504,19 @@ impl Engine {
             RingBuffer::<DeckFrame>::new(self.sample_rate as usize * if onnx { 16 } else { 4 });
         let rate = self.sample_rate;
         let prep = track.preparation.clone();
+        let prepared_gain =
+            amp_core::loudness::gain_db(&prep, amp_core::loudness::DEFAULT_TARGET_LUFS)?;
+        let inherited_gain = section
+            .is_some()
+            .then(|| get(&self.controls.auto_gain_db[deck]));
+        let initial_gain = inherited_gain
+            .or(prepared_gain)
+            .or_else(|| network.then_some(0.));
+        let normalization_gain = Arc::new(atom(
+            initial_gain.map_or(f32::NAN, |db| 10f32.powf(db / 20.)),
+        ));
+        let worker_gain = normalization_gain.clone();
+        let (probe_cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
         let duration = Arc::new(AtomicU64::new(
             prep.cue_out
                 .or(prep.analysis.as_ref().map(|a| a.duration))
@@ -2489,6 +2535,34 @@ impl Engine {
         let worker_failed = failed.clone();
         std::thread::spawn(move || {
             let result = (|| {
+                if initial_gain.is_none() {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    let decision = runtime.block_on(async {
+                        tokio::select! {
+                            biased;
+                            _ = cancelled => Err("Song loudness preparation cancelled".to_string()),
+                            result = amp_core::loudness::probe::prepare(&path, &prep, amp_core::loudness::DEFAULT_TARGET_LUFS) => result,
+                        }
+                    })?;
+                    if stopped.load(Relaxed) {
+                        return Ok(());
+                    }
+                    worker_gain.store(
+                        10f32.powf(decision.gain_db / 20.).to_bits(),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    if duration_worker.load(Relaxed) == 0
+                        && let Some(seconds) = decision.duration
+                    {
+                        duration_worker.store(
+                            ((seconds - prep.cue_in).max(0.) * rate as f64) as u64,
+                            Relaxed,
+                        );
+                    }
+                }
                 if !network
                     && duration_worker.load(Relaxed) == 0
                     && let Ok(probe) = amp_core::command("ffprobe")
@@ -2715,6 +2789,10 @@ impl Engine {
             eof.store(true, std::sync::atomic::Ordering::Release);
         });
         let source = Source {
+            normalization_gain,
+            normalization: None,
+            normalization_controls: Some((deck, self.controls.clone())),
+            _probe_cancel: Some(probe_cancel),
             key_lock: crate::key_lock::Processor::new(self.sample_rate).map(Box::new),
             ring: consumer,
             duration,
@@ -2731,7 +2809,7 @@ impl Engine {
         if let Some((grid, seconds)) = section {
             self.send(Command::Section(
                 deck,
-                SectionChange {
+                Box::new(SectionChange {
                     source: Some(source),
                     origin: track.preparation.cue_in,
                     previous_origin: 0.,
@@ -2741,7 +2819,7 @@ impl Engine {
                     total: (seconds * self.sample_rate as f32).max(1.) as u64,
                     elapsed: 0,
                     old: None,
-                },
+                }),
             ))?;
             self.section_cancel[deck] = Some(cancel);
             return Ok(());
@@ -3610,12 +3688,52 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn pending_loudness_does_not_consume_audio_and_old_workers_cannot_change_replacement_gain() {
+        let mut old = source(0.25, 8);
+        let controls = Arc::new(Controls::default());
+        old.normalization_controls = Some((0, controls.clone()));
+        old.normalization_gain = Arc::new(atom(f32::NAN));
+        let worker = old.normalization_gain.clone();
+        assert!(!old.buffered(48000));
+        assert!(old.next(1.).is_none());
+        assert_eq!(old.position, 0.);
+        worker.store(2.0f32.to_bits(), std::sync::atomic::Ordering::Release);
+        assert!(old.buffered(48000));
+        assert!(
+            (get(&controls.auto_gain_db[0]) - 6.0206).abs() < 0.001,
+            "Ready decks must report their actual gain before their first audible frame"
+        );
+        assert_eq!(old.next(1.).unwrap()[0], 0.5);
+        drop(old);
+        let mut replacement = source(0.25, 8);
+        replacement.normalization_controls = Some((0, controls.clone()));
+        assert!(replacement.buffered(48000));
+        worker.store(4.0f32.to_bits(), std::sync::atomic::Ordering::Release);
+        assert_eq!(get(&controls.auto_gain_db[0]), 0.);
+        assert_eq!(replacement.next(1.).unwrap()[0], 0.25);
+    }
+    #[test]
+    fn clearing_a_source_cancels_its_pending_loudness_measurement() {
+        let mut pending = source(0.25, 8);
+        let (sender, mut receiver) = tokio::sync::oneshot::channel();
+        pending._probe_cancel = Some(sender);
+        drop(pending);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+    }
     fn source(value: f32, frames: usize) -> Source {
         let (mut p, c) = RingBuffer::new(frames + 1);
         for _ in 0..frames {
             p.push([value, value, 0., 0., 0., 0., 0., 0.]).unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: c,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -3641,6 +3759,10 @@ mod tests {
                 .unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: consumer,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -4152,8 +4274,8 @@ mod tests {
         );
         assert!(rms(&rendered[8100..8200]) > rms(&rendered[7800..7900]) * 2.);
     }
-    fn section(source: Source, expected: u64) -> SectionChange {
-        SectionChange {
+    fn section(source: Source, expected: u64) -> Box<SectionChange> {
+        Box::new(SectionChange {
             source: Some(source),
             origin: 10.,
             previous_origin: 0.,
@@ -4166,7 +4288,7 @@ mod tests {
             total: 100,
             elapsed: 0,
             old: None,
-        }
+        })
     }
     #[test]
     fn section_change_is_buffered_sample_scheduled_and_does_not_touch_other_deck() {
@@ -4290,6 +4412,10 @@ mod tests {
                 .unwrap();
         }
         let mut source = Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: consumer,
             duration: Arc::new(AtomicU64::new(64)),
@@ -5065,6 +5191,10 @@ mod tests {
         tx.send(Command::Load(
             1,
             Source {
+                normalization_gain: Arc::new(atom(1.)),
+                normalization: None,
+                normalization_controls: None,
+                _probe_cancel: None,
                 key_lock: crate::key_lock::Processor::new(48000).map(Box::new),
                 ring: r,
                 duration: Arc::new(AtomicU64::new(0)),
@@ -5828,6 +5958,10 @@ mod prepared_playback_tests {
                 producer.push(*frame).unwrap();
             }
             let source = Source {
+                normalization_gain: Arc::new(atom(1.)),
+                normalization: None,
+                normalization_controls: None,
+                _probe_cancel: None,
                 key_lock: None,
                 ring,
                 duration: Arc::new(AtomicU64::new(frames.len() as u64)),

@@ -47,6 +47,10 @@ fn stream_source(
     let failed = Arc::new(AtomicBool::new(false));
     let degraded = Arc::new(AtomicBool::new(false));
     let source = Source {
+        normalization_gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+        normalization: None,
+        normalization_controls: None,
+        _probe_cancel: None,
         key_lock: None,
         ring: consumer,
         duration: Arc::new(AtomicU64::new(RATE as u64 * seconds)),
@@ -640,6 +644,10 @@ fn six_separated_frame_controls_route_filters_and_cancel_without_model() {
                 .unwrap();
         }
         let source = Source {
+            normalization_gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: consumer,
             duration: Arc::new(AtomicU64::new(FRAMES as u64)),

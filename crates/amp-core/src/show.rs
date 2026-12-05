@@ -606,9 +606,22 @@ pub(crate) fn ranked_candidates(
             0.
         }
     };
-    let mut scored: Vec<_> = candidates.iter().map(|(i, t)| (score(t), *i)).collect();
-    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut scored: Vec<_> = candidates
+        .iter()
+        .map(|(i, t)| {
+            let measured =
+                crate::loudness::gain_db(&t.preparation, crate::loudness::DEFAULT_TARGET_LUFS)
+                    .is_ok_and(|gain| gain.is_some());
+            (score(t), measured, *i)
+        })
+        .collect();
+    // Musical fit and explicit preferences remain authoritative. Among equal
+    // matches, avoid an unnecessary on-load measurement before the next mix.
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     scored
+        .into_iter()
+        .map(|(cost, _, index)| (cost, index))
+        .collect()
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Progression {
@@ -760,6 +773,43 @@ mod tests {
         p.completed = 3;
         assert_eq!(p.next(), 3.);
     }
+    #[test]
+    fn equal_musical_matches_prefer_saved_loudness_without_changing_preparation() {
+        let tracks = vec![
+            Track {
+                path: "unprepared.wav".into(),
+                title: "Unprepared".into(),
+                preparation: Preparation::default(),
+            },
+            Track {
+                path: "prepared.wav".into(),
+                title: "Prepared".into(),
+                preparation: {
+                    let mut p = Preparation::default();
+                    p.extensions.insert(
+                        "loudness".into(),
+                        serde_json::json!({
+                            "integrated_lufs": -20., "true_peak_dbtp": -2., "lra_lu": 3.
+                        }),
+                    );
+                    p
+                },
+            },
+        ];
+        let before: Vec<_> = tracks.iter().map(|t| t.preparation.clone()).collect();
+        let mut profile = Settings::default().playlists.remove(0);
+        assert_eq!(choose(&profile, &tracks, None, &[], None, 0), Some(1));
+        profile.preferred.push(song_id(&tracks[0]));
+        assert_eq!(choose(&profile, &tracks, None, &[], None, 0), Some(0));
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.preparation.clone())
+                .collect::<Vec<_>>(),
+            before
+        );
+    }
+
     #[test]
     fn hype_selection_scores_the_drop_it_will_actually_play() {
         let make = |name: &str, opening: f64, peak: f64| {

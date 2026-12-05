@@ -310,6 +310,10 @@ public final class PlaybackService extends MediaSessionService {
     }
     static androidx.media3.exoplayer.DefaultRenderersFactory renderers(android.content.Context context,boolean playerFade,OwnedPcmMixer.Source source) {
         androidx.media3.exoplayer.DefaultRenderersFactory renderers=new androidx.media3.exoplayer.DefaultRenderersFactory(context){
+            @Override protected void buildAudioRenderers(android.content.Context context,int extensionMode,androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean decoderFallback,androidx.media3.exoplayer.audio.AudioSink sink,android.os.Handler handler,androidx.media3.exoplayer.audio.AudioRendererEventListener listener,java.util.ArrayList<androidx.media3.exoplayer.Renderer> renderers){
+                if(sink instanceof OwnedMediaAudioSink)renderers.add(new StreamAudioRenderer(context,getCodecAdapterFactory(),selector,decoderFallback,handler,listener,(OwnedMediaAudioSink)sink));
+                else super.buildAudioRenderers(context,extensionMode,selector,decoderFallback,sink,handler,listener,renderers);
+            }
             @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context context,boolean floating,boolean playbackParameters){
                 OwnedAudioOutput owned=ownedOutput();
                 if(owned!=null&&source!=OwnedPcmMixer.Source.PRIVATE_CUE){

@@ -7,6 +7,7 @@ license.workspace = true
 [features]
 default = []
 analysis = []
+playback = ["dep:tokio"]
 # CI checks content IDs when another dependency enables insertion-ordered JSON.
 knowledge-order-check = ["serde_json/preserve_order"]
 
@@ -21,6 +22,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.10"
 tempfile = "3"
+tokio = { workspace = true, optional = true }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
