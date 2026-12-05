@@ -21,6 +21,9 @@ that the whole task is finished.
 - The optional live-broadcast volume filter is now peak protection, without a
   second -16 LUFS follower. Its saved setting is retained and its label describes
   the actual function. Lab export normalization is a separate user-requested edit.
+- Automatic selection prefers a saved valid loudness measurement when musical
+  costs are equal, reducing avoidable on-load work. Energy/tempo/key fit and the
+  owner's preferred-song choices still win; this is not a new musical penalty.
 
 The measurement runs outside the audio callback. It seeks to the first selected
 range and stops after the last, suppressing per-frame meter logs. Scattered ranges
