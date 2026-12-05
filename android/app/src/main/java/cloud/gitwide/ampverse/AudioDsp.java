@@ -21,6 +21,8 @@ final class AudioDsp extends BaseAudioProcessor {
     private final OwnedPcmMixer.Source source;
     private final boolean playerFade;
     private final boolean floatingOutput;
+    private float streamGain = 1f;
+    void streamGain(float value){if(!Float.isFinite(value)||value<=0||value>3)throw new IllegalArgumentException("Invalid stream gain");streamGain=value;}
     AudioDsp(){this(false);}
     AudioDsp(boolean playerFade){this(playerFade,playerFade?OwnedPcmMixer.Source.PLAYER:OwnedPcmMixer.Source.PRIVATE_CUE);}
     AudioDsp(boolean playerFade,OwnedPcmMixer.Source source){this(playerFade,source,false);}
@@ -49,6 +51,7 @@ final class AudioDsp extends BaseAudioProcessor {
         while(input.remaining()>=2){
             double value=input.getShort()/32768.;
             if(active)for(int band=0;band<5;band++){double[] c=coefficients[band],m=memory[frameChannel][band];double filtered=c[0]*value+m[0];m[0]=c[1]*value-c[3]*filtered+m[1];m[1]=c[2]*value-c[4]*filtered;value=filtered;}
+            value*=streamGain;
             if(playerFade)value*=playerEnvelope;
             if(!Double.isFinite(value))value=0;
             if(floatingOutput)output.putFloat((float)value);

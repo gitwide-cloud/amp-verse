@@ -65,3 +65,7 @@ Windows and Linux. Generated tones do not establish musical quality on real song
 
 Do not remove peak protection, overwrite preparation, or mark Task 24 complete to
 make the remaining acceptance checks pass.
+
+## Android owned-stream increment (draft)
+Owned PCM now carries a per-period immutable loudness snapshot on Media3's timestamped format queue, applying gain before floating master mixing. Old audio drains with its original gain; unknown measurement resets neutral. 96 fake-hardware checks and the full source compile passed. Legacy parity, shared target, on-load measurement, the master limiter and real-device/music acceptance remain unfinished. This is not released.
+

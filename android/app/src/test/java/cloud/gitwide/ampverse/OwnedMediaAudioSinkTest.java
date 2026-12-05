@@ -299,4 +299,35 @@ public final class OwnedMediaAudioSinkTest {
       sink.release();
     }
   }
+  @Test
+  public void changingStreamGainWaitsForOldAudioAndUnknownResetsIt() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("old",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    assertTrue(sink.handleBuffer(pcm(480,2),1000000,1));
+    sink.bindStream(new StreamLoudness("new",null));
+    ByteBuffer next = pcm(480,2);
+    assertFalse(sink.handleBuffer(next,2000000,1));
+    assertEquals(0,next.position());
+    short[] old = out.render(480,true);
+    for(short sample:old)assertEquals(1995,sample);
+    assertTrue(sink.handleBuffer(next,2000000,1));
+    for(short sample:out.render(480,true))assertEquals(1000,sample);
+    assertEquals(2010000,sink.getCurrentPositionUs(false));
+    sink.release();
+  }
+
+  @Test
+  public void seekRetainsCurrentStreamGainButDropsUncommittedNextGain() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("playing",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    sink.handleBuffer(pcm(480,2),1000000,1);
+    sink.bindStream(new StreamLoudness("not-started",-6.0));sink.flush();
+    sink.handleBuffer(pcm(480,2),5000000,1);
+    for(short sample:out.render(480,true))assertEquals(1995,sample);
+    sink.release();
+  }
 }
