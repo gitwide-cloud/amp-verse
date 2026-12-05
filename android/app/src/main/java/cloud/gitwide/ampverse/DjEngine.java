@@ -262,15 +262,20 @@ final class DjEngine {
     static long cueIn(MediaItem item){return DjLogic.cueIn(item);}
     static long cueOut(MediaItem item,long duration){return DjLogic.cueOut(item,duration);}
     void fadeSeconds(int value){fadeSeconds=Math.max(1,Math.min(30,value));prefs.edit().putInt("fade-seconds",fadeSeconds).apply();}
-    void request(MediaItem item,int within){
-        if(within<1||within>5){message="Choose 1–5 songs.";return;}
-        if(autoQueue.isEmpty()){message="Load an Auto DJ playlist first.";return;}
-        if(requests.contains(item.mediaId)){message="That song is already requested.";return;}
+    List<MediaItem> requestItems(){return new ArrayList<>(autoSource);}
+    // Keep the existing add-on call signature; Remote needs an explicit result.
+    void request(MediaItem item,int within){requestChecked(item,within);}
+    boolean requestChecked(MediaItem item,int within){
+        if(within<1||within>5){message="Choose 1–5 songs.";return false;}
+        if(!PhoneSmartRules.matches(context,item,autoRules)){message="That song does not match this playlist's filters or is excluded.";return false;}
+        if(requests.contains(item.mediaId)){message="That song is already requested.";return false;}
         int slot=requests.size()+1+(mixing?1:0);
-        if(slot>within){message="That request window is full; wait for a song to play.";return;}
+        if(slot>within){message="That request window is full; wait for a song to play.";return false;}
+        if(autoQueue.isEmpty())nextAuto=0;
         for(int i=nextAuto;i<autoQueue.size();i++)if(autoQueue.get(i).mediaId.equals(item.mediaId)){autoQueue.remove(i);break;}
         autoQueue.add(Math.min(autoQueue.size(),nextAuto+requests.size()),item);requests.add(item.mediaId);plannedAuto=-1;
         message="Requested "+item.mediaMetadata.title+" within "+slot+" songs.";
+        return true;
     }
 
     String title(int deck){MediaItem item=decks[deck].getCurrentMediaItem();return item==null?"No track loaded":String.valueOf(item.mediaMetadata.title);}

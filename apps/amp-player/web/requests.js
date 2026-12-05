@@ -4,13 +4,13 @@ let songs=[],selected=null,session=null,busy=false,pending=null;
 function matchesTitle(title,query){return String(title||'').toLowerCase().includes(query.trim().toLowerCase());}
 function controls(){$('send').disabled=busy||!session||!selected;$('connect').disabled=busy;$('search').disabled=busy||!session;$('within').disabled=busy;$('password').disabled=busy;}
 function render(){
- const query=$('search').value,found=songs.filter(song=>matchesTitle(song.title,query));
+ const query=$('search').value,found=songs.filter(song=>matchesTitle([song.title,song.artist,song.album].filter(Boolean).join(' '),query));
  if(selected&&!found.some(song=>song.id===selected.id)){selected=null;pending=null;}
  $('songs').replaceChildren();
  $('count').textContent=found.length+' matches'+(found.length>100?' · showing first 100; type more to narrow the list':'');
  for(const song of found.slice(0,100)){
   const item=document.createElement('li'),button=document.createElement('button');
-  button.textContent=song.title;button.type='button';button.disabled=busy;button.setAttribute('aria-pressed',String(selected?.id===song.id));
+  button.textContent=[song.title,song.artist,song.album].filter(Boolean).join(' · ');button.type='button';button.disabled=busy;button.setAttribute('aria-pressed',String(selected?.id===song.id));
   button.onclick=()=>{selected=song;pending=null;$('status').textContent='';render();};item.append(button);$('songs').append(item);
  }
  $('selected').textContent=selected?'Selected: '+selected.title:'Select a song above.';controls();

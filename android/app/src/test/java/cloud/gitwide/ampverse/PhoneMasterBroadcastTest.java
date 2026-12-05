@@ -48,6 +48,48 @@ public final class PhoneMasterBroadcastTest {
   }
 
   @Test
+  public void delayedEncoderConsumerDoesNotFillTheStartupQueue() throws Exception {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    CountDownLatch attached = new CountDownLatch(1), consume = new CountDownLatch(1),
+        inspected = new CountDownLatch(1), finish = new CountDownLatch(1);
+    AtomicLong rejected = new AtomicLong(-1);
+    AtomicInteger stale = new AtomicInteger(-1), fresh = new AtomicInteger(-1);
+    PhoneMasterBroadcast broadcast = new PhoneMasterBroadcast(mixer,
+        () -> new PhoneMasterBroadcast.Encoder() {
+          public void encode(MasterPcmQueue pcm, AtomicBoolean stop,
+              PhoneMasterBroadcast.PacketSink packets) throws IOException {
+            attached.countDown();
+            try {
+              if (!consume.await(2, TimeUnit.SECONDS)) throw new IOException("Consumer fixture timed out");
+              short[] samples = new short[960];
+              rejected.set(pcm.rejectedFrames());
+              stale.set(pcm.read(samples, 480));
+              mixer.render(samples, 480);
+              fresh.set(pcm.read(samples, 480));
+              inspected.countDown();
+              finish.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException error) { throw new IOException(error); }
+          }
+          public void cancel() { finish.countDown(); }
+          public void close() {}
+        }, status -> {});
+    try {
+      broadcast.start(new PhoneLiveSession(ID, new Transport()), () -> true);
+      assertTrue(attached.await(2, TimeUnit.SECONDS));
+      short[] samples = new short[960];
+      for (int n = 0; n < 100; n++) mixer.render(samples, 480);
+      consume.countDown();
+      assertTrue(inspected.await(2, TimeUnit.SECONDS));
+      assertEquals("Scheduling startup must not spend the live queue budget", 0, rejected.get());
+      assertEquals("Startup audio must not become delayed broadcast audio", 0, stale.get());
+      assertEquals("Capture begins with current audio after the consumer acknowledges", 480, fresh.get());
+      assertEquals(48480, mixer.frames());
+    } finally {
+      consume.countDown(); finish.countDown(); broadcast.close(); await(() -> !broadcast.active());
+    }
+  }
+
+  @Test
   public void slowUploadDoesNotBlockCurrentPcmEncoding() throws Exception {
     OwnedPcmMixer mixer=new OwnedPcmMixer();
     CountDownLatch uploading=new CountDownLatch(1),release=new CountDownLatch(1);
@@ -290,8 +332,11 @@ public final class PhoneMasterBroadcastTest {
                       AtomicBoolean stop,
                       PhoneMasterBroadcast.PacketSink packets)
                       throws IOException {
-                    encoding.countDown();
                     short[] data = new short[960];
+                    // Signal readiness after acknowledging the startup capture gate,
+                    // not merely after entering encode(). This fixture renders once.
+                    assertEquals(0, pcm.read(data, 480));
+                    encoding.countDown();
                     while (!stop.get()) {
                       if (pcm.read(data, 480) > 0) packets.packet(new byte[] {1, 2}, 2);
                       try {

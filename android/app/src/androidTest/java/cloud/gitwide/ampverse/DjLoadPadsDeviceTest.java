@@ -15,6 +15,27 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void manualDjCanReceiveARequestWithoutStartingAutoMixOrChangingItsDeck()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        MediaItem current=new MediaItem.Builder().setMediaId("manual-request-current").setUri("file:///manual-current.wav").build();
+        MediaItem requested=new MediaItem.Builder().setMediaId("manual-request-next").setUri("file:///manual-next.wav").build();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class))){
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();
+            long end=android.os.SystemClock.elapsedRealtime()+6000;
+            while(!ready.get()&&android.os.SystemClock.elapsedRealtime()<end){scenario.onActivity(a->ready.set(PlaybackService.dj()!=null));if(!ready.get())Thread.sleep(40);}
+            assertTrue("DJ service must connect",ready.get());
+            scenario.onActivity(a->{try{
+                DjEngine e=PlaybackService.dj();e.pauseAll();assertTrue(e.queue(Collections.singletonList(current),new org.json.JSONObject()));
+                java.lang.reflect.Field source=DjEngine.class.getDeclaredField("autoSource"),cursor=DjEngine.class.getDeclaredField("nextAuto");source.setAccessible(true);cursor.setAccessible(true);
+                e.autoQueue.clear();((List<?>)source.get(e)).clear();cursor.setInt(e,7);e.decks[0].setMediaItem(current);e.setFader(.3f);
+                try {
+                    assertTrue(e.message,e.requestChecked(requested,5));assertEquals(1,e.autoQueue.size());assertEquals(requested,e.autoQueue.get(0));assertEquals(0,cursor.getInt(e));
+                    assertFalse("A request must not enable Auto Mix",e.auto);assertFalse(e.active(0));assertFalse(e.active(1));assertEquals(current,e.decks[0].getCurrentMediaItem());assertEquals(.3f,e.fader,0f);assertTrue(e.requestItems().isEmpty());
+                    assertFalse(e.requestChecked(requested,5));assertEquals(1,e.autoQueue.size());
+                } finally {e.pauseAll();e.queue(Collections.singletonList(current),new org.json.JSONObject());e.autoQueue.clear();((List<?>)source.get(e)).clear();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.setFader(.5f);}
+            }catch(Exception error){throw new RuntimeException(error);}});
+        }
+    }
     @Test public void mixStyleButtonsChangeUpcomingEnergyWithoutChangingTransport()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP DJ").putExtra("phone-ui",true);

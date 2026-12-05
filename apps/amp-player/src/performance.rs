@@ -1711,9 +1711,6 @@ impl Player {
                 if !(1..=5).contains(&within) {
                     return Err("Request window must be 1–5 songs".into());
                 }
-                if self.run.profile.is_none() {
-                    return Err("Load a Smart Playlist before accepting requests".into());
-                }
                 let index = self.find_song(&song)?;
                 let track = &self.library.as_ref().unwrap().tracks[index];
                 let id = show::song_id(track);
@@ -4422,6 +4419,34 @@ mod tests {
         assert_eq!(serde_json::to_value(&player.run.settings).unwrap(), saved);
         player.record_song(0);
         assert_eq!(player.run.requests.len(), 4);
+        player.run.requests.clear();
+        player.run.profile = None;
+        player.run.regular = Some(RegularRun {
+            unstarted: false,
+            reservation: None,
+        });
+        player
+            .execute_control(Action::RequestSong {
+                song: "Song 0".into(),
+                within: 5,
+            })
+            .unwrap();
+        assert_eq!(player.run.requests.len(), 1);
+        assert_eq!(serde_json::to_value(&player.run.settings).unwrap(), saved);
+        player.run.requests.clear();
+        player.run.regular = None;
+        let owner = player.playback_owner;
+        player
+            .execute_control(Action::RequestSong {
+                song: "Song 1".into(),
+                within: 5,
+            })
+            .unwrap();
+        assert_eq!(player.run.requests.len(), 1);
+        assert!(!player.run.auto);
+        assert!(player.run.profile.is_none());
+        assert_eq!(player.playback_owner, owner);
+        assert_eq!(serde_json::to_value(&player.run.settings).unwrap(), saved);
     }
     #[test]
     #[ignore = "native audio and AMP_WAVEFORM_FIXTURE; output muted"]

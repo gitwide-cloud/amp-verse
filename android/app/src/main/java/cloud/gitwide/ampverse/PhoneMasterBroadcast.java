@@ -114,6 +114,11 @@ final class PhoneMasterBroadcast implements AutoCloseable {
             job.session.resume();
           }
           if (job.cancelled.get()) break;
+          // Attaching capture is earlier than the encoder consumer's first read.
+          // Keep startup audio out of the live budget until that consumer runs;
+          // its first read acknowledges the gate and capture starts from now.
+          queue.suspendCapture();
+          queue.resumeCapture();
           mixer.fanout(queue);
           Encoder activeEncoder=encoder;
           try(PhoneMasterUpload uploads=new PhoneMasterUpload(job.session,queue,job.encodingCancelled,

@@ -24,4 +24,17 @@ public class PhoneRemoteServerTest {
    Reply identity=request(next,"GET","/api/v1/identity",null,null,null,"");assertEquals("permanent-phone-id",identity.body.getString("source_id"));assertNotEquals(oldSession,identity.body.getString("session"));assertEquals(0,source.commands);
   }
  }
+ @Test public void requestSearchAndSubmissionUseTheSameAuthenticatedPhoneSession()throws Exception{
+  java.util.concurrent.atomic.AtomicInteger sent=new java.util.concurrent.atomic.AtomicInteger();
+  PhoneRemoteServer.Backend backend=new PhoneRemoteServer.Backend(){public JSONObject state()throws Exception{return new JSONObject();}public JSONArray playlists(){return new JSONArray();}public boolean supportsSongRequests(){return true;}public JSONObject resources(String query)throws Exception{assertEquals("rare artist",query);return new JSONObject().put("total",1).put("songs",new JSONArray().put(new JSONObject().put("id","last-song").put("title","Outside the playing playlist").put("artist","Rare Artist")));}public void command(JSONObject value)throws Exception{assertEquals("request_song",value.getString("action"));assertEquals("last-song",value.getString("song"));sent.incrementAndGet();}};
+  try(PhoneRemoteServer server=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),0,0,"Phone","secret",backend)){
+   String session=request(server,"GET","/api/v1/info","secret",null,null,"").body.getString("session");String route="/api/v1/resources?scope=all&limit=25&q=rare%20artist";
+   assertEquals(401,request(server,"GET",route,"wrong",session,null,"").code);
+   assertEquals(409,request(server,"GET",route,"secret","old",null,"").code);
+   Reply found=request(server,"GET",route,"secret",session,null,"");assertEquals(200,found.code);assertEquals(session,found.body.getString("session"));assertEquals("last-song",found.body.getJSONArray("songs").getJSONObject(0).getString("id"));assertEquals(0,sent.get());
+   JSONObject song=command("request-one","request_song").put("song","last-song").put("within",5);
+   assertEquals(200,request(server,"POST","/api/v1/command","secret",session,song,"").code);
+   assertEquals(200,request(server,"POST","/api/v1/command","secret",session,song,"").code);assertEquals(1,sent.get());
+  }
+ }
 }

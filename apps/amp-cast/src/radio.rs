@@ -748,7 +748,10 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                 show::style_target(p.style, progress)
             })
         });
-        let candidate = if let Some(p) = &profile {
+        let requested_song = super::song_requests::take(&cast, owner)?;
+        let candidate = if let Some(index) = requested_song {
+            Ok(index)
+        } else if let Some(p) = &profile {
             // Continuous stations shape a thirty-minute audible-time cycle;
             // explicit user targets/progression always take precedence.
             cycle.pick(&cast, p, Some(current.index), selection_target)
@@ -778,17 +781,35 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             .bpm
             .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
             .map(|b| b * current.rate);
-        let mut prefetch = AbortTask(tokio::spawn(prepare_next(
-            source,
-            next_index,
-            rules,
-            indices.clone(),
-            Some(current.index),
-            recent.clone(),
-            target,
-            bpm,
-            Some(cycle.clone()),
-        )));
+        let pending_indices = indices.clone();
+        let pending_recent = recent.clone();
+        let pending_cycle = cycle.clone();
+        let outgoing_index = current.index;
+        let mut prefetch = AbortTask(tokio::spawn(async move {
+            if requested_song.is_some() {
+                // An explicit request may be outside the active playlist. Never
+                // silently substitute another song and mark the request played.
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(120),
+                    decode(source, next_index, rules, target, bpm),
+                )
+                .await
+                .map_err(|_| "Requested song preparation timed out".to_string())?
+            } else {
+                prepare_next(
+                    source,
+                    next_index,
+                    rules,
+                    pending_indices,
+                    Some(outgoing_index),
+                    pending_recent,
+                    target,
+                    bpm,
+                    Some(pending_cycle),
+                )
+                .await
+            }
+        }));
         let fade_seconds = fade_seconds();
         let fade = (fade_seconds * RATE as f64) as u64;
         let tail = fade.min(current.frames.saturating_sub(consumed) / 2);
@@ -872,7 +893,9 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             outgoing_gain_db: Some(f64::from(current.normalization.gain_db)),
             incoming_gain_db: Some(f64::from(next.normalization.gain_db)),
             candidates: next.candidates.clone(),
-            selection_reason: if profile.is_none() {
+            selection_reason: if requested_song.is_some() {
+                "Explicit remote song request from the host library"
+            } else if profile.is_none() {
                 "Next playable song in the requested station order"
             } else if next.candidates.is_empty() {
                 "Prepared Smart cycle selection; matching candidate trace unavailable"
