@@ -36,6 +36,7 @@ final class DjPanel extends LinearLayout {
     private String paintedMixStyle="";
     private int playlistSourceTint=Integer.MIN_VALUE;
     private int visibleDeck;
+    private boolean samplerPads;
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,250);}};
     private LinearLayout pinnedMixer;
@@ -78,7 +79,7 @@ final class DjPanel extends LinearLayout {
         if(wide){removeView(center);mains.addView(center,1,new LayoutParams(0,-2,.7f));}
         int auxiliaryStart=getChildCount();
         LinearLayout aux=new LinearLayout(activity);aux.setOrientation(VERTICAL);addView(aux);
-        hotCueBank(aux); samplerBank(aux);
+        padBanks(aux);
         for(int side=0;side<2;side++) side(aux,side);
         UiSections.fold(this,colors,"Hot cues, sampler & Cue Decks",auxiliaryStart);
         LinearLayout library=card(this);library.addView(label("DJ Library",20));library.addView(button("Browse all music",colors.text,()->{engine.queue(new ArrayList<>());draw();}));
@@ -136,6 +137,20 @@ final class DjPanel extends LinearLayout {
         slider(card,100,(int)(engine.decks[side+2].getVolume()*100),p->engine.cueVolume(side,p/100f));
         row(card,button("Send → A",DjEngine.AMBER,()->send(side,0)),button("Send → B",DjEngine.CYAN,()->send(side,1)));
         card.addView(label("Uses this phone’s current audio output. No separate headphone monitoring on Android.",12));drop(card,side+2);
+    }
+    private void padBanks(LinearLayout parent){
+        LinearLayout banks=new LinearLayout(activity);banks.setOrientation(VERTICAL);parent.addView(banks);
+        Button cues=button("Hot cues",colors.accent,()->{}),samples=button("Sampler",colors.accent,()->{});
+        cues.setTag("dj-pad-bank-cues");samples.setTag("dj-pad-bank-sampler");row(banks,cues,samples);
+        hotCueBank(banks);samplerBank(banks);
+        View cueBank=banks.findViewWithTag("dj-hot-cue-bank"),sampleBank=banks.findViewWithTag("dj-sampler-bank");
+        Runnable update=()->{
+            cueBank.setVisibility(samplerPads?View.GONE:View.VISIBLE);sampleBank.setVisibility(samplerPads?View.VISIBLE:View.GONE);
+            cues.setSelected(!samplerPads);samples.setSelected(samplerPads);
+            cues.setBackground(Chrome.button(colors,!samplerPads));samples.setBackground(Chrome.button(colors,samplerPads));
+            cues.setTextColor(samplerPads?colors.text:Color.BLACK);samples.setTextColor(samplerPads?Color.BLACK:colors.text);
+        };
+        cues.setOnClickListener(v->{samplerPads=false;update.run();});samples.setOnClickListener(v->{samplerPads=true;update.run();});update.run();
     }
     private void hotCueBank(LinearLayout parent){
         LinearLayout bank=card(parent); bank.setTag("dj-hot-cue-bank");
