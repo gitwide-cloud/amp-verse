@@ -444,3 +444,6 @@ Task26 first local cards run:7passed/2failed/1ignored (Build/task25-policy/dj-fa
 
 Exact140f6fd full workflow47639032245 failed on Windows/Linux unit checks. Linux job146048895352:605passed/3failed/75ignored. Fader secondary reset and private-cue geometry now pass. Remaining: compact pad8 viewport, narrow card width, and old two-deck cue test looking for a hidden bank while the new Deck page is selected. Current correction budgets five fixed-width small tabs in one row, keeps Dislike/marking in the track header and private cue in transport, and explicitly selects the Cue page in the existing geometry fixture. Clip/bounds assertions are retained; no skip or relaxed tolerance. Corrected-source execution pending; no release/install.
 
+
+Exacta1e07a4 Linux job146052375844/run47640128133:607passed/1failed/75ignored. Width/phones/reset/two-deck-resize now pass. Sole failure pad8 at220pxcard:bottom221 vsclip212.5. Padheight now40 (previous44), with distinct11pxnumber/10pxname/9pxtime baselines, retaining all8pads in2rows and originalboundsassertions. RoundDislike now has an accessible vector thumbs-down rather than a confusing remove/minus glyph. Source qualification pending.
+

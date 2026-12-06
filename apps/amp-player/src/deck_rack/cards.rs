@@ -144,13 +144,19 @@ impl Player {
     fn card_dislike_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let dislike = ui.add_enabled(
             self.can_dislike_deck(deck),
-            egui::Button::new(
-                egui::RichText::new("−")
-                    .size(22.)
-                    .color(ui.visuals().error_fg_color),
-            )
-            .min_size(egui::vec2(32., 32.))
-            .corner_radius(255),
+            egui::Button::new("")
+                .min_size(egui::vec2(32., 32.))
+                .corner_radius(255),
+        );
+        icons::draw(
+            ui,
+            dislike.rect,
+            icons::Icon::Dislike,
+            if dislike.enabled() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().weak_text_color()
+            },
         );
         dislike.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, dislike.enabled(), "Dislike")
