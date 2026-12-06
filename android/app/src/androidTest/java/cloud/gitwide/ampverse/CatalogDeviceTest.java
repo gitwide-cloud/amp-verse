@@ -8,6 +8,59 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void localContentReviewVerifiesBytesAndNeverWritesAudio()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-content-bytes-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        File audio=new File(target.getFilesDir(),"updates/content-review-"+UUID.randomUUID()+".mp3");assertTrue(audio.getParentFile().isDirectory()||audio.getParentFile().mkdirs());
+        try{
+            byte[] bytes={1,3,5,7,9};java.nio.file.Files.write(audio.toPath(),bytes);StringBuilder hash=new StringBuilder();for(byte value:java.security.MessageDigest.getInstance("SHA-256").digest(bytes))hash.append(String.format(Locale.ROOT,"%02x",value&255));
+            android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(target,target.getPackageName()+".updates",audio);
+            JSONObject prep=new JSONObject().put("source_sha256",hash.toString()).put("cue_in",4);JSONArray rows=new JSONArray().put(new JSONObject().put("uri",uri.toString()).put("id","local-byte-song").put("preparation",prep.toString()));CatalogStore.put(isolated,"library",rows.toString());
+            MediaItem loaded=LibraryStore.read(isolated).get(0);ContentReviewProtocol.SavedReview saved=ContentReviewProtocol.capture(isolated,loaded).save("Clean");assertEquals("in the phone Library",saved.destination());assertEquals("Clean",AdvisoryMediaItem.manual(saved.adopt(loaded)));assertArrayEquals(bytes,java.nio.file.Files.readAllBytes(audio.toPath()));assertEquals(4,DjEngine.preparation(LibraryStore.read(isolated).get(0)).getInt("cue_in"));
+            MediaItem current=LibraryStore.read(isolated).get(0);ContentReviewProtocol.Review stale=ContentReviewProtocol.capture(isolated,current);String before=CatalogStore.get(isolated,"library");java.nio.file.Files.write(audio.toPath(),new byte[]{2,4,6});
+            try{stale.save("Explicit");fail("Replaced audio cannot inherit the marking");}catch(IOException expected){assertTrue(expected.getMessage().contains("audio changed since analysis"));}assertEquals(before,CatalogStore.get(isolated,"library"));
+        }finally{audio.delete();try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
+    @Test public void localContentFieldEditKeepsNewerCuesAndUnknownLibraryFields()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-content-field-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            String hash=String.join("",Collections.nCopies(64,"a"));
+            JSONObject prep=new JSONObject().put("source_sha256",hash).put("cue_in",4).put("content_advisory","Unknown").put("loudness_gain",-3);
+            JSONArray rows=new JSONArray().put(new JSONObject().put("uri","content://fixture/song").put("id","song").put("title","Local song").put("future-field","keep me").put("preparation",prep.toString()));
+            CatalogStore.put(isolated,"library",rows.toString());
+            MediaItem loaded=LibraryStore.read(isolated).get(0);LibraryStore.ContentEdit edit=LibraryStore.captureContent(isolated,loaded);LibraryStore.Snapshot structural=LibraryStore.snapshot(isolated);
+            rows.getJSONObject(0).put("preparation",new JSONObject(prep.toString()).put("cue_in",9).toString());rows.put(new JSONObject().put("uri","content://fixture/other").put("id","other").put("future-field",42));CatalogStore.put(isolated,"library",rows.toString());
+            edit.save(isolated,"Clean");JSONArray saved=new JSONArray(CatalogStore.get(isolated,"library"));JSONObject marked=new JSONObject(saved.getJSONObject(0).getString("preparation"));
+            assertEquals(2,saved.length());assertEquals("keep me",saved.getJSONObject(0).getString("future-field"));assertEquals(42,saved.getJSONObject(1).getInt("future-field"));assertEquals(9,marked.getInt("cue_in"));assertEquals(-3,marked.getInt("loudness_gain"));assertEquals("Clean",marked.getString("content_advisory"));assertEquals(hash,marked.getString("source_sha256"));
+            assertEquals(loaded.localConfiguration,edit.adopt(loaded,"Clean").localConfiguration);assertEquals(4,DjEngine.preparation(edit.adopt(loaded,"Clean")).getInt("cue_in"));assertNull(edit.adopt(AdvisoryMediaItem.withManual(loaded,"Explicit"),"Clean"));
+            try{edit.save(isolated,"Explicit");fail("Another marking must not be replaced");}catch(IOException expected){assertTrue(expected.getMessage().contains("Newer edits were kept"));}
+            try{LibraryStore.write(isolated,structural,structural.items);fail("A structural save must not erase the field edit");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}
+            assertEquals(saved.toString(),CatalogStore.get(isolated,"library"));
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
+    @Test public void localContentFieldEditRejectsChangedSourceAndWrongLibrary()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-content-source-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            JSONObject prep=new JSONObject().put("source_sha256",String.join("",Collections.nCopies(64,"a")));
+            JSONArray rows=new JSONArray().put(new JSONObject().put("uri","content://fixture/song").put("id","song").put("preparation",prep.toString()));CatalogStore.put(isolated,"library",rows.toString());
+            MediaItem loaded=LibraryStore.read(isolated).get(0);LibraryStore.ContentEdit edit=LibraryStore.captureContent(isolated,loaded);
+            Context other=new ContextWrapper(target){@Override public File getFilesDir(){return new File(sandbox,"other");}};
+            try{edit.save(other,"Clean");fail("Wrong Library");}catch(IOException expected){assertTrue(expected.getMessage().contains("another Library"));}assertFalse(CatalogStore.file(other).exists());
+            rows.getJSONObject(0).put("preparation",new JSONObject(prep.toString()).put("source_sha256",String.join("",Collections.nCopies(64,"b"))).toString());CatalogStore.put(isolated,"library",rows.toString());
+            try{edit.save(isolated,"Clean");fail("Changed audio");}catch(IOException expected){assertTrue(expected.getMessage().contains("song or its content marking changed"));}assertEquals(rows.toString(),CatalogStore.get(isolated,"library"));
+            try{LibraryStore.captureContent(isolated,loaded);fail("Stale loaded source");}catch(IOException expected){assertTrue(expected.getMessage().contains("song changed in Library"));}
+            rows.getJSONObject(0).put("preparation",prep.toString());rows.put(new JSONObject(rows.getJSONObject(0).toString()));CatalogStore.put(isolated,"library",rows.toString());
+            try{LibraryStore.captureContent(isolated,loaded);fail("Ambiguous reference");}catch(IOException expected){assertTrue(expected.getMessage().contains("ambiguous"));}
+            JSONObject legacyPrep=new JSONObject(prep.toString()).put("extensions",new JSONObject().put("content_advisory","Unknown"));
+            rows=new JSONArray().put(new JSONObject().put("uri","content://fixture/song").put("id","song").put("preparation",legacyPrep.toString()));CatalogStore.put(isolated,"library",rows.toString());
+            MediaItem legacyLoaded=LibraryStore.read(isolated).get(0);LibraryStore.ContentEdit legacyEdit=LibraryStore.captureContent(isolated,legacyLoaded);
+            legacyPrep.getJSONObject("extensions").put("content_advisory","Explicit");rows.getJSONObject(0).put("preparation",legacyPrep.toString());CatalogStore.put(isolated,"library",rows.toString());
+            try{legacyEdit.save(isolated,"Clean");fail("A nested legacy marking must not be masked by a stale root marking");}catch(IOException expected){assertTrue(expected.getMessage().contains("Newer edits were kept"));}
+            assertEquals(rows.toString(),CatalogStore.get(isolated,"library"));assertNull(legacyEdit.adopt(LibraryStore.read(isolated).get(0),"Clean"));
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
     @Test public void newlyArrivingLegacyIndexesCannotBeShadowedByAnOlderSnapshot()throws Exception{
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"legacy-arrival-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
         Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};

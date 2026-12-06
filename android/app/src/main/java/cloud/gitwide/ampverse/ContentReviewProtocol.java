@@ -6,8 +6,38 @@ import org.json.*;
 /** Field-only Library review. A save receipt never replaces a loaded preparation. */
 final class ContentReviewProtocol {
   private ContentReviewProtocol(){}
+  abstract static class Review {
+    abstract SavedReview save(String next)throws Exception;
+    abstract androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception;
+    abstract String destination();
+    void refreshSession(SavedReview saved)throws Exception{}
+  }
+  static Review capture(android.content.Context context,androidx.media3.common.MediaItem item)throws Exception{
+    return PrivateLibraryPlayback.owns(item)?new StreamReview(item):new LocalReview(context,item);
+  }
+  private static final class LocalReview extends Review {
+    private final android.content.Context context;
+    private final androidx.media3.common.MediaItem captured;
+    private final LibraryStore.ContentEdit edit;
+    LocalReview(android.content.Context context,androidx.media3.common.MediaItem item)throws Exception{
+      this.context=context;captured=item;edit=LibraryStore.captureContent(context,item);
+    }
+    String destination(){return "in the phone Library";}
+    SavedReview save(String next)throws Exception{
+      java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+      try(java.io.InputStream input=context.getContentResolver().openInputStream(captured.localConfiguration.uri)){
+        if(input==null)throw new java.io.IOException("This song is unavailable.");
+        byte[] buffer=new byte[65536];int count;
+        while((count=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("Marking cancelled");digest.update(buffer,0,count);}
+      }
+      StringBuilder hash=new StringBuilder();for(byte value:digest.digest())hash.append(String.format(java.util.Locale.ROOT,"%02x",value&255));
+      if(!edit.sourceHash().equals(hash.toString()))throw new java.io.IOException("The audio changed since analysis. Analyse it again before marking its content.");
+      edit.save(context,next);return new SavedReview(this,next);
+    }
+    androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception{return edit.adopt(item,confirmed);}
+  }
   /** Captured from the existing private-stream session; no separate server registry. */
-  static final class StreamReview {
+  static final class StreamReview extends Review {
     private final PrivateLibraryPlayback.Binding binding;
     private final androidx.media3.common.MediaItem captured;
     private final String library,path;
@@ -23,19 +53,28 @@ final class ContentReviewProtocol {
       if(baseline.optBoolean("sync_source_changed"))throw new IllegalArgumentException("Refresh this song's preparation before marking its content.");
       request(library,path,baseline,"Unknown"); // Validate identity before presenting a save action.
     }
-    SavedStreamReview save(String next)throws Exception{
+    SavedReview save(String next)throws Exception{
       String confirmed=ContentReviewProtocol.save(new CastClient(binding.base,binding.password),binding.server,library,path,baseline,next);
-      return new SavedStreamReview(this,confirmed);
+      return new SavedReview(this,confirmed);
     }
     /** Null means another source/review won; it never requests a reload or adopts fresh cues. */
-    private androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception{
+    androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception{
       if(item==null||!captured.mediaId.equals(item.mediaId)||!java.util.Objects.equals(captured.localConfiguration,item.localConfiguration)
           ||PrivateLibraryPlayback.binding(item)!=binding)return null;
       JSONObject current=rawPreparation(item);
       if(current.optBoolean("sync_source_changed")||!baseline.getString("source_sha256").equals(current.opt("source_sha256"))
-          ||baseline.has("content_advisory")!=current.has("content_advisory")
-          ||!SyncMerge.same(baseline.opt("content_advisory"),current.opt("content_advisory")))return null;
+          ||!ContentAdvisory.sameManual(baseline,current)
+          )return null;
       return AdvisoryMediaItem.withManual(item,confirmed);
+    }
+    String destination(){return "on the server";}
+    void refreshSession(SavedReview saved)throws Exception{
+      synchronized(PrivateLibraryPlayback.class){
+        for(int i=0;i<binding.items.size();i++){
+          androidx.media3.common.MediaItem changed=saved.adopt(binding.items.get(i));
+          if(changed!=null)binding.items.set(i,changed);
+        }
+      }
     }
     private static JSONObject rawPreparation(androidx.media3.common.MediaItem item)throws JSONException{
       if(item.mediaMetadata.extras==null)throw new JSONException("Analyse this song before marking its content.");
@@ -44,19 +83,15 @@ final class ContentReviewProtocol {
       return new JSONObject(packed);
     }
   }
-  /** Only a validated server receipt can create this metadata-only completion. */
-  static final class SavedStreamReview {
-    private final StreamReview request;
+  /** Only a confirmed owner save can create this metadata-only completion. */
+  static final class SavedReview {
+    private final Review request;
     final String label;
-    private SavedStreamReview(StreamReview request,String label){this.request=request;this.label=label;}
+    private SavedReview(Review request,String label){this.request=request;this.label=label;}
+    String destination(){return request.destination();}
     androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item)throws Exception{return request.adopt(item,label);}
     void refreshSession()throws Exception{
-      synchronized(PrivateLibraryPlayback.class){
-        for(int i=0;i<request.binding.items.size();i++){
-          androidx.media3.common.MediaItem changed=adopt(request.binding.items.get(i));
-          if(changed!=null)request.binding.items.set(i,changed);
-        }
-      }
+      request.refreshSession(this);
     }
   }
   /** Off-thread caller; one explicit edit, no retry, discovery or whole-record fallback. */
