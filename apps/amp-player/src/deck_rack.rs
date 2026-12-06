@@ -195,10 +195,12 @@ impl Player {
         let compact_wave_captions = native_height < 760.;
         let wave_id = egui::Id::unique("dj-wave-height");
         let mut wave_height = if self.rack.six {
-            if compact || !self.rack.expanded {
+            if compact {
                 24.
+            } else if self.rack.expanded {
+                72.
             } else {
-                38.
+                56.
             }
         } else {
             ui.ctx()
@@ -355,7 +357,7 @@ impl Player {
                     1
                 }];
                 let delta = ((pointer.x - rect.left()) / rect.width()) as f64 * self.wave_span
-                    - self.wave_span * 0.3;
+                    - self.wave_span * crate::waveform::PLAYHEAD_FRACTION;
                 let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
                 self.seek_waveform(ui.ctx(), d, position + delta);
             }

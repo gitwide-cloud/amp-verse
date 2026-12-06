@@ -180,8 +180,9 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 5]>, String> {
     }
     result
 }
+pub(super) const PLAYHEAD_FRACTION: f64 = 0.5;
 fn time_x(time: f64, position: f64, span: f64, rect: egui::Rect) -> f32 {
-    rect.left() + ((time - position) / span + 0.3) as f32 * rect.width()
+    rect.left() + ((time - position) / span + PLAYHEAD_FRACTION) as f32 * rect.width()
 }
 // Keep a real graph area even in compact lanes; headers must not invert it.
 fn graph_rect(rect: egui::Rect) -> egui::Rect {
@@ -463,8 +464,12 @@ impl Lane {
             painter.rect_filled(rect, 3., Color32::from_rgb(5, 7, 10));
         }
         let graph = graph_rect(rect);
-        let camera = if self.overview { span * 0.3 } else { position };
-        let start = camera - span * 0.3;
+        let camera = if self.overview {
+            span * PLAYHEAD_FRACTION
+        } else {
+            position
+        };
+        let start = camera - span * PLAYHEAD_FRACTION;
         if !self.ignore_seek
             && response.clicked()
             && let Some(at) = response.interact_pointer_pos()
@@ -499,6 +504,20 @@ impl Lane {
                             rect.y_range(),
                             Stroke::new(1., color.gamma_multiply(0.5)),
                         );
+                        let label_rect = egui::Rect::from_min_max(
+                            egui::pos2(left, rect.top()),
+                            egui::pos2(right, graph.top()),
+                        );
+                        if label_rect.height() >= 10. && label_rect.width() >= 50. {
+                            painter.rect_filled(label_rect, 0., color.gamma_multiply(0.3));
+                            painter.with_clip_rect(label_rect.shrink(1.)).text(
+                                label_rect.left_center() + egui::vec2(3., 0.),
+                                egui::Align2::LEFT_CENTER,
+                                &section.name,
+                                egui::FontId::proportional(11.),
+                                color,
+                            );
+                        }
                         if right - left >= 28. {
                             painter.text(
                                 egui::pos2(left + 3., rect.bottom()),
@@ -595,7 +614,7 @@ impl Lane {
                             },
                         ),
                     );
-                    if bar && span <= 64. {
+                    if self.frequency_colors && bar && span <= 64. {
                         painter.text(
                             egui::pos2(x + 3., rect.top()),
                             egui::Align2::LEFT_TOP,
@@ -861,10 +880,10 @@ mod tests {
     #[test]
     fn cues_scroll_past_fixed_playhead() {
         let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 80.));
-        assert_eq!(time_x(10., 10., 20., r), 300.);
-        assert_eq!(time_x(12., 10., 20., r), 400.);
-        assert_eq!(time_x(12., 12., 20., r), 300.);
-        assert_eq!(time_x(10., 12., 20., r), 200.);
+        assert_eq!(time_x(10., 10., 20., r), r.center().x);
+        assert_eq!(time_x(12., 10., 20., r), r.center().x + 100.);
+        assert_eq!(time_x(12., 12., 20., r), r.center().x);
+        assert_eq!(time_x(10., 12., 20., r), r.center().x - 100.);
     }
 }
 
