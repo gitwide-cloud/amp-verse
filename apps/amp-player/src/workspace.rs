@@ -297,7 +297,8 @@ impl Player {
                 let tab = ui
                     .scope(|ui| {
                         // Full gold tab, matching the touch and desktop module navigation.
-                        let selected = self.workspace.pane == pane;
+                        let selected = self.workspace.pane == pane
+                            && (pane != 5 || !self.addons.plugins.active());
                         let palette = theme::current(ui.ctx()).palette();
                         if selected {
                             ui.visuals_mut().override_text_color = Some(palette.background);
@@ -328,15 +329,29 @@ impl Player {
                     && tab.contains_pointer()
                     && egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
                 if tab.clicked() || drag_to_dj {
-                    if pane != 5 {
-                        self.addons.plugins.close();
-                    }
+                    self.addons.plugins.close();
                     self.workspace.pane = pane;
                     self.lab_open = pane == 3;
                 }
             }
             for (id, title) in self.addons.plugins.entries() {
-                if ui.button(title).clicked() {
+                let selected = self.workspace.pane == 5 && self.addons.plugins.is_active(&id);
+                let tab = ui
+                    .scope(|ui| {
+                        if selected {
+                            ui.visuals_mut().override_text_color =
+                                Some(theme::current(ui.ctx()).palette().background);
+                        }
+                        icons::button(
+                            ui,
+                            icons::Icon::Puzzle,
+                            &title,
+                            selected,
+                            egui::vec2(140., 42.),
+                        )
+                    })
+                    .inner;
+                if tab.clicked() && !selected {
                     self.addons.plugins.open(&id);
                     self.workspace.pane = 5;
                 }

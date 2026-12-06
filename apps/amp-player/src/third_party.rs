@@ -1,4 +1,5 @@
 //! Trusted process modules: explicit install, bounded protocol, event-driven rendering.
+mod catalog;
 mod package;
 use amp_plugin::{Action, Capability, HostMessage, Manifest, Node, Reply, Request, Viewport};
 use eframe::egui;
@@ -37,6 +38,10 @@ pub struct Manager {
     context_generation: Option<u64>,
     drafts: std::collections::BTreeMap<String, Value>,
     queued: std::collections::VecDeque<Action>,
+    online: Vec<catalog::Entry>,
+    catalog_checked: bool,
+    catalog_job: Option<mpsc::Receiver<Result<Vec<catalog::Entry>, String>>>,
+    download_job: Option<mpsc::Receiver<Result<package::Pending, String>>>,
 }
 struct Process {
     child: Arc<Mutex<crate::receiver_process::Decoder>>,
@@ -227,6 +232,9 @@ impl Manager {
     pub fn active(&self) -> bool {
         self.active.is_some()
     }
+    pub fn is_active(&self, id: &str) -> bool {
+        self.active.as_deref() == Some(id)
+    }
     pub fn needs_context(&self, generation: u64) -> bool {
         self.context_generation != Some(generation)
     }
@@ -236,7 +244,115 @@ impl Manager {
     }
     pub fn install_ui(&mut self, ui: &mut egui::Ui) {
         self.load();
-        ui.heading("Third-party plug-ins");
+        ui.heading("More add-ons");
+        if !self.catalog_checked || ui.button("Check for new add-ons & updates").clicked() {
+            self.catalog_checked = true;
+            if self.catalog_job.is_none() {
+                let (tx, rx) = mpsc::channel();
+                self.catalog_job = Some(rx);
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(catalog::fetch());
+                    ctx.request_repaint();
+                });
+                self.status = "Checking published add-ons…".into();
+            }
+        }
+        if let Some(rx) = &self.catalog_job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.catalog_job = None;
+                    match result {
+                        Ok(entries) => {
+                            self.online = entries;
+                            self.status = "Add-on catalog checked".into();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.catalog_job = None;
+                    self.status = "Catalog check stopped".into();
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.download_job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.download_job = None;
+                    match result {
+                        Ok(p) => {
+                            self.pending = Some(p);
+                            self.status =
+                                "Downloaded and verified. Review the add-on below to install."
+                                    .into();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.download_job = None;
+                    self.status = "Download stopped".into();
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let mut download = None;
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            for entry in &self.online {
+                let installed = self.installed.iter().find(|p| p.manifest.id == entry.id);
+                let current = installed.is_some_and(|p| {
+                    p.digest == entry.sha256
+                        || amp_updater::release::version(&p.manifest.version)
+                            .ok()
+                            .zip(amp_updater::release::version(&entry.version).ok())
+                            .is_some_and(|(local, available)| local >= available)
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("{} · {}", entry.name, entry.version));
+                    ui.colored_label(
+                        if current {
+                            egui::Color32::GREEN
+                        } else if installed.is_some() {
+                            egui::Color32::RED
+                        } else {
+                            egui::Color32::YELLOW
+                        },
+                        if current {
+                            "● Installed"
+                        } else if installed.is_some() {
+                            "● Update available"
+                        } else {
+                            "● Available"
+                        },
+                    );
+                    if !current
+                        && ui
+                            .add_enabled(
+                                self.download_job.is_none(),
+                                egui::Button::new("Download & review"),
+                            )
+                            .clicked()
+                    {
+                        download = Some(entry.clone());
+                    }
+                });
+            }
+        }
+        if let Some(entry) = download {
+            let (tx, rx) = mpsc::channel();
+            self.download_job = Some(rx);
+            let ctx = ui.ctx().clone();
+            self.status = "Downloading add-on…".into();
+            std::thread::spawn(move || {
+                let _ = tx.send(catalog::download(&entry));
+                ctx.request_repaint();
+            });
+        }
+        if self.download_job.is_some() || self.catalog_job.is_some() {
+            ui.spinner();
+        }
         ui.weak("Install a plug-in package from its developer. Opening a plug-in runs its program on this computer.");
         if ui.button("Install plug-in package…").clicked()
             && let Some(path) = rfd::FileDialog::new()
@@ -405,8 +521,12 @@ impl Manager {
             let mut actions = Vec::new();
             ui.add_enabled_ui(!self.busy, |ui| {
                 ui.push_id(&installed.manifest.id, |ui| {
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| render(ui, tree, &mut self.drafts, &mut actions));
+                    if tree.kind == "workspace" {
+                        render(ui, tree, &mut self.drafts, &mut actions);
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| render(ui, tree, &mut self.drafts, &mut actions));
+                    }
                 });
             });
             // Commit edits before a button pressed in the same frame. Each queued
@@ -503,6 +623,62 @@ fn render(
     actions: &mut Vec<(bool, Action)>,
 ) {
     ui.push_id(&n.id, |ui| match n.kind.as_str() {
+        "workspace" if n.children.len() == 3 => {
+            let height = ui.available_height().max(240.);
+            let width = ui.available_width();
+            if width >= 760. {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2((width * 0.32).clamp(250., 360.), height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("features-scroll")
+                                .max_height(height)
+                                .show(ui, |ui| render(ui, &n.children[0], drafts, actions));
+                        },
+                    );
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        let body_height = (height - 165.).max(100.);
+                        egui::ScrollArea::vertical()
+                            .id_salt("results-scroll")
+                            .max_height(body_height)
+                            .min_scrolled_height(body_height)
+                            .show(ui, |ui| render(ui, &n.children[1], drafts, actions));
+                        ui.separator();
+                        render(ui, &n.children[2], drafts, actions);
+                    });
+                });
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("compact-workspace")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        for child in &n.children {
+                            render(ui, child, drafts, actions);
+                        }
+                    });
+            }
+        }
+        "card" => {
+            egui::Frame::group(ui.style())
+                .inner_margin(12.)
+                .show(ui, |ui| {
+                    ui.set_min_width((ui.available_width() - 24.).max(0.));
+                    for child in &n.children {
+                        render(ui, child, drafts, actions);
+                    }
+                });
+            ui.add_space(8.);
+        }
+        "details" => {
+            egui::CollapsingHeader::new(&n.text).show(ui, |ui| {
+                for child in &n.children {
+                    render(ui, child, drafts, actions);
+                }
+            });
+        }
         "column" | "list" => {
             ui.vertical(|ui| {
                 for c in &n.children {
@@ -573,7 +749,11 @@ fn render(
                 .entry(n.id.clone())
                 .or_insert_with(|| n.value.clone());
             let mut v = value.as_str().unwrap_or("").to_owned();
-            let r = ui.add(egui::TextEdit::singleline(&mut v).char_limit(16384));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut v)
+                    .desired_width(ui.available_width().min(520.))
+                    .char_limit(16384),
+            );
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::unique(("plugin-widget", &n.id)), (r.id, r.rect))
@@ -642,6 +822,41 @@ fn changed(n: &Node, value: Value) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_keeps_handoff_visible_beside_a_long_playlist() {
+        let ctx = egui::Context::default();
+        let tracks: Vec<_> = (0..50).map(|i| json!({"kind":"label","id":format!("track-{i}"),"text":format!("A long song title {i}")})).collect();
+        let tree: Node = serde_json::from_value(json!({"kind":"workspace","id":"workspace","children":[{"kind":"card","id":"feature","children":[{"kind":"text_input","id":"url","value":"a saved draft"}]},{"kind":"column","id":"results","children":tracks},{"kind":"card","id":"footer","children":[{"kind":"button","id":"handoff","text":"Send to Library","action":{"name":"send_library"}}]}]})).unwrap();
+        amp_plugin::validate_tree(&tree).unwrap();
+        for width in [900., 1280.] {
+            let mut drafts = Default::default();
+            let mut actions = Vec::new();
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 650.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| render(ui, &tree, &mut drafts, &mut actions),
+            );
+            let rect = ctx
+                .data(|d| {
+                    d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique((
+                        "plugin-widget",
+                        "handoff",
+                    )))
+                })
+                .unwrap()
+                .1;
+            assert!(
+                rect.bottom() <= 650. && rect.right() <= width,
+                "handoff clipped at {width}: {rect:?}"
+            );
+            assert!(actions.is_empty(), "rendering must not trigger a handoff");
+        }
+    }
     #[test]
     fn typed_text_survives_redraw_and_is_committed_before_a_button() {
         let ctx = egui::Context::default();

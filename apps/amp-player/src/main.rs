@@ -3787,7 +3787,9 @@ impl Player {
                                 self.scan();
                                 // Only this explicit handoff enters analysis/metadata review.
                                 let relative = self.root.canonicalize().ok().and_then(|root| {
-                                    std::fs::canonicalize(path).ok().and_then(|audio| amp_core::relative_folder(&audio, &root))
+                                    std::fs::canonicalize(path)
+                                        .ok()
+                                        .and_then(|audio| amp_core::relative_folder(&audio, &root))
                                 });
                                 if let Some(relative) = relative {
                                     let audio = std::path::Path::new(path);
@@ -3803,11 +3805,19 @@ impl Player {
                                     amp_core::genres::read_embedded(audio, &mut preparation);
                                     let track = amp_core::Track {
                                         path: relative,
-                                        title: audio
-                                            .file_stem()
-                                            .unwrap_or_default()
-                                            .to_string_lossy()
-                                            .into(),
+                                        title: preparation
+                                            .extensions
+                                            .get("title")
+                                            .and_then(|value| value.as_str())
+                                            .filter(|title| !title.trim().is_empty())
+                                            .map(str::to_owned)
+                                            .unwrap_or_else(|| {
+                                                audio
+                                                    .file_stem()
+                                                    .unwrap_or_default()
+                                                    .to_string_lossy()
+                                                    .into()
+                                            }),
                                         preparation,
                                     };
                                     let sample = amp_core::Library {
@@ -3825,7 +3835,12 @@ impl Player {
                                     } else {
                                         self.addons.plugins.status = "Added source reference and requested metadata suggestions. Install the analysis engine to prepare it.".into();
                                     }
+                                } else {
+                                    self.addons.plugins.status = "Source reference added, but its path could not be resolved for analysis.".into();
                                 }
+                                self.status = self.addons.plugins.status.clone();
+                                self.library_page = 0;
+                                self.activate(ui, Some(skin::Module::Library));
                             }
                             Err(error) => self.addons.plugins.status = error,
                         }

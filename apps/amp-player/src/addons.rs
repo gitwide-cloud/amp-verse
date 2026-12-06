@@ -219,18 +219,12 @@ impl Manager {
             {
                 self.plugins.close();
             }
-            for (id, title) in self.plugins.entries() {
-                if ui.button(title).clicked() {
-                    self.plugins.open(&id);
-                }
-            }
         });
         if self.plugins.active() {
             self.plugins.show(ui);
             return None;
         }
-        egui::CollapsingHeader::new("Third-party plug-ins")
-            .show(ui, |ui| self.plugins.install_ui(ui));
+        ui.group(|ui| self.plugins.install_ui(ui));
         if !self.initialized {
             self.initialized = true;
             self.refresh();

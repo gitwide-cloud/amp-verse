@@ -1,5 +1,17 @@
 # Downloader host handoff — 2026-12-06
 
+## Current continuation
+
+Owner authorized publishing the testing work on December 6. Downloader source is public at https://github.com/gitwide-cloud/amp-downloader (c1bdd14); Windows add-on 0.1.1 is a testing prerelease. Its published catalog/package SHA-256 is `0aa2458d97f8401db7fce063512540c37af19f0c068f0d816b3e857d3a26d19c`. Downloaded back from GitHub and verified. No source-specific private adapters or owner music are published.
+
+Desktop host now supports card/workspace/details presentation, independent feature/results scrolling, a fixed results action area on wide windows, matching main-navigation module tabs, and visible package installation in Add-ons & Updates. Catalog checks are explicit/once-on-open with completion-triggered repaint, not timer polling. Downloads verify exact release URL, hash, package identity and API; installation retains the existing review/trust/grant flow. Existing saved sources can be explicitly promoted to full-folder sources; temporary downloader workspaces are excluded from scans.
+
+Downloader executable: strict Clippy plus 26 CLI, 14 GUI workflow and 3 clean-package checks passed. GUI checks include history selection surviving refresh, drafts surviving card navigation, and original playlist URL preserved during selected-only download. Actual 50-file dataset passed decoding, original-order playlist save/reload, original audio hashes and no-copy reference checks. Metadata remains unreviewed; no tags rewritten.
+
+Current host native build, new layout geometry test, catalog validation test, strict all-target check and visual check are still in progress at this checkpoint. Do not mark them passed based on the older checkpoint below. Stock RC35 cannot load the new handoff capabilities/layout; publication of this add-on does not update the base player. Household installs remain untouched.
+
+Next after this task: audit TV parity and server using the authoritative queue in Worktrees/content-advisory/docs/AMP_VERSE_IMPROVEMENT_QUEUE.md. TV's current shell still directs sync through Remote and has outdated Settings/update navigation. Do not transplant phone touch controls to TV without D-pad checks. Android downloader playlist listing/local analysis are still missing.
+
 Branch feature/downloader-launcher, forked from frozen RC35. Other active worktrees untouched. Downloader GUI/converter source: C:/Users/pfgpe/Downloads/amp downloader, local commit38a4e39 (not pushed). Generic extension contract: that repo docs/PROVIDER_HANDOFF.md. Details here: docs/DOWNLOADER_ADDON.md.
 
 Owner requires source references, not imported copies; no server or Companion requirement. Desktop brokers lab.open/library.add_reference with separate capability grants. Selected-file sources persist without adding sibling files; older clients skip the scoped source IDs. Optional-engine analysis is queued for the chosen file and missing-metadata lookup supplies review suggestions. Lab keeps its unsaved-edit protection. Originals/tags/manual preparation remain protected.

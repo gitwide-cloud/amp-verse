@@ -176,7 +176,14 @@ fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
                 continue;
             }
             let path = entry.path();
-            if ty.is_dir() && (entry.file_name() == "ampdj" || entry.file_name() == ".ampverse") {
+            if ty.is_dir()
+                && (entry.file_name() == "ampdj"
+                    || entry.file_name() == ".ampverse"
+                    || entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".amp-work-"))
+            {
                 continue;
             }
             if ty.is_dir() {

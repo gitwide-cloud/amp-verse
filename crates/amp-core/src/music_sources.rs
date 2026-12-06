@@ -168,11 +168,19 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
     }
     let mut sources = read(&root)?;
     let device = coordination::device_id()?;
-    if sources
-        .sources
-        .iter()
-        .any(|s| crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root)))
-    {
+    if let Some(source) = sources.sources.iter_mut().find(|source| {
+        source.selected_files.is_some()
+            && source.locations.get(&device).unwrap_or(&source.root) == &folder
+    }) {
+        source.selected_files = None;
+        source.library_id = source.library_id.trim_start_matches("selected:").to_owned();
+        save(&root, &sources)?;
+        return list(&root);
+    }
+    if sources.sources.iter().any(|s| {
+        s.selected_files.is_none()
+            && crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root))
+    }) {
         return Err("That folder is already included in a music source.".into());
     }
     let library_id = coordination::library_id(&folder)?;
@@ -383,14 +391,33 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
 mod tests {
     use super::*;
     #[test]
+    fn library_does_not_expose_in_progress_download_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join(".amp-work-123-0");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("converted.mp3"), b"unfinished").unwrap();
+        fs::write(root.path().join("finished.mp3"), b"published").unwrap();
+        let library = crate::scan(root.path()).unwrap();
+        assert_eq!(library.tracks.len(), 1);
+        assert_eq!(library.tracks[0].path, Path::new("finished.mp3"));
+    }
+    #[test]
     fn selected_file_stays_in_place_survives_reload_and_does_not_import_siblings() {
         let main = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
         let song = source.path().join("chosen.wav");
         fs::write(&song, b"original audio bytes").unwrap();
         fs::write(source.path().join("other.wav"), b"sibling stays private").unwrap();
-        let preparation = crate::Preparation { manual_override:true, cue_in:1.5, ..Default::default() };
-        fs::write(crate::sidecar(&song), serde_json::to_vec(&preparation).unwrap()).unwrap();
+        let preparation = crate::Preparation {
+            manual_override: true,
+            cue_in: 1.5,
+            ..Default::default()
+        };
+        fs::write(
+            crate::sidecar(&song),
+            serde_json::to_vec(&preparation).unwrap(),
+        )
+        .unwrap();
         add_file(main.path(), &song).unwrap();
         add_file(main.path(), &song).unwrap();
         cache().write().unwrap().clear();
@@ -398,7 +425,10 @@ mod tests {
         assert_eq!(library.tracks.len(), 1);
         assert_eq!(library.tracks[0].preparation.cue_in, 1.5);
         assert!(library.tracks[0].preparation.manual_override);
-        assert_ne!(list(main.path()).unwrap()[0].library_id, coordination::library_id(source.path()).unwrap());
+        assert_ne!(
+            list(main.path()).unwrap()[0].library_id,
+            coordination::library_id(source.path()).unwrap()
+        );
         assert_eq!(
             crate::resolve(main.path(), &library.tracks[0].path).unwrap(),
             song.canonicalize().unwrap()
@@ -411,6 +441,12 @@ mod tests {
                 .unwrap()
                 .all(|e| e.unwrap().file_name() != "chosen.wav")
         );
+        let source_id = list(main.path()).unwrap()[0].id.clone();
+        add(main.path(), source.path()).unwrap();
+        let expanded = crate::scan(main.path()).unwrap();
+        assert_eq!(expanded.tracks.len(), 2);
+        assert_eq!(list(main.path()).unwrap()[0].id, source_id);
+        assert!(list(main.path()).unwrap()[0].selected_files.is_none());
     }
     #[test]
     fn server_mounts_preserve_portable_sources_and_check_identity() {
