@@ -10,16 +10,16 @@ final class OfflineSongMetadata {
         JSONObject prep=item.optJSONObject("preparation");
         return sha.isEmpty() && prep!=null ? prep.optString("source_sha256") : sha;
     }
-    /** A previous recording's cues/content decisions cannot identify a replacement. */
+    /** A previous recording's content decision cannot identify a replacement. */
     static void requireSameSource(JSONObject old,String incomingChecksum)throws JSONException {
         if(old==null)return;
         String previous=checksum(old);JSONObject preparation=old.optJSONObject("preparation");
         String preparedSource=preparation==null?"":preparation.optString("source_sha256");
         JSONObject legacy=preparation==null?null:preparation.optJSONObject("extensions");
         boolean marked=preparation!=null&&(preparation.has("content_advisory")||legacy!=null&&legacy.has("content_advisory"));
-        if(!previous.isEmpty()&&!previous.equalsIgnoreCase(incomingChecksum)
+        if(marked&&(!previous.isEmpty()&&!previous.equalsIgnoreCase(incomingChecksum)
             ||!preparedSource.isEmpty()&&!preparedSource.equalsIgnoreCase(incomingChecksum)
-            ||previous.isEmpty()&&marked)
+            ||previous.isEmpty()))
             throw new JSONException("The saved song no longer matches this server file. Existing audio and preparation were kept; review the replacement before updating.");
     }
     static void mergePreparation(JSONObject item, JSONObject old, JSONObject incoming,

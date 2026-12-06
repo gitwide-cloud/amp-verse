@@ -69,4 +69,12 @@ public class OfflineSongMetadataTest {
         OfflineSongMetadata.requireSameSource(new JSONObject().put("preparation",new JSONObject().put("bpm",128)),"new-source");
         OfflineSongMetadata.requireSameSource(new JSONObject().put("sha256","ABCDEF"),"abcdef");
     }
+    @Test public void unmarkedReplacementRetainsExistingIncrementalSyncContract()throws Exception {
+        JSONObject old=new JSONObject().put("sha256","old-source").put("preparation",new JSONObject().put("source_sha256","old-source").put("cue_in",2).put("manual_override",true));
+        OfflineSongMetadata.requireSameSource(old,"new-source");
+        JSONObject item=new JSONObject(),incoming=new JSONObject().put("preparation",new JSONObject().put("cue_in",3));
+        OfflineSongMetadata.mergePreparation(item,old,incoming,"new-source","song-key",new JSONArray());
+        assertEquals("new-source",item.getString("sha256"));assertFalse(item.getJSONObject("preparation").has("content_advisory"));
+        assertEquals(3,item.getJSONObject("preparation").getInt("cue_in"));assertTrue(old.getJSONObject("preparation").getBoolean("manual_override"));
+    }
 }

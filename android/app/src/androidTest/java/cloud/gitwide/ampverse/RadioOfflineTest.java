@@ -71,7 +71,7 @@ public class RadioOfflineTest {
   byte[] audio="original test audio".getBytes(StandardCharsets.UTF_8);
   StringBuilder checksum=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(audio))checksum.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
   JSONObject prep=new JSONObject().put("cue_in",1.25).put("cue_out",8.).put("bpm",128).put("manual_override",true).put("manual_cues",new JSONArray().put(new JSONObject().put("id","my-drop").put("number",3).put("seconds",1.25).put("label","My drop")));
-  JSONObject metadata=new JSONObject().put("server_id","server").put("station_id","station").put("library_id","library").put("bytes",audio.length).put("sha256",checksum.toString()).put("preparation",prep);
+  JSONObject metadata=new JSONObject().put("server_id","server").put("station_id","station").put("library_id","library").put("track_key","song").put("bytes",audio.length).put("sha256",checksum.toString()).put("preparation",prep);
   java.util.concurrent.atomic.AtomicInteger audioRequests=new java.util.concurrent.atomic.AtomicInteger(),prepRequests=new java.util.concurrent.atomic.AtomicInteger();
   ServerSocket server=new ServerSocket(0,8,CastTestAddress.privateAddress());
   Thread thread=new Thread(()->{while(!server.isClosed())try(Socket client=server.accept()){
@@ -85,7 +85,7 @@ public class RadioOfflineTest {
   }catch(Exception error){if(!server.isClosed())throw new RuntimeException(error);}});thread.start();
   try {
    CastClient client=new CastClient("http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort(),"");
-   JSONObject manifest=new JSONObject().put("server_id","server").put("station_id","station").put("library_id","library").put("tracks",new JSONArray().put(new JSONObject().put("id",0).put("title","Test song").put("extension","wav")));
+   JSONObject manifest=new JSONObject().put("server_id","server").put("station_id","station").put("library_id","library").put("tracks",new JSONArray().put(new JSONObject().put("id",0).put("track_key","song").put("title","Test song").put("extension","wav")));
    JSONObject playlist=new JSONObject().put("name","My station playlist").put("tracks",new JSONArray().put(0).put(0));
    java.util.List<Integer> progress=new java.util.ArrayList<>();
    try{RadioOffline.save(isolated,client,manifest,new JSONObject().put("tracks",new JSONArray()));fail("Empty playlist must not publish");}catch(IOException expected){assertTrue(expected.getMessage().contains("no songs"));}
