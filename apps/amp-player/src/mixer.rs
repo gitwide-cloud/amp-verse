@@ -138,6 +138,8 @@ pub struct Controls {
     pub peak: [AtomicU32; 6],
     pub scope: [[AtomicU32; 96]; 6],
     pub looping: [AtomicBool; 6],
+    // UI-only source-second bounds, packed together for one consistent read.
+    loop_region: [AtomicU64; 6],
     pub crossfader: AtomicU32,
     pub master: AtomicU32,
     player_envelope: AtomicU32,
@@ -266,6 +268,7 @@ impl Default for Controls {
             peak: std::array::from_fn(|_| atom(0.)),
             scope: std::array::from_fn(|_| std::array::from_fn(|_| atom(0.))),
             looping: std::array::from_fn(|_| AtomicBool::new(false)),
+            loop_region: std::array::from_fn(|_| AtomicU64::new(0)),
             crossfader: atom(0.),
             master: atom(0.75),
             player_envelope: atom(1.),
@@ -1771,6 +1774,22 @@ impl Mixer {
             output(i, master);
         }
         for d in 0..6 {
+            let region = self.voices[d]
+                .looped
+                .as_ref()
+                .filter(|l| !l.capturing && l.length > 0)
+                .map_or(0, |l| {
+                    let start = f64::from_bits(c.source_origin[d].load(Relaxed))
+                        + l.origin / self.rate as f64;
+                    let end = start + l.length as f64 * f64::from(l.rate) / self.rate as f64;
+                    let (start, end) = (start as f32, end as f32);
+                    if start.is_finite() && end.is_finite() && start >= 0. && end > start {
+                        (u64::from(start.to_bits()) << 32) | u64::from(end.to_bits())
+                    } else {
+                        0
+                    }
+                });
+            c.loop_region[d].store(region, Relaxed);
             set(&c.peak[d], peaks[d]);
             for (i, value) in waves[d].iter().enumerate() {
                 set(&c.scope[d][i], *value);
@@ -2967,6 +2986,18 @@ impl Engine {
     #[cfg(test)]
     pub(super) fn simulate_source_origin(&self, deck: usize, seconds: f64) {
         self.controls.source_origin[deck].store(seconds.to_bits(), Relaxed);
+    }
+    pub fn loop_region(&self, deck: usize) -> Option<(f64, f64)> {
+        if !self.loaded(deck) || !self.controls.looping[deck].load(Relaxed) {
+            return None;
+        }
+        let bits = self.controls.loop_region[deck].load(Relaxed);
+        let (start, end) = (
+            f32::from_bits((bits >> 32) as u32),
+            f32::from_bits(bits as u32),
+        );
+        (start.is_finite() && end.is_finite() && start >= 0. && end > start)
+            .then_some((f64::from(start), f64::from(end)))
     }
     pub fn source_position(&self, deck: usize) -> f64 {
         f64::from_bits(self.controls.source_origin[deck].load(Relaxed)) + self.position(deck)
@@ -5132,6 +5163,36 @@ mod tests {
         m.render(1, |_, _| {});
         assert!(!c.looping[0].load(Relaxed));
         assert!(c.position[0].load(Relaxed).abs_diff(before) <= 2);
+    }
+    #[test]
+    fn loop_display_reports_completed_source_bounds_and_clears_on_release() {
+        let c = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut m = Mixer::new(1000, rx, c.clone());
+        tx.send(Command::Load(0, source(0.2, 5000), true, 0))
+            .unwrap();
+        c.play[0].store(true, Relaxed);
+        m.render(100, |_, _| {});
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(400, |_, _| {});
+        assert_eq!(
+            c.loop_region[0].load(Relaxed),
+            0,
+            "An unfinished held loop has no invented endpoint"
+        );
+        tx.send(Command::HeldLoopFinish(0)).unwrap();
+        m.render(1, |_, _| {});
+        let region = c.loop_region[0].load(Relaxed);
+        assert!((f32::from_bits((region >> 32) as u32) - 0.1).abs() < 0.0001);
+        assert!((f32::from_bits(region as u32) - 0.5).abs() < 0.0001);
+        tx.send(Command::LoopHalve(0)).unwrap();
+        m.render(1, |_, _| {});
+        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 0.3).abs() < 0.0001);
+        tx.send(Command::Loop(0, None)).unwrap();
+        m.render(1, |_, _| {});
+        assert_eq!(c.loop_region[0].load(Relaxed), 0);
+        assert!(c.play[0].load(Relaxed));
     }
     #[test]
     fn held_loop_short_tap_or_cancel_keeps_source_cursor_and_allocations_bounded() {

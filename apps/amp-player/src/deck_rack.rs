@@ -183,6 +183,9 @@ fn transport_button(
 }
 impl Player {
     pub(super) fn deck_workspace_ui(&mut self, ui: &mut egui::Ui) {
+        for d in 0..6 {
+            self.waveforms[d].loop_region = self.audio.as_ref().and_then(|a| a.loop_region(d));
+        }
         let compact = ui.available_width() < 1280. || ui.available_height() < 900.;
         // In short windows, identity and tempo remain on the deck cards; lane
         // badges replace duplicate waveform captions to preserve browser space.

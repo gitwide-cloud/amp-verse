@@ -15,6 +15,7 @@ const BIN: usize = 160; // 20 ms, independent of device sample rate.
 #[derive(Default)]
 pub struct Lane {
     pub height: Option<f32>,
+    pub loop_region: Option<(f64, f64)>,
     pub frequency_colors: bool,
     pub overview: bool,
     pub overlay: bool,
@@ -183,6 +184,42 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 5]>, String> {
 pub(super) const PLAYHEAD_FRACTION: f64 = 0.5;
 fn time_x(time: f64, position: f64, span: f64, rect: egui::Rect) -> f32 {
     rect.left() + ((time - position) / span + PLAYHEAD_FRACTION) as f32 * rect.width()
+}
+fn paint_loop(painter: &egui::Painter, rect: egui::Rect, start: f32, end: f32) {
+    if !start.is_finite()
+        || !end.is_finite()
+        || end <= start
+        || end < rect.left()
+        || start > rect.right()
+    {
+        return;
+    }
+    let region = egui::Rect::from_min_max(
+        egui::pos2(start.max(rect.left()), rect.top()),
+        egui::pos2(end.min(rect.right()), rect.bottom()),
+    );
+    painter.rect_filled(region, 0., Color32::GOLD.gamma_multiply(0.15));
+    painter.line_segment(
+        [region.left_top(), region.right_top()],
+        Stroke::new(2., Color32::GOLD),
+    );
+    for x in [start, end] {
+        if rect.x_range().contains(x) {
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                Stroke::new(2., Color32::GOLD),
+            );
+        }
+    }
+    if region.width() >= 34. {
+        painter.text(
+            region.center_top(),
+            egui::Align2::CENTER_TOP,
+            "Loop",
+            egui::FontId::proportional(10.),
+            Color32::GOLD,
+        );
+    }
 }
 // Keep a real graph area even in compact lanes; headers must not invert it.
 fn graph_rect(rect: egui::Rect) -> egui::Rect {
@@ -378,6 +415,14 @@ impl Lane {
                 );
             }
             let duration = n as f64 / 50.;
+            if let Some((start, end)) = self.loop_region {
+                paint_loop(
+                    &painter,
+                    rect,
+                    rect.left() + (start / duration) as f32 * rect.width(),
+                    rect.left() + (end / duration) as f32 * rect.width(),
+                );
+            }
             let x = rect.left() + (position / duration).clamp(0., 1.) as f32 * rect.width();
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
@@ -719,6 +764,14 @@ impl Lane {
                     }
                 }
             }
+        }
+        if let Some((start, end)) = self.loop_region {
+            paint_loop(
+                &painter,
+                rect,
+                time_x(start, camera, span, rect),
+                time_x(end, camera, span, rect),
+            );
         }
         let playhead = time_x(position, camera, span, rect);
         painter.line_segment(
