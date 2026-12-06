@@ -195,7 +195,22 @@ jobs:
         run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 python3 tools/smoke_show_control.py target/release/amp-player
       - name: Capture actual desktop UI
         if: runner.os == 'Linux'
+        env:
+          ALSA_CONFIG_PATH: ${{ runner.temp }}/amp-automix-asound.conf
+          PULSE_SERVER: unix:${{ runner.temp }}/amp-automix-pulse/native
         run: |
+          # Reuse the earlier clocked silent-output configuration; that step
+          # retired its own server. Loaded, paused decks still need a device.
+          test -f "$RUNNER_TEMP/amp-automix-pulse/startup.pa"
+          test -f "$ALSA_CONFIG_PATH"
+          pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 -n --file="$RUNNER_TEMP/amp-automix-pulse/startup.pa" --log-target="file:$RUNNER_TEMP/amp-automix-pulse/capture-server.log" &
+          pulse_pid=$!
+          trap 'kill "$pulse_pid" 2>/dev/null || true; wait "$pulse_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..50}; do
+            if pactl info >/dev/null 2>&1; then break; fi
+            sleep 0.1
+          done
+          pactl info
           fixture_music="$(mktemp -d)"
           ffmpeg -y -f lavfi -i sine=frequency=440:duration=3 "$fixture_music/Tone.wav"
           target/release/amp-prepare "$fixture_music"
@@ -219,7 +234,7 @@ jobs:
               for scale in 1 1.5; do
                 for page in deck faders pads; do
                   image="test-output/loaded-$theme-$size-$scale-$page.png"
-                  timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME="$theme" AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE="$size" AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
+                  timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24 -dpi 96" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME="$theme" AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE="$size" AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
                   python3 tools/dj_ui_fixture.py verify-image "$image" --size "$size"
                 done
               done
