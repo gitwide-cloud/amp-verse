@@ -318,6 +318,15 @@ public class DjLoadPadsDeviceTest {
                 assertEquals("Visible dislike for each displayed phone deck",activity.getResources().getConfiguration().screenWidthDp>=700?2:1,tags(panel,"deck-dislike-"));
                 assertEquals("One hot-cue bank",1,tags(panel,"dj-hot-cue-bank"));assertEquals("Eight actual hot cues",8,tags(panel,"dj-hot-cue-" )-1);
                 assertEquals("One sampler bank",1,tags(panel,"dj-sampler-bank"));assertEquals("Nine sampler pads",9,tags(panel,"dj-sample-"));
+                View cueBank=panel.findViewWithTag("dj-hot-cue-bank"),sampleBank=panel.findViewWithTag("dj-sampler-bank");
+                Button cues=panel.findViewWithTag("dj-pad-bank-cues"),samples=panel.findViewWithTag("dj-pad-bank-sampler");
+                assertEquals(View.VISIBLE,cueBank.getVisibility());assertEquals(View.GONE,sampleBank.getVisibility());assertTrue(cues.isSelected());
+                boolean aPlaying=engine.decks[0].getPlayWhenReady(),bPlaying=engine.decks[1].getPlayWhenReady();float crossfader=engine.fader;
+                Object cuePad=panel.findViewWithTag("dj-hot-cue-0"),samplePad=panel.findViewWithTag("dj-sample-0");
+                assertTrue(samples.performClick());assertEquals(View.GONE,cueBank.getVisibility());assertEquals(View.VISIBLE,sampleBank.getVisibility());assertTrue(samples.isSelected());
+                assertTrue(cues.performClick());assertEquals(View.VISIBLE,cueBank.getVisibility());assertEquals(View.GONE,sampleBank.getVisibility());
+                assertSame(cuePad,panel.findViewWithTag("dj-hot-cue-0"));assertSame(samplePad,panel.findViewWithTag("dj-sample-0"));
+                assertEquals(aPlaying,engine.decks[0].getPlayWhenReady());assertEquals(bPlaying,engine.decks[1].getPlayWhenReady());assertEquals(crossfader,engine.fader,0);
                 List<MediaItem> prior=new ArrayList<>(engine.autoQueue);MediaItem queued=new MediaItem.Builder().setMediaId("load-regression-queued").setUri("file:///not-played.mp3").setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle("Queued song").build()).build();
                 try{engine.autoQueue.add(queued);java.lang.reflect.Method method=DjPanel.class.getDeclaredMethod("stationAndPhoneSongs");method.setAccessible(true);List<?> songs=(List<?>)method.invoke(panel);assertTrue("Load must include the current DJ playlist, even when not downloaded",songs.contains(queued));}finally{engine.autoQueue.clear();engine.autoQueue.addAll(prior);}
             }catch(Exception error){throw new AssertionError(error);}});
