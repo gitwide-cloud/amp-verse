@@ -20,3 +20,5 @@ Complete Java/test compilation, run D-pad tests on Android TV emulator or SHIELD
 Server audit: OFFICECOMP /api/status is reachable, RC22, 18,143 tracks, idle, no error. No server update/config/playback mutation. Server source and cross-device acceptance need separate work before promising deployment.
 
 CI now explicitly includes TvDeviceTest in the emulator class list. Earlier green Android card runs did not execute this class. Emulator navigation does not replace physical SHIELD/audio checks.
+
+First explicit TV CI run7987929: 60/61 pass. Shared Library/no-takeover passed; navigation failed while requesting focus (TvDeviceTest:42). TV Button/ImageButton focus was enabled only outside touch mode. Enable focus-in-touch-mode for the TV controls and retain assertions, now with destination names. New run required; no claim of pass yet.

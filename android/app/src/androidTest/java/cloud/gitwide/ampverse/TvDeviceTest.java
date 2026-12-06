@@ -39,7 +39,7 @@ public final class TvDeviceTest {
             assertTrue(device.wait(Until.hasObject(By.textContains("TV ·")),10000));
             String[] pages={"Library","Playlists","Podcasts","Devices","Add-ons & Updates","Settings","Player"};
             for(String page:pages){
-                scenario.onActivity(activity->{View tab=activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-"+page);assertNotNull(tab);tab.requestFocus();assertTrue(tab.hasFocus());});
+                scenario.onActivity(activity->{View tab=activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-"+page);assertNotNull(tab);assertTrue("Cannot request focus for "+page,tab.requestFocus());assertTrue("Navigation lost focus for "+page,tab.hasFocus());});
                 device.pressDPadCenter();device.waitForIdle();
                 scenario.onActivity(activity->{TextView title=activity.findViewById(android.R.id.content).findViewWithTag("tv-heading");assertEquals(page,title.getText().toString());});
                 device.pressDPadRight();device.waitForIdle();
