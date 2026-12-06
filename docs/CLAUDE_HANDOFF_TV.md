@@ -11,7 +11,7 @@ Branch: fix/tv-library-parity. Base fe4d81b (Downloader host draft, RC35 unchang
 - D-pad focus treatment includes playlist image buttons; existing navigation/background-owner test expanded and shared-library/no-takeover test added.
 
 ## Verification
-Full-source javac check passed including the style control. Gradle Full debug source + Android-test compile running; shared native build skipped for this Java-only compile check. No claim of a packaged/release APK or executed instrumentation tests yet.
+Full-source javac check passed including the style control. TV instrumentation source also type-checks against cached Android/test dependencies. Gradle Full debug source + Android-test compile running; shared native build skipped for this Java-only compile check. No claim of a packaged/release APK or executed instrumentation tests yet.
 No Android/TV device connected at 12:36 UTC. TV receiver implementation is still pending: this change adds library/control parity, not a live-audio receiver. Do not claim full TV parity or transplant the phone touch deck to TV.
 
 ## Next
