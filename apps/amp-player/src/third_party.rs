@@ -40,6 +40,7 @@ pub struct Manager {
     pub imports: crate::plugin_import::Manager,
     context: Value,
     context_generation: Option<u64>,
+    names_job: Option<mpsc::Receiver<Result<Value, String>>>,
     drafts: std::collections::BTreeMap<String, Value>,
     queued: std::collections::VecDeque<Action>,
     online: Vec<catalog::Entry>,
@@ -280,9 +281,39 @@ impl Manager {
     pub fn needs_context(&self, generation: u64) -> bool {
         self.context_generation != Some(generation)
     }
-    pub fn set_context(&mut self, generation: u64, context: Value) {
-        self.context = context;
+    pub fn set_context(&mut self, generation: u64, context: Value, ctx: &egui::Context) {
         self.context_generation = Some(generation);
+        let previous = self.context["library_names"]["path"]
+            .as_str()
+            .map(str::to_owned);
+        self.context = json!({});
+        self.refresh_view = true;
+        let (send, receive) = mpsc::channel();
+        let ctx = ctx.clone();
+        self.names_job = Some(receive);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let settings = crate::theme::settings_path().ok_or("Settings unavailable")?;
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_nanos();
+                let path = settings.with_file_name(format!("module-library-names-{stamp}.json"));
+                let bytes = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
+                crate::addon_root::atomic_write(&path, &bytes)?;
+                if let Some(previous) = previous {
+                    let _ = std::fs::remove_file(previous);
+                }
+                Ok(json!({"library_names":{"schema":1,"revision":context["revision"],"path":path}}))
+            })();
+            if let Err(unsent) = send.send(result)
+                && let Ok(context) = unsent.0
+                && let Some(path) = context["library_names"]["path"].as_str()
+            {
+                let _ = std::fs::remove_file(path);
+            }
+            ctx.request_repaint();
+        });
     }
     fn package_rows(&self) -> Vec<(&str, &str, bool, bool)> {
         let mut rows = Vec::new();
@@ -561,6 +592,29 @@ impl Manager {
         visible
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        if let Some(rx) = &self.names_job {
+            match rx.try_recv() {
+                Ok(Ok(context)) => {
+                    if let Some(path) = self.context["library_names"]["path"].as_str() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    self.context = context;
+                    self.names_job = None;
+                    self.refresh_view = true;
+                }
+                Ok(Err(error)) => {
+                    self.context = json!({});
+                    self.status = format!("Library check unavailable: {error}");
+                    self.names_job = None;
+                    self.refresh_view = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.names_job = None;
+                    self.context = json!({});
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let Some(id) = self.active.clone() else {
             return;
         };
@@ -1000,6 +1054,35 @@ fn render(
         "heading" => {
             ui.heading(&n.text);
         }
+        "copy_text" => {
+            if ui.button(&n.text).clicked()
+                && let Some(text) = n.value.as_str()
+                && text.len() <= 128_000
+            {
+                ui.ctx().copy_text(text.to_owned());
+            }
+        }
+        "ownership_toggle" => {
+            let color = match n.value["status"].as_str() {
+                Some("have") => egui::Color32::GREEN,
+                Some("maybe") => egui::Color32::YELLOW,
+                _ => egui::Color32::RED,
+            };
+            let draft = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value["selected"].clone());
+            let mut selected = draft.as_bool().unwrap_or(false);
+            if ui
+                .add_enabled(
+                    n.action.is_some(),
+                    egui::Checkbox::new(&mut selected, egui::RichText::new(&n.text).color(color)),
+                )
+                .changed()
+            {
+                *draft = json!(selected);
+                emit(actions, changed(n, json!(selected)), false);
+            }
+        }
         "label" => {
             ui.label(&n.text);
         }
@@ -1122,6 +1205,35 @@ fn changed(n: &Node, value: Value) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ownership_toggle_keeps_row_index_in_the_host_action_envelope() {
+        let node:Node=serde_json::from_value(json!({"kind":"ownership_toggle","id":"song-7","text":"Have it","value":{"selected":false,"status":"have"},"action":{"name":"select_track","args":{"index":7}}})).unwrap();
+        let action = changed(&node, json!(true)).unwrap();
+        assert_eq!(action.args["args"]["index"], 7);
+        assert_eq!(action.args["value"], true);
+    }
+    #[test]
+    fn name_snapshot_is_only_exposed_with_the_read_only_library_grant() {
+        let manager = Manager {
+            context: json!({"library_names":{"schema":1,"revision":"one","path":"names.json"}}),
+            ..Default::default()
+        };
+        let manifest:Manifest=serde_json::from_value(json!({"id":"amp-fixture","name":"Test","version":"1","publisher":{"name":"Test","key":null},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Test","icon":"tools","order":1},"capabilities":["library.read"],"runtime":{"type":"process","exec":"bin/app","args":[]},"state_schema":1})).unwrap();
+        let mut installed = Installed {
+            manifest,
+            grants: vec![],
+            trusted: true,
+            digest: String::new(),
+            files: Default::default(),
+        };
+        assert_eq!(manager.context_for(&installed), json!({}));
+        installed.grants.push(Capability::LibraryRead);
+        assert_eq!(
+            manager.context_for(&installed)["library_names"]["revision"],
+            "one"
+        );
+        assert!(!installed.grants.contains(&Capability::LibraryAddReference));
+    }
     #[test]
     fn installed_and_published_package_share_one_filtered_catalog_row() {
         let mut manager = Manager::default();

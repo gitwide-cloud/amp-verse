@@ -91,3 +91,40 @@ Private provider urllib import scoping bug fixed only in private directories.
 No source-specific code published. Public add-on0.1.2 unchanged; local0.1.3
 candidate requires this new host, do not offer it to an old API2 host without
 compatibility qualification. Android redesigned layout remains pending.
+
+## Name-only ownership preview — December 6
+
+Companion add-on source: gitwide-cloud/amp-downloader 441279f. It fixes the
+checkbox action envelope (args.args.index) and implements normalized names with
+separate version/featured comparisons, ownership counts, filters, match details,
+missing-only defaults and copied missing list. Manual choices remain explicit.
+No preview Library writes, audio reads, fingerprinting or analysis.
+
+This host's existing library.read grant now exposes a versioned name-snapshot
+file descriptor rather than only500track summaries. Snapshot contains loaded
+tag text/basenames only; serialization is off-thread and library-generation
+changes repaint/invalidate it. Add-on caches it per revision. No network polling
+or provider-verb substitution. New nodes color checkboxes and copy text only on
+user click. APK integration uses LibraryNamesProvider, a dedicated dangerous
+read permission,200-row queries, cached saved text metadata and ContentObserver
+notifications from CatalogStore Library commits. Provider refuses mutations.
+Default placeholder artist/title strings are treated as missing metadata.
+
+Qualification: host native build31334PASS11m05, final native rebuild64666PASS3m35;
+10hostUI/protocol/grant testsPASS; strict hostClippy58971PASS; fullhostAndroidJava
+compile59110 and69771PASS, AAPT2permissionresourcecompilePASS. Add-on19executable
+GUIworkflows/26CLI/7Rustunit/18sharedRust-Javafixtures/4clean-package checksPASS;
+strictadd-onClippyPASS. Android0.1.3/code3assemble+lint18975PASS3m15 (debug only).
+Source names: docs in the add-on's docs/LIBRARY_NAME_CHECK.md.
+
+Actual isolated native check:149preview songs ->5Have,1Might,143Missing;
+143defaultselected. Green/yellowdetails displayed matched original basename;
+manualgreencheck persisted after a later snapshot (selected144), then restored
+(143). Yellow identifies alternate/unknown version against an unlabeled match.
+No downloads/analysis/Librarywrites started. No household install/music changed.
+
+Remaining: normal host/add-on update release qualification; physical Android
+read-permission/ContentObserver/inspection/selected-download IPC test. No phone
+install or public0.1.3 release. Public package/catalog0.1.2 remains immutable.
+Private provider/installer stays excluded. Native visual profile uses isolated
+NAS source; these5/1/143counts are not a claim about the household Library.

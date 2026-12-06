@@ -3829,10 +3829,10 @@ impl Player {
             ui.set_min_size(ui.available_size());
             self.header(ui, "Plugin Manager", false);
             if self.addons.plugins.needs_context(self.library_generation) {
-                let context = serde_json::json!({"tracks":self.library.as_ref().map(|l|l.tracks.iter().take(500).map(|t|serde_json::json!({"title":t.title.chars().take(512).collect::<String>(),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or("").chars().take(256).collect::<String>()})).collect::<Vec<_>>()).unwrap_or_default()});
+                let context = serde_json::json!({"schema":1,"revision":format!("{}:{}",self.root.display(),self.library_generation),"available":self.library.is_some(),"tracks":self.library.as_ref().map(|l|l.tracks.iter().map(|t|serde_json::json!({"title":t.preparation.extensions.get("title").and_then(|v|v.as_str()).unwrap_or(&t.title),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or(""),"version":t.preparation.extensions.get("version").and_then(|v|v.as_str()).unwrap_or(""),"filename":t.path.file_name().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default()});
                 self.addons
                     .plugins
-                    .set_context(self.library_generation, context);
+                    .set_context(self.library_generation, context, ui.ctx());
             }
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {

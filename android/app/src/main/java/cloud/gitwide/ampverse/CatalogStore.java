@@ -46,7 +46,7 @@ final class CatalogStore {
             try{return query.simpleQueryForString();}catch(SQLiteDoneException absent){return null;}
         }
     }
-    static void put(Context context,String key,String document){put(file(context),key,document);}
+    static void put(Context context,String key,String document){put(file(context),key,document);if("library".equals(key))LibraryNamesProvider.changed(context);}
     static void put(File file,String key,String document){
         if(!file.getParentFile().isDirectory()&&!file.getParentFile().mkdirs())throw new IllegalStateException("Cannot create catalog folder");
         try(SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(file,null)){

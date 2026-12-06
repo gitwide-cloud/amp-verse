@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <permission android:name="cloud.gitwide.ampverse.permission.MODULE" android:protectionLevel="signature" />
+    <permission android:name="cloud.gitwide.ampverse.permission.LIBRARY_NAMES" android:protectionLevel="dangerous" android:label="Read AMP Library song names" android:description="@string/library_names_permission" />
     <queries><package android:name="cloud.gitwide.ampverse.dj"/><package android:name="cloud.gitwide.ampverse.lab"/><package android:name="cloud.gitwide.ampverse.cast"/><package android:name="cloud.gitwide.ampverse.podcasts"/><package android:name="cloud.gitwide.ampverse.remote"/><intent><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent></queries>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.faketouch" android:required="false" />
@@ -41,6 +42,7 @@
         <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="true">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
         </service>
+        <provider android:name=".LibraryNamesProvider" android:authorities="cloud.gitwide.ampverse.library.names" android:exported="true" android:readPermission="cloud.gitwide.ampverse.permission.LIBRARY_NAMES" android:writePermission="cloud.gitwide.ampverse.permission.MODULE" />
         <provider android:name=".ModuleProvider" android:authorities="cloud.gitwide.ampverse.modules" android:exported="true" android:permission="cloud.gitwide.ampverse.permission.MODULE" />
     </application>
 </manifest>
