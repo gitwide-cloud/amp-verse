@@ -38,6 +38,52 @@ fn patch(target: &mut Preparation, reviewed: &Preparation) {
     }
 }
 impl Player {
+    pub(super) fn advisory_token(&self, deck: usize) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        if deck >= 6 {
+            return None;
+        }
+        let track = self.loaded_track(deck)?;
+        // Remote taps can arrive after an external file replacement.
+        // A path alone cannot identify an unanalysed source safely.
+        track.preparation.source_sha256.as_ref()?;
+        let session = self.control.as_ref()?.session();
+        let identity = serde_json::json!([
+            session,
+            deck,
+            self.library_generation,
+            self.remote_intent_token(deck),
+            self.loaded_origin[deck].as_ref().unwrap_or(&self.root),
+            track.path,
+            track.preparation.source_sha256,
+            track.preparation.extensions.get("content_advisory")
+        ]);
+        Some(format!(
+            "{:x}",
+            Sha256::digest(identity.to_string().as_bytes())
+        ))
+    }
+    pub(super) fn mark_remote_content(
+        &mut self,
+        deck: usize,
+        expected: &str,
+        value: Classification,
+    ) -> Result<(), String> {
+        if expected.len() != 64 || self.advisory_token(deck).as_deref() != Some(expected) {
+            return Err("This deck changed. Choose the song again before marking it".into());
+        }
+        let track = self.loaded_track(deck).cloned().ok_or("No song loaded")?;
+        let ctx = self
+            .control
+            .as_ref()
+            .ok_or("Remote control is unavailable")?
+            .context();
+        let root = self.loaded_origin[deck]
+            .clone()
+            .unwrap_or_else(|| self.root.clone());
+        self.start_advisory_review(&ctx, root, track, value, state(&ctx))
+    }
+
     pub(super) fn deck_advisory_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let Some(advisory) = self
             .loaded_track(deck)
@@ -72,7 +118,11 @@ impl Player {
                         let root = self.loaded_origin[deck]
                             .clone()
                             .unwrap_or_else(|| self.root.clone());
-                        self.start_advisory_review(ui.ctx(), root, track, value, shared.clone());
+                        if let Err(error) =
+                            self.start_advisory_review(ui.ctx(), root, track, value, shared.clone())
+                        {
+                            self.status = error;
+                        }
                         ui.close();
                     }
                 }
@@ -91,13 +141,12 @@ impl Player {
         track: Track,
         value: Classification,
         shared: Shared,
-    ) {
-        let Ok(mut state) = shared.lock() else {
-            self.status = "Content marking is unavailable".into();
-            return;
-        };
+    ) -> Result<(), String> {
+        let mut state = shared
+            .lock()
+            .map_err(|_| "Content marking is unavailable")?;
         if !matches!(*state, ReviewState::Idle) {
-            return;
+            return Err("A content marking is already being saved".into());
         }
         *state = ReviewState::Saving;
         drop(state);
@@ -131,9 +180,10 @@ impl Player {
                 if let Ok(mut state) = shared.lock() {
                     *state = ReviewState::Idle;
                 }
-                self.status = error.to_string();
+                return Err(error.to_string());
             }
         }
+        Ok(())
     }
     pub(super) fn admit_staged_content(&mut self, deck: usize) -> bool {
         let allowed = self.run.profile.as_ref().is_none_or(|profile| {
@@ -264,6 +314,71 @@ impl Player {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_marking_requires_the_same_song_session_and_review() {
+        let mut player = Player::default();
+        let ctx = egui::Context::default();
+        player.control = Some(control::Control::start(&ctx, "127.0.0.1:0", None).unwrap());
+        player.loaded_snapshot[0] = Some(Track {
+            path: "song.mp3".into(),
+            title: "Song".into(),
+            preparation: Default::default(),
+        });
+        assert!(player.advisory_token(0).is_none());
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .source_sha256 = Some("a".repeat(64));
+        let initial = player.advisory_token(0).unwrap();
+        player.loaded_snapshot[1] = player.loaded_snapshot[0].clone();
+        assert_ne!(player.advisory_token(1).unwrap(), initial);
+        player.loaded_snapshot[1] = None;
+        player.remote_intent[0] += 1;
+        assert_ne!(player.advisory_token(0).unwrap(), initial);
+        player.remote_intent[0] -= 1;
+        player.loaded_origin[0] = Some("other-library".into());
+        assert_ne!(player.advisory_token(0).unwrap(), initial);
+        player.loaded_origin[0] = None;
+        assert_eq!(player.advisory_token(0).unwrap(), initial);
+        assert_eq!(initial.len(), 64);
+        assert!(
+            player
+                .mark_remote_content(0, "stale", Classification::Explicit)
+                .is_err()
+        );
+        assert!(matches!(*state(&ctx).lock().unwrap(), ReviewState::Idle));
+        assert!(player.advisory_token(1).is_none());
+        player.library_generation += 1;
+        assert_ne!(player.advisory_token(0).unwrap(), initial);
+        player.library_generation -= 1;
+        assert_eq!(player.advisory_token(0).unwrap(), initial);
+        content_advisory::set_manual(
+            &mut player.loaded_snapshot[0].as_mut().unwrap().preparation,
+            Classification::Clean,
+        );
+        assert_ne!(player.advisory_token(0).unwrap(), initial);
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .extensions
+            .remove("content_advisory");
+        player.control = Some(control::Control::start(&ctx, "127.0.0.1:0", None).unwrap());
+        assert_ne!(player.advisory_token(0).unwrap(), initial);
+    }
+    #[test]
+    fn remote_marking_commands_are_strict_and_require_a_source_token() {
+        let valid = serde_json::json!({"action":"mark_content","deck":"a1","value":"Clean","expected":"a".repeat(64)});
+        assert!(serde_json::from_value::<control::Action>(valid.clone()).is_ok());
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove("expected");
+        assert!(serde_json::from_value::<control::Action>(missing).is_err());
+        let mut unknown = valid;
+        unknown["overwrite"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<control::Action>(unknown).is_err());
+    }
+
     use super::*;
     #[test]
     fn applying_review_does_not_replace_loaded_cues_or_loudness() {

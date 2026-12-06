@@ -208,6 +208,11 @@ pub enum Action {
         #[serde(default)]
         stop_after: bool,
     },
+    MarkContent {
+        deck: Deck,
+        value: amp_core::content_advisory::Classification,
+        expected: String,
+    },
     AutoFade,
     AutoCrossfade {
         enabled: bool,
@@ -358,6 +363,12 @@ impl Drop for Control {
     }
 }
 impl Control {
+    pub(super) fn context(&self) -> eframe::egui::Context {
+        self.shared.ctx.clone()
+    }
+    pub(super) fn session(&self) -> &str {
+        &self.shared.session
+    }
     pub fn start(
         ctx: &eframe::egui::Context,
         address: &str,
