@@ -6,7 +6,7 @@ use std::io::Read;
 
 const REPOSITORY: &str = "gitwide-cloud/amp-downloader";
 const ASSET: &str = "amp-downloader-windows-x64.ampplugin";
-const MAX_PACKAGE: u64 = 64 * 1024 * 1024;
+use super::package::MAX_PACKAGE;
 
 #[derive(Clone)]
 pub(super) struct Update {
