@@ -736,6 +736,7 @@ fn render(
                         let body_height = (height - 165.).max(100.);
                         egui::ScrollArea::vertical()
                             .id_salt("results-scroll")
+                            .auto_shrink([false, false])
                             .max_height(body_height)
                             .min_scrolled_height(body_height)
                             .show(ui, |ui| render(ui, &n.children[1], drafts, actions));
@@ -994,6 +995,32 @@ mod tests {
                 "handoff clipped at {width}: {rect:?}"
             );
             assert!(actions.is_empty(), "rendering must not trigger a handoff");
+            let mut short = tree.clone();
+            short.children[1].children.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 650.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| render(ui, &short, &mut drafts, &mut actions),
+            );
+            output.textures_delta.clear();
+            let short_rect = ctx
+                .data(|d| {
+                    d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique((
+                        "plugin-widget",
+                        "handoff",
+                    )))
+                })
+                .unwrap()
+                .1;
+            assert!(
+                (rect.top() - short_rect.top()).abs() < 1.,
+                "handoff moved when results became short at {width}: {rect:?} -> {short_rect:?}"
+            );
         }
     }
     #[test]
