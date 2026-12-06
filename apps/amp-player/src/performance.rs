@@ -900,7 +900,9 @@ impl Player {
         if self.cancel_changed_regular_queue() {
             return Err(self.status.clone());
         }
-        if let Some((deck, _)) = self.run.preloaded {
+        if let Some((deck, _)) = self.run.preloaded
+            && self.admit_staged_content(deck)
+        {
             if self
                 .loaded_track(deck)
                 .is_some_and(|track| self.auto_loaded_conflict_except(track, Some(deck)))
@@ -2383,6 +2385,15 @@ impl Player {
         }
         self.commit_regular_audible_start();
         self.commit_smart_audible();
+        if (self.run.auto || self.run.pending.is_some() || self.run.transition.is_some())
+            && let Some((deck, _)) = self
+                .run
+                .preloaded
+                .or(self.run.pending.map(|(deck, _)| (deck, 0)))
+            && !self.admit_staged_content(deck)
+        {
+            return;
+        }
         if self.run.auto
             && self.run.has_regular_playlist()
             && self.run.preloaded.is_none()

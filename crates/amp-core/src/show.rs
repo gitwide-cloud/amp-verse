@@ -139,6 +139,13 @@ impl SmartPlaylist {
             )
         })
     }
+    /// Content rules must also be rechecked after staging, before the deck is heard.
+    pub fn allows_content(&self, track: &Track) -> bool {
+        self.filters
+            .iter()
+            .filter(|filter| filter.field() == crate::smart_filters::Field::Clean)
+            .all(|filter| filter.matches(track))
+    }
     pub fn requires_advisory(&self) -> bool {
         self.filters
             .iter()

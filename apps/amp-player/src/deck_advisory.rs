@@ -51,7 +51,16 @@ impl Player {
             .is_ok_and(|state| matches!(*state, ReviewState::Idle));
         ui.add_enabled_ui(available, |ui| {
             let label = advisory.label();
-            ui.menu_button(format!("Content: {label}"), |ui| {
+            let badge = match advisory {
+                Classification::Explicit => egui::RichText::new("E")
+                    .small()
+                    .color(egui::Color32::LIGHT_RED),
+                Classification::Clean => egui::RichText::new("C")
+                    .small()
+                    .color(egui::Color32::LIGHT_GREEN),
+                Classification::Unknown => egui::RichText::new("?").small(),
+            };
+            ui.menu_button(badge, |ui| {
                 for value in [
                     Classification::Explicit,
                     Classification::Clean,
@@ -68,7 +77,11 @@ impl Player {
                     }
                 }
                 ui.weak("Saves this content marking in AMP. The music file stays unchanged.");
-            });
+            })
+            .response
+            .on_hover_text(format!(
+                "Content: {label}. Mark this song as Explicit, Clean or Unknown."
+            ));
         });
     }
     fn start_advisory_review(
@@ -121,6 +134,44 @@ impl Player {
                 self.status = error.to_string();
             }
         }
+    }
+    pub(super) fn admit_staged_content(&mut self, deck: usize) -> bool {
+        let allowed = self.run.profile.as_ref().is_none_or(|profile| {
+            if !profile.requires_advisory() {
+                return true;
+            }
+            self.loaded_track(deck).is_some_and(|snapshot| {
+                profile.allows_content(snapshot)
+                    && (self.loaded_origin[deck].as_deref() != Some(self.root.as_path())
+                        || self
+                            .library
+                            .as_ref()
+                            .and_then(|library| {
+                                self.loaded[deck].and_then(|index| library.tracks.get(index))
+                            })
+                            .is_some_and(|current| {
+                                current.path == snapshot.path && profile.allows_content(current)
+                            }))
+            })
+        });
+        if allowed {
+            return true;
+        }
+        let automatic = self.run.auto;
+        let survivor = self.other_deck(deck);
+        if let Some(audio) = &mut self.audio {
+            self.run.cancel_effects(audio);
+            if audio.playing(survivor) {
+                audio.set_fader((survivor % 2) as f32);
+            }
+            audio.stop(deck);
+        }
+        self.playing[deck] = false;
+        self.run.cancel_automation();
+        self.run.auto = automatic;
+        self.run.active = survivor;
+        self.status = "Staged song no longer meets the playlist's content setting; choosing another eligible song".into();
+        false
     }
     pub(super) fn apply_advisory_review(&mut self, ctx: &egui::Context) {
         let shared = state(ctx);
@@ -196,10 +247,7 @@ impl Player {
                     && self.run.auto
                     && let Some(profile) = &self.run.profile
                 {
-                    disallowed_live = profile.filters.iter().any(|filter| {
-                        filter.field() == amp_core::smart_filters::Field::Clean
-                            && !filter.matches(track)
-                    });
+                    disallowed_live = !profile.allows_content(track);
                 }
             }
         }
@@ -327,5 +375,53 @@ mod tests {
         );
         assert!(player.audio.is_none());
         assert!(player.run.pending.is_none());
+    }
+    #[test]
+    fn a_new_explicit_mark_revokes_a_preload_and_pending_handoff_without_disliking_it() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["one.mp3", "two.mp3"] {
+            std::fs::write(root.path().join(name), b"fixture audio").unwrap();
+        }
+        let mut library = amp_core::scan(root.path()).unwrap();
+        for track in &mut library.tracks {
+            content_advisory::set_manual(&mut track.preparation, Classification::Clean);
+        }
+        let outgoing = library.tracks[0].clone();
+        let incoming = library.tracks[1].clone();
+        let mut player = Player {
+            root: root.path().into(),
+            library: Some(library),
+            ..Default::default()
+        };
+        player.loaded = [Some(0), Some(1), None, None, None, None];
+        player.loaded_snapshot[0] = Some(outgoing.clone());
+        player.loaded_snapshot[1] = Some(incoming);
+        player.loaded_origin[0] = Some(root.path().into());
+        player.loaded_origin[1] = Some(root.path().into());
+        let mut profile = amp_core::show::Settings::default().playlists.remove(0);
+        profile.filters.push(amp_core::smart_filters::Filter::new(
+            amp_core::smart_filters::Field::Clean,
+        ));
+        player.run.profile = Some(profile);
+        player.run.auto = true;
+        player.run.preloaded = Some((1, 1));
+        player.run.pending = Some((1, std::time::Instant::now()));
+        player.queue = vec![0, 1];
+        // A fresh catalog update must revoke an older Clean preload snapshot too.
+        content_advisory::set_manual(
+            &mut player.library.as_mut().unwrap().tracks[1].preparation,
+            Classification::Explicit,
+        );
+        assert!(!player.admit_staged_content(1));
+        assert!(player.run.auto);
+        assert!(player.run.preloaded.is_none());
+        assert!(player.run.pending.is_none());
+        assert_eq!(player.queue, [0, 1]);
+        assert!(player.run.profile.as_ref().unwrap().excluded.is_empty());
+        assert_eq!(
+            player.loaded_track(0).unwrap().preparation,
+            outgoing.preparation
+        );
+        assert!(player.audio.is_none());
     }
 }
