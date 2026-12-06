@@ -435,6 +435,14 @@ impl Editor {
                             }
                         }
                     });
+                ui.menu_button("Apply content preset…", |ui| {
+                    for (name, policy) in amp_core::content_advisory::Policy::PRESETS {
+                        if ui.button(format!("{name} · {}", policy.label())).clicked() {
+                            policy.apply(&mut p.filters);
+                            ui.close();
+                        }
+                    }
+                });
                 ui.weak("Unknown means not checked. Name hints need review before they count as clean.");
                 ui.add_space(16.);
                 ui.strong("Mixing style");

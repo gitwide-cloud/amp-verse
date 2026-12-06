@@ -3,6 +3,15 @@ import static org.junit.Assert.*;
 import org.json.*;
 import org.junit.Test;
 public final class ContentPolicyTest {
+  @Test public void presetsMatchTheSharedPortableContract()throws Exception{
+    java.io.InputStream stream=ContentPolicyTest.class.getResourceAsStream("/content_presets.json");assertNotNull(stream);
+    String packed;try(java.io.InputStream input=stream){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] block=new byte[1024];for(int n;(n=input.read(block))!=-1;)bytes.write(block,0,n);packed=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);}
+    JSONArray contract=new JSONArray(packed);assertEquals(ContentPolicy.PRESETS.length,contract.length());
+    for(int i=0;i<contract.length();i++){
+      JSONObject document=new JSONObject().put("name","Saved draft").put("filters",new JSONArray());ContentPolicy.applyPreset(document,i);
+      assertEquals(contract.getJSONObject(i).getString("name"),ContentPolicy.PRESETS[i]);assertEquals(contract.getJSONObject(i).getJSONArray("filters").toString(),document.getJSONArray("filters").toString());assertEquals("Saved draft",document.getString("name"));
+    }
+  }
   @Test public void avoidsExplicitWithoutPretendingUnknownIsClean()throws Exception{
     for(String classification:new String[]{"Clean","Explicit","Unknown"}){
       JSONObject prep=new JSONObject().put("content_advisory",classification);

@@ -9,6 +9,15 @@ pub enum Policy {
 }
 impl Policy {
     pub const ALL: [Self; 3] = [Self::Any, Self::AvoidExplicit, Self::CleanOnly];
+    /// Explicit shortcuts only. Opening an editor never changes existing rules.
+    pub const PRESETS: [(&'static str, Self); 6] = [
+        ("Meeting", Self::AvoidExplicit),
+        ("Walk-In", Self::AvoidExplicit),
+        ("Recognition", Self::AvoidExplicit),
+        ("Background", Self::AvoidExplicit),
+        ("Everyday", Self::AvoidExplicit),
+        ("Party", Self::Any),
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Any => "Any",
@@ -63,6 +72,22 @@ mod tests {
         content_advisory::{Classification, set_manual},
         show::Settings,
     };
+    #[test]
+    fn content_presets_match_the_android_portable_contract() {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/content_presets.json"))
+                .unwrap();
+        assert_eq!(contract.as_array().unwrap().len(), Policy::PRESETS.len());
+        for ((name, policy), expected) in Policy::PRESETS
+            .into_iter()
+            .zip(contract.as_array().unwrap())
+        {
+            let mut filters = Vec::new();
+            policy.apply(&mut filters);
+            assert_eq!(expected["name"], name);
+            assert_eq!(expected["filters"], serde_json::to_value(filters).unwrap());
+        }
+    }
     #[test]
     fn policies_preserve_unknown_distinction_and_unrelated_rules() {
         let mut filters = vec![Filter::new(Field::Bpm)];
