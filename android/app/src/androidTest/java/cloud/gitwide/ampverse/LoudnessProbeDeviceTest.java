@@ -48,22 +48,44 @@ public final class LoudnessProbeDeviceTest {
     }finally{queue.close();}
   }
   private static void little(DataOutputStream out,int value,int bytes)throws IOException{for(int i=0;i<bytes;i++)out.writeByte(value>>>(i*8));}
+  private static File mp3(Context context)throws IOException{
+    File file=File.createTempFile("loudness-codec-",".mp3",context.getCacheDir());
+    try(InputStream input=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("loudness-probe-tone.mp3");OutputStream out=new FileOutputStream(file)){
+      byte[] buffer=new byte[4096];int count,total=0;
+      while((count=input.read(buffer))!=-1){total+=count;if(total>65536)throw new IOException("Probe fixture exceeds its bound");out.write(buffer,0,count);}
+    }return file;
+  }
   private static File wave(Context context)throws IOException{
+    return wave(context,.25);
+  }
+  private static File wave(Context context,double level)throws IOException{
     File file=File.createTempFile("loudness-probe-",".wav",context.getCacheDir());
     try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))){
       int frames=44100*12,bytes=frames*2;out.writeBytes("RIFF");little(out,36+bytes,4);out.writeBytes("WAVEfmt ");
       little(out,16,4);little(out,1,2);little(out,1,2);little(out,44100,4);little(out,88200,4);little(out,2,2);little(out,16,2);
       out.writeBytes("data");little(out,bytes,4);
-      for(int i=0;i<frames;i++)little(out,(short)(8192*Math.sin(2*Math.PI*1000*i/44100)),2);
+      for(int i=0;i<frames;i++)little(out,(short)(32768*level*Math.sin(2*Math.PI*1000*i/44100)),2);
     }return file;
   }
-  @Test public void actualLocalExtractorCompletesSilentProbe()throws Exception{
-    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File file=wave(context);
+  @Test public void silentExcerptsReachEosWithoutBufferingDeadlock()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File file=wave(context,0);
+    HandlerThread thread=new HandlerThread("LoudnessSilentFixture");thread.start();Handler handler=new Handler(thread.getLooper());
+    CountDownLatch finished=new CountDownLatch(1);AtomicReference<Double> result=new AtomicReference<>();AtomicReference<String> failure=new AtomicReference<>();AtomicReference<LoudnessProbeJob> job=new AtomicReference<>();
+    try{
+      handler.post(()->{LoudnessProbeJob next=new LoudnessProbeJob(context,handler,MediaItem.fromUri(android.net.Uri.fromFile(file)),0,null,(lufs,error)->{result.set(lufs);failure.set(error);finished.countDown();});job.set(next);next.start();});
+      assertTrue("Silent excerpt callback deadline",finished.await(12,TimeUnit.SECONDS));assertNull(result.get());
+      assertEquals("Song loudness excerpts contain no measurable audio",failure.get());
+    }finally{
+      CountDownLatch closed=new CountDownLatch(1);handler.post(()->{if(job.get()!=null)job.get().cancel();closed.countDown();});closed.await(3,TimeUnit.SECONDS);thread.quitSafely();thread.join(3000);file.delete();
+    }
+  }
+  @Test public void actualMp3CodecCompletesSilentProbe()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File file=mp3(context);
     HandlerThread thread=new HandlerThread("LoudnessProbeFixture");thread.start();Handler handler=new Handler(thread.getLooper());
     CountDownLatch finished=new CountDownLatch(1);AtomicReference<Double> result=new AtomicReference<>();AtomicReference<String> failure=new AtomicReference<>();AtomicReference<LoudnessProbeJob> job=new AtomicReference<>();
     try{
       handler.post(()->{LoudnessProbeJob next=new LoudnessProbeJob(context,handler,MediaItem.fromUri(android.net.Uri.fromFile(file)),0,null,(lufs,error)->{result.set(lufs);failure.set(error);finished.countDown();});job.set(next);next.start();});
-      assertTrue("Probe callback deadline",finished.await(12,TimeUnit.SECONDS));assertNull(failure.get());assertNotNull(result.get());assertEquals(-15.05,result.get(),.15);
+      assertTrue("Probe callback deadline",finished.await(12,TimeUnit.SECONDS));assertNull(failure.get());assertNotNull(result.get());assertEquals(-15.5,result.get(),.15);
     }finally{
       CountDownLatch closed=new CountDownLatch(1);handler.post(()->{if(job.get()!=null)job.get().cancel();closed.countDown();});closed.await(3,TimeUnit.SECONDS);thread.quitSafely();thread.join(3000);file.delete();
     }

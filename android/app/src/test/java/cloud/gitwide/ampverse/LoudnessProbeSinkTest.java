@@ -8,6 +8,14 @@ import java.util.*;
 import org.junit.Test;
 
 public final class LoudnessProbeSinkTest {
+  @Test public void virtualReadinessTracksDecodedSilenceNotEnergyOrEmptyBuffers()throws Exception{
+    List<OptionalDouble> values=new ArrayList<>();LoudnessProbeSink sink=new LoudnessProbeSink(48000,values::add);
+    sink.configure(format(48000),0,null);sink.handleBuffer(ByteBuffer.allocate(0),0,1);
+    assertFalse(sink.hasPendingData());assertEquals(AudioSink.CURRENT_POSITION_NOT_SET,sink.getCurrentPositionUs(false));
+    sink.handleBuffer(ByteBuffer.allocate(960),0,1);assertTrue(sink.hasPendingData());assertEquals(10000,sink.getCurrentPositionUs(false));
+    sink.flush();assertFalse(sink.hasPendingData());
+    sink.handleBuffer(ByteBuffer.allocate(960),0,1);sink.playToEndOfStream();assertFalse(sink.hasPendingData());assertFalse(values.get(0).isPresent());sink.release();
+  }
   static Format format(int rate){return new Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(rate).setChannelCount(1).setPcmEncoding(C.ENCODING_PCM_16BIT).build();}
   static ByteBuffer tone(int frames,int rate){
     ByteBuffer pcm=ByteBuffer.allocate(frames*2).order(ByteOrder.LITTLE_ENDIAN);
@@ -24,8 +32,9 @@ public final class LoudnessProbeSinkTest {
   }
   @Test public void eofDrainsResamplerAndFlushDiscardsPreviousExcerpt()throws Exception{
     List<OptionalDouble> values=new ArrayList<>();LoudnessProbeSink sink=new LoudnessProbeSink(48000*3,values::add);
-    sink.configure(format(44100),0,null);sink.handleBuffer(tone(88200,44100),0,1);assertFalse(sink.isEnded());
-    sink.playToEndOfStream();assertTrue(values.get(0).isPresent());
+    sink.configure(format(44100),0,null);assertFalse(sink.hasPendingData());
+    sink.handleBuffer(tone(88200,44100),0,1);assertFalse(sink.isEnded());assertTrue(sink.hasPendingData());
+    sink.playToEndOfStream();assertTrue(values.get(0).isPresent());assertFalse(sink.hasPendingData());
     sink.flush();sink.handleBuffer(ByteBuffer.allocate(88200*2),0,1);sink.playToEndOfStream();
     assertEquals(2,values.size());assertFalse(values.get(1).isPresent());sink.release();
   }

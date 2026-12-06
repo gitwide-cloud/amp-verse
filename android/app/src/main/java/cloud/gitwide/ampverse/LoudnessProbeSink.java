@@ -42,14 +42,18 @@ final class LoudnessProbeSink implements AudioSink {
     if(released||pcm==null)throw new WriteException(-1,format,false);
     if(done){buffer.position(buffer.limit());return true;}
     int count=buffer.remaining()/(format.channelCount*2);
-    try{pcm.accept(buffer);observedFrames=pcm.frames();position=pts+count*1000000L/format.sampleRate;if(pcm.complete())finish();}
+    try{pcm.accept(buffer);observedFrames=pcm.frames();if(count>0)position=pts+count*1000000L/format.sampleRate;if(pcm.complete())finish();}
     catch(RuntimeException invalid){throw new WriteException(-1,format,false);}
     return true;
   }
   private void finish(){if(!done&&pcm!=null){pcm.end();done=true;completion.finished(pcm.result());}}
   @Override public void playToEndOfStream(){if(!released)finish();}
   @Override public boolean isEnded(){return done;}
-  @Override public boolean hasPendingData(){return false;}
+  // Media3 uses this in renderer readiness. After consuming PCM, keep the
+  // analysis clock eligible until EOS; reporting false can trap BUFFERING at
+  // position zero after draining the loader's currently available input.
+  // Position still advances only from actual decoded timestamps, never a timer.
+  @Override public boolean hasPendingData(){return !released&&!done&&position!=C.TIME_UNSET;}
   @Override public long getCurrentPositionUs(boolean ended){return position==C.TIME_UNSET?CURRENT_POSITION_NOT_SET:position;}
   @Override public void flush(){
     if(pcm!=null)pcm.close();pcm=null;position=C.TIME_UNSET;done=false;observedFrames=0;
