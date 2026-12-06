@@ -1629,7 +1629,7 @@ not success until Library accepts the file. Preserve manual matches/skips,
 version distinctions, duplicates and other playlists. Row-specific links bind
 the requested row; unrelated normal-link downloads need the normal matching
 and confirmation flow. Preserve the downloader's existing private-provider
-exclusions and owner pre-push review hold. This addition stays at Task41's
+exclusions and its current fixture-review/publication instructions. This addition stays at Task41's
 existing place in the build order; it does not reopen RC35 or authorize
 household/library modifications.
 
