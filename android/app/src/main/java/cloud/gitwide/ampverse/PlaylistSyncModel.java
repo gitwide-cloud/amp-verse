@@ -38,7 +38,7 @@ final class PlaylistSyncModel {
         // An empty older snapshot may represent a v2 container, but an actual
         // v1 Smart document is evidence of its true container version.
         if(!hasSmartDocument&&!snapshot.has("smart_document_version"))containerVersion=2;
-        if(containerVersion<1||containerVersion>4)throw new JSONException("Update AMP Verse to use these server Smart Playlists");
+        if(containerVersion<1||containerVersion>5)throw new JSONException("Update AMP Verse to use these server Smart Playlists");
         state.put("smart_document_version",containerVersion);
         int supported=snapshot.optInt("max_smart_document_version",2);
         state.put("max_smart_document_version",supported);

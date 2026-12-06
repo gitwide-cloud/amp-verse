@@ -6,6 +6,14 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void publishedAvoidExplicitSchemaFivePullsAndFutureSchemaIsStillRejected()throws Exception{
+        JSONObject remote=normal("Content policy",1).put("kind","smart").put("document_id","smart_policy").put("document_version",5);remote.getJSONObject("document").put("id","policy");ContentPolicy.apply(remote.getJSONObject("document"),ContentPolicy.AVOID_EXPLICIT);
+        JSONObject current=state();PlaylistSyncModel.pull(current,snapshot(remote).put("smart_document_version",5).put("max_smart_document_version",5));
+        assertEquals(5,current.getInt("smart_document_version"));assertEquals(5,current.getJSONObject("documents").getJSONObject("smart_policy").getJSONObject("current").getInt("document_version"));
+        assertFalse(PhoneSmartRules.allowsContent(new JSONObject().put("content_advisory","Explicit"),PlaylistSyncModel.visible(current.getJSONObject("documents").getJSONObject("smart_policy")).getJSONObject("document")));
+        assertThrows(JSONException.class,()->PlaylistSyncModel.pull(state(),snapshot(remote).put("smart_document_version",6)));
+        assertThrows(JSONException.class,()->PlaylistSyncModel.pull(state(),snapshot(PlaylistSyncModel.copy(remote).put("document_version",6))));
+    }
     @Test public void avoidExplicitWaitsForServerSupportAndCannotBeAcknowledgedAsOlderSchema()throws Exception {
         JSONObject state=state(),remote=normal("Music",1).put("kind","smart").put("document_id","smart_policy").put("document_version",3);
         remote.getJSONObject("document").put("id","policy");

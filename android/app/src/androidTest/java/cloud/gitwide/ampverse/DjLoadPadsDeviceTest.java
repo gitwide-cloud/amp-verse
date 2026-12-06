@@ -15,10 +15,15 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
-    @Test public void confirmedStreamMarkingKeepsThePlayingPeriodCuesAndFrozenGain()throws Exception{
+    @Test public void confirmedStreamMarkingKeepsThePlayingPeriodCuesAndFrozenGain()throws Exception{verifyStreamMarkingContinuity(true);}
+    @Test public void confirmedStreamMarkingKeepsLegacyPlaybackWithoutInventingGain()throws Exception{verifyStreamMarkingContinuity(false);}
+    private static void verifyStreamMarkingContinuity(boolean owned)throws Exception{
         byte[] audio;try(java.io.InputStream input=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("loudness-probe-tone.mp3")){audio=input.readAllBytes();}assertTrue(audio.length>0&&audio.length<65536);
         StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(audio))hash.append(String.format(Locale.ROOT,"%02x",b&255));
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences preferences=context.getSharedPreferences("settings",0);boolean hadMode=preferences.contains("owned-pcm-master-candidate"),previousMode=preferences.getBoolean("owned-pcm-master-candidate",false);
+        stopFixturePlayback(context);preferences.edit().putBoolean("owned-pcm-master-candidate",owned).commit();
+        try{
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class));ContentHost host=new ContentHost(audio)){
             org.json.JSONObject prep=new org.json.JSONObject().put("source_sha256",hash.toString()).put("cue_in",0).put("bpm",128);
             org.json.JSONObject args=new org.json.JSONObject().put("base",host.base()).put("password","fixture-code").put("server_id","content-server").put("library_id","content-library").put("tracks",new org.json.JSONArray().put("Album/song.mp3")).put("preparations",new org.json.JSONObject().put("Album/song.mp3",prep));
@@ -29,18 +34,23 @@ public class DjLoadPadsDeviceTest {
             try{
                 java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();long end=android.os.SystemClock.elapsedRealtime()+6000;
                 while(!ready.get()&&android.os.SystemClock.elapsedRealtime()<end){scenario.onActivity(a->ready.set(PlaybackService.dj()!=null));if(!ready.get())Thread.sleep(40);}assertTrue(ready.get());
-                scenario.onActivity(a->{DjEngine e=PlaybackService.dj();engine[0]=e;e.pauseAll();e.decks[0].stop();e.decks[1].stop();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.queue(Collections.singletonList(song),new org.json.JSONObject());e.setFader(0);e.decks[0].addListener(listener);e.decks[0].setMediaItem(song);e.decks[0].createMessage((type,payload)->{
-                    try{MediaItem current=e.decks[0].getCurrentMediaItem();period.set(e.decks[0].getCurrentTimeline().getUidOfPeriod(e.decks[0].getCurrentPeriodIndex()));gain.set(StreamLoudness.from(current,-14).gainDb);assertNotNull(gain.get());before[0]=e.decks[0].getCurrentPosition();fader[0]=e.fader;target[0]=PlaybackLoudness.target(current,-14);e.markContent(e.captureContent(0),"Clean");}
+                scenario.onActivity(a->{assertEquals("The fixture must use its explicitly selected audio path",owned,PlaybackService.ownedOutput()!=null);DjEngine e=PlaybackService.dj();engine[0]=e;e.pauseAll();e.decks[0].stop();e.decks[1].stop();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.queue(Collections.singletonList(song),new org.json.JSONObject());e.setFader(0);e.decks[0].addListener(listener);e.decks[0].setMediaItem(song);e.decks[0].createMessage((type,payload)->{
+                    try{MediaItem current=e.decks[0].getCurrentMediaItem();period.set(e.decks[0].getCurrentTimeline().getUidOfPeriod(e.decks[0].getCurrentPeriodIndex()));gain.set(StreamLoudness.from(current,-14).gainDb);if(owned)assertNotNull("The owned path must measure the streamed song",gain.get());before[0]=e.decks[0].getCurrentPosition();fader[0]=e.fader;target[0]=PlaybackLoudness.target(current,-14);e.markContent(e.captureContent(0),"Clean");}
                     catch(Throwable error){failure.compareAndSet(null,error);}finally{marking.countDown();}
                 }).setLooper(android.os.Looper.getMainLooper()).setPosition(500).send();e.decks[0].prepare();e.play(0);});
-                assertTrue("The streamed MP3 must reach its playback marker",marking.await(20,java.util.concurrent.TimeUnit.SECONDS));assertNull(failure.get());
+                assertTrue("The streamed MP3 must reach its playback marker",marking.await(20,java.util.concurrent.TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError("Streamed marking playback marker failed",failure.get());
                 java.lang.reflect.Field work=DjEngine.class.getDeclaredField("contentWork");work.setAccessible(true);java.util.concurrent.Future<?> task=(java.util.concurrent.Future<?>)work.get(engine[0]);assertNotNull(task);task.get(10,java.util.concurrent.TimeUnit.SECONDS);InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                 scenario.onActivity(a->{DjEngine e=engine[0];e.decks[0].createMessage((type,payload)->{try{
                     MediaItem current=e.decks[0].getCurrentMediaItem();assertEquals("Clean",AdvisoryMediaItem.manual(current));assertEquals(period.get(),e.decks[0].getCurrentTimeline().getUidOfPeriod(e.decks[0].getCurrentPeriodIndex()));assertEquals(gain.get(),StreamLoudness.from(current,-14).gainDb);assertEquals(target[0],PlaybackLoudness.target(current,-14),0);assertEquals(0,DjEngine.preparation(current).getInt("cue_in"));assertEquals(song.localConfiguration,current.localConfiguration);assertEquals(fader[0],e.fader,0);assertTrue(e.decks[0].getCurrentPosition()>=before[0]);assertTrue(e.decks[0].isPlaying());assertFalse(e.contentPending(0));assertEquals(1,host.edits.get());
                 }catch(Throwable error){failure.compareAndSet(null,error);}finally{checked.countDown();}}).setLooper(android.os.Looper.getMainLooper()).setPosition(e.decks[0].getCurrentPosition()+250).send();});
-                assertTrue("Playback must continue after the confirmed marking",checked.await(10,java.util.concurrent.TimeUnit.SECONDS));assertNull(failure.get());
+                assertTrue("Playback must continue after the confirmed marking",checked.await(10,java.util.concurrent.TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError("Streamed marking continuity failed",failure.get());
             }finally{scenario.onActivity(a->{DjEngine e=engine[0];if(e!=null){e.decks[0].removeListener(listener);e.pauseAll();e.decks[0].stop();e.decks[1].stop();e.queue(Collections.emptyList(),new org.json.JSONObject());e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.setFader(.5f);}});PrivateLibraryPlayback.discard(token);}
         }
+        }finally{try{stopFixturePlayback(context);}finally{SharedPreferences.Editor restore=preferences.edit();if(hadMode)restore.putBoolean("owned-pcm-master-candidate",previousMode);else restore.remove("owned-pcm-master-candidate");restore.commit();}}
+    }
+    private static void stopFixturePlayback(Context context)throws Exception{
+        context.stopService(new Intent(context,PlaybackService.class));java.util.concurrent.atomic.AtomicBoolean retired=new java.util.concurrent.atomic.AtomicBoolean();long until=android.os.SystemClock.elapsedRealtime()+5000;
+        while(!retired.get()&&android.os.SystemClock.elapsedRealtime()<until){InstrumentationRegistry.getInstrumentation().runOnMainSync(()->retired.set(PlaybackService.player()==null));if(!retired.get())Thread.sleep(40);}assertTrue("Fixture service must retire before changing its audio mode",retired.get());
     }
     @Test public void streamedContentReceiptAdoptsOnlyMarkingOnTheCapturedLibrarySession()throws Exception{
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
