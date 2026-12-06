@@ -7,6 +7,30 @@ import org.json.*;
 
 /** Desktop-compatible eligibility over synced preparation. Never runs analysis. */
 final class PhoneSmartRules {
+    static boolean requiresContent(JSONObject list) {
+        JSONArray filters=array(list,"filters");
+        for(int i=0;i<filters.length();i++){
+            JSONObject filter=filters.optJSONObject(i);
+            if(filter==null)return true;
+            String field=filter.optString("field");
+            if(field.equals("Clean")||field.equals("AvoidExplicit"))return true;
+        }
+        return false;
+    }
+    /** Recheck staged/queued content without re-running unrelated library filters. */
+    static boolean allowsContent(JSONObject preparation,JSONObject list) {
+        JSONArray filters=array(list,"filters");
+        for(int i=0;i<filters.length();i++) {
+            JSONObject filter=filters.optJSONObject(i);
+            if(filter==null)return false;
+            String field=filter.optString("field");
+            if(!field.equals("Clean")&&!field.equals("AvoidExplicit"))continue;
+            Object value=filter.opt("value");
+            if(!filter.optString("type").equals("Flag")||!(value instanceof Boolean)
+                ||flag(preparation,field)!=(Boolean)value)return false;
+        }
+        return true;
+    }
     static int requiredVersion(JSONObject document) {
         int version = 1;
         JSONArray filters = document.optJSONArray("filters");

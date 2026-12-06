@@ -15,6 +15,43 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void contentPolicyIsRecheckedAtStagingReplacementAndRepeatWithoutEditingPlaylist()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        org.json.JSONObject rules=new org.json.JSONObject("{\"smart\":true,\"filters\":[{\"type\":\"Flag\",\"field\":\"AvoidExplicit\",\"value\":true}]}");
+        MediaItem explicit=policySong("admission-explicit","Explicit"),clean=policySong("admission-clean","Clean"),current=policySong("admission-current","Clean");
+        String originalRules=rules.toString();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class))){
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();long end=android.os.SystemClock.elapsedRealtime()+6000;
+            while(!ready.get()&&android.os.SystemClock.elapsedRealtime()<end){scenario.onActivity(a->ready.set(PlaybackService.dj()!=null));if(!ready.get())Thread.sleep(40);}
+            assertTrue("DJ service must connect",ready.get());
+            scenario.onActivity(a->{try{
+                DjEngine e=PlaybackService.dj();e.pauseAll();assertTrue(e.queue(Arrays.asList(explicit,clean),rules));e.decks[0].setMediaItem(current);e.decks[1].clearMediaItems();e.setFader(0);
+                try{
+                    assertEquals(clean,DjLogic.replacement(context,current,Arrays.asList(explicit,clean),rules,Collections.emptyList(),Collections.singletonList(current)));
+                    java.lang.reflect.Method prepare=DjEngine.class.getDeclaredMethod("prepareAutoDeck",int.class);prepare.setAccessible(true);
+                    assertTrue((Boolean)prepare.invoke(e,1));assertEquals("admission-clean",e.decks[1].getCurrentMediaItem().mediaId);assertEquals(current,e.decks[0].getCurrentMediaItem());assertFalse(e.auto);assertFalse(e.active(0));assertFalse(e.active(1));
+                    e.decks[1].clearMediaItems();
+                    java.lang.reflect.Method refill=DjEngine.class.getDeclaredMethod("refillAuto");refill.setAccessible(true);assertTrue((Boolean)refill.invoke(e));
+                    assertEquals(Collections.singletonList(clean),e.autoQueue);assertEquals(originalRules,rules.toString());assertEquals(2,e.requestItems().size());
+                    assertTrue("Admission must not create a saved exclusion",e.requestItems().contains(explicit));
+                    e.autoQueue.clear();e.autoQueue.add(explicit);
+                    assertTrue("Policy-exhausted pending songs must use the existing repeat policy",(Boolean)prepare.invoke(e,1));
+                    assertEquals("admission-clean",e.decks[1].getCurrentMediaItem().mediaId);assertEquals(Collections.singletonList(clean),e.autoQueue);
+                    MediaItem later=policySong("admission-later","Clean");e.autoQueue.clear();e.autoQueue.add(clean);e.autoQueue.add(later);
+                    e.decks[1].setMediaItem(AdvisoryMediaItem.withManual(clean,"Explicit"));
+                    assertTrue("A stale clean queue entry must not trap selection on its explicit loaded copy",(Boolean)prepare.invoke(e,1));
+                    assertEquals(later.mediaId,e.decks[1].getCurrentMediaItem().mediaId);
+                    e.decks[1].setMediaItem(explicit);e.auto=true;
+                    java.lang.reflect.Method begin=DjEngine.class.getDeclaredMethod("beginMixTo",int.class,int.class);begin.setAccessible(true);begin.invoke(e,0,1);
+                    assertFalse("Boundary refusal must be terminal rather than retry forever",e.auto);assertFalse(e.mixing());assertEquals(current,e.decks[0].getCurrentMediaItem());assertFalse(e.active(1));
+                }finally{e.pauseAll();e.queue(Collections.singletonList(current),new org.json.JSONObject());e.autoQueue.clear();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.setFader(.5f);}
+            }catch(Exception error){throw new AssertionError(error);}});
+        }
+    }
+    private static MediaItem policySong(String id,String label)throws Exception{
+        android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-preparation",new org.json.JSONObject().put("content_advisory",label).toString());
+        return new MediaItem.Builder().setMediaId(id).setUri("file:///"+id+".wav").setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle(id).setExtras(extras).build()).build();
+    }
     @Test public void manualDjCanReceiveARequestWithoutStartingAutoMixOrChangingItsDeck()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         MediaItem current=new MediaItem.Builder().setMediaId("manual-request-current").setUri("file:///manual-current.wav").build();
