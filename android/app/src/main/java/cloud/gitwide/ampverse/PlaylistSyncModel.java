@@ -5,6 +5,7 @@ import org.json.*;
 
 /** Durable playlist and library settings state. No Android, playback, analysis, or network ownership. */
 final class PlaylistSyncModel {
+    private static final int MAX_SMART_DOCUMENT_VERSION=5;
     static String trackKey(String path)throws JSONException {try{byte[] d=java.security.MessageDigest.getInstance("SHA-256").digest(path.getBytes(java.nio.charset.StandardCharsets.UTF_8));return String.format(java.util.Locale.ROOT,"song_%064x",new java.math.BigInteger(1,d));}catch(java.security.GeneralSecurityException e){throw new JSONException("SHA256 unavailable");}}
     static JSONObject copy(JSONObject value)throws JSONException{return new JSONObject(value.toString());}
     static JSONObject state(String server,String library,String device)throws JSONException{return new JSONObject().put("version",1).put("server_id",server).put("library_id",library).put("device_id",device).put("documents",new JSONObject()).put("mappings",new JSONObject()).put("catalog",new JSONObject());}
@@ -29,7 +30,7 @@ final class PlaylistSyncModel {
             if(!(kind.equals("normal")&&id.startsWith("normal_")||kind.equals("smart")&&id.startsWith("smart_")))throw new JSONException("Unsupported playlist document");
             int version=canonical.optInt("document_version",-1);
             if(kind.equals("smart")){hasSmartDocument=true;containerVersion=Math.max(containerVersion,version);}
-            if(version<1||version>5||kind.equals("normal")&&version!=1)throw new JSONException("Update AMP Verse to use this playlist format; saved drafts were kept");
+            if(version<1||version>MAX_SMART_DOCUMENT_VERSION||kind.equals("normal")&&version!=1)throw new JSONException("Update AMP Verse to use this playlist format; saved drafts were kept");
             if(kind.equals("normal")){JSONArray refs=canonical.getJSONObject("document").getJSONArray("tracks");if(refs.length()>20000)throw new JSONException("Too many ordered references");for(int n=0;n<refs.length();n++){JSONObject ref=refs.getJSONObject(n);String path=ref.getString("relative_path");if(!state.getString("library_id").equals(ref.getString("library_id"))||path.isEmpty()||path.startsWith("/")||path.contains("\\")||path.contains(":")||Arrays.asList(path.split("/",-1)).contains("..")||Arrays.asList(path.split("/",-1)).contains("")||!trackKey(path).equals(ref.getString("track_key")))throw new JSONException("Server track reference identity is invalid");JSONObject known=copy(ref).put("title",path);if(!state.getJSONObject("catalog").has(ref.getString("track_key")))state.getJSONObject("catalog").put(ref.getString("track_key"),known);}}
             JSONObject entry=entries.optJSONObject(id);if(entry==null){entry=new JSONObject();entries.put(id,entry);}
             entry.put("current",canonical);if(!entry.has("desired")&&!entry.has("pending")&&!entry.has("blocked"))entry.put("baseline",canonical);
@@ -38,7 +39,7 @@ final class PlaylistSyncModel {
         // An empty older snapshot may represent a v2 container, but an actual
         // v1 Smart document is evidence of its true container version.
         if(!hasSmartDocument&&!snapshot.has("smart_document_version"))containerVersion=2;
-        if(containerVersion<1||containerVersion>5)throw new JSONException("Update AMP Verse to use these server Smart Playlists");
+        if(containerVersion<1||containerVersion>MAX_SMART_DOCUMENT_VERSION)throw new JSONException("Update AMP Verse to use these server Smart Playlists");
         state.put("smart_document_version",containerVersion);
         int supported=snapshot.optInt("max_smart_document_version",2);
         state.put("max_smart_document_version",supported);

@@ -260,6 +260,36 @@ Owner request after using RC34 (desktop DJ view).
 large empty side margins, larger main and mini decks, and a long title that
 scrolls fully. Existing UI tests pass.
 
+**Mixer-style deck controls and pads (owner 2026-12-06)**
+
+Use the same CQ12T-inspired vertical-fader approach queued for Lab (Task14)
+on the **main DJ deck controls**:
+- Replace EQ/stem knobs and volume controls with clear vertical faders for
+  EQ, stems, deck volume and headphone/cue volume. Keep each control's name
+  and live numeric value above it, with appropriate units and a neutral mark.
+  Preserve parameter ranges/reset meanings and existing processing/routing.
+  The headphone fader controls private cue audio, not the master or live cast.
+- Make **Dislike a round button**, with a clear icon, tooltip/accessibility
+  label and usable hit area. Preserve its playlist-removal and live/waiting
+  replacement behavior; changing the shape must not alter that action.
+- Keep **eight hot-cue pads visible in two rows: 1–4 on top, 5–8 below**.
+  Show their actual names/state. Retain both hot cues and sampler access in
+  the **same deck panel/window**.
+- Make **Sampler / Cue** switch the pad bank in place between sampler pads
+  and hot cues. Clearly label the active bank; switching must not play a
+  pad, reset assignments or discard either bank. Preserve existing sampler
+  assignments, loops and additional saved cue/bank access.
+- Keep the two main jog-wheel workflow and compact auxiliary quick-track
+  transports. Adapt the equivalent phone controls without cramped strips;
+  preserve deck colors, touch target sizes and keyboard control.
+
+**Additional acceptance:** all requested faders adjust the displayed real
+parameter; headphone changes leave master/cast levels unchanged; Dislike's
+round hit target works on live and waiting decks; hot cues 1–8 occupy the
+specified two rows; toggling Sampler/Cue retains both banks in the same
+window without starting audio or losing edits. Check narrow and large-text
+layouts and uninterrupted playback while switching pad banks.
+
 ---
 
 ## Task 28 — More DJ information on screen for manual mixing
