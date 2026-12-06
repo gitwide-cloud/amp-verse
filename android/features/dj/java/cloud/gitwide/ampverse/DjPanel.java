@@ -20,6 +20,7 @@ final class DjPanel extends LinearLayout {
     private final TextView[] info=new TextView[4];
     private final SeekBar[] timelines=new SeekBar[4];
     private final Button[] deckSelectors=new Button[2];
+    private final Button[] contentButtons=new Button[2];
     private final ImageView[] covers=new ImageView[4];
     private final String[] coverIds=new String[4];
     private final byte[][] coverData=new byte[4][];
@@ -49,7 +50,7 @@ final class DjPanel extends LinearLayout {
     private void row(LinearLayout parent,Button...buttons){LinearLayout row=new LinearLayout(activity);for(Button b:buttons){LayoutParams p=new LayoutParams(0,-2,1);p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(b,p);}parent.addView(row);}
     private SeekBar slider(LinearLayout parent,int max,int value,java.util.function.IntConsumer changed){SeekBar bar=new SeekBar(activity);Chrome.slider(bar,colors.accent);bar.setMax(max);bar.setProgress(value);bar.setMinimumHeight(dp(48));bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){if(user)changed.accept(p);}});parent.addView(bar,new LayoutParams(-1,dp(48)));return bar;}
     private void draw(){
-        removeAllViews();paintedMixStyle="";Arrays.fill(info,null);Arrays.fill(timelines,null);Arrays.fill(covers,null);Arrays.fill(coverIds,null);Arrays.fill(coverData,null);Arrays.fill(deckSelectors,null);secondaryInfo=null;
+        removeAllViews();paintedMixStyle="";Arrays.fill(contentButtons,null);Arrays.fill(info,null);Arrays.fill(timelines,null);Arrays.fill(covers,null);Arrays.fill(coverIds,null);Arrays.fill(coverData,null);Arrays.fill(deckSelectors,null);secondaryInfo=null;
         boolean wide=getResources().getConfiguration().screenWidthDp>=700;
         LinearLayout toolbar=card(this);toolbar.setBackground(Chrome.highlighted(colors,colors.accent));
         LinearLayout quick=new LinearLayout(activity);quick.setGravity(Gravity.CENTER_VERTICAL);toolbar.addView(quick);
@@ -112,7 +113,8 @@ final class DjPanel extends LinearLayout {
         LinearLayout left=new LinearLayout(activity),right=new LinearLayout(activity);left.setOrientation(VERTICAL);right.setOrientation(VERTICAL);
         Button cue=button("Hot cues",color,()->cues(index)),loop=new SectionLoopButton(index,color),sync=button("Sync tempo",color,()->sync(index));
         Button staged=button("Seek & staged",color,()->seekAndStage(index)),settings=button("Deck settings",color,()->deckSettings(index)),eq=button("EQ",color,host::equalizer);
-        Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();Toast.makeText(activity,engine.message,Toast.LENGTH_LONG).show();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");main.addView(dislike,new LayoutParams(-1,dp(48)));
+        Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();Toast.makeText(activity,engine.message,Toast.LENGTH_LONG).show();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");
+        contentButtons[index]=button("Mark content",colors.text,()->markContent(index));contentButtons[index].setTag("deck-mark-content-"+index);contentButtons[index].setContentDescription("Mark streamed deck "+(index==0?"A":"B")+" song Clean, Explicit or Unknown");row(main,dislike,contentButtons[index]);
         Jog jog=new Jog(activity,color,index);
         if(surround){vinyl.setOrientation(HORIZONTAL);vinyl.setGravity(Gravity.CENTER_VERTICAL);for(Button control:new Button[]{cue,loop,sync}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));left.addView(control,slot);}for(Button control:new Button[]{staged,settings,eq}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));right.addView(control,slot);}vinyl.addView(left,new LayoutParams(0,-2,1));LayoutParams disc=new LayoutParams(0,dp(190),1.4f);disc.setMargins(dp(5),0,dp(5),0);vinyl.addView(jog,disc);vinyl.addView(right,new LayoutParams(0,-2,1));}
         else{vinyl.addView(jog,new LayoutParams(-1,dp(190)));row(vinyl,cue,loop,sync);row(vinyl,staged,settings,eq);}
@@ -194,8 +196,16 @@ final class DjPanel extends LinearLayout {
         if(tint!=playlistSourceTint){playlistSourceTint=tint;playlistSource.setTextColor(tint);playlistSource.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"folder",tint),null,null,null);}
         playlistSource.setContentDescription(name.isEmpty()?"Choose playlist":"Choose playlist, current: "+name+(engine.playlistStreamed()?", streamed":", local"));
     }
+    private void markContent(int deck){
+        try{
+            DjEngine.ContentMark mark=engine.captureContent(deck);
+            String[] labels={"Clean","Explicit","Unknown"};
+            new AlertDialog.Builder(activity).setTitle("Mark "+mark.title()).setItems(labels,(dialog,which)->{engine.markContent(mark,labels[which]);refresh();}).setNegativeButton("Cancel",null).show();
+        }catch(Exception error){Toast.makeText(activity,error.getMessage(),Toast.LENGTH_LONG).show();}
+    }
     void refresh(){
         refreshPlaylistSource();
+        for(int deck=0;deck<contentButtons.length;deck++)if(contentButtons[deck]!=null){boolean streamed=PrivateLibraryPlayback.owns(engine.decks[deck].getCurrentMediaItem());contentButtons[deck].setVisibility(streamed?View.VISIBLE:View.GONE);contentButtons[deck].setText(engine.contentPending(deck)?"Content · saved":"Mark content");contentButtons[deck].setEnabled(streamed&&!engine.contentSaving()&&!engine.contentPending(deck));}
         String style=engine.mixStyle();if(!style.equals(paintedMixStyle)){for(Button choice:mixStyles)if(choice!=null){boolean selected=style.equals(choice.getText().toString());choice.setSelected(selected);choice.setBackground(Chrome.button(colors,selected));choice.setTextColor(selected?Color.BLACK:colors.text);}paintedMixStyle=style;}
         engine.prepareScratch();
         for(int i=0;i<4;i++)if(info[i]!=null){ExoPlayer deck=engine.decks[i];long duration=deck.getDuration();MediaItem item=deck.getCurrentMediaItem();String id=item==null?"":item.mediaId;if(!Objects.equals(coverIds[i],id)||!Arrays.equals(coverData[i],item==null?null:item.mediaMetadata.artworkData)){coverIds[i]=id;coverData[i]=item==null?null:item.mediaMetadata.artworkData;Chrome.artwork(covers[i],item,i%2==0?DjEngine.AMBER:DjEngine.CYAN);}

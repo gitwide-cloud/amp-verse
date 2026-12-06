@@ -6,6 +6,59 @@ import org.json.*;
 /** Field-only Library review. A save receipt never replaces a loaded preparation. */
 final class ContentReviewProtocol {
   private ContentReviewProtocol(){}
+  /** Captured from the existing private-stream session; no separate server registry. */
+  static final class StreamReview {
+    private final PrivateLibraryPlayback.Binding binding;
+    private final androidx.media3.common.MediaItem captured;
+    private final String library,path;
+    private final JSONObject baseline;
+    StreamReview(androidx.media3.common.MediaItem item)throws Exception{
+      binding=PrivateLibraryPlayback.binding(item);
+      if(binding==null)throw new IllegalArgumentException("This song has no active server-library session.");
+      JSONObject reference=PrivateLibraryPlayback.reference(item);
+      if(reference==null)throw new IllegalArgumentException("This song has no server-library reference.");
+      captured=item;
+      library=reference.getString("library_id");path=reference.getString("relative_path");
+      baseline=rawPreparation(item);
+      if(baseline.optBoolean("sync_source_changed"))throw new IllegalArgumentException("Refresh this song's preparation before marking its content.");
+      request(library,path,baseline,"Unknown"); // Validate identity before presenting a save action.
+    }
+    SavedStreamReview save(String next)throws Exception{
+      String confirmed=ContentReviewProtocol.save(new CastClient(binding.base,binding.password),binding.server,library,path,baseline,next);
+      return new SavedStreamReview(this,confirmed);
+    }
+    /** Null means another source/review won; it never requests a reload or adopts fresh cues. */
+    private androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception{
+      if(item==null||!captured.mediaId.equals(item.mediaId)||!java.util.Objects.equals(captured.localConfiguration,item.localConfiguration)
+          ||PrivateLibraryPlayback.binding(item)!=binding)return null;
+      JSONObject current=rawPreparation(item);
+      if(current.optBoolean("sync_source_changed")||!baseline.getString("source_sha256").equals(current.opt("source_sha256"))
+          ||baseline.has("content_advisory")!=current.has("content_advisory")
+          ||!SyncMerge.same(baseline.opt("content_advisory"),current.opt("content_advisory")))return null;
+      return AdvisoryMediaItem.withManual(item,confirmed);
+    }
+    private static JSONObject rawPreparation(androidx.media3.common.MediaItem item)throws JSONException{
+      if(item.mediaMetadata.extras==null)throw new JSONException("Analyse this song before marking its content.");
+      String packed=item.mediaMetadata.extras.getString("amp-preparation");
+      if(packed==null)throw new JSONException("Analyse this song before marking its content.");
+      return new JSONObject(packed);
+    }
+  }
+  /** Only a validated server receipt can create this metadata-only completion. */
+  static final class SavedStreamReview {
+    private final StreamReview request;
+    final String label;
+    private SavedStreamReview(StreamReview request,String label){this.request=request;this.label=label;}
+    androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item)throws Exception{return request.adopt(item,label);}
+    void refreshSession()throws Exception{
+      synchronized(PrivateLibraryPlayback.class){
+        for(int i=0;i<request.binding.items.size();i++){
+          androidx.media3.common.MediaItem changed=adopt(request.binding.items.get(i));
+          if(changed!=null)request.binding.items.set(i,changed);
+        }
+      }
+    }
+  }
   /** Off-thread caller; one explicit edit, no retry, discovery or whole-record fallback. */
   static String save(CastClient client,String server,String library,String path,JSONObject baseline,String next)throws Exception{
     JSONObject edit=request(library,path,baseline,next);
