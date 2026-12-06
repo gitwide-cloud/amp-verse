@@ -404,3 +404,6 @@ qualifying the schema5 Dislike fixture correction. Beta47634115173,
 nativeaudio47634115187 and engines47634115147 succeeded too. Full platform
 run47634115275 remains pending at this checkpoint. No household installation,
 release, original audio, tags, cues or playlists changed.
+
+Strict local Clippy attempt failed before amp-cast compiler execution with Windows error193 (clippy-driver launch, not a lint diagnostic). Retain Build/task25-policy/content-count-clippy.log; do not rerun unchanged or mark this gate passed. The targeted Unknown-count unit passed. Exact-source Windows/Linux CI must qualify the source before merge.
+
