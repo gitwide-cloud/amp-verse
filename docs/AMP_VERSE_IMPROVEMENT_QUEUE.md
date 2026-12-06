@@ -1581,8 +1581,28 @@ Use permanent song IDs (Task 31) for the result.
 - Click a row to change the match (library search) or mark "skip".
 - **Save as an AMP playlist**; missing songs stay as red placeholders so the
   order is kept. Can also be used as a smart playlist source (Task 34).
-- **Export missing** songs as text/CSV (e.g. for the owner's separate
-  downloader add-on).
+- **Send to downloader:** sends the red (missing) songs to the AMP
+  Downloader add-on (`gitwide-cloud/amp-downloader`) as a **"To find"** list
+  for that playlist. (Optional checkbox: include amber "other version".)
+- **"To find" list in the downloader** (cross-repo: AMP host passes the list
+  through the add-on API; downloader shows it as its own card):
+  - each row: `Artist - Title (version)`, the playlist it belongs to, and a
+    **Copy** button that copies **only that song** to the clipboard;
+  - the owner searches other sources by hand, copies a link, and pastes it
+    into the downloader — either into that row's own link box (exact) or the
+    normal link box;
+  - after the download finishes and is sent to the Library, AMP **detects
+    which "To find" song it is** (pasted-into-row link = exact; otherwise
+    match by tags/title/duration/fingerprint, same rules as above) and
+    **removes it from the list**; the red placeholder in the playlist turns
+    green and fills its spot;
+  - uncertain matches ask "Is this <song>?" instead of guessing;
+  - manual "Found elsewhere / remove" per row, and a "Copy all" button for
+    the whole remaining list;
+  - the list survives restarts and syncs with the playlist.
+- No automatic searching or downloading from any service: the owner finds
+  and pastes links manually.
+- Also available: whole missing list as text/CSV export.
 - **Auto re-check:** when new songs arrive through the Inbox (Task 21), red
   placeholders that now match turn green and fill their spot.
 - Keep the source link; **Update from source** shows added/removed tracks
@@ -1594,7 +1614,24 @@ calls rate-limited and cached; credentials never logged.
 **Acceptance:** a public YouTube playlist and a Spotify playlist import with
 correct green/amber/red states on a test library; saving keeps order with
 placeholders; adding a missing file to the Inbox turns its row green in the
-saved playlist; export lists exactly the red tracks.
+saved playlist; Send to downloader shows exactly the red rows (amber only when selected). Each row Copy copies only that song; a completed Library handoff fills only its matching placeholder and removes that To find row. Uncertain matches require confirmation; restart and sync retain remaining rows.
+
+**Cross-repository ownership (owner 2026-12-06):** this covers both
+`gitwide-cloud/amp-verse` and `gitwide-cloud/amp-downloader`. AMP owns playlist
+identities, ordered missing placeholders, match review and resolution events;
+the downloader owns the To find card, per-row Copy/link controls and download
+progress. Use the existing add-on API, stable playlist/occurrence IDs and
+correlated completion receipts. Requesting, resolving or removing a row must
+be idempotent across restart/reconnection; no periodic polling, automatic
+searching or automatic downloads. Persist one canonical queue with playlist
+sync, not independent competing lists in each screen. A download receipt is
+not success until Library accepts the file. Preserve manual matches/skips,
+version distinctions, duplicates and other playlists. Row-specific links bind
+the requested row; unrelated normal-link downloads need the normal matching
+and confirmation flow. Preserve the downloader's existing private-provider
+exclusions and owner pre-push review hold. This addition stays at Task41's
+existing place in the build order; it does not reopen RC35 or authorize
+household/library modifications.
 
 **Integration and acceptance details:** this is a queued requirement, not an
 implemented or verified API integration. Schedule after Tasks31–40; reuse
