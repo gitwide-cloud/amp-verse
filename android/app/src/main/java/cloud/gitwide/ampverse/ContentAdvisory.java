@@ -27,27 +27,8 @@ final class ContentAdvisory {
         if(oldSize!=newSize)return false;
         java.util.Iterator<String> keys=before.keys();
         while(keys.hasNext()){String key=keys.next();if(key.equals("content_advisory"))continue;
-            if(!after.has(key)||!sameJson(before.get(key),after.get(key),0))return false;
+            if(!after.has(key)||!SyncMerge.same(before.get(key),after.get(key)))return false;
         }return true;
-    }
-    static boolean sameJson(Object first,Object second)throws org.json.JSONException {
-        return sameJson(first,second,0);
-    }
-    private static boolean sameJson(Object first,Object second,int depth)throws org.json.JSONException {
-        if(depth>64)return false;
-        if(first instanceof JSONObject&&second instanceof JSONObject){
-            JSONObject a=(JSONObject)first,b=(JSONObject)second;if(a.length()!=b.length())return false;
-            java.util.Iterator<String> keys=a.keys();while(keys.hasNext()){String key=keys.next();if(!b.has(key)||!sameJson(a.get(key),b.get(key),depth+1))return false;}return true;
-        }
-        if(first instanceof JSONArray&&second instanceof JSONArray){
-            JSONArray a=(JSONArray)first,b=(JSONArray)second;if(a.length()!=b.length())return false;
-            for(int i=0;i<a.length();i++)if(!sameJson(a.get(i),b.get(i),depth+1))return false;return true;
-        }
-        if(first instanceof Number&&second instanceof Number){
-            try{return new java.math.BigDecimal(first.toString()).compareTo(new java.math.BigDecimal(second.toString()))==0;}
-            catch(NumberFormatException invalid){return false;}
-        }
-        return java.util.Objects.equals(first,second);
     }
     private static String classification(JSONObject preparation) {
         JSONObject values = PhoneSmartRules.extensions(preparation);

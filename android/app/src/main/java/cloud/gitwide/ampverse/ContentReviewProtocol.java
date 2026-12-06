@@ -45,7 +45,7 @@ final class ContentReviewProtocol {
       throw new JSONException("Content save did not confirm this audio and marking.");
     JSONObject stored=preparation.getJSONObject("_amp_sync");
     // Both copies describe the same committed record, including per-field counters.
-    if(!ContentAdvisory.sameJson(stored,revision)||!request.getString("library_id").equals(revision.optString("library_id"))
+    if(!SyncMerge.same(stored,revision)||!request.getString("library_id").equals(revision.optString("library_id"))
         ||revision.optString("device_id").isEmpty()||revision.optLong("revision",-1)<1)
       throw new JSONException("Content save revision is invalid. Refresh before continuing.");
     return request.getString("next");

@@ -10,9 +10,14 @@ final class SyncMerge {
   conflicts.put(new JSONObject().put("field",field).put("phone",phone==null?JSONObject.NULL:phone).put("desktop",desktop==null?JSONObject.NULL:desktop));return phone;
  }
  static boolean same(Object a,Object b)throws JSONException{
+  return same(a,b,0);
+ }
+ private static boolean same(Object a,Object b,int depth)throws JSONException{
+  if(depth>64)return false;
   if(a==b)return true;if(a==null||b==null)return false;
-  if(a instanceof JSONObject&&b instanceof JSONObject){JSONObject x=(JSONObject)a,y=(JSONObject)b;if(x.length()!=y.length())return false;Iterator<String> keys=x.keys();while(keys.hasNext()){String key=keys.next();if(!y.has(key)||!same(x.opt(key),y.opt(key)))return false;}return true;}
-  if(a instanceof JSONArray&&b instanceof JSONArray){JSONArray x=(JSONArray)a,y=(JSONArray)b;if(x.length()!=y.length())return false;for(int i=0;i<x.length();i++)if(!same(x.opt(i),y.opt(i)))return false;return true;}
-  if(a instanceof Number&&b instanceof Number)return Double.compare(((Number)a).doubleValue(),((Number)b).doubleValue())==0;return a.equals(b);
+  if(a instanceof JSONObject&&b instanceof JSONObject){JSONObject x=(JSONObject)a,y=(JSONObject)b;if(x.length()!=y.length())return false;Iterator<String> keys=x.keys();while(keys.hasNext()){String key=keys.next();if(!y.has(key)||!same(x.opt(key),y.opt(key),depth+1))return false;}return true;}
+  if(a instanceof JSONArray&&b instanceof JSONArray){JSONArray x=(JSONArray)a,y=(JSONArray)b;if(x.length()!=y.length())return false;for(int i=0;i<x.length();i++)if(!same(x.opt(i),y.opt(i),depth+1))return false;return true;}
+  // Revision counters must not collapse above double's exact-integer range.
+  if(a instanceof Number&&b instanceof Number){try{return new java.math.BigDecimal(a.toString()).compareTo(new java.math.BigDecimal(b.toString()))==0;}catch(NumberFormatException invalid){return false;}}return a.equals(b);
  }
 }

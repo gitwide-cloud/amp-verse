@@ -62,6 +62,22 @@ bounds, stale marking, changed audio, unanalysed refusal, concurrent cue
 preservation, and absent-vs-null marking. It checks that station generation
 and selection stay unchanged. Exact receipts are in `CLAUDE_HANDOFF.md`.
 
-Phone UI, offline-owner SQLite edits, metadata adoption without a decoder
-reload, and current-deck policy actions are separate remaining integration
-work. This endpoint alone is not a claim those flows are finished.
+The Android client validates the selected host capability and issues one
+authenticated field-only POST, then validates receipt identity and revision.
+It returns only the confirmed label, rather than replacing loaded preparation.
+An older optional module does not need the app-only validation classes.
+
+Ready-source metadata adoption has a native emulator regression: the same
+MP3 source, playback period and frozen gain survive a content-only update.
+This is a prerequisite, not a completed phone UI or physical listening test.
+Local and downloaded Library records still need owner-specific transactional
+edits and guarded UI wiring; they must not be saved through a stale whole-list
+write or a separate override authority.
+
+Radio checks fresh content at decode and performs a bounded preloaded check
+while outgoing lead audio continues. A single worker permit survives timed-out
+storage work, preventing repeated starts from queuing more reads. Rejection
+reports a station error rather than silently substituting an explicit request.
+Current-live subscription/fade handling and the check-to-audible race remain
+open. A very short outgoing lead may be shorter than the bounded check. This
+endpoint and its prerequisites do not claim all playback policy flows finished.

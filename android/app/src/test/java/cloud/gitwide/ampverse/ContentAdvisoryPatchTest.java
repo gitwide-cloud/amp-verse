@@ -24,4 +24,15 @@ public final class ContentAdvisoryPatchTest {
     assertFalse(ContentAdvisory.onlyManualChanged(old,new JSONObject().put("content_advisory",JSONObject.NULL)));
     assertFalse(ContentAdvisory.onlyManualChanged(old,new JSONObject().put("content_advisory","Clean").put("bpm",128)));
   }
+  @Test public void sharedMergeRetainsLargeCounterConflictsInsteadOfCollapsingThem()throws Exception{
+    long phone=9007199254740992L,remote=9007199254740993L;JSONArray conflicts=new JSONArray();
+    assertEquals(phone,((Number)SyncMerge.merge(1L,phone,remote,"revision",conflicts)).longValue());
+    assertEquals(1,conflicts.length());assertEquals(remote,conflicts.getJSONObject(0).getLong("desktop"));
+    assertTrue(SyncMerge.same(new JSONObject("{\"value\":1.0}"),new JSONObject("{\"value\":1}")));
+  }
+  @Test public void deeplyNestedEqualityIsRefusedWithoutStackOverflow()throws Exception{
+    JSONObject a=new JSONObject(),b=new JSONObject(),left=a,right=b;
+    for(int i=0;i<70;i++){JSONObject x=new JSONObject(),y=new JSONObject();left.put("next",x);right.put("next",y);left=x;right=y;}
+    assertFalse(SyncMerge.same(a,b));
+  }
 }
