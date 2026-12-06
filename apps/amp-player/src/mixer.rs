@@ -1020,12 +1020,33 @@ impl Mixer {
             }
         }
     }
+    fn publish_loop_regions(&self) {
+        for d in 0..6 {
+            let region = self.voices[d]
+                .looped
+                .as_ref()
+                .filter(|l| !l.capturing && l.length > 0)
+                .map_or(0, |l| {
+                    let start = f64::from_bits(self.controls.source_origin[d].load(Relaxed))
+                        + l.origin / self.rate as f64;
+                    let end = start + l.length as f64 * f64::from(l.rate) / self.rate as f64;
+                    let (start, end) = (start as f32, end as f32);
+                    if start.is_finite() && end.is_finite() && start >= 0. && end > start {
+                        (u64::from(start.to_bits()) << 32) | u64::from(end.to_bits())
+                    } else {
+                        0
+                    }
+                });
+            self.controls.loop_region[d].store(region, Relaxed);
+        }
+    }
     fn render(&mut self, frames: usize, mut output: impl FnMut(usize, Frame)) {
         let gate = self.controls.output_gate.clone();
         let admission = gate.render();
         self.process_commands();
         if admission.is_none() {
             self.controls.pause_for_receiver();
+            self.publish_loop_regions();
             // Discard limiter lookahead tails, without allocation or source advance.
             for _ in 0..self.master_limiter.latency() {
                 self.master_limiter.process([0., 0.]);
@@ -1773,23 +1794,8 @@ impl Mixer {
             }
             output(i, master);
         }
+        self.publish_loop_regions();
         for d in 0..6 {
-            let region = self.voices[d]
-                .looped
-                .as_ref()
-                .filter(|l| !l.capturing && l.length > 0)
-                .map_or(0, |l| {
-                    let start = f64::from_bits(c.source_origin[d].load(Relaxed))
-                        + l.origin / self.rate as f64;
-                    let end = start + l.length as f64 * f64::from(l.rate) / self.rate as f64;
-                    let (start, end) = (start as f32, end as f32);
-                    if start.is_finite() && end.is_finite() && start >= 0. && end > start {
-                        (u64::from(start.to_bits()) << 32) | u64::from(end.to_bits())
-                    } else {
-                        0
-                    }
-                });
-            c.loop_region[d].store(region, Relaxed);
             set(&c.peak[d], peaks[d]);
             for (i, value) in waves[d].iter().enumerate() {
                 set(&c.scope[d][i], *value);
@@ -5173,6 +5179,8 @@ mod tests {
             .unwrap();
         c.play[0].store(true, Relaxed);
         m.render(100, |_, _| {});
+        c.source_origin[0].store(12f64.to_bits(), Relaxed);
+        set(&c.rate[0], 1.25);
         tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
             .unwrap();
         m.render(400, |_, _| {});
@@ -5184,15 +5192,47 @@ mod tests {
         tx.send(Command::HeldLoopFinish(0)).unwrap();
         m.render(1, |_, _| {});
         let region = c.loop_region[0].load(Relaxed);
-        assert!((f32::from_bits((region >> 32) as u32) - 0.1).abs() < 0.0001);
-        assert!((f32::from_bits(region as u32) - 0.5).abs() < 0.0001);
+        assert!((f32::from_bits((region >> 32) as u32) - 12.1).abs() < 0.0001);
+        assert!((f32::from_bits(region as u32) - 12.6).abs() < 0.0001);
         tx.send(Command::LoopHalve(0)).unwrap();
         m.render(1, |_, _| {});
-        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 0.3).abs() < 0.0001);
+        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 12.35).abs() < 0.0001);
         tx.send(Command::Loop(0, None)).unwrap();
         m.render(1, |_, _| {});
         assert_eq!(c.loop_region[0].load(Relaxed), 0);
         assert!(c.play[0].load(Relaxed));
+    }
+    #[test]
+    fn loop_display_updates_commands_when_receiver_owns_output() {
+        let c = Arc::new(Controls::default());
+        let gate = c.output_gate.clone();
+        gate.register(&c);
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut m = Mixer::new(1000, rx, c.clone());
+        tx.send(Command::Load(0, source(0.2, 5000), true, 0))
+            .unwrap();
+        c.play[0].store(true, Relaxed);
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(400, |_, _| {});
+        tx.send(Command::HeldLoopFinish(0)).unwrap();
+        m.render(1, |_, _| {});
+        assert_ne!(c.loop_region[0].load(Relaxed), 0);
+        let position = c.position[0].load(Relaxed);
+        let lease = gate.acquire(&AtomicBool::new(false)).unwrap();
+        tx.send(Command::LoopHalve(0)).unwrap();
+        m.render(16, |_, frame| assert_eq!(frame, [0., 0.]));
+        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 0.2).abs() < 0.0001);
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(16, |_, frame| assert_eq!(frame, [0., 0.]));
+        assert_eq!(
+            c.loop_region[0].load(Relaxed),
+            0,
+            "Replacement capture cannot retain the old completed endpoint"
+        );
+        assert_eq!(c.position[0].load(Relaxed), position);
+        drop(lease);
     }
     #[test]
     fn held_loop_short_tap_or_cancel_keeps_source_cursor_and_allocations_bounded() {
