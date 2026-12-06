@@ -1,5 +1,6 @@
 //! Authenticated server-owned Player uses the station's single audio timeline.
 use super::*;
+mod content_review;
 use serde::Deserialize;
 use serde_json::{Value, json};
 #[derive(Clone, Deserialize)]
@@ -16,6 +17,7 @@ struct Play {
 }
 pub(super) fn routes() -> Router<Arc<Cast>> {
     Router::new()
+        .merge(content_review::routes())
         .route("/api/player/audio", get(audio))
         .route("/api/player/metadata", get(metadata))
         .route(
