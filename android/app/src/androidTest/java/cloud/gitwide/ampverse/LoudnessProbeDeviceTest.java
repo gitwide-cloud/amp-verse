@@ -47,6 +47,54 @@ public final class LoudnessProbeDeviceTest {
       assertEquals(-18,PlaybackLoudness.target(new LoudnessMediaSource(context,queue,server).getMediaItem(),-22),0);
     }finally{queue.close();}
   }
+  private static final class CountingFactory implements androidx.media3.exoplayer.source.MediaSource.Factory {
+    final StationMediaSourceFactory delegate;final AtomicInteger created=new AtomicInteger();
+    final AtomicReference<androidx.media3.exoplayer.source.MediaSource> last=new AtomicReference<>();
+    CountingFactory(Context context,LoudnessProbeQueue queue){delegate=new StationMediaSourceFactory(context,queue);}
+    public androidx.media3.exoplayer.source.MediaSource createMediaSource(MediaItem item){created.incrementAndGet();androidx.media3.exoplayer.source.MediaSource source=delegate.createMediaSource(item);last.set(source);return source;}
+    public int[] getSupportedTypes(){return delegate.getSupportedTypes();}
+    public androidx.media3.exoplayer.source.MediaSource.Factory setDrmSessionManagerProvider(androidx.media3.exoplayer.drm.DrmSessionManagerProvider provider){delegate.setDrmSessionManagerProvider(provider);return this;}
+    public androidx.media3.exoplayer.source.MediaSource.Factory setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy policy){delegate.setLoadErrorHandlingPolicy(policy);return this;}
+  }
+  @Test public void contentUpdateRetainsPlayingPeriodAndFrozenGain()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File file=mp3(context);
+    LoudnessProbeQueue queue=new LoudnessProbeQueue(context);CountingFactory factory=new CountingFactory(context,queue);
+    AtomicReference<androidx.media3.exoplayer.ExoPlayer> player=new AtomicReference<>();AtomicReference<Throwable> failure=new AtomicReference<>();CountDownLatch finished=new CountDownLatch(1);
+    try{
+      InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+        try{
+          androidx.media3.exoplayer.ExoPlayer selected=new androidx.media3.exoplayer.ExoPlayer.Builder(context).setMediaSourceFactory(factory).build();player.set(selected);
+          selected.addListener(new androidx.media3.common.Player.Listener(){@Override public void onPlayerError(androidx.media3.common.PlaybackException error){failure.set(error);finished.countDown();}});
+          MediaItem item=PlaybackLoudness.withTarget(MediaItem.fromUri(android.net.Uri.fromFile(file)).buildUpon()
+              .setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(100).setEndPositionMs(10000).build()).build(),-18);
+          selected.setMediaItem(item);
+          assertFalse("An unprepared source cannot promise an in-place update",factory.last.get().canUpdateMediaItem(AdvisoryMediaItem.withManual(factory.last.get().getMediaItem(),"Explicit")));
+          selected.createMessage((type,payload)->{
+            try{
+              MediaItem before=selected.getCurrentMediaItem();Object period=selected.getCurrentTimeline().getUidOfPeriod(selected.getCurrentPeriodIndex());
+              StreamLoudness gain=StreamLoudness.from(before,-14);assertNotNull(gain.gainDb);assertEquals(-18,PlaybackLoudness.target(before,-14),0);
+              MediaItem marked=AdvisoryMediaItem.withManual(before,"Explicit");assertTrue(factory.last.get().canUpdateMediaItem(marked));
+              assertFalse(factory.last.get().canUpdateMediaItem(PlaybackLoudness.withTarget(marked,-22)));
+              assertFalse(factory.last.get().canUpdateMediaItem(marked.buildUpon().setUri("file:///different-song.mp3").build()));
+              selected.replaceMediaItem(selected.getCurrentMediaItemIndex(),marked);
+              selected.createMessage((nextType,nextPayload)->{
+                try{
+                  assertEquals(1,factory.created.get());assertEquals(period,selected.getCurrentTimeline().getUidOfPeriod(selected.getCurrentPeriodIndex()));
+                  assertEquals("Explicit",AdvisoryMediaItem.manual(selected.getCurrentMediaItem()));
+                  assertEquals(gain.gainDb,StreamLoudness.from(selected.getCurrentMediaItem(),-14).gainDb);
+                  assertEquals(-18,PlaybackLoudness.target(selected.getCurrentMediaItem(),-14),0);assertTrue(selected.isPlaying());
+                }catch(Throwable invalid){failure.set(invalid);}finally{finished.countDown();}
+              }).setLooper(Looper.getMainLooper()).setPosition(700).send();
+            }catch(Throwable invalid){failure.set(invalid);finished.countDown();}
+          }).setLooper(Looper.getMainLooper()).setPosition(500).send();
+          selected.prepare();selected.play();
+        }catch(Throwable invalid){failure.set(invalid);finished.countDown();}
+      });
+      assertTrue("Playing content update deadline: "+failure.get(),finished.await(20,TimeUnit.SECONDS));assertNull(failure.get());
+    }finally{
+      InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(player.get()!=null)player.get().release();});queue.close();file.delete();
+    }
+  }
   private static void little(DataOutputStream out,int value,int bytes)throws IOException{for(int i=0;i<bytes;i++)out.writeByte(value>>>(i*8));}
   private static File mp3(Context context)throws IOException{
     File file=File.createTempFile("loudness-codec-",".mp3",context.getCacheDir());

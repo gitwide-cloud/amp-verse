@@ -15,10 +15,10 @@ final class LoudnessMediaSource extends CompositeMediaSource<Void> {
   private final Context context;
   private final LoudnessProbeQueue queue;
   private final StationMediaSourceFactory factory;
-  private final MediaItem original;
+  private volatile MediaItem original;
   private final boolean localTarget;
-  private MediaItem prepared;
-  private MediaSource child;
+  private volatile MediaItem prepared;
+  private volatile MediaSource child;
   private LoudnessProbeQueue.Request request;
   private IOException failure;
   private boolean released;
@@ -44,6 +44,17 @@ final class LoudnessMediaSource extends CompositeMediaSource<Void> {
         &&path.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp3|wav|flac|ogg|m4a|aac)$");
   }
   @Override public MediaItem getMediaItem(){return prepared;}
+  @Override public boolean canUpdateMediaItem(MediaItem item){
+    MediaSource selected=child;
+    return selected!=null&&AdvisoryMediaItem.onlyManualChanged(prepared,item)&&selected.canUpdateMediaItem(item);
+  }
+  @Override public void updateMediaItem(MediaItem item){
+    if(!canUpdateMediaItem(item))throw new IllegalArgumentException("Only a ready source's content marking can update in place");
+    try{original=AdvisoryMediaItem.withManual(original,AdvisoryMediaItem.manual(item));}
+    catch(org.json.JSONException invalid){throw new IllegalArgumentException("Invalid content marking",invalid);}
+    prepared=item;child.updateMediaItem(item);
+  }
+
   @Override protected void prepareSourceInternal(TransferListener listener){
     super.prepareSourceInternal(listener);released=false;failure=null;
     try{
