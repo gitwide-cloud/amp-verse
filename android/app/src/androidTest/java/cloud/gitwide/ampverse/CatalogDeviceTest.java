@@ -8,6 +8,17 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void concurrentCatalogEditsHaveOneWinnerAndNeverOverwriteAFreshRecord()throws Exception{
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File folder=new File(context.getCacheDir(),"catalog-race-"+UUID.randomUUID());assertTrue(folder.mkdir());File db=new File(folder,"ampdj/catalog.ampdb");
+        java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(2);java.util.concurrent.CountDownLatch ready=new java.util.concurrent.CountDownLatch(2),start=new java.util.concurrent.CountDownLatch(1);
+        try{
+            String original="{\"cue_in\":4,\"content_advisory\":\"Unknown\"}";assertTrue(CatalogStore.putIfUnchanged(db,"track",null,original));assertFalse(CatalogStore.putIfUnchanged(db,"track",null,"overwrite"));
+            java.util.List<java.util.concurrent.Future<Boolean>> results=new ArrayList<>();
+            for(String label:new String[]{"Clean","Explicit"})results.add(workers.submit(()->{ready.countDown();assertTrue(start.await(5,java.util.concurrent.TimeUnit.SECONDS));return CatalogStore.putIfUnchanged(db,"track",original,new JSONObject(original).put("content_advisory",label).toString());}));
+            assertTrue(ready.await(5,java.util.concurrent.TimeUnit.SECONDS));start.countDown();int winners=0;for(java.util.concurrent.Future<Boolean> result:results)if(result.get(10,java.util.concurrent.TimeUnit.SECONDS))winners++;assertEquals(1,winners);
+            String current=CatalogStore.get(db,"track");assertEquals(4,new JSONObject(current).getInt("cue_in"));assertFalse("A stale cue edit cannot erase the winning content review",CatalogStore.putIfUnchanged(db,"track",original,"{\"cue_in\":9}"));assertEquals(current,CatalogStore.get(db,"track"));assertNull(CatalogStore.get(db,"unrelated"));
+        }finally{start.countDown();workers.shutdownNow();assertTrue(workers.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS));try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(folder.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());}}
+    }
     @Test public void largeOfflinePlaylistKeepsAllSongsAndAnalysisWithoutCursorWindowLimit()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File folder=new File(context.getCacheDir(),"large-offline-"+UUID.randomUUID());assertTrue(folder.mkdir());
@@ -20,6 +31,8 @@ public class CatalogDeviceTest {
         try {
             CatalogStore.put(db,"offline-playlist",document);
             assertEquals(document,CatalogStore.get(db,"offline-playlist"));
+            String amended=document.substring(0,document.length()-1)+",\"review_revision\":2}";
+            assertTrue(CatalogStore.putIfUnchanged(db,"offline-playlist",document,amended));assertFalse(CatalogStore.putIfUnchanged(db,"offline-playlist",document,"stale"));assertEquals(amended,CatalogStore.get(db,"offline-playlist"));
             assertNull(CatalogStore.get(db,"absent"));
             List<MediaItem> songs=RadioOffline.items(folder);assertEquals(497,songs.size());
             assertEquals("song-496",songs.get(496).mediaId);

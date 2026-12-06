@@ -24,8 +24,11 @@ final class RadioOffline {
     static synchronized File save(Context context,CastClient client,JSONObject manifest,JSONObject playlist,Progress progress,boolean preparationRequested)throws Exception {
         LoudnessTarget.envelope(manifest);
         File base=new File(context.getFilesDir(),"radio-offline");if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Cannot create offline storage");
-        File previousFolder=null;JSONObject previous=null;
-        for(File folder:albums(context)){JSONObject candidate=album(folder);if(sameSource(candidate.optJSONObject("source"),manifest)&&playlistKey(candidate.getJSONObject("playlist")).equals(playlistKey(playlist))){previousFolder=folder;previous=candidate;break;}}
+        File previousFolder=null;JSONObject previous=null;String previousDocument=null;
+        for(File folder:albums(context)){
+            String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");JSONObject candidate=packed==null?album(folder):new JSONObject(packed);
+            if(sameSource(candidate.optJSONObject("source"),manifest)&&playlistKey(candidate.getJSONObject("playlist")).equals(playlistKey(playlist))){previousFolder=folder;previous=candidate;previousDocument=packed;break;}
+        }
         PreviousSongs previousSongs=new PreviousSongs(previous);
         String token=previousFolder==null?UUID.randomUUID().toString():previousFolder.getName();
         File stage=new File(base,".pending-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("Cannot stage download");
@@ -80,7 +83,7 @@ final class RadioOffline {
             if(progress.cancelled())throw new IOException("Download cancelled. Existing offline playlists were kept.");
             File target=previousFolder==null?new File(base,token):previousFolder;
             if(previousFolder==null){CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());Files.move(stage.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE);}
-            else CatalogStore.put(new File(target,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());
+            else if(!CatalogStore.putIfUnchanged(new File(target,"ampdj/catalog.ampdb"),"offline-playlist",previousDocument,album.toString()))throw new IOException("The offline playlist changed during download. Your newer markings and cues were kept; review the changes before syncing again.");
             published=true;for(Runnable migration:cueMigrations)migration.run();return target;
         }finally{if(!published){for(android.net.Uri uri:stagedAudio)ManagedMusic.discard(context,uri);for(File file:stagedLegacy)file.delete();}if(stage.exists())removeStage(stage);}
     }

@@ -117,6 +117,10 @@ public class RadioOfflineTest {
    assertEquals("my-drop",cues.getJSONArray("manual_cues").getJSONObject(0).getString("id"));
    assertEquals(3,cues.getJSONArray("manual_cues").getJSONObject(0).getInt("number"));
    assertEquals(0,LibraryStore.read(isolated).size());
+   File ownerCatalog=new File(saved,"ampdj/catalog.ampdb");String[] concurrent=new String[1];int audioBeforeConcurrentEdit=audioRequests.get();
+   try{RadioOffline.save(isolated,client,manifest,playlist,new RadioOffline.Progress(){public void song(int i,int n,String title){if(i==1)try{JSONObject newer=RadioOffline.album(saved);JSONArray entries=newer.getJSONArray("items");for(int at=0;at<entries.length();at++)entries.getJSONObject(at).getJSONObject("preparation").put("content_advisory","Clean").put("cue_in",6);concurrent[0]=newer.toString();CatalogStore.put(ownerCatalog,"offline-playlist",concurrent[0]);}catch(Exception error){throw new AssertionError(error);}}public boolean cancelled(){return false;}},true);fail("A staged sync must not overwrite a concurrent marking/cue edit");}
+   catch(IOException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("changed during download"));}
+   assertNotNull(concurrent[0]);assertEquals(concurrent[0],CatalogStore.get(ownerCatalog,"offline-playlist"));assertEquals(audioBeforeConcurrentEdit,audioRequests.get());assertEquals(6,RadioOffline.album(saved).getJSONArray("items").getJSONObject(0).getJSONObject("preparation").getInt("cue_in"));assertEquals(1,new File(sandbox,"radio-offline").listFiles().length);
    // A local Clean choice must not migrate onto a replacement server file.
    JSONObject reviewed=RadioOffline.album(saved);JSONArray reviewedItems=reviewed.getJSONArray("items");
    for(int n=0;n<reviewedItems.length();n++)reviewedItems.getJSONObject(n).getJSONObject("preparation").put("content_advisory","Clean");
