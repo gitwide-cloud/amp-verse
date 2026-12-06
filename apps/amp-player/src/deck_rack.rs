@@ -255,7 +255,7 @@ impl Player {
                             crate::scrolling_text::show(
                                 ui,
                                 ("waveform-title", d),
-                                &self.title(d),
+                                self.title(d),
                                 title_width,
                                 egui::FontId::proportional(15.),
                                 spectrum_color(d, self.rack.spectrum_palette),
