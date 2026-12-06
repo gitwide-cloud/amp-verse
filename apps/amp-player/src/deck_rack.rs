@@ -427,7 +427,7 @@ impl Player {
             if narrow_cards { 568. } else { 400. }
         } else if narrow_cards {
             if self.rack.six {
-                if short_window { 314. } else { 380. }
+                if native_height < 760. { 314. } else { 380. }
             } else {
                 310.
             }
@@ -475,7 +475,7 @@ impl Player {
         });
         // Magnetic fitting expands logical space; budget the short native window
         // as well so its browser remains reachable without changing saved sizes.
-        let height = if !self.rack.six && !narrow_cards && short_window {
+        let height = if !self.rack.six && !narrow_cards && native_height < 760. {
             height.min(270.)
         } else {
             height
@@ -1706,7 +1706,7 @@ mod tests {
                 );
                 assert!(
                     a.width() >= 130. && b.width() >= 130.,
-                    "Vinyl must remain usable"
+                    "Vinyl must remain usable at {size:?}: {a:?} {b:?}"
                 );
             } else {
                 assert!(rect("rack-knobs", 0).right() <= a.left());
