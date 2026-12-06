@@ -447,3 +447,6 @@ Exact140f6fd full workflow47639032245 failed on Windows/Linux unit checks. Linux
 
 Exacta1e07a4 Linux job146052375844/run47640128133:607passed/1failed/75ignored. Width/phones/reset/two-deck-resize now pass. Sole failure pad8 at220pxcard:bottom221 vsclip212.5. Padheight now40 (previous44), with distinct11pxnumber/10pxname/9pxtime baselines, retaining all8pads in2rows and originalboundsassertions. RoundDislike now has an accessible vector thumbs-down rather than a confusing remove/minus glyph. Source qualification pending.
 
+
+Task26 long-title/fill-space follow-up: shared scrolling_text widget clips text to its allocated slot, holds at the start/end, scrolls26logicalpx/s only on overflow and restarts on title change. State is bounded perUI-scope/salt; only visible overflow requests33ms animation repaint, no I/O/audio action. Main/mini DJ titles and main artist plus Player/window/mini-title variants use it with full hover names. Pureoffsettestpassed (Build/task25-policy/scrolling-title-math.log); nativepaint-clip/new-title-pause test added, executionpending. Localpinnedegui0.37 APIschecked(scope_id,Id::unique,Hash+Debug). Read-only standards review clean. Removed1900pxrackwidthcap and modestlyincreasedmaxjog240;2560x1440geometrycaseadded. Screenshots/fullstrictnewsourcechecksremainpending.
+
