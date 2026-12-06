@@ -68,7 +68,7 @@ public class PlaybackDeviceTest {
         MediaController[] controller = new MediaController[1];
         ActivityScenario<MainActivity> scenario = null;
         try {
-            LibraryStore.write(context, fixtures);
+            LibraryStore.write(context,LibraryStore.snapshot(context), fixtures);
             assertEquals(2, LibraryStore.read(context).size());
             assertEquals("QA second", LibraryStore.read(context).get(1).mediaMetadata.title.toString());
             scenario = ActivityScenario.launch(MainActivity.class);
@@ -90,7 +90,7 @@ public class PlaybackDeviceTest {
             InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("input keyevent 224").close();
             if (controller[0] != null) main(() -> { controller[0].stop(); controller[0].setMediaItems(saved); controller[0].setVolume(1); controller[0].release(); });
             if (scenario != null) scenario.close();
-            LibraryStore.write(context, saved); first.delete(); second.delete();
+            LibraryStore.write(context,LibraryStore.snapshot(context), saved); first.delete(); second.delete();
         }
     }
 }

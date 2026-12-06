@@ -67,7 +67,7 @@ public class SmartPlaylistDeviceTest {
         assertFalse(PhoneSmartRules.matches(context,song,list().put("filters",new JSONArray("[{\"type\":\"Number\",\"field\":\"Energy\",\"min\":9,\"max\":2}]"))));
     }
     @Test public void multipleSourcesIncludeChildrenDeduplicateAndRespectExclusions() throws Exception {
-        MediaItem a=item("a.wav","{}"),b=item("b.wav","{}"),c=item("c.wav","{}");LibraryStore.write(context,Arrays.asList(a,b,c));
+        MediaItem a=item("a.wav","{}"),b=item("b.wav","{}"),c=item("c.wav","{}");LibraryStore.write(context,LibraryStore.snapshot(context),Arrays.asList(a,b,c));
         context.getSharedPreferences("phone-folders",0).edit().putString(a.mediaId,"Music/Rock").putString(b.mediaId,"Music/Rock/Live").putString(c.mediaId,"Music/Rocket").commit();
         PhonePlaylists.save(context,new JSONObject("{\"id\":\"normal\",\"name\":\"Normal\",\"smart\":false,\"songs\":[\"a.wav\",\"c.wav\"]}"));
         JSONObject rules=list().put("sources",new JSONArray("[\"folder:Music/Rock\",\"normal\"]")).put("excluded",new JSONArray("[\"c.wav\"]"));
@@ -85,7 +85,7 @@ public class SmartPlaylistDeviceTest {
         PhonePlaylists.save(context,rules);JSONArray saved=PhonePlaylists.read(context);assertEquals(rules.toString(),saved.getJSONObject(saved.length()-1).toString());
     }
     @Test public void recognitionOnlyStartsIfEligibleAndLegacySourcesStillWork() throws Exception {
-        MediaItem a=item("one.wav","{\"extensions\":{\"energy\":0.3}}"),b=item("two.wav","{\"extensions\":{\"energy\":0.9}}");LibraryStore.write(context,Arrays.asList(a,b));
+        MediaItem a=item("one.wav","{\"extensions\":{\"energy\":0.3}}"),b=item("two.wav","{\"extensions\":{\"energy\":0.9}}");LibraryStore.write(context,LibraryStore.snapshot(context),Arrays.asList(a,b));
         JSONObject rules=list().put("recognition_song",b.mediaId).put("energy",.3);assertEquals(b.mediaId,PhonePlaylists.tracks(context,rules).get(0).mediaId);
         rules.put("excluded",new JSONArray().put(b.mediaId));assertEquals(a.mediaId,PhonePlaylists.tracks(context,rules).get(0).mediaId);
     }

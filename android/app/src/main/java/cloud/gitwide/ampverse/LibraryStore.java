@@ -7,6 +7,7 @@ import androidx.media3.common.MediaMetadata;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -14,14 +15,26 @@ import java.util.List;
 
 /** Local references stay in place. Only AMP playlist downloads enter managed sync storage. */
 final class LibraryStore {
-    static synchronized List<MediaItem> read(Context context) {
+    static final class Snapshot {
+        final List<MediaItem> items;
+        private final File catalog, legacy;
+        private final String expected, legacyDocument;
+        private Snapshot(Context context,List<MediaItem> items,String expected,File legacy,String legacyDocument){
+            this.catalog=CatalogStore.file(context).getAbsoluteFile();this.items=items;this.expected=expected;this.legacy=legacy;this.legacyDocument=legacyDocument;
+        }
+    }
+    static synchronized List<MediaItem> read(Context context) { return snapshot(context).items; }
+    /** Read and its expected publication are one owner snapshot, never a later write-time guess. */
+    static synchronized Snapshot snapshot(Context context) {
         List<MediaItem> items = new ArrayList<>();
         File index = new File(context.getFilesDir(), "ampdj/library.json");
         if(!index.exists())index=new File(context.getFilesDir(),"library.json");
         String packed=CatalogStore.get(context,"library");
-        if (!index.exists()&&packed==null) return items;
+        if (!index.exists()&&packed==null) return new Snapshot(context,items,null,null,null);
+        String document;
         try {
-            JSONArray array = new JSONArray(packed!=null?packed:new String(Files.readAllBytes(index.toPath()), StandardCharsets.UTF_8));
+            document=packed!=null?packed:new String(Files.readAllBytes(index.toPath()), StandardCharsets.UTF_8);
+            JSONArray array = new JSONArray(document);
             for (int i = 0; i < array.length(); i++) {
                 JSONObject entry = array.getJSONObject(i);
                 if(entry.has("uri")) {
@@ -44,7 +57,7 @@ final class LibraryStore {
                 }
             }
         } catch (Exception error) { throw new IllegalStateException("Cannot read saved library", error); }
-        return items;
+        return new Snapshot(context,items,packed,packed==null?index:null,packed==null?document:null);
     }
     private static String savedTitle(JSONObject entry,String fallback) {
         String title=entry.optString("title","");return title.trim().isEmpty()?fallback:title;
@@ -67,7 +80,8 @@ final class LibraryStore {
         if(prep.isFile()||packedPrep!=null)try{android.os.Bundle extras=new android.os.Bundle();extras.putString("amp-preparation",packedPrep!=null?packedPrep:new String(Files.readAllBytes(prep.toPath()),StandardCharsets.UTF_8));metadata.setExtras(extras);}catch(Exception error){throw new IllegalStateException("Cannot read prepared cues",error);}
         return new MediaItem.Builder().setMediaId(file.getName()).setUri(Uri.fromFile(file)).setMediaMetadata(metadata.build()).build();
     }
-    static synchronized void write(Context context, List<MediaItem> items) throws Exception {
+    static synchronized void write(Context context, Snapshot snapshot, List<MediaItem> items) throws Exception {
+        if(snapshot==null||!snapshot.catalog.equals(CatalogStore.file(context).getAbsoluteFile()))throw new IOException("This edit belongs to another Library.");
         JSONArray array = new JSONArray();
         for (MediaItem item : items) {
             if(item.localConfiguration==null)continue;
@@ -86,6 +100,7 @@ final class LibraryStore {
                 array.put(entry);
             }
         }
-        CatalogStore.put(context,"library",array.toString());
+        if(snapshot.legacy!=null&&(!snapshot.legacy.isFile()||!snapshot.legacyDocument.equals(new String(Files.readAllBytes(snapshot.legacy.toPath()),StandardCharsets.UTF_8))))throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
+        if(!CatalogStore.putIfUnchanged(snapshot.catalog,"library",snapshot.expected,array.toString()))throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
     }
 }
