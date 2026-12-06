@@ -61,7 +61,7 @@ public class DjLoadPadsDeviceTest {
             String token=PrivateLibraryPlayback.prepare(args).getString("token"),other="";
             try{
                 MediaItem original=PrivateLibraryPlayback.take(token).get(0);ContentReviewProtocol.StreamReview review=new ContentReviewProtocol.StreamReview(original);
-                ContentReviewProtocol.SavedStreamReview saved=review.save("Explicit");assertEquals("Explicit",saved.label);assertEquals(1,host.edits.get());assertNotNull(host.sent.get());assertFalse(host.sent.get().toString().contains("cue_in"));
+                ContentReviewProtocol.SavedReview saved=review.save("Explicit");assertEquals("Explicit",saved.label);assertEquals(1,host.edits.get());assertNotNull(host.sent.get());assertFalse(host.sent.get().toString().contains("cue_in"));
                 android.os.Bundle extras=new android.os.Bundle(original.mediaMetadata.extras);extras.putString("amp-preparation",new org.json.JSONObject(baseline.toString()).put("cue_in",7).toString());extras.putDouble(StreamLoudness.PROBE_EXTRA,-19);extras.putDouble(PlaybackLoudness.EXTRA,-18);
                 MediaItem current=original.buildUpon().setMediaMetadata(original.mediaMetadata.buildUpon().setExtras(extras).build()).build(),adopted=saved.adopt(current);
                 assertNotNull(adopted);assertTrue(AdvisoryMediaItem.onlyManualChanged(current,adopted));assertEquals(current.localConfiguration,adopted.localConfiguration);assertEquals("Explicit",AdvisoryMediaItem.manual(adopted));
@@ -80,7 +80,7 @@ public class DjLoadPadsDeviceTest {
             }finally{PrivateLibraryPlayback.discard(token);if(!other.isEmpty())PrivateLibraryPlayback.discard(other);}
         }
     }
-    private static void exerciseContentFailure(ActivityScenario<MainActivity> scenario,MediaItem original,ContentReviewProtocol.SavedStreamReview saved)throws Exception{
+    private static void exerciseContentFailure(ActivityScenario<MainActivity> scenario,MediaItem original,ContentReviewProtocol.SavedReview saved)throws Exception{
         java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();long end=android.os.SystemClock.elapsedRealtime()+6000;
         while(!ready.get()&&android.os.SystemClock.elapsedRealtime()<end){scenario.onActivity(a->ready.set(PlaybackService.dj()!=null));if(!ready.get())Thread.sleep(40);}assertTrue(ready.get());
         scenario.onActivity(a->{try{
@@ -90,7 +90,7 @@ public class DjLoadPadsDeviceTest {
             try{
                 for(String field:new String[]{"mixing","reportAutomatic"}){java.lang.reflect.Field f=DjEngine.class.getDeclaredField(field);f.setAccessible(true);f.setBoolean(e,true);}
                 java.lang.reflect.Field from=DjEngine.class.getDeclaredField("mixOutgoing");from.setAccessible(true);from.setInt(e,0);e.auto=true;
-                java.lang.reflect.Method apply=DjEngine.class.getDeclaredMethod("applyContent",ContentReviewProtocol.SavedStreamReview.class);apply.setAccessible(true);apply.invoke(e,saved);
+                java.lang.reflect.Method apply=DjEngine.class.getDeclaredMethod("applyContent",ContentReviewProtocol.SavedReview.class);apply.setAccessible(true);apply.invoke(e,saved);
                 assertFalse(e.auto);assertFalse("A saved marking plus metadata failure must cancel the automatic crossfade",e.mixing());assertEquals(0,e.fader,0);assertEquals(outgoing,e.decks[0].getCurrentMediaItem());assertFalse(e.active(1));assertTrue(e.message,e.message.startsWith("Saved on the server; phone metadata could not refresh"));
                 java.lang.reflect.Method allowed=DjEngine.class.getDeclaredMethod("contentAllowed",MediaItem.class);allowed.setAccessible(true);assertFalse("Pending receipt must still reject incoming Explicit",(Boolean)allowed.invoke(e,original));
             }finally{e.pauseAll();e.queue(Collections.emptyList(),new org.json.JSONObject());e.decks[0].stop();e.decks[1].stop();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.setFader(.5f);}

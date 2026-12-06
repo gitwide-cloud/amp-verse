@@ -103,11 +103,62 @@ final class LibraryStore {
                 array.put(entry);
             }
         }
+        publish(context,snapshot,array);
+    }
+    private static void publish(Context context,Snapshot snapshot,JSONArray array)throws Exception{
         if(snapshot.expected==null){
             File currentLegacy=legacyIndex(context);
             boolean changed=snapshot.legacy==null?currentLegacy.exists():!currentLegacy.equals(snapshot.legacy)||!currentLegacy.isFile()||!snapshot.legacyDocument.equals(new String(Files.readAllBytes(currentLegacy.toPath()),StandardCharsets.UTF_8));
             if(changed)throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
         }
         if(!CatalogStore.putIfUnchanged(snapshot.catalog,"library",snapshot.expected,array.toString()))throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
+    }
+    /** A field edit belongs to one saved reference and one analyzed recording. */
+    static final class ContentEdit {
+        private final File catalog;
+        private final MediaItem captured;
+        private final JSONObject baseline;
+        private ContentEdit(Context context,MediaItem item,JSONObject preparation){catalog=CatalogStore.file(context).getAbsoluteFile();captured=item;baseline=preparation;}
+        String sourceHash(){return baseline.optString("source_sha256");}
+        MediaItem adopt(MediaItem item,String label)throws Exception{
+            if(item==null||!captured.mediaId.equals(item.mediaId)||!java.util.Objects.equals(captured.localConfiguration,item.localConfiguration)||!sameReview(baseline,preparation(item)))return null;
+            return AdvisoryMediaItem.withManual(item,label);
+        }
+        void save(Context context,String label)throws Exception{
+            synchronized(LibraryStore.class){
+                if(!ContentAdvisory.valid(label)||!catalog.equals(CatalogStore.file(context).getAbsoluteFile()))throw new IOException("This marking belongs to another Library.");
+                Snapshot current=snapshot(context);
+                JSONArray rows=rows(current);JSONObject row=reference(rows,captured);
+                JSONObject prepared=new JSONObject(row.optString("preparation","{}"));
+                if(!sameReview(baseline,prepared))throw new IOException("This song or its content marking changed. Newer edits were kept; open Mark content again.");
+                row.put("preparation",ContentAdvisory.withManual(prepared,label).toString());
+                publish(context,current,rows);
+            }
+        }
+    }
+    static synchronized ContentEdit captureContent(Context context,MediaItem item)throws Exception{
+        if(item==null||item.localConfiguration==null||!"content".equals(item.localConfiguration.uri.getScheme())||PrivateLibraryPlayback.owns(item))throw new IOException("This song is not a local Library reference.");
+        JSONObject baseline=preparation(item);
+        if(!baseline.optString("source_sha256").matches("[0-9a-f]{64}")||baseline.optBoolean("sync_source_changed"))throw new IOException("Analyse this song before marking its content.");
+        JSONObject stored=new JSONObject(reference(rows(snapshot(context)),item).optString("preparation","{}"));
+        if(!sameReview(baseline,stored))throw new IOException("This song changed in Library. Reopen it before marking its content.");
+        return new ContentEdit(context,item,baseline);
+    }
+    private static JSONArray rows(Snapshot snapshot)throws Exception{return new JSONArray(snapshot.expected!=null?snapshot.expected:snapshot.legacyDocument!=null?snapshot.legacyDocument:"[]");}
+    private static JSONObject reference(JSONArray rows,MediaItem item)throws Exception{
+        JSONObject found=null;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(item.mediaId.equals(row.optString("id"))&&item.localConfiguration.uri.toString().equals(row.optString("uri"))){
+                if(found!=null)throw new IOException("This song has ambiguous Library references; review them first.");found=row;
+            }
+        }
+        if(found==null)throw new IOException("This song is no longer in this Library.");return found;
+    }
+    private static JSONObject preparation(MediaItem item)throws Exception{
+        return new JSONObject(item.mediaMetadata.extras==null?"{}":item.mediaMetadata.extras.getString("amp-preparation","{}"));
+    }
+    private static boolean sameReview(JSONObject a,JSONObject b)throws org.json.JSONException{
+        return !b.optBoolean("sync_source_changed")&&a.optString("source_sha256").equals(b.optString("source_sha256"))&&ContentAdvisory.sameManual(a,b);
     }
 }
