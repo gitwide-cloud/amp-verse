@@ -18,6 +18,13 @@ final class LoudnessTarget {
       throw new JSONException("Unsupported playback target settings");
     try{return validate(config.getDouble("target_lufs"));}catch(IllegalArgumentException invalid){throw new JSONException(invalid.getMessage());}
   }
+  static double offline(JSONObject album)throws JSONException {
+    // Older offline catalogs contain items directly, without a source wrapper.
+    if(!album.has("source"))return DEFAULT;
+    JSONObject source=album.optJSONObject("source");
+    if(source==null)throw new JSONException("Invalid offline source metadata");
+    return envelope(source);
+  }
   static double envelope(JSONObject message)throws JSONException {
     if(message.has("playback")&&message.optJSONObject("playback")==null)throw new JSONException("Invalid playback target settings");
     return config(message.optJSONObject("playback"));

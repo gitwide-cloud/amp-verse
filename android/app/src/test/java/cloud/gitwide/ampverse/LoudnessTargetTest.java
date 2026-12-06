@@ -20,4 +20,10 @@ public final class LoudnessTargetTest {
     assertEquals(-18,LoudnessTarget.resolve(null,()->-18),0);
     assertThrows(IllegalArgumentException.class,()->LoudnessTarget.resolve(-1.,()->-14));
   }
+  @Test public void legacyOfflineCatalogHasExplicitDefaultButMalformedNewSourcesFail()throws Exception {
+    assertEquals(-14,LoudnessTarget.offline(new JSONObject().put("items",new JSONArray())),0);
+    assertEquals(-16,LoudnessTarget.offline(new JSONObject().put("source",new JSONObject().put("playback",new JSONObject().put("version",1).put("target_lufs",-16)))),0);
+    for(Object source:new Object[]{JSONObject.NULL,"broken",new JSONObject().put("playback",JSONObject.NULL)})
+      assertThrows(JSONException.class,()->LoudnessTarget.offline(new JSONObject().put("source",source)));
+  }
 }
