@@ -293,12 +293,30 @@ public final class MainActivity extends Activity {
         catch(Exception error){message="Could not play this song: "+error.getMessage();Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
     }
     private void librarySongMenu(MediaItem item,List<MediaItem> items,int index){
-        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Remove from library…"},(dialog,choice)->{
+        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Mark content…","Remove from library…"},(dialog,choice)->{
             if(choice==0)playLibrarySong(items,index,true);
             if(choice==1){if(player==null){Toast.makeText(this,"Player is starting. Try again shortly.",Toast.LENGTH_SHORT).show();return;}player.addMediaItem(item);Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show();}
             if(choice==2)PhoneLibraryPanel.trackDetails(this,item);
-            if(choice==3)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
+            if(choice==3)markLibraryContent(item);
+            if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
         }).setNegativeButton("Close",null).show();
+    }
+    private void markLibraryContent(MediaItem item){
+        try{
+            ContentReviewProtocol.Review review=ContentReviewProtocol.capture(getApplicationContext(),item);
+            String[] labels={"Clean","Explicit","Unknown"};
+            new android.app.AlertDialog.Builder(this).setTitle("Mark "+item.mediaMetadata.title).setItems(labels,(dialog,which)->{
+                try{
+                    ContentReviewProtocol.submit(()->{
+                        try{ContentReviewProtocol.SavedReview saved=review.save(labels[which]);handler.post(()->{
+                            DjEngine dj=PlaybackService.dj();if(dj!=null)dj.applyContent(saved);
+                            if(isFinishing()||isDestroyed())return;message="Marked "+saved.label+" "+saved.destination()+".";draw();Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                        });}catch(Exception error){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Content marking not confirmed: "+error.getMessage(),Toast.LENGTH_LONG).show();});}
+                    });
+                    Toast.makeText(this,"Saving content marking…",Toast.LENGTH_SHORT).show();
+                }catch(java.util.concurrent.RejectedExecutionException busy){Toast.makeText(this,"Another marking is still saving. Try again when it finishes.",Toast.LENGTH_LONG).show();}
+            }).setNegativeButton("Cancel",null).show();
+        }catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}
     }
     private void drawFolderNavigation(LinearLayout parent,List<MediaItem> items){
         Set<String> paths=new HashSet<>();for(MediaItem item:items)paths.add(PhoneLibraryFolders.of(this,item));

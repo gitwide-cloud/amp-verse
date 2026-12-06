@@ -6,6 +6,9 @@ import org.json.*;
 /** Field-only Library review. A save receipt never replaces a loaded preparation. */
 final class ContentReviewProtocol {
   private ContentReviewProtocol(){}
+  private static final java.util.concurrent.ExecutorService REVIEWS=new java.util.concurrent.ThreadPoolExecutor(0,1,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>());
+  /** Library and DJ share one bounded save lane, not competing background queues. */
+  static java.util.concurrent.Future<?> submit(Runnable work){return REVIEWS.submit(work);}
   abstract static class Review {
     abstract SavedReview save(String next)throws Exception;
     abstract androidx.media3.common.MediaItem adopt(androidx.media3.common.MediaItem item,String confirmed)throws Exception;
