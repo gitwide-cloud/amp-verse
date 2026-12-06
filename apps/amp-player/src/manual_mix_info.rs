@@ -138,6 +138,67 @@ impl crate::Player {
         });
         amp_core::transition_plan::sounding_key(key, self.deck_rate(deck), locked)
     }
+    pub(super) fn manual_mix_phase_strip(&self, ui: &mut eframe::egui::Ui) {
+        use eframe::egui;
+        let [a, b] = self.pair();
+        let measurement = self.audio.as_ref().and_then(|audio| {
+            if !self.steady_mix_clock(a) || !self.steady_mix_clock(b) {
+                return None;
+            }
+            let (a_track, b_track) = self.loaded_track(a).zip(self.loaded_track(b))?;
+            if !amp_core::mix_schedule::timing_reliable(&a_track.preparation)
+                || !amp_core::mix_schedule::timing_reliable(&b_track.preparation)
+            {
+                return None;
+            }
+            let ap = beat_info(&a_track.preparation, audio.source_position(a))?;
+            let bp = beat_info(&b_track.preparation, audio.source_position(b))?;
+            let bpm = a_track.preparation.bpm? * self.deck_rate(a);
+            Some((phase_error_ms(bp.phase, ap.phase, bpm)?, 60_000. / bpm))
+        });
+        let text = measurement.map_or_else(
+            || "Beat alignment · reliable grids needed".into(),
+            |(ms, _)| {
+                format!(
+                    "Beat alignment · {} {ms:+.0} ms to {}",
+                    crate::deck_rack::NAMES[b],
+                    crate::deck_rack::NAMES[a]
+                )
+            },
+        );
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.text(
+            rect.center_top(),
+            egui::Align2::CENTER_TOP,
+            &text,
+            egui::FontId::proportional(11.),
+            ui.visuals().text_color(),
+        );
+        let y = rect.bottom() - 4.;
+        let half = (rect.width() * 0.5 - 8.).max(1.);
+        painter.line_segment(
+            [
+                egui::pos2(rect.center().x - half, y),
+                egui::pos2(rect.center().x + half, y),
+            ],
+            egui::Stroke::new(1., ui.visuals().weak_text_color()),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(rect.center().x, y - 3.),
+                egui::pos2(rect.center().x, y + 3.),
+            ],
+            egui::Stroke::new(2., crate::skin::ORANGE),
+        );
+        if let Some((ms, beat_ms)) = measurement {
+            let x = rect.center().x + half * (ms / (beat_ms * 0.5)).clamp(-1., 1.) as f32;
+            painter.circle_filled(egui::pos2(x, y), 3., crate::skin::CYAN);
+        }
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        response.on_hover_text("Center = beats aligned. Positive means the B-side beat is ahead; negative means behind. This compares beats, not musical phrases. Unknown during scratching or without reliable grids.");
+    }
     pub(super) fn manual_mix_key_tempo(&self, ui: &mut eframe::egui::Ui, deck: usize) {
         use eframe::egui;
         let own = self.displayed_key(deck);

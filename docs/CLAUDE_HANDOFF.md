@@ -475,3 +475,6 @@ Build/task25-policy/egui-fader-component-check.log, no unchanged rerun. Do not
 claim corrected-source fader/reset/layout acceptance before final CI results.
 
 RC35 frozen; no merge/release/household apps/music/cues/playlists changed.
+
+Task28 follow-up source: beat-alignment strip now renders beneath the shared waveform lanes using actual pair clocks, reliable grids and the same scratch guard. It explicitly reports unknown without valid data. Added bounded (at most1024points) v2 energy curve to overview thumbnails using their already-read profile, no new decode/profile copy. Formatting passes; exact-source compile/screenshot checks pending. This addresses phase strip/overview curve source work, not their final visual acceptance; waveform/grid/cue detail and section-model items remain open.
+

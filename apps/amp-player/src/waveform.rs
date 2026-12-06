@@ -383,6 +383,31 @@ impl Lane {
                 egui::Stroke::new(1., egui::Color32::WHITE),
             );
         }
+        // A bounded activity curve uses the already-read normalized profile;
+        // no new analysis, decoding, or profile copy runs in the paint path.
+        if let Some(profile) = profile
+            .as_ref()
+            .filter(|profile| profile.version == 2 && profile.curve.len() > 1)
+        {
+            let budget = rect.width().clamp(2., 1024.) as usize;
+            let stride = profile.curve.len().div_ceil(budget);
+            let height = (rect.height() * 0.3).clamp(3., 14.);
+            let points = profile
+                .curve
+                .iter()
+                .enumerate()
+                .step_by(stride)
+                .map(|(index, value)| {
+                    egui::pos2(
+                        rect.left()
+                            + (index as f64 * profile.step / profile.duration).clamp(0., 1.) as f32
+                                * rect.width(),
+                        rect.top() + 2. + (1. - *value as f32) * height,
+                    )
+                })
+                .collect::<Vec<_>>();
+            painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, accent)));
+        }
         if profile.is_none() && track.is_some() {
             painter.text(
                 rect.left_bottom(),

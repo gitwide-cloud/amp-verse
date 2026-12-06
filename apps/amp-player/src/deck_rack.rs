@@ -395,6 +395,7 @@ impl Player {
                 }
             }
         }
+        self.manual_mix_phase_strip(ui);
         if !self.rack.six {
             let previous = wave_height;
             window_layout::splitter(
