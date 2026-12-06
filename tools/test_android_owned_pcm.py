@@ -27,10 +27,10 @@ def main():
     classes.mkdir(parents=True, exist_ok=True)
     jars = sorted(set(args.api_jars.glob("*.jar")) | set(args.test_jars.glob("*.jar")))
     classpath = os.pathsep.join([str(classes)] + [str(path) for path in jars])
-    production = ["LoudnessTarget", "PlaybackLoudness", "VinylPcm", "OwnedScratchPcm", "MixReportJournal", "LimiterReport", "OwnedMasterLimiter", "StreamLoudness", "StreamAudioRenderer", "TruePeakLimiter", "OwnedPcmMixer", "MasterPcmQueue", "OwnedPcmOutput", "OwnedAudioOutput",
+    production = ["PcmLoudness", "LoudnessTarget", "PlaybackLoudness", "VinylPcm", "OwnedScratchPcm", "MixReportJournal", "LimiterReport", "OwnedMasterLimiter", "StreamLoudness", "StreamAudioRenderer", "TruePeakLimiter", "OwnedPcmMixer", "MasterPcmQueue", "OwnedPcmOutput", "OwnedAudioOutput",
                   "OwnedMediaAudioSink", "OwnedInputPcm", "AudioDsp", "PhoneLiveSession",
                   "PhoneLiveHttpTransport", "OwnedSamplerVoices", "OwnedSamplerAudio", "PhoneMasterBroadcast", "PhoneMasterUpload", "PhoneSourceIdentity", "PhoneMp3Warmup", "PhoneEncoderStartup", "PlaybackNotificationGate", "ReleaseCheck"]
-    tests = ["LoudnessTargetTest", "OwnedScratchPcmTest", "MixReportJournalTest", "OwnedMasterLimiterTest", "StreamLoudnessTest", "TruePeakLimiterTest", "OwnedPcmMixerTest", "PhoneLiveSessionTest", "PhoneLiveHttpTransportTest", "OwnedInputPcmTest", "OwnedMediaAudioSinkTest", "OwnedAudioOutputTest", "OwnedSamplerVoicesTest", "PhoneMasterBroadcastTest", "PhoneMasterUploadTest", "PhoneSourceIdentityTest", "PhoneMp3WarmupTest", "PhoneEncoderStartupTest", "PlaybackNotificationGateTest", "ReleaseChannelTest"]
+    tests = ["PcmLoudnessTest", "LoudnessTargetTest", "OwnedScratchPcmTest", "MixReportJournalTest", "OwnedMasterLimiterTest", "StreamLoudnessTest", "TruePeakLimiterTest", "OwnedPcmMixerTest", "PhoneLiveSessionTest", "PhoneLiveHttpTransportTest", "OwnedInputPcmTest", "OwnedMediaAudioSinkTest", "OwnedAudioOutputTest", "OwnedSamplerVoicesTest", "PhoneMasterBroadcastTest", "PhoneMasterUploadTest", "PhoneSourceIdentityTest", "PhoneMp3WarmupTest", "PhoneEncoderStartupTest", "PlaybackNotificationGateTest", "ReleaseChannelTest"]
     files = [source / "main/java/cloud/gitwide/ampverse" / (name + ".java") for name in production]
     files += [source / "test/java/cloud/gitwide/ampverse" / (name + ".java") for name in tests]
     if args.full_cast:

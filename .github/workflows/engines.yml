@@ -75,6 +75,18 @@ jobs:
         run: |
           python tools/setup_ci_ffmpeg.py --self-test
           python tools/setup_ci_ffmpeg.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Android source loudness against independent PCM reference
+        run: python tools/check_android_loudness.py --out test-output/android-loudness
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-loudness-${{ runner.os }}-${{ github.sha }}
+          path: test-output/android-loudness/report.json
+          if-no-files-found: warn
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
