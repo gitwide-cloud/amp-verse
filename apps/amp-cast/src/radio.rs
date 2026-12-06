@@ -71,7 +71,18 @@ async fn decode(
 ) -> Result<Decoded, String> {
     let track = cast.tracks.get(index).ok_or("Track unavailable")?;
     let path = amp_core::resolve(&cast.root, &track.path).map_err(|e| e.to_string())?;
-    let mut preparation = amp_core::preparation::load(&path)?;
+    let fresh = amp_core::Track {
+        path: track.path.clone(),
+        title: track.title.clone(),
+        preparation: amp_core::preparation::load(&path)?,
+    };
+    if profile
+        .as_ref()
+        .is_some_and(|rules| !rules.allows_content(&fresh))
+    {
+        return Err("Song no longer meets this mix's content settings".into());
+    }
+    let mut preparation = fresh.preparation;
     preparation.cue_in = entry(&preparation, profile.as_ref(), target);
     let rate = out_bpm
         .filter(|_| amp_core::mix_schedule::timing_reliable(&preparation))
@@ -967,6 +978,44 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
 
 #[cfg(test)]
 mod automatic_entry_tests {
+    #[tokio::test]
+    async fn fresh_explicit_mark_rejects_a_candidate_from_an_old_station_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        std::fs::write(&path, b"fixture audio").unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            None,
+        );
+        let mut fresh = Preparation {
+            source_sha256: Some(amp_core::preparation::fingerprint(&path).unwrap()),
+            ..Default::default()
+        };
+        amp_core::content_advisory::set_manual(
+            &mut fresh,
+            amp_core::content_advisory::Classification::Explicit,
+        );
+        amp_core::preparation::save(root.path(), std::path::Path::new("song.mp3"), &fresh).unwrap();
+        let saved = amp_core::preparation::load(&path).unwrap();
+        for field in [
+            amp_core::smart_filters::Field::AvoidExplicit,
+            amp_core::smart_filters::Field::Clean,
+        ] {
+            let mut rules = show::Settings::default().playlists.remove(0);
+            rules
+                .filters
+                .push(amp_core::smart_filters::Filter::new(field));
+            if field == amp_core::smart_filters::Field::AvoidExplicit {
+                assert!(rules.allows_content(&cast.tracks[0]));
+            }
+            let result = decode(cast.clone(), 0, Some(rules), None, None).await;
+            assert!(matches!(result, Err(ref error) if error.contains("content settings")));
+        }
+        assert_eq!(amp_core::preparation::load(&path).unwrap(), saved);
+        assert_eq!(std::fs::read(&path).unwrap(), b"fixture audio");
+    }
+
     use super::*;
     fn prepared() -> Preparation {
         let mut p = Preparation {
