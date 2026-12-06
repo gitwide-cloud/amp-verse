@@ -975,6 +975,7 @@ impl Player {
                                                         self.card_open_tools(ui.ctx(), d, 0);
                                                     }
                                                 });
+                                                ui.horizontal(|ui| self.card_dislike_button(ui, d));
                                                 ui.horizontal(|ui| {
                                                     self.card_clear_button(ui, d);
                                                     ui.add(
@@ -1095,7 +1096,7 @@ impl Player {
                             });
                         }
                         if compact_card || focused_controls {
-                            self.card_transport(ui, d, width - 24., short_controls);
+                            self.card_transport(ui, d, width - 24., true);
                         }
                         ui.separator();
                         // Sampling readiness is independent of the responsive presentation.
@@ -1110,7 +1111,10 @@ impl Player {
                                 .ctx()
                                 .data(|data| data.get_temp::<u8>(page_key))
                                 .unwrap_or(if height < 480. { 4 } else { 3 });
-                            let tools = ui.horizontal_wrapped(|ui| {
+                            let tools = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.;
+                                ui.spacing_mut().button_padding.x = 2.;
+                                let tab_width = ((ui.available_width() - 12.) / 5.).max(20.);
                                 for (label, tab) in [
                                     ("Deck", 4),
                                     ("EQ", 0),
@@ -1118,7 +1122,14 @@ impl Player {
                                     ("Cues", 3),
                                     ("Sampler", 2),
                                 ] {
-                                    let action = ui.selectable_label(page == tab, label);
+                                    let action = ui
+                                        .add_sized(
+                                            [tab_width, 24.],
+                                            egui::Button::new(egui::RichText::new(label).size(11.))
+                                                .selected(page == tab)
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(label);
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|data| {
                                         data.insert_temp(
@@ -1141,10 +1152,6 @@ impl Player {
                                             }
                                         });
                                     }
-                                }
-                                if !focused_controls {
-                                    self.card_dislike_button(ui, d);
-                                    self.deck_headphones_button(ui, d);
                                 }
                             });
                             let tools_height = tools.response.rect.height();

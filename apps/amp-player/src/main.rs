@@ -5147,6 +5147,12 @@ mod window_tests {
             },
             ..Default::default()
         };
+        // Select the in-place Cue page before checking its real visible geometry.
+        ctx.data_mut(|data| {
+            for deck in 0usize..2 {
+                data.insert_temp(egui::Id::unique(("card-inline-controls", deck)), 3u8);
+            }
+        });
         for (size, expanded, _below) in [
             (egui::vec2(1920., 1080.), true, true),
             (egui::vec2(1440., 900.), true, true),
