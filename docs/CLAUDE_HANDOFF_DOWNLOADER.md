@@ -128,3 +128,11 @@ read-permission/ContentObserver/inspection/selected-download IPC test. No phone
 install or public0.1.3 release. Public package/catalog0.1.2 remains immutable.
 Private provider/installer stays excluded. Native visual profile uses isolated
 NAS source; these5/1/143counts are not a claim about the household Library.
+
+Final ownership follow-up: companion source1251de0 (public main) adds the single-
+song manual override and neutral-filter reset;20executable workflows nowPASS.
+Final local package SHAacf44054a75fc367510cd96518bba01dfe478a47b636f9fb87397f061d0a36af;
+final host native SHAc4c7c1978e5bf0f097e8e76b882a213ccc8ab567bd3e112e4e367979fa55d3d9.
+Native test window is refreshed with this package; no public release. Updated
+Android matcher APK/lint18975PASS after tag-priority changes. Phone runtime
+qualification remains open; no private provider code or music was published.
