@@ -18,6 +18,7 @@ enum ReviewState {
     Idle,
     Saving,
     Completed(Box<Completion>),
+    BatchCompleted(Vec<Completion>),
 }
 type Shared = Arc<Mutex<ReviewState>>;
 fn state(ctx: &egui::Context) -> Shared {
@@ -37,7 +38,39 @@ fn patch(target: &mut Preparation, reviewed: &Preparation) {
             .insert("content_advisory".into(), value.clone());
     }
 }
+// Only these fields participate in advisory compare-and-save. Keep bulk captures
+// and completions small instead of cloning waveforms, grids and analysis.
+fn advisory_baseline(preparation: &Preparation) -> Preparation {
+    let mut baseline = Preparation {
+        source_sha256: preparation.source_sha256.clone(),
+        ..Default::default()
+    };
+    patch(&mut baseline, preparation);
+    baseline
+}
 impl Player {
+    pub(super) fn mark_library_content(
+        &mut self,
+        ctx: &egui::Context,
+        indices: Vec<usize>,
+        value: Classification,
+    ) {
+        let tracks = self.library.as_ref().map_or_else(Vec::new, |lib| {
+            indices
+                .into_iter()
+                .filter_map(|i| lib.tracks.get(i))
+                .map(|t| Track {
+                    path: t.path.clone(),
+                    title: String::new(),
+                    preparation: advisory_baseline(&t.preparation),
+                })
+                .collect()
+        });
+        let root = self.root.clone();
+        if let Err(error) = self.start_advisory_batch(ctx, root, tracks, value, state(ctx)) {
+            self.status = error;
+        }
+    }
     pub(super) fn advisory_token(&self, deck: usize) -> Option<String> {
         use sha2::{Digest, Sha256};
         if deck >= 6 {
@@ -142,6 +175,19 @@ impl Player {
         value: Classification,
         shared: Shared,
     ) -> Result<(), String> {
+        self.start_advisory_batch(ctx, root, vec![track], value, shared)
+    }
+    fn start_advisory_batch(
+        &mut self,
+        ctx: &egui::Context,
+        root: PathBuf,
+        tracks: Vec<Track>,
+        value: Classification,
+        shared: Shared,
+    ) -> Result<(), String> {
+        if tracks.is_empty() {
+            return Err("Choose songs before marking them".into());
+        }
         let mut state = shared
             .lock()
             .map_err(|_| "Content marking is unavailable")?;
@@ -157,20 +203,32 @@ impl Player {
         let started = std::thread::Builder::new()
             .name("advisory-review".into())
             .spawn(move || {
-                let result = content_advisory::review(
-                    &root,
-                    &root.join(&track.path),
-                    &track.preparation,
-                    value,
-                );
+                let mut results: Vec<_> = tracks
+                    .into_iter()
+                    .map(|track| {
+                        let result = if track.preparation.source_sha256.is_none() {
+                            Err("Analyse this song before marking it, so its audio identity can be verified".into())
+                        } else {
+                            content_advisory::review(&root, &root.join(&track.path), &track.preparation, value)
+                                .map(|saved| advisory_baseline(&saved))
+                        };
+                        Completion {
+                            root: root.clone(),
+                            path: track.path,
+                            library_generation,
+                            intents: intents.clone(),
+                            result,
+                        }
+                    })
+                    .collect();
                 if let Ok(mut state) = completion.lock() {
-                    *state = ReviewState::Completed(Box::new(Completion {
-                        root,
-                        path: track.path,
-                        library_generation,
-                        intents,
-                        result,
-                    }));
+                    *state = if results.len() == 1
+                        && let Some(item) = results.pop()
+                    {
+                        ReviewState::Completed(Box::new(item))
+                    } else {
+                        ReviewState::BatchCompleted(results)
+                    };
                 }
                 repaint.request_repaint();
             });
@@ -229,21 +287,71 @@ impl Player {
             let Ok(mut state) = shared.lock() else {
                 return;
             };
-            if !matches!(*state, ReviewState::Completed(_)) {
+            if !matches!(
+                *state,
+                ReviewState::Completed(_) | ReviewState::BatchCompleted(_)
+            ) {
                 return;
             }
             std::mem::take(&mut *state)
         };
-        let ReviewState::Completed(completed) = completed else {
-            return;
-        };
+        match completed {
+            ReviewState::Completed(completed) => self.apply_advisory_completion(*completed),
+            ReviewState::BatchCompleted(completed) => {
+                let total = completed.len();
+                let failures = completed.iter().filter(|c| c.result.is_err()).count();
+                let first_error = completed
+                    .iter()
+                    .find_map(|c| c.result.as_ref().err().cloned());
+                // One catalogue pass, not one whole-library scan per reviewed song.
+                let by_path: std::collections::HashMap<_, _> =
+                    completed.iter().map(|item| (&item.path, item)).collect();
+                if let Some(library) = &mut self.library {
+                    for track in &mut library.tracks {
+                        if let Some(item) = by_path.get(&track.path)
+                            && item.root == self.root
+                            && item.library_generation == self.library_generation
+                            && let Ok(saved) = &item.result
+                            && track.preparation.source_sha256 == saved.source_sha256
+                        {
+                            patch(&mut track.preparation, saved);
+                        }
+                    }
+                }
+                let mut transition_warning = None;
+                for item in completed {
+                    if self
+                        .loaded_snapshot
+                        .iter()
+                        .flatten()
+                        .any(|track| track.path == item.path)
+                    {
+                        self.apply_advisory_completion(item);
+                        if self.status.contains("next mix needs attention") {
+                            transition_warning = Some(self.status.clone());
+                        }
+                    }
+                }
+                self.status = format!(
+                    "Content markings: {} saved, {failures} not saved{}",
+                    total - failures,
+                    first_error.map_or(String::new(), |e| format!(" · {e}"))
+                );
+                if let Some(warning) = transition_warning {
+                    self.status.push_str(&format!(" · {warning}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    fn apply_advisory_completion(&mut self, completed: Completion) {
         let Completion {
             root,
             path,
             library_generation,
             intents,
             result,
-        } = *completed;
+        } = completed;
         let saved = match result {
             Ok(saved) => saved,
             Err(error) => {
@@ -314,6 +422,72 @@ impl Player {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn library_batch_updates_only_verified_songs_and_preserves_audio_and_cues() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["one.mp3", "two.mp3", "unanalysed.mp3"] {
+            std::fs::write(root.path().join(name), name.as_bytes()).unwrap();
+            if name != "unanalysed.mp3" {
+                let preparation = Preparation {
+                    source_sha256: Some(
+                        amp_core::preparation::fingerprint(&root.path().join(name)).unwrap(),
+                    ),
+                    cue_in: 3.,
+                    manual_override: true,
+                    ..Default::default()
+                };
+                amp_core::preparation::save(root.path(), Path::new(name), &preparation).unwrap();
+            }
+        }
+        let library = amp_core::scan(root.path()).unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            library: Some(library),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        player.mark_library_content(&ctx, vec![0, 1, 2], Classification::Explicit);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while matches!(*state(&ctx).lock().unwrap(), ReviewState::Saving) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "review worker did not complete"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        player.apply_advisory_review(&ctx);
+        assert!(
+            player.status.contains("2 saved, 1 not saved"),
+            "{}",
+            player.status
+        );
+        for track in &player.library.as_ref().unwrap().tracks {
+            let saved = amp_core::preparation::load(&root.path().join(&track.path)).unwrap();
+            assert_eq!(
+                std::fs::read(root.path().join(&track.path)).unwrap(),
+                track.path.file_name().unwrap().to_str().unwrap().as_bytes()
+            );
+            if track.path == Path::new("unanalysed.mp3") {
+                assert_eq!(
+                    content_advisory::classification(&saved),
+                    Classification::Unknown
+                );
+            } else {
+                assert_eq!(
+                    content_advisory::classification(&saved),
+                    Classification::Explicit
+                );
+                assert_eq!(
+                    content_advisory::classification(&track.preparation),
+                    Classification::Explicit
+                );
+                assert_eq!(saved.cue_in, 3.);
+                assert!(saved.manual_override);
+            }
+        }
+        assert!(player.audio.is_none());
+    }
+
     #[test]
     fn remote_marking_requires_the_same_song_session_and_review() {
         let mut player = Player::default();
