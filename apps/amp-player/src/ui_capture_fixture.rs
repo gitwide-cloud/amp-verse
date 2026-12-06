@@ -57,7 +57,11 @@ impl Player {
                 Ok(path)
             })
             .collect::<Result<_, String>>()?;
-        self.rack.six = false;
+        self.rack.six = match std::env::var("AMP_SCREENSHOT_DJ_SLOTS").as_deref() {
+            Ok("2") => false,
+            Ok("6") | Err(_) => true,
+            _ => return Err("Capture slots must be 2 or 6".into()),
+        };
         self.rack.live = [0, 1];
         self.run.auto = false;
         for (deck, path) in paths.into_iter().enumerate() {

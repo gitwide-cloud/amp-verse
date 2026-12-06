@@ -511,16 +511,16 @@ impl Player {
             .ctx()
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
-        if self.rack.six {
+        let viewport_height = (ui.available_height()
+            - if self.dj_library_hidden {
+                40.
+            } else {
+                minimum_library + if self.rack.six { 64. } else { 52. }
+            })
+        .max(80.);
+        if self.rack.six || height > viewport_height {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
-            let viewport_height = (ui.available_height()
-                - if self.dj_library_hidden {
-                    40.
-                } else {
-                    minimum_library + 64.
-                })
-            .max(80.);
             let rack = egui::ScrollArea::vertical()
                 .id_salt("two-jogs-six-quick-tracks")
                 .max_height(viewport_height)
@@ -1648,6 +1648,37 @@ mod tests {
         let legacy: Rack =
             serde_json::from_str(r#"{"live":[0,1],"expanded":false,"six":true}"#).unwrap();
         assert!(!legacy.overlay_waveforms);
+    }
+    #[test]
+    fn short_large_text_layout_keeps_master_controls_inside_the_window() {
+        // 1280x720 at 150% gives roughly 853x480 logical points.
+        for six in [false, true] {
+            let size = egui::vec2(853., 480.);
+            let ctx = egui::Context::default();
+            let mut player = Player::default();
+            player.rack.six = six;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ui| player.group_ui(ui, 2),
+                );
+                output.textures_delta.clear();
+            }
+            let layer = ctx
+                .data(|d| d.get_temp::<egui::LayerId>(egui::Id::unique(("pane-layer", 2usize))))
+                .unwrap();
+            let bounds = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("six-deck-content-bounds")))
+                .unwrap();
+            let bounds = ctx.layer_transform_to_global(layer).unwrap_or_default() * bounds;
+            assert!(
+                bounds.bottom() <= size.y + 1.,
+                "Master controls left the short window (six={six}): {bounds:?}"
+            );
+        }
     }
     #[test]
     fn native_deck_layout_keeps_vinyl_and_controls_readable_at_each_size() {

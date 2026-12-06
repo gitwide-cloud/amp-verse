@@ -240,13 +240,19 @@ jobs:
               done
             done
           done
+          # Keep the optional two-deck layout's short, enlarged controls reachable too.
+          for page in deck faders pads; do
+            image="test-output/loaded-two-deck-1280x720-1.5-$page.png"
+            timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24 -dpi 96" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME=modern-dark AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE=1280x720 AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_DJ_SLOTS=2 AMP_SCREENSHOT_UI_SCALE=1.5 AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
+            python3 tools/dj_ui_fixture.py verify-image "$image" --size 1280x720
+          done
       - name: Verify magnetic native windows on X11
         if: runner.os == 'Linux'
         run: |
           timeout 35s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 AMP_DOCK_SMOKE=test-output/native-docking.json target/release/amp-player
           python3 -c "import json; r=json.load(open('test-output/native-docking.json')); assert all(r.values()), r"
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
+        if: always() && runner.os == 'Linux'
         with:
           name: amp-player-ui
           path: test-output/*.png
