@@ -1,6 +1,7 @@
 import hashlib
 from pathlib import Path
 import tempfile
+import struct
 import unittest
 import wave
 
@@ -29,6 +30,16 @@ class LoadedDeckFixtureTests(unittest.TestCase):
                 self.assertEqual(list(range(1, 9)), [cue["number"] for cue in preparation["manual_cues"]])
             with self.assertRaises(ValueError):
                 fixture.create(root)
+    def test_capture_dimensions_reject_a_monitor_clamped_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            image = Path(temporary) / "clamped.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 1280, 720))
+            self.assertEqual((1280, 720), fixture.verify_png(image, "1280x720"))
+            with self.assertRaisesRegex(ValueError, "clamped or resized"):
+                fixture.verify_png(image, "2560x1440")
+            image.write_bytes(b"not a captured image")
+            with self.assertRaises(ValueError):
+                fixture.verify_png(image, "1280x720")
     def test_capture_rejects_an_unmarked_or_outside_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(FileNotFoundError):

@@ -214,19 +214,14 @@ jobs:
           python3 tools/dj_ui_fixture.py create "$loaded_fixture"
           target/release/amp-prepare "$loaded_fixture"
           python3 tools/dj_ui_fixture.py annotate "$loaded_fixture"
-          for size in 1280x720 1920x1080 2560x1440; do
-            for scale in 1 1.5; do
-              image="test-output/loaded-classic-$size-$scale-deck.png"
-              timeout 35s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME=classic AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE="$size" AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE=deck AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
-              test -s "$image"
-            done
-          done
-          for theme in modern-dark modern-light; do
-            for page in deck faders pads; do
+          for theme in classic modern-dark modern-light; do
+            for size in 1280x720 1920x1080 2560x1440; do
               for scale in 1 1.5; do
-                image="test-output/loaded-$theme-1920x1080-$scale-$page.png"
-                timeout 35s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME="$theme" AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE=1920x1080 AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
-                test -s "$image"
+                for page in deck faders pads; do
+                  image="test-output/loaded-$theme-$size-$scale-$page.png"
+                  timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME="$theme" AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE="$size" AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
+                  python3 tools/dj_ui_fixture.py verify-image "$image" --size "$size"
+                done
               done
             done
           done

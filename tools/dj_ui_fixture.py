@@ -4,6 +4,7 @@ import array
 import math
 from pathlib import Path
 import sys
+import struct
 import tempfile
 import wave
 
@@ -38,7 +39,7 @@ def create(path):
                     for i in range(start, min(start + 4096, rate * 32))))
                 if sys.byteorder != "little":
                     values.byteswap()
-                output.writeframes(values.tobytes())
+                output.writeframesraw(values.tobytes())
 
 def annotate(path):
     root = fixture_root(path)
@@ -71,9 +72,28 @@ def annotate(path):
         })
         write(root, key, document)
 
+def verify_png(path, size):
+    expected = tuple(int(value) for value in size.split("x"))
+    if len(expected) != 2 or min(expected) <= 0:
+        raise ValueError("Expected image size must be WIDTHxHEIGHT")
+    with Path(path).open("rb") as image:
+        header = image.read(24)
+    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise ValueError("Capture is not a PNG with image dimensions")
+    actual = struct.unpack(">II", header[16:24])
+    if actual != expected:
+        raise ValueError(f"Capture was clamped or resized: expected {expected}, got {actual}")
+    return actual
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("create", "annotate"))
+    parser.add_argument("action", choices=("create", "annotate", "verify-image"))
     parser.add_argument("root", type=Path)
+    parser.add_argument("--size")
     args = parser.parse_args()
-    {"create": create, "annotate": annotate}[args.action](args.root)
+    if args.action == "verify-image":
+        if not args.size:
+            parser.error("verify-image requires --size WIDTHxHEIGHT")
+        verify_png(args.root, args.size)
+    else:
+        {"create": create, "annotate": annotate}[args.action](args.root)
