@@ -407,3 +407,34 @@ release, original audio, tags, cues or playlists changed.
 
 Strict local Clippy attempt failed before amp-cast compiler execution with Windows error193 (clippy-driver launch, not a lint diagnostic). Retain Build/task25-policy/content-count-clippy.log; do not rerun unchanged or mark this gate passed. The targeted Unknown-count unit passed. Exact-source Windows/Linux CI must qualify the source before merge.
 
+
+## Task26 — DJ faders and in-place pads (draft implementation, 2026-12-06)
+
+Isolated source branch fix/dj-faders, worktree V:/AMPVerse/Worktrees/dj-faders,
+stacked on Task25 checkpoint5b44c2ec3bcdce7bc59af908d62970069e58ea6f. That base
+now passes all five exact-source workflows, including full platform47635312954.
+Task24/25 unfinished integration/listening requirements above remain open.
+
+Main cards use vertical EQ/stem, filter, deck volume and shared private-headphone
+faders with values/units, neutral marks and resets. Existing DSP ranges and
+stem-neutral0 behavior retained; no new audio engine/routing. Dislike is a round
+labelled button retaining its existing action. Hot cues have four columns/two
+rows and display labels. Cue/Sampler switches in-place; all nine original sample
+assignments use the existing actions in a four-column bank. Additional Cue Deck
+and advanced tools remain available. No cue/assignment persistence format change.
+
+Short cards have an explicit Deck/controls view inside the card: selecting a
+control page temporarily replaces the platter/info area with the chosen controls,
+retaining track header and transport; Deck restores the platter. This prevents
+forcing eight pads under a fixed140px platter in a220px card. The drawing uses
+one page snapshot per frame to avoid transient content-over-platter overflow.
+Taller cards retain jogs and pad bank while faders may scroll independently.
+
+Verification pending: local native card tests compiling (session63532, log
+Build/task25-policy/dj-faders-cards-tests.log); formatting and diff checks pass.
+New actual-pointer tests cover pad-bank toggling without audio/source/cue/sample
+changes; compact pad8 clip/card containment at280/480width,220/280/360height,
+and actual-neutral reset for EQ/stems/deck/headphones. Compilation must finish
+before claiming these tests passed. Final exact-source strict checks, Linux
+screenshots and mouse/keyboard/layout review still required. No household app,
+original music, cues, playlists, install, merge or release changed. RC35 frozen.

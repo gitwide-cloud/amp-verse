@@ -39,7 +39,11 @@ pub fn pads_count_named(
     if count == 8 && heading {
         ui.label("HOT CUES");
     }
-    let columns = if ui.available_width() < 210. { 2 } else { 4 };
+    let columns = if count == 8 || ui.available_width() >= 210. {
+        4
+    } else {
+        2
+    };
     let width = ((ui.available_width() - ui.spacing().item_spacing.x * (columns - 1) as f32)
         / columns as f32)
         .max(30.);
@@ -51,12 +55,23 @@ pub fn pads_count_named(
                 let response = ui
                     .add_enabled_ui(p.is_some(), |ui| {
                         ui.add_sized(
-                            egui::vec2(width, if count == 4 { 30. } else { 48. }),
+                            egui::vec2(width, if count == 4 { 30. } else { 44. }),
                             egui::Button::new("")
                                 .stroke(egui::Stroke::new(1., accent.gamma_multiply(0.6))),
                         )
                     })
                     .inner;
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("hot-cue-pad", number)), response.rect)
+                });
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique(("hot-cue-pad", number)).with("clip"),
+                        ui.clip_rect(),
+                    )
+                });
                 let painter = ui.painter().with_clip_rect(response.rect.shrink(2.));
                 let color = if cue.is_some() {
                     accent
@@ -83,6 +98,15 @@ pub fn pads_count_named(
                     |cue| format!("{:02}:{:05.2}", cue.seconds as u64 / 60, cue.seconds % 60.),
                 );
                 if count != 4 {
+                    if let Some(cue) = cue {
+                        painter.text(
+                            response.rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &cue.label,
+                            egui::FontId::proportional(10.),
+                            color,
+                        );
+                    }
                     painter.text(
                         response.rect.center_bottom() - egui::vec2(0., 5.),
                         egui::Align2::CENTER_BOTTOM,

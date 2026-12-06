@@ -3247,12 +3247,18 @@ impl Player {
         accent: egui::Color32,
         count: usize,
     ) {
+        self.main_hot_cues_count_heading(ui, deck, accent, count, !self.rack.six);
+    }
+    fn main_hot_cues_count_heading(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: usize,
+        accent: egui::Color32,
+        count: usize,
+        heading: bool,
+    ) {
         let prep = self.loaded_track(deck).map(|t| t.preparation.clone());
-        let action = if self.rack.six {
-            hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, false)
-        } else {
-            hot_cues::pads_count(ui, prep.as_ref(), accent, count)
-        };
+        let action = hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading);
         if let Some(action) = action {
             let position = self.audio.as_ref().map_or(0., |a| a.source_position(deck));
             match action {
