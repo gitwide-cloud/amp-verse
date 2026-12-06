@@ -89,12 +89,7 @@ final class CastClient {
     }
     JSONObject get(String path)throws Exception {return new JSONObject(request(path,false));}
     void post(String path,JSONObject body)throws Exception {request(path,true,body);}
-    /** One explicit Library edit; no playback command, discovery, retry or whole-record fallback. */
-    String reviewContent(String expectedServer,String expectedLibrary,String path,JSONObject baseline,String next)throws Exception {
-        JSONObject edit=ContentReviewProtocol.request(expectedLibrary,path,baseline,next);
-        ContentReviewProtocol.requireHost(connect(),expectedServer,expectedLibrary);
-        return ContentReviewProtocol.receipt(new JSONObject(request("/api/library/content",true,edit)),expectedServer,edit);
-    }
+    JSONObject postJson(String path,JSONObject body)throws Exception {return new JSONObject(request(path,true,body));}
     private String request(String path,boolean command)throws Exception {return request(path,command,null);}
     private String request(String path,boolean command,JSONObject body)throws Exception {
         HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection();

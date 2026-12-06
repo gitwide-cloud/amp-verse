@@ -6,6 +6,12 @@ import org.json.*;
 /** Field-only Library review. A save receipt never replaces a loaded preparation. */
 final class ContentReviewProtocol {
   private ContentReviewProtocol(){}
+  /** Off-thread caller; one explicit edit, no retry, discovery or whole-record fallback. */
+  static String save(CastClient client,String server,String library,String path,JSONObject baseline,String next)throws Exception{
+    JSONObject edit=request(library,path,baseline,next);
+    requireHost(client.connect(),server,library);
+    return receipt(client.postJson("/api/library/content",edit),server,edit);
+  }
   static void requireHost(JSONObject status,String server,String library)throws JSONException{
     JSONObject capabilities=status.optJSONObject("capabilities");
     if(server.isEmpty()||library.isEmpty()||!server.equals(status.optString("server_id"))||!library.equals(status.optString("library_id")))

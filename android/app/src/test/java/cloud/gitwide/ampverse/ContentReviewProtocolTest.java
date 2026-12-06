@@ -43,7 +43,7 @@ public final class ContentReviewProtocolTest {
   @Test public void selectedLibraryReviewUsesOnePostAndIdentityHeadersWithoutPlaybackCommands()throws Exception{
     JSONObject status=new JSONObject(CastLibraryApiTest.status("station-A"));status.getJSONObject("capabilities").put("content_review",1);
     try(CastLibraryApiTest.Fixture fixture=new CastLibraryApiTest.Fixture(status.toString(),receipt().toString())){
-      assertEquals("Explicit",fixture.client().reviewContent("server-A","library-A","Album/song.mp3",baseline(),"Explicit"));
+      assertEquals("Explicit",ContentReviewProtocol.save(fixture.client(),"server-A","library-A","Album/song.mp3",baseline(),"Explicit"));
       fixture.done.get(5,TimeUnit.SECONDS);assertEquals(2,fixture.requests.size());String sent=fixture.requests.get(1);
       assertTrue(sent.startsWith("POST /api/library/content HTTP/1.1"));assertTrue(sent.contains("x-amp-library: library-a"));assertTrue(sent.contains("x-amp-server: server-a"));
       assertTrue(sent.contains("x-amp-password: private-fixture-code"));assertFalse(sent.contains("cue_in"));assertFalse(sent.contains("bpm"));
@@ -51,7 +51,7 @@ public final class ContentReviewProtocolTest {
   }
   @Test public void unsupportedOrChangedHostNeverReceivesAnEdit()throws Exception{
     for(String server:new String[]{"server-A","other-server"})try(CastLibraryApiTest.Fixture fixture=new CastLibraryApiTest.Fixture(CastLibraryApiTest.status("station-A"))){
-      assertThrows(JSONException.class,()->fixture.client().reviewContent(server,"library-A","Album/song.mp3",baseline(),"Explicit"));
+      assertThrows(JSONException.class,()->ContentReviewProtocol.save(fixture.client(),server,"library-A","Album/song.mp3",baseline(),"Explicit"));
       fixture.done.get(5,TimeUnit.SECONDS);assertEquals(1,fixture.requests.size());
     }
   }
