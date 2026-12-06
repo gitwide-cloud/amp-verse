@@ -195,7 +195,9 @@ impl Player {
             .unwrap_or_default()
             * ui.clip_rect())
         .height();
-        let compact_wave_captions = native_height < 760.;
+        // Reserve the phase strip and its spacing before choosing the short-window layout.
+        let short_window = native_height < 800.;
+        let compact_wave_captions = short_window;
         let wave_id = egui::Id::unique("dj-wave-height");
         let mut wave_height = if self.rack.six {
             if compact {
@@ -425,7 +427,7 @@ impl Player {
             if narrow_cards { 568. } else { 400. }
         } else if narrow_cards {
             if self.rack.six {
-                if native_height < 760. { 314. } else { 380. }
+                if short_window { 314. } else { 380. }
             } else {
                 310.
             }
@@ -473,7 +475,7 @@ impl Player {
         });
         // Magnetic fitting expands logical space; budget the short native window
         // as well so its browser remains reachable without changing saved sizes.
-        let height = if !self.rack.six && !narrow_cards && native_height < 760. {
+        let height = if !self.rack.six && !narrow_cards && short_window {
             height.min(270.)
         } else {
             height
