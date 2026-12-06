@@ -1397,7 +1397,11 @@ impl Player {
             return self.output_admission.local_allowed();
         }
         match action {
-            Action::MarkContent { deck, value, expected } => {
+            Action::MarkContent {
+                deck,
+                value,
+                expected,
+            } => {
                 let deck = self.requested_deck(deck, false);
                 self.mark_remote_content(deck, &expected, value)?;
             }
