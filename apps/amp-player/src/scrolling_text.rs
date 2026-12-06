@@ -24,7 +24,7 @@ pub fn show(
     let overflow = (galley.size().x - width).max(0.);
     let now = ui.input(|input| input.time);
     let key = ui.scope_id().with(id_salt);
-    let identity = egui::Id::unique(text);
+    let identity = egui::Id::unique((text, width.to_bits(), galley.size().x.to_bits()));
     let started = ui.ctx().data_mut(|data| {
         let (previous, started) = data
             .get_temp::<(egui::Id, f64)>(key)
@@ -51,10 +51,11 @@ mod tests {
     fn long_title_is_clipped_to_its_slot_and_new_title_restarts_the_pause() {
         let ctx = egui::Context::default();
         let mut started = Vec::new();
-        for (time, title) in [
-            (0., "A long song title that must scroll"),
-            (4., "A long song title that must scroll"),
-            (4.1, "A different long song title"),
+        for (time, title, width) in [
+            (0., "A long song title that must scroll", 100.),
+            (4., "A long song title that must scroll", 100.),
+            (4.1, "A different long song title", 100.),
+            (5., "A different long song title", 80.),
         ] {
             let output = ctx.run_ui(
                 egui::RawInput {
@@ -70,11 +71,11 @@ mod tests {
                         ui,
                         "title-test",
                         title,
-                        100.,
+                        width,
                         egui::FontId::proportional(16.),
                         egui::Color32::WHITE,
                     );
-                    assert!((response.rect.width() - 100.).abs() < 0.01);
+                    assert!((response.rect.width() - width).abs() < 0.01);
                     let state = ui
                         .ctx()
                         .data(|data| {
@@ -95,6 +96,10 @@ mod tests {
         }
         assert_eq!(started[0].0, started[1].0);
         assert_eq!(started[2].0, started[2].1);
+        assert_eq!(
+            started[3].0, started[3].1,
+            "A resized slot starts with a readable pause rather than a mid-title jump"
+        );
     }
     #[test]
     fn long_titles_pause_then_scroll_and_loop_while_fitting_titles_stay_still() {
