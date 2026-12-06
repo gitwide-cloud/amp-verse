@@ -831,7 +831,7 @@ mod tests {
         for width in [900., 1280.] {
             let mut drafts = Default::default();
             let mut actions = Vec::new();
-            let _ = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -841,6 +841,7 @@ mod tests {
                 },
                 |ui| render(ui, &tree, &mut drafts, &mut actions),
             );
+            output.textures_delta.clear();
             let rect = ctx
                 .data(|d| {
                     d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique((
