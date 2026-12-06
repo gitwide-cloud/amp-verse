@@ -3769,6 +3769,70 @@ impl Player {
             }
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {
+                match &call {
+                    amp_plugin::Call::LabOpen { path } => {
+                        if self.lab.open_download(path.into()) {
+                            self.activate(ui, Some(skin::Module::LabSetup));
+                        }
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryAddReference { path } => {
+                        match amp_core::music_sources::add_file(
+                            &self.root,
+                            std::path::Path::new(path),
+                        ) {
+                            Ok(sources) => {
+                                self.source_roots = sources;
+                                self.scan = None;
+                                self.scan();
+                                // Only this explicit handoff enters analysis/metadata review.
+                                let relative = self.root.canonicalize().ok().and_then(|root| {
+                                    std::fs::canonicalize(path).ok().and_then(|audio| amp_core::relative_folder(&audio, &root))
+                                });
+                                if let Some(relative) = relative {
+                                    let audio = std::path::Path::new(path);
+                                    let mut preparation = match amp_core::preparation::load(audio) {
+                                        Ok(p) => p,
+                                        Err(error) => {
+                                            self.addons.plugins.status = format!(
+                                                "Source reference added, but preparation could not be read: {error}"
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                    amp_core::genres::read_embedded(audio, &mut preparation);
+                                    let track = amp_core::Track {
+                                        path: relative,
+                                        title: audio
+                                            .file_stem()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into(),
+                                        preparation,
+                                    };
+                                    let sample = amp_core::Library {
+                                        tracks: vec![track.clone()],
+                                        tree: amp_core::Folder {
+                                            name: "Downloaded audio".into(),
+                                            tracks: vec![0],
+                                            folders: vec![],
+                                        },
+                                    };
+                                    self.lookup.start_batch(&self.root, &sample);
+                                    if crate::engine::path().is_some() {
+                                        self.preparer.resume_cached(self.root.clone(), &[track]);
+                                        self.addons.plugins.status = "Added source reference; analysis queued and metadata lookup started. Review matches in Library > Tags & artwork.".into();
+                                    } else {
+                                        self.addons.plugins.status = "Added source reference and requested metadata suggestions. Install the analysis engine to prepare it.".into();
+                                    }
+                                }
+                            }
+                            Err(error) => self.addons.plugins.status = error,
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
                 if self.playback_owner != playback_owner::Owner::Player {
                     self.addons.plugins.status =
                         "Switch to Player before using this plug-in's Player controls.".into();
@@ -3787,6 +3851,8 @@ impl Player {
                     }
                     amp_plugin::Call::PlayerStop => self.stop_player(),
                     amp_plugin::Call::PlayerNext => self.next(),
+                    amp_plugin::Call::LabOpen { .. }
+                    | amp_plugin::Call::LibraryAddReference { .. } => {}
                 }
             }
             self.activate(ui, action);

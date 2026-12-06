@@ -77,12 +77,20 @@ pub enum Runtime {
 pub enum Capability {
     #[serde(rename = "library.read")]
     LibraryRead,
+    #[serde(rename = "lab.open")]
+    LabOpen,
+    #[serde(rename = "library.add_reference")]
+    LibraryAddReference,
     #[serde(rename = "player.control")]
     PlayerControl,
 }
 impl Capability {
     pub fn label(self) -> &'static str {
         match self {
+            Self::LabOpen => "Open selected audio in Lab",
+            Self::LibraryAddReference => {
+                "Add selected audio references to Library and prepare them"
+            }
             Self::LibraryRead => "Read the current library's track information",
             Self::PlayerControl => "Control Player playback",
         }
@@ -257,6 +265,8 @@ pub struct Reply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
+    LabOpen { path: String },
+    LibraryAddReference { path: String },
     PlayerPlay,
     PlayerPause,
     PlayerStop,
@@ -264,7 +274,11 @@ pub enum Call {
 }
 impl Call {
     pub fn capability(&self) -> Capability {
-        Capability::PlayerControl
+        match self {
+            Self::LabOpen { .. } => Capability::LabOpen,
+            Self::LibraryAddReference { .. } => Capability::LibraryAddReference,
+            _ => Capability::PlayerControl,
+        }
     }
 }
 pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(), String> {
@@ -288,6 +302,30 @@ mod tests {
     use super::*;
     fn manifest() -> Value {
         serde_json::json!({"id":"amp-community-tuner","name":"Tuner","version":"0.1.0","publisher":{"name":"Community"},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Tuner","icon":"tuner","order":60},"capabilities":[],"runtime":{"type":"process","exec":"bin/tuner","args":[]},"state_schema":1})
+    }
+    #[test]
+    fn file_handoffs_require_their_own_grants() {
+        let tree: Node =
+            serde_json::from_value(serde_json::json!({"kind":"label","id":"test","text":"Ready"}))
+                .unwrap();
+        let reply = Reply {
+            request_id: 1,
+            tree,
+            state: Value::Null,
+            calls: vec![Call::LabOpen {
+                path: "audio.wav".into(),
+            }],
+        };
+        assert!(validate_reply(&reply, 1, &[Capability::PlayerControl]).is_err());
+        assert!(validate_reply(&reply, 1, &[Capability::LabOpen]).is_ok());
+        let reply = Reply {
+            calls: vec![Call::LibraryAddReference {
+                path: "audio.wav".into(),
+            }],
+            ..reply
+        };
+        assert!(validate_reply(&reply, 1, &[Capability::LabOpen]).is_err());
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_ok());
     }
     #[test]
     fn manifest_contract_and_legacy_are_separate() {

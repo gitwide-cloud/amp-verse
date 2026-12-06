@@ -237,6 +237,59 @@ fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
     let tree = visit(&root, &root, &mut tracks, &mut catalog, metadata)?;
     Ok(Library { tracks, tree })
 }
+fn scan_selected(
+    root: &Path,
+    files: &std::collections::BTreeSet<PathBuf>,
+    metadata: bool,
+) -> io::Result<Library> {
+    let root = root.canonicalize()?;
+    storage::register(&root);
+    let mut tracks = Vec::new();
+    for relative in files {
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(io::Error::other("Invalid selected audio path"));
+        }
+        let path = root.join(relative).canonicalize()?;
+        if !path.starts_with(&root) || !path.is_file() || !supported(&path) {
+            return Err(io::Error::other("Selected audio unavailable"));
+        }
+        let mut preparation = if metadata {
+            preparation::load(&path).map_err(io::Error::other)?
+        } else {
+            Preparation::default()
+        };
+        if metadata {
+            genres::read_embedded(&path, &mut preparation);
+        }
+        let title = preparation
+            .extensions
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into()
+            });
+        tracks.push(Track {
+            path: relative.clone(),
+            title,
+            preparation,
+        });
+    }
+    let tree = Folder {
+        name: "Selected audio".into(),
+        folders: vec![],
+        tracks: (0..tracks.len()).collect(),
+    };
+    Ok(Library { tracks, tree })
+}
 pub fn supported(p: &Path) -> bool {
     p.extension().is_some_and(|e| {
         matches!(

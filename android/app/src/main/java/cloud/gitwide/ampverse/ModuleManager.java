@@ -15,7 +15,7 @@ final class ModuleManager extends LinearLayout {
     ModuleManager(Activity a){this(a,true);}
     ModuleManager(Activity a,boolean loadCatalog){super(a);this.a=a;colors=new Appearance(a);setOrientation(VERTICAL);setPadding(dp(10),dp(8),dp(10),dp(8));setBackground(Chrome.panel(colors,false));
         addView(label("AMP Verse "+BuildConfig.EDITION+" · "+BuildConfig.VERSION_NAME,17));LinearLayout nav=new LinearLayout(a);String[] names={"All add-ons","Updates"};for(int i=0;i<2;i++){final int n=i;tabs[i]=button(names[i],()->{tab=n;draw();});nav.addView(tabs[i],new LayoutParams(0,dp(50),1));}addView(nav);
-        status=label("Checking official GitHub packages…",13);addView(status);rows=new LinearLayout(a);rows.setOrientation(VERTICAL);addView(rows);draw();if(loadCatalog)fetch();
+        status=label("Checking official GitHub packages…",13);addView(status);rows=new LinearLayout(a);rows.setOrientation(VERTICAL);addView(button("Lab add-ons",()->DownloadAddons.open(a)));addView(rows);draw();if(loadCatalog)fetch();
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
     TextView label(String title,int size){TextView v=new TextView(a);v.setText(title);v.setTextColor(colors.text);v.setTextSize(size);v.setPadding(dp(4),dp(5),dp(4),dp(5));return v;}

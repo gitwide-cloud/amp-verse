@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
     void localSourceSection(){
         LinearLayout form=column();
         button(form,"Open local audio",v->pick());
+        button(form,"Downloader add-ons",v->cloud.gitwide.ampverse.DownloadAddons.open(this));
         add(form,label("Choose audio from this phone or a connected drive. Your original stays unchanged.",14,Retro.appearance.muted));
         button(form,"Previously imported audio",v->{
             File[] files=new File(getFilesDir(),"AMP Lab/downloads").listFiles((folder,name)->name.endsWith(".mp3"));
@@ -133,7 +134,9 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){super.onCreate(state);if(cloud.gitwide.ampverse.BuildConfig.DEBUG&&getIntent().getBooleanExtra("amp-test-keep-awake",false))getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);Retro.configure(this);themeId=getSharedPreferences("settings",MODE_PRIVATE).getString("theme","classic");RetroLayout.create(this);
         if(!SessionStore.restore(this,state==null?null:state.getString("editingSession"))&&state!=null)SessionStore.restore(this,null);
+        if(getIntent().getData()!=null&&"content".equals(getIntent().getData().getScheme()))openSource(getIntent().getData());
     }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getData()!=null&&"content".equals(intent.getData().getScheme()))openSource(intent.getData());}
     void scheduleSessionSave(){handler.removeCallbacks(checkpoint);if(input!=null)handler.postDelayed(checkpoint,180);}
     void refreshZoom(){
         if(zoomLabel!=null)zoomLabel.setText(String.format(Locale.US,"%.1f×   %s – %s",waveformView.zoom,time(waveformView.viewStart),time(waveformView.visibleEnd())));

@@ -51,6 +51,9 @@ pub struct Source {
     pub id: String,
     pub root: PathBuf,
     pub library_id: String,
+    /// None includes the folder; Some includes only explicitly selected files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_files: Option<std::collections::BTreeSet<PathBuf>>,
     #[serde(default)]
     pub locations: std::collections::BTreeMap<String, PathBuf>,
 }
@@ -140,6 +143,8 @@ fn save(root: &Path, list: &Sources) -> Result<(), String> {
     Ok(())
 }
 fn identity_matches(root: &Path, id: &str) -> bool {
+    // Older clients must skip selected-file sources rather than scan the entire parent.
+    let id = id.strip_prefix("selected:").unwrap_or(id);
     fs::read(root.join("ampdj/library.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -200,9 +205,50 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
             id,
             root: folder.clone(),
             library_id,
+            selected_files: None,
             locations: std::collections::BTreeMap::from([(device, folder)]),
         });
     }
+    save(&root, &sources)?;
+    list(&root)
+}
+/// Add one existing audio file as a reference, never copy its audio or scan siblings.
+pub fn add_file(root: &Path, file: &Path) -> Result<Vec<Source>, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let file = file.canonicalize().map_err(|e| e.to_string())?;
+    if !file.is_file() || !crate::supported(&file) {
+        return Err("Choose a supported audio file".into());
+    }
+    if file.starts_with(&root) {
+        return list(&root);
+    }
+    let folder = file.parent().ok_or("Audio file has no parent folder")?;
+    let device = coordination::device_id()?;
+    let mut sources = read(&root)?;
+    for source in &mut sources.sources {
+        let base = source.locations.get(&device).unwrap_or(&source.root);
+        if file.starts_with(base) {
+            if let Some(selected) = &mut source.selected_files {
+                selected.insert(file.strip_prefix(base).map_err(|e| e.to_string())?.into());
+                save(&root, &sources)?;
+            }
+            return list(&root);
+        }
+    }
+    if sources.sources.len() >= 128 {
+        return Err("Music source limit reached".into());
+    }
+    let library_id = format!("selected:{}", coordination::library_id(folder)?);
+    sources.sources.push(Source {
+        id: format!("Selected-{}", library_id.trim_start_matches("selected:")),
+        root: folder.into(),
+        library_id,
+        selected_files: Some(std::collections::BTreeSet::from([file
+            .file_name()
+            .ok_or("Missing file name")?
+            .into()])),
+        locations: std::collections::BTreeMap::from([(device, folder.into())]),
+    });
     save(&root, &sources)?;
     list(&root)
 }
@@ -289,7 +335,10 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
             }
             continue;
         }
-        let mut extra = match crate::scan_single(&source.root, metadata) {
+        let mut extra = match source.selected_files.as_ref().map_or_else(
+            || crate::scan_single(&source.root, metadata),
+            |selected| crate::scan_selected(&source.root, selected, metadata),
+        ) {
             Ok(extra) => extra,
             Err(error) if !metadata => {
                 return Err(io::Error::other(format!(
@@ -334,6 +383,36 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
 mod tests {
     use super::*;
     #[test]
+    fn selected_file_stays_in_place_survives_reload_and_does_not_import_siblings() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let song = source.path().join("chosen.wav");
+        fs::write(&song, b"original audio bytes").unwrap();
+        fs::write(source.path().join("other.wav"), b"sibling stays private").unwrap();
+        let preparation = crate::Preparation { manual_override:true, cue_in:1.5, ..Default::default() };
+        fs::write(crate::sidecar(&song), serde_json::to_vec(&preparation).unwrap()).unwrap();
+        add_file(main.path(), &song).unwrap();
+        add_file(main.path(), &song).unwrap();
+        cache().write().unwrap().clear();
+        let library = crate::scan(main.path()).unwrap();
+        assert_eq!(library.tracks.len(), 1);
+        assert_eq!(library.tracks[0].preparation.cue_in, 1.5);
+        assert!(library.tracks[0].preparation.manual_override);
+        assert_ne!(list(main.path()).unwrap()[0].library_id, coordination::library_id(source.path()).unwrap());
+        assert_eq!(
+            crate::resolve(main.path(), &library.tracks[0].path).unwrap(),
+            song.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(&song).unwrap(), b"original audio bytes");
+        assert_eq!(list(main.path()).unwrap().len(), 1);
+        assert!(
+            main.path()
+                .read_dir()
+                .unwrap()
+                .all(|e| e.unwrap().file_name() != "chosen.wav")
+        );
+    }
+    #[test]
     fn server_mounts_preserve_portable_sources_and_check_identity() {
         let mount = tempfile::tempdir().unwrap();
         let id = coordination::library_id(mount.path()).unwrap();
@@ -341,6 +420,7 @@ mod tests {
             id: "portable-source".into(),
             root: PathBuf::from("Windows-path"),
             library_id: id.clone(),
+            selected_files: None,
             locations: Default::default(),
         };
         let mut sources = vec![original.clone()];
