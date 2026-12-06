@@ -460,13 +460,22 @@ impl Manager {
             let cancel = ui.button("Cancel installation").clicked();
             if install {
                 self.close();
-                let pending = self.pending.take().unwrap();
-                match package::install(pending, &self.installed) {
+                let result = self
+                    .pending
+                    .as_ref()
+                    .ok_or_else(|| "No reviewed package is available".to_owned())
+                    .and_then(|pending| package::install(pending, &self.installed));
+                match result {
                     Ok(records) => {
                         self.installed = records;
+                        self.pending = None;
                         self.status = "Plug-in installed. Open its tab to start it.".into()
                     }
-                    Err(e) => self.status = e,
+                    Err(e) => {
+                        self.status = format!(
+                            "{e}. Download retained; retry installation without downloading again."
+                        )
+                    }
                 }
             } else if cancel {
                 self.pending = None;
