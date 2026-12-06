@@ -1005,18 +1005,7 @@ impl Player {
                                                         .truncate(),
                                                     );
                                                 }
-                                                let bpm = track
-                                                    .and_then(|t| t.preparation.bpm)
-                                                    .map(|b| b * self.deck_rate(d));
-                                                let key = track
-                                                    .and_then(|t| {
-                                                        t.preparation.harmonic_key.as_deref()
-                                                    })
-                                                    .unwrap_or("—");
-                                                ui.label(format!(
-                                                    "{} BPM   {key}",
-                                                    bpm.map_or("—".into(), |b| format!("{b:.1}"))
-                                                ));
+                                                self.manual_mix_key_tempo(ui, d);
                                                 let position =
                                                     self.audio.as_ref().map_or(0., |a| {
                                                         if self.loaded_track(d).is_some() {
@@ -1029,7 +1018,9 @@ impl Player {
                                                     .audio
                                                     .as_ref()
                                                     .and_then(|a| a.remaining(d))
-                                                    .map(|r| position + r as f64)
+                                                    .map(|r| {
+                                                        position + r as f64 * self.deck_rate(d)
+                                                    })
                                                     .or_else(|| {
                                                         track.and_then(|t| {
                                                             t.preparation
@@ -1050,6 +1041,7 @@ impl Player {
                                                     time(position),
                                                     duration.map_or("—:—".into(), time)
                                                 );
+                                                self.manual_mix_clock(ui, d, position, duration);
                                                 if short_controls {
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.spacing_mut().item_spacing.x = 4.;
