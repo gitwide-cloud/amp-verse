@@ -224,7 +224,6 @@ impl Manager {
             self.plugins.show(ui);
             return None;
         }
-        ui.group(|ui| self.plugins.install_ui(ui));
         if !self.initialized {
             self.initialized = true;
             self.refresh();
@@ -448,7 +447,7 @@ impl Manager {
         !self.local[i].installed && !self.seen.contains(ENTRIES[i].id)
     }
     fn counts(&self) -> [usize; 6] {
-        let mut result = [0; 6];
+        let mut result = self.plugins.counts();
         for (i, l) in self.local.iter().enumerate() {
             for (n, f) in catalog::Filter::ALL.iter().enumerate() {
                 if f.matches(ENTRIES[i].kind, l, self.is_update(i), self.is_new(i)) {
@@ -522,6 +521,7 @@ impl Manager {
             .id_salt("addon-list")
             .max_height((height - 65.).max(120.))
             .show(ui, |ui| {
+                visible += self.plugins.install_ui(ui, self.filter.label(), &search);
                 for (i, entry) in ENTRIES.iter().enumerate() {
                     if !self.filter.matches(
                         ENTRIES[i].kind,

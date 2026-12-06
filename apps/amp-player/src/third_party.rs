@@ -242,9 +242,64 @@ impl Manager {
         self.context = context;
         self.context_generation = Some(generation);
     }
-    pub fn install_ui(&mut self, ui: &mut egui::Ui) {
+    fn package_rows(&self) -> Vec<(&str, &str, bool, bool)> {
+        let mut rows = Vec::new();
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            for entry in &self.online {
+                let installed = self.installed.iter().find(|p| p.manifest.id == entry.id);
+                let update = installed.is_some_and(|p| {
+                    amp_updater::release::version(&p.manifest.version)
+                        .ok()
+                        .zip(amp_updater::release::version(&entry.version).ok())
+                        .is_some_and(|(local, available)| local < available)
+                });
+                rows.push((
+                    entry.id.as_str(),
+                    entry.name.as_str(),
+                    installed.is_some(),
+                    update,
+                ));
+            }
+        }
+        for p in &self.installed {
+            if !rows.iter().any(|row| row.0 == p.manifest.id) {
+                rows.push((&p.manifest.id, &p.manifest.name, true, false));
+            }
+        }
+        rows
+    }
+    pub fn counts(&self) -> [usize; 6] {
+        let mut counts = [0; 6];
+        for (_, _, installed, update) in self.package_rows() {
+            for (index, matches) in [true, installed, update, !installed, true, !installed]
+                .into_iter()
+                .enumerate()
+            {
+                if matches {
+                    counts[index] += 1;
+                }
+            }
+        }
+        counts
+    }
+    fn package_visible(
+        name: &str,
+        installed: bool,
+        update: bool,
+        filter: &str,
+        search: &str,
+    ) -> bool {
+        name.to_lowercase().contains(search)
+            && match filter {
+                "Installed" => installed,
+                "Updates" => update,
+                "New" | "Available" => !installed,
+                _ => true,
+            }
+    }
+    pub fn install_ui(&mut self, ui: &mut egui::Ui, filter: &str, search: &str) -> usize {
         self.load();
-        ui.heading("More add-ons");
+        let mut visible = 0;
         if !self.catalog_checked || ui.button("Check for new add-ons & updates").clicked() {
             self.catalog_checked = true;
             if self.catalog_job.is_none() {
@@ -299,6 +354,8 @@ impl Manager {
             }
         }
         let mut download = None;
+        let mut open = None;
+        let mut remove = None;
         if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
             for entry in &self.online {
                 let installed = self.installed.iter().find(|p| p.manifest.id == entry.id);
@@ -309,34 +366,55 @@ impl Manager {
                             .zip(amp_updater::release::version(&entry.version).ok())
                             .is_some_and(|(local, available)| local >= available)
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!("{} · {}", entry.name, entry.version));
-                    ui.colored_label(
-                        if current {
-                            egui::Color32::GREEN
-                        } else if installed.is_some() {
-                            egui::Color32::RED
-                        } else {
-                            egui::Color32::YELLOW
-                        },
-                        if current {
-                            "● Installed"
-                        } else if installed.is_some() {
-                            "● Update available"
-                        } else {
-                            "● Available"
-                        },
-                    );
-                    if !current
-                        && ui
-                            .add_enabled(
-                                self.download_job.is_none(),
-                                egui::Button::new("Download & review"),
-                            )
-                            .clicked()
-                    {
-                        download = Some(entry.clone());
-                    }
+                if !Self::package_visible(
+                    &entry.name,
+                    installed.is_some(),
+                    installed.is_some() && !current,
+                    filter,
+                    search,
+                ) {
+                    continue;
+                }
+                visible += 1;
+                ui.group(|ui| {
+                    ui.set_min_width((ui.available_width() - 16.).max(0.));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(format!("{} · {}", entry.name, entry.version));
+                        ui.colored_label(
+                            if current {
+                                egui::Color32::GREEN
+                            } else if installed.is_some() {
+                                egui::Color32::RED
+                            } else {
+                                egui::Color32::YELLOW
+                            },
+                            if current {
+                                "Installed"
+                            } else if installed.is_some() {
+                                "Update available"
+                            } else {
+                                "Available"
+                            },
+                        );
+                        if !current
+                            && ui
+                                .add_enabled(
+                                    self.download_job.is_none(),
+                                    egui::Button::new("Download & review"),
+                                )
+                                .clicked()
+                        {
+                            download = Some(entry.clone());
+                        }
+                        if installed.is_some() {
+                            if ui.button("Open").clicked() {
+                                open = Some(entry.id.clone());
+                            }
+                            if ui.button("Remove").clicked() {
+                                remove = Some(entry.id.clone());
+                            }
+                        }
+                    });
                 });
             }
         }
@@ -394,12 +472,16 @@ impl Manager {
                 self.pending = None;
             }
         }
-        let mut open = None;
-        let mut remove = None;
         for p in &self.installed {
+            if self.online.iter().any(|e| e.id == p.manifest.id)
+                || !Self::package_visible(&p.manifest.name, true, false, filter, search)
+            {
+                continue;
+            }
+            visible += 1;
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} · v{}", p.manifest.name, p.manifest.version));
-                ui.colored_label(egui::Color32::GREEN, "● Installed");
+                ui.colored_label(egui::Color32::GREEN, "Installed");
                 if ui.button("Open").clicked() {
                     open = Some(p.manifest.id.clone())
                 }
@@ -424,6 +506,7 @@ impl Manager {
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
+        visible
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let Some(id) = self.active.clone() else {
@@ -822,6 +905,51 @@ fn changed(n: &Node, value: Value) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installed_and_published_package_share_one_filtered_catalog_row() {
+        let mut manager = Manager::default();
+        manager.online.push(catalog::Entry {
+            id: "amp-downloader".into(),
+            name: "AMP Downloader".into(),
+            version: "0.1.1".into(),
+            platform: "windows-x86_64".into(),
+            host_api: 2,
+            url: String::new(),
+            sha256: "a".repeat(64),
+        });
+        let manifest:Manifest=serde_json::from_value(json!({"id":"amp-downloader","name":"AMP Downloader","version":"0.1.0","publisher":{"name":"Test","key":null},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Downloader","icon":"tools","order":70},"capabilities":[],"runtime":{"type":"process","exec":"bin/app.exe","args":[]},"state_schema":1})).unwrap();
+        manager.installed.push(Installed {
+            manifest,
+            grants: Vec::new(),
+            trusted: true,
+            digest: "b".repeat(64),
+            files: Default::default(),
+        });
+        assert_eq!(manager.package_rows().len(), 1);
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            assert_eq!(manager.counts(), [1, 1, 1, 0, 1, 0]);
+        }
+        assert!(Manager::package_visible(
+            "AMP Downloader",
+            true,
+            true,
+            "Updates",
+            "downloader"
+        ));
+        assert!(!Manager::package_visible(
+            "AMP Downloader",
+            true,
+            true,
+            "Available",
+            ""
+        ));
+        manager.installed[0].manifest.version = "0.2.0".into();
+        assert_eq!(
+            manager.counts(),
+            [1, 1, 0, 0, 1, 0],
+            "never offer an older published package as an update"
+        );
+    }
     #[test]
     fn workspace_keeps_handoff_visible_beside_a_long_playlist() {
         let ctx = egui::Context::default();
