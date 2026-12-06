@@ -6,9 +6,13 @@ Downloader 0.1.2 is published at https://github.com/gitwide-cloud/amp-downloader
 
 Host fe4d81b passed GitHub Windows/Linux workspace tests and strict Clippy, Android beta/card UI/native broadcast and engine workflows. Packaging remains running. Isolated native UI verified removal/reinstall and catalog upgrade from 0.1.1 to 0.1.2, direct main-navigation access, original-path Library handoff, fixed footer. No household install changed; RC35 frozen.
 
-New source separates navigation hide from explicit close, retaining one bounded plug-in process across tab changes. Reopening revalidates saved identity/digest/grants and renders once after pending actions, without timer polling. Cargo check passed; child-process lifecycle test and remaining host tests running. Open test executable remains fe4d81b until rebuilt.
+New source separates navigation hide from explicit close, retaining one bounded plug-in process across tab changes. Reopening revalidates saved identity/digest/grants and renders once after pending actions, without timer polling. Cargo check, strict all-target Clippy and six third-party host tests passed, including the child-process lifecycle test. Open test executable remains fe4d81b until rebuilt.
 
 TV parity: separate V:/AMPVerse/Worktrees/tv-parity, fix/tv-library-parity; shared Library playlists, direct Add-ons & Updates, D-pad image-button focus. Compilation pending, no TV runtime proof. Android downloader listing/local analysis still missing. OFFICECOMP read-only audit: RC22, 18,143 tracks, idle, no reported error. No server update applied.
+
+Clipboard finding: native paste repeatedly left the URL unchanged while a virtual-key character worked. `eframe` had default features disabled without its official `clipboard` feature; enable that feature and its lockfile dependencies. Cargo check passed. Native paste verification after rebuilding is pending, so this is not yet claimed fixed end to end. Do not use the old response-file extern paths for this rebuild: the dependency feature set changed.
+
+TV PR56 source7987929: Full Java and Android-test Gradle compilation passed. TvDeviceTest is now explicitly in the CI emulator class list; older green card runs did not execute it. SHIELD online, but ADB5555 refuses connections; owner network-debug request pending. OFFICECOMP read-only audio byte-range request returned206 for an actual MP3; no server state changed.
 
 ## Earlier continuation (historical)
 
