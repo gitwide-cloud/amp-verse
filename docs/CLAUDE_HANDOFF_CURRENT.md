@@ -1,0 +1,102 @@
+# AMP Verse continuation — December 6, 2026
+
+## Resume here
+
+RC35 is frozen. Continue source-only draft PRs; do not release, merge or
+install without owner approval. Do not change household music, tags, cues,
+playlists or settings. The dirty main Source checkout is separate maintenance
+work: leave it untouched. Source/build artifacts belong on the NAS.
+
+Use docs/AMP_VERSE_IMPROVEMENT_QUEUE.md as the canonical queue. Complete the
+remaining Task24/25 qualification and Task26/28 existing-data UI work before
+advancing its order. Skip unavailable physical/listening/model annotation
+checks while doing independent code work; never claim those checks passed.
+
+## Current drafts and evidence
+
+- Task24: PR47, fix/shared-loudness, worktree shared-loudness, source48c367b.
+  All five workflows passed. Candidate common-master gain/limiter work has
+  substantial automated evidence. Task24 remains open: legacy independent
+  AudioTracks/common-master/default migration, physical listening and strict
+  short-term loudness acceptance. Ten real transitions were already rendered;
+  all peaks passed, four pairs still had musical short-term dips also present
+  without the limiter. Do not rerun unchanged or hide the failed criterion
+  behind integrated averages. See its existing handoff and private report
+  Build/task24-master-limiter/real-music/report.json.
+- Task25: PR52, fix/content-advisory, worktree content-advisory, e7481af.
+  Android card run47645698736 passed65/65, including the new offline cleanup
+  race preserving a later cue/content edit. Android beta, Rust engines and
+  owned-master native broadcast passed; full desktop workflow47645698766 was
+  still running. At3ab2937 the same suite had64/65: owned streamed MP3 did not
+  reach its500ms marker. e748 adds state/focus/gain diagnostics; it changes no
+  production playback behavior or deadline. The timeout did not recur, so its
+  cause remains unproven. Failed logcat is in
+  Build/task25-policy/android-prune-3ab/test-output/android-card-ui/logcat.txt.
+  Open: local/offline quick marking, coordinated LibraryStore/sidecar and
+  RadioOffline writers, durable review outbox, server-live fade/event checks,
+  optional licensed local speech proposals. No missing transcript proves Clean.
+- Task26: PR53, fix/dj-faders, worktree dj-faders. Pushed6b94e4f includes
+  vertical desktop faders, round Dislike, two-row cues/in-place sampler bank,
+  full-width rack, clipped scrolling titles including waveform captions, and
+  Android in-place cue/sampler bank toggles. Full Android/instrumentation
+  compile passes. Native toggle assertions still need the current card run.
+  Earlier30c1ded workspace unit/strict Linux checks passed and wider workflows
+  progressed; no current-source whole gate is yet claimed. Loaded-title/fader
+  screenshots at required sizes/scales and equivalent phone mixer faders remain
+  open. Android does not have desktop-only stem/private-headphone processing;
+  never bind decorative sliders to invented behavior.
+- Task28: PR54, fix/manual-mix-info, worktree manual-mix-info, stacked on53.
+  Code commits23ecc4e/0ef9a25 plus newer parent merges are the current basis;
+  read git HEAD rather than assuming this document names the newest merge.
+  Large countdown, sounding-key/tempo fit, guarded phase/phrase counts, section
+  energy/curve, centered waveforms, explicit-anchor cue bars and loop markers
+  are implemented for qualification. Source scratch guards suppress unreliable
+  clock/key/tempo/phase information. Local4manual,2scrolling-title and1cue-bar
+  tests passed. Linux678f17f passed615 tests with one jog-layout failure;
+  loop-marker, title/cue-bar and long-title-window tests passed.23ecc4e retains
+  original rack sizes while removing duplicate short-window captions. Latest
+  complete layout/strict gates are pending. Review found stale loop markers on
+  denied receiver output;0ef9a25 publishes telemetry on both render paths and
+  adds that regression plus nonzero cue origin/pitched-loop coverage. Read-only
+  Spec recheck is clean; runtime execution of the new regression remains due.
+  Local latest loop build failed BEFORE execution with Windows compiler-launch
+  error193 (Build/task25-policy/loop-marker-tests.log); use exact-source CI,
+  do not repeatedly rerun the unchanged failing tool or change security settings.
+
+Every draft has docs/CLAUDE_HANDOFF.md historical receipts. PRs remain drafts.
+No household app was launched, upgraded or controlled during this continuation.
+
+## Two-repository owner addition
+
+Task41 now covers AMP Verse AND gitwide-cloud/amp-downloader: AMP owns the
+canonical missing playlist rows/placeholders and resolution; downloader shows
+its To find card, per-song Copy, row/manual pasted links, Copy all and remove.
+A row resolves only after accepted Library handoff; uncertain recording/edit
+matches ask for confirmation. Persist/sync identities, preserve order and
+repeated occurrences, use events, and never start searches/downloads simply
+because AMP sends a list. This is queued, not implemented, and remains after
+its shared Library/identity prerequisites.
+
+Downloader source is C:/Users/pfgpe/Downloads/amp downloader. Local doc commits
+f8eb54c/f329e69 add docs/TO_FIND_INTEGRATION.md and the client-doc pointer.
+Do not push: the owner retains a separate pre-push fixture-review hold and
+private-provider exclusions. Do not stage its unrelated untracked helper files.
+AMP queue addition917ee0a is on GitHub. Avoid song_identity::same_song for exact
+missing-song matching: those repeat-avoidance aliases deliberately collapse
+mix/edit distinctions. Task31 permanent IDs are still a prerequisite.
+
+## Next acceptance and handoff
+
+1. Finish current Windows/Linux and Android gates; investigate failures before
+   editing more layout. Preserve assertion bounds and failed evidence.
+2. Capture loaded analyzed songs at1280x720,1920x1080,2560x1440 and100–150%
+   scaling, with cue/fader/sampler banks and long titles. An empty DJ screenshot
+   does not prove these flows. Prefer isolated headless captures, no desktop
+   takeover while the owner uses the computer.
+3. Finish local/offline review ownership before exposing unsupported quick-mark
+   UI. The existing whole-library writer and offline conflict writers can erase
+   later fields; a second marking store or whole-preparation save is not a fix.
+4. Keep real listening, legacy master topology, twenty-transition musical
+   review and10–20 hand-annotated songs explicit. Optional model tasks6–10 need
+   pinned artifact/license/frontend/runtime and resource qualification; no
+   neural section/bar accuracy is established by heuristic tests.
