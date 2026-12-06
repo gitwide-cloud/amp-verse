@@ -33,6 +33,11 @@ final class OwnedPcmMixer {
   private final float[] sum = new float[(MAX_RENDER_FRAMES + OwnedMasterLimiter.LOOKAHEAD) * CHANNELS];
   private final OwnedMasterLimiter limiter;
   private final Buffer[] renderedBuffers = new Buffer[MAX_VOICES];
+  private final Voice[] previousVoices = new Voice[MAX_VOICES];
+  private final Buffer[] previousBuffers = new Buffer[MAX_VOICES];
+  private final long[] previousReads = new long[MAX_VOICES];
+  private final boolean[] previousCovered = new boolean[MAX_VOICES];
+  private int previousVoiceCount;
   private volatile long controlTailEnd;
 
   OwnedPcmMixer() { this(false); }
@@ -172,6 +177,8 @@ final class OwnedPcmMixer {
     Voice[] snapshot = voices;
     Arrays.fill(renderedBuffers, null);
     int renderedCount = 0;
+    int continuityCount = 0;
+    boolean continuousSources = true;
     Owner selected = owner;
     long start = frame;
     boolean scratchA = active(snapshot, Source.SCRATCH_A, selected),
@@ -185,6 +192,17 @@ final class OwnedPcmMixer {
       long read = b.read, write = b.write;
       long available = write - read;
       int count = (int)Math.min(frames, b.ended ? available : Math.max(0, available - ahead));
+      // A retained, immutable source preview remains valid across fader/master gain
+      // changes. It is invalid on transport/owner/voice changes or unfilled previews.
+      int slot = continuityCount++;
+      if (slot >= previousVoiceCount || previousVoices[slot] != voice
+          || previousBuffers[slot] != b || previousReads[slot] != read
+          || !previousCovered[slot]
+          || count < frames && !(b.ended && available == 0)) continuousSources = false;
+      previousVoices[slot] = voice;
+      previousBuffers[slot] = b;
+      previousReads[slot] = read + count;
+      previousCovered[slot] = b.ended || count == frames && available - count >= ahead;
       float gain = voice.gain;
       long mediaStart = b.consumed;
       for (int i = 0; i < count; i++) {
@@ -210,7 +228,8 @@ final class OwnedPcmMixer {
         float value = sum[i] * gain / 32768f;
         sum[i] = Float.isFinite(value) ? value : 0;
       }
-      limiter.render(sum, output, frames);
+      continuousSources &= continuityCount == previousVoiceCount;
+      limiter.render(sum, output, frames, continuousSources);
       int tail = limiter.controlTailThrough();
       if (tail > 0) {
         controlTailEnd = Math.max(controlTailEnd, start + tail);
@@ -224,6 +243,11 @@ final class OwnedPcmMixer {
       if (value > Short.MAX_VALUE || value < Short.MIN_VALUE) clipped++;
       output[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(value)));
     }
+    for (int i = continuityCount; i < previousVoiceCount; i++) {
+      previousVoices[i] = null;
+      previousBuffers[i] = null;
+    }
+    previousVoiceCount = continuityCount;
     clippedSamples = clipped;
     MasterPcmQueue queue = fanout;
     if (queue != null && frames > 0 && !queue.offer(output, frames, start)) {

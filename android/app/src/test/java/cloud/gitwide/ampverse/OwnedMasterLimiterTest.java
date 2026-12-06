@@ -4,6 +4,53 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public final class OwnedMasterLimiterTest {
+  @Test public void limiterTelemetryCountsTheAudibleTailAfterGainMute() {
+    OwnedPcmMixer bus=new OwnedPcmMixer(true);OwnedPcmMixer.Voice voice=bus.voice(OwnedPcmMixer.Source.PLAYER);
+    voice.writeFloat(constant(1600,4f),0,1600,voice.generation());voice.play();short[] out=new short[960];
+    bus.render(out,480);long before=bus.limitedFrames();voice.gain(0);bus.render(out,480);
+    assertEquals(240,bus.limitedFrames()-before);
+    for(int i=0;i<480;i++)assertTrue(out[i]>0);
+    for(int i=480;i<960;i++)assertEquals(0,out[i]);
+  }
+  @Test public void underflowCannotEmitOrReplayUnconsumedPreview() {
+    OwnedPcmMixer bus=new OwnedPcmMixer(true);OwnedPcmMixer.Voice voice=bus.voice(OwnedPcmMixer.Source.PLAYER);
+    voice.writeFloat(constant(480,.2f),0,480,voice.generation());voice.writeFloat(constant(240,.4f),0,240,voice.generation());voice.play();
+    short[] out=new short[960];bus.render(out,480);assertEquals(480,voice.positionFrames(bus.frames()));
+    bus.render(out,480);assertEquals(480,voice.positionFrames(bus.frames()));
+    for(int i=128;i<out.length;i++)assertEquals(0,out[i]);
+    voice.writeFloat(constant(720,.6f),0,720,voice.generation());bus.render(out,480);
+    assertEquals(960,voice.positionFrames(bus.frames()));
+    for(int i=0;i<480;i++)assertEquals(13107,out[i]);
+    for(int i=480;i<960;i++)assertEquals(19661,out[i]);
+  }
+  @Test public void ordinaryFaderMovesPreserveContinuousTonePhase() {
+    OwnedPcmMixer bus=new OwnedPcmMixer(true);OwnedPcmMixer.Voice voice=bus.voice(OwnedPcmMixer.Source.PLAYER);
+    int block=480,blocks=8;float[] tone=new float[(block*blocks+240)*2];
+    for(int i=0;i<tone.length/2;i++)tone[i*2]=tone[i*2+1]=(float)(.1*Math.sin(2*Math.PI*1000*i/48000));
+    voice.writeFloat(tone,0,tone.length/2,voice.generation());voice.play();short[] out=new short[block*2];
+    double previous=.2,error=0;int samples=0;
+    for(int n=0;n<blocks;n++){
+      double target=n%2==0?.2:.8;voice.gain((float)target);bus.render(out,block);
+      if(n>0)for(int i=0;i<block;i++){
+        double gain=i<OwnedMasterLimiter.LOOKAHEAD?previous:target;
+        double expected=tone[(n*block+i)*2]*gain;
+        double delta=out[i*2]/32768.-expected;error+=delta*delta;samples++;
+      }
+      previous=target;
+    }
+    assertTrue("Fader transition phase error="+Math.sqrt(error/samples),Math.sqrt(error/samples)<.0001);
+    assertEquals(block*blocks,voice.positionFrames(bus.frames()));
+  }
+  @Test public void fastGainStepsRemainTruePeakLimited() {
+    OwnedPcmMixer bus=new OwnedPcmMixer(true);OwnedPcmMixer.Voice voice=bus.voice(OwnedPcmMixer.Source.PLAYER);
+    int block=16,blocks=1000;float[] tone=new float[(block*blocks+240)*2];
+    for(int i=0;i<tone.length/2;i++)tone[i*2]=tone[i*2+1]=(float)(.95*Math.sin(2*Math.PI*.31*i));
+    voice.writeFloat(tone,0,tone.length/2,voice.generation());voice.play();
+    short[] result=new short[block*blocks*2],out=new short[block*2];
+    for(int n=0;n<blocks;n++){voice.gain(n%2==0?.1f:2f);bus.render(out,block);System.arraycopy(out,0,result,n*block*2,out.length);}
+    double peak=reconstructedPeak(result);
+    assertTrue("gain-step true peak="+peak,peak<=Math.pow(10,-1./20));
+  }
   private static float[] constant(int frames,float value) {
     float[] samples=new float[frames*2];java.util.Arrays.fill(samples,value);return samples;
   }
