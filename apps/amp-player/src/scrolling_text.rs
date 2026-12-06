@@ -57,7 +57,7 @@ mod tests {
             (4.1, "A different long song title", 100.),
             (5., "A different long song title", 80.),
         ] {
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     time: Some(time),
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -93,6 +93,7 @@ mod tests {
                         && shape.clip_rect.width() <= 100.01),
                 "Text must be clipped rather than painting over nearby controls"
             );
+            output.textures_delta.clear();
         }
         assert_eq!(started[0].0, started[1].0);
         assert_eq!(started[2].0, started[2].1);
