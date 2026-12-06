@@ -33,12 +33,12 @@ checks while doing independent code work; never claim those checks passed.
   Build/task25-policy/android-prune-3ab/test-output/android-card-ui/logcat.txt.
   New8caa4f5 adds captured Library snapshots/CAS to all3structural writers;
   stale review/cue, cross-library andlegacy arrival/precedence tests compile
-  and passed read-only review; native68case run pending. Local branch
+  and passed read-only review; native68case run47648276498 passed. Local branch
   fix/content-local-review is merged into52, no extra PR. Open: local/offline
   quick marking, coordinated LibraryStore/sidecar and
   RadioOffline writers, durable review outbox, server-live fade/event checks,
   optional licensed local speech proposals. No missing transcript proves Clean.
-- Task26: PR53, fix/dj-faders, worktree dj-faders. Pushede741304 includes
+- Task26: PR53, fix/dj-faders, worktree dj-faders. Source251b58a includes
   vertical desktop faders, round Dislike, two-row cues/in-place sampler bank,
   full-width rack, clipped scrolling titles including waveform captions, and
   Android in-place cue/sampler bank toggles. Full Android/instrumentation
@@ -62,7 +62,7 @@ checks while doing independent code work; never claim those checks passed.
   complete layout/strict gates are pending. Review found stale loop markers on
   denied receiver output;0ef9a25 publishes telemetry on both render paths and
   adds that regression plus nonzero cue origin/pitched-loop coverage. Read-only
-  Spec recheck is clean; runtime execution of the new regression remains due.
+  Spec recheck is clean; Linux5b9892b executed all workspace tests successfully, including this regression; the later Clippy borrow error is corrected276a4e7.
   Local latest loop build failed BEFORE execution with Windows compiler-launch
   error193 (Build/task25-policy/loop-marker-tests.log); use exact-source CI,
   do not repeatedly rerun the unchanged failing tool or change security settings.
@@ -82,8 +82,8 @@ because AMP sends a list. This is queued, not implemented, and remains after
 its shared Library/identity prerequisites.
 
 Downloader source is C:/Users/pfgpe/Downloads/amp downloader. Local doc commits
-f8eb54c/f329e69 add docs/TO_FIND_INTEGRATION.md and the client-doc pointer.
-Do not push: the owner retains a separate pre-push fixture-review hold and
+f8eb54c/f329e69 add docs/TO_FIND_INTEGRATION.md and the client-doc pointer. Local f4d02f6 documents host Library snapshot API integration.
+Other project work has published these docs in downloader main3db0637; follow current delivery instructions and retain
 private-provider exclusions. Do not stage its unrelated untracked helper files.
 AMP queue addition917ee0a is on GitHub. Avoid song_identity::same_song for exact
 missing-song matching: those repeat-avoidance aliases deliberately collapse
@@ -104,3 +104,8 @@ mix/edit distinctions. Task31 permanent IDs are still a prerequisite.
    review and10–20 hand-annotated songs explicit. Optional model tasks6–10 need
    pinned artifact/license/frontend/runtime and resource qualification; no
    neural section/bar accuracy is established by heuristic tests.
+## Current build continuation
+
+Task26 source0b3c12e passed Windows full build and Linux workspace, Clippy, audio, receiver and update checks in run47650583800. Linux loaded capture failed because the runner had no audio device. Source0645803 supplies a test-only clocked Pulse device and96DPI Xvfb;251b58a merges current Task25 docs. This is a test-environment correction, no production fallback or skipped screenshot. Loaded screenshots remain unqualified until the new run completes.
+
+Task25 source8caa4f5 passed68 Android interactions. Local/offline review and durable coordinated owners remain open. Downloader hostPR55 must adapt LibraryImportActivity to the captured snapshot API when integrated; do not restore the blind write overload.
