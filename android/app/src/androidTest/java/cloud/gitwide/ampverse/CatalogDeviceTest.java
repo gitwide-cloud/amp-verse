@@ -8,6 +8,43 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void newlyArrivingLegacyIndexesCannotBeShadowedByAnOlderSnapshot()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"legacy-arrival-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            LibraryStore.Snapshot empty=LibraryStore.snapshot(isolated);File fallback=new File(sandbox,"library.json");String old="[{\"uri\":\"content://fixture/first\",\"id\":\"first\"}]";java.nio.file.Files.write(fallback.toPath(),old.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try{LibraryStore.write(isolated,empty,empty.items);fail("An arriving legacy index must not be hidden by a stale empty save");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}assertNull(CatalogStore.get(isolated,"library"));
+            LibraryStore.Snapshot fromFallback=LibraryStore.snapshot(isolated);File preferred=new File(sandbox,"ampdj/library.json");assertTrue(preferred.getParentFile().mkdirs());String newer=old.replace("first","second");java.nio.file.Files.write(preferred.toPath(),newer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try{LibraryStore.write(isolated,fromFallback,fromFallback.items);fail("A newer preferred index must not be hidden by the fallback snapshot");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}assertNull(CatalogStore.get(isolated,"library"));assertEquals("second",LibraryStore.read(isolated).get(0).mediaId);
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
+    @Test public void localLibraryWriteRejectsStaleSnapshotsAndKeepsNewerPreparation()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-review-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            androidx.media3.common.MediaItem first=new androidx.media3.common.MediaItem.Builder().setMediaId("first").setUri("content://fixture/first").setMediaMetadata(new MediaMetadata.Builder().setTitle("First").setExtras(DjEngine.preparedExtras("{\"cue_in\":4,\"content_advisory\":\"Unknown\"}" )).build()).build();
+            androidx.media3.common.MediaItem second=new androidx.media3.common.MediaItem.Builder().setMediaId("second").setUri("content://fixture/second").build();
+            LibraryStore.write(isolated,LibraryStore.snapshot(isolated),new ArrayList<>(Collections.singletonList(first)));
+            LibraryStore.Snapshot stale=LibraryStore.snapshot(isolated);String original=CatalogStore.get(isolated,"library");JSONArray edited=new JSONArray(original);JSONObject row=edited.getJSONObject(0);row.put("preparation",new JSONObject(row.getString("preparation")).put("content_advisory","Clean").toString());String reviewed=edited.toString();
+            assertTrue(CatalogStore.putIfUnchanged(CatalogStore.file(isolated),"library",original,reviewed));stale.items.add(second);
+            try{LibraryStore.write(isolated,stale,stale.items);fail("A stale import must not erase a newer field review");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}
+            assertEquals(reviewed,CatalogStore.get(isolated,"library"));assertEquals(1,LibraryStore.read(isolated).size());
+            LibraryStore.Snapshot fresh=LibraryStore.snapshot(isolated);fresh.items.add(second);LibraryStore.write(isolated,fresh,fresh.items);
+            List<androidx.media3.common.MediaItem> saved=LibraryStore.read(isolated);assertEquals(2,saved.size());JSONObject preparation=new JSONObject(saved.get(0).mediaMetadata.extras.getString("amp-preparation"));assertEquals(4,preparation.getInt("cue_in"));assertEquals("Clean",preparation.getString("content_advisory"));assertEquals(first.localConfiguration,saved.get(0).localConfiguration);
+            Context other=new ContextWrapper(target){@Override public File getFilesDir(){return new File(sandbox,"other-library");}};
+            try{LibraryStore.write(other,LibraryStore.snapshot(isolated),Collections.emptyList());fail("A snapshot cannot be applied to another Library");}catch(IOException expected){assertTrue(expected.getMessage().contains("another Library"));}assertFalse(CatalogStore.file(other).exists());
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
+    @Test public void localLibrarySnapshotKeepsAChangedLegacyIndex()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"legacy-review-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            File legacy=new File(sandbox,"library.json");String original="[{\"uri\":\"content://fixture/first\",\"id\":\"first\",\"title\":\"Original\"}]";
+            java.nio.file.Files.write(legacy.toPath(),original.getBytes(java.nio.charset.StandardCharsets.UTF_8));LibraryStore.Snapshot snapshot=LibraryStore.snapshot(isolated);String newer=original.replace("Original","Newer title");java.nio.file.Files.write(legacy.toPath(),newer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try{LibraryStore.write(isolated,snapshot,snapshot.items);fail("Legacy edits must not disappear during conversion");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}
+            assertNull(CatalogStore.get(isolated,"library"));assertEquals(newer,new String(java.nio.file.Files.readAllBytes(legacy.toPath()),java.nio.charset.StandardCharsets.UTF_8));
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
     @Test public void offlinePruneKeepsAnEditPublishedWhileTheAudioRetirementIsWaiting()throws Exception{
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"prune-edit-race-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
         Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}@Override public Context getApplicationContext(){return this;}};

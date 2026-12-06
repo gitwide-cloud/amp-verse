@@ -23,23 +23,27 @@ checks while doing independent code work; never claim those checks passed.
   without the limiter. Do not rerun unchanged or hide the failed criterion
   behind integrated averages. See its existing handoff and private report
   Build/task24-master-limiter/real-music/report.json.
-- Task25: PR52, fix/content-advisory, worktree content-advisory, e7481af.
+- Task25: PR52, fix/content-advisory, worktree content-advisory, 8caa4f5.
   Android card run47645698736 passed65/65, including the new offline cleanup
   race preserving a later cue/content edit. Android beta, Rust engines and
-  owned-master native broadcast passed; full desktop workflow47645698766 was
-  still running. At3ab2937 the same suite had64/65: owned streamed MP3 did not
+  owned-master native broadcast and full desktop workflow47645698766 passed. At3ab2937 the same suite had64/65: owned streamed MP3 did not
   reach its500ms marker. e748 adds state/focus/gain diagnostics; it changes no
   production playback behavior or deadline. The timeout did not recur, so its
   cause remains unproven. Failed logcat is in
   Build/task25-policy/android-prune-3ab/test-output/android-card-ui/logcat.txt.
-  Open: local/offline quick marking, coordinated LibraryStore/sidecar and
+  New8caa4f5 adds captured Library snapshots/CAS to all3structural writers;
+  stale review/cue, cross-library andlegacy arrival/precedence tests compile
+  and passed read-only review; native68case run pending. Local branch
+  fix/content-local-review is merged into52, no extra PR. Open: local/offline
+  quick marking, coordinated LibraryStore/sidecar and
   RadioOffline writers, durable review outbox, server-live fade/event checks,
   optional licensed local speech proposals. No missing transcript proves Clean.
-- Task26: PR53, fix/dj-faders, worktree dj-faders. Pushed6b94e4f includes
+- Task26: PR53, fix/dj-faders, worktree dj-faders. Pushede741304 includes
   vertical desktop faders, round Dislike, two-row cues/in-place sampler bank,
   full-width rack, clipped scrolling titles including waveform captions, and
   Android in-place cue/sampler bank toggles. Full Android/instrumentation
   compile passes. Native toggle assertions still need the current card run.
+  Caption redundant-reference Clippy failure is corrected276a4e7.
   Earlier30c1ded workspace unit/strict Linux checks passed and wider workflows
   progressed; no current-source whole gate is yet claimed. Loaded-title/fader
   screenshots at required sizes/scales and equivalent phone mixer faders remain
