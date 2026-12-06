@@ -11,9 +11,23 @@ progress, source-only. Resume their unfinished work, then Task 26 and the
 remaining Task 28 items. Completed steps stay complete. The reference notes
 and Task 39 below are queued requirements, not shipped features.
 
-This file is the single work queue. Work top to bottom; keep each task in its
-own draft PR, source-only, and publish an app release only when a batch is fully verified AND the owner
-explicitly approves it. RC35 remains frozen until both conditions hold.
+This file is the single work queue. Work top to bottom.
+
+## Beta delivery rules (owner, 2026-12-06)
+
+These supersede earlier source-only, draft-only and approval holds. Merge
+finished increments to main, cut and publish test prereleases, and deliver
+through the normal in-app updater without waiting for another approval.
+Keep one PR per task for history; finished work must not remain a draft.
+Run automated checks and report results honestly. A non-critical failing
+check may be disclosed in a test release; never claim it passed. Report each
+merge/release briefly. Fix beta software forward.
+
+Do not delete or rewrite the owner's music files, tags, cues or playlists
+outside the features being tested. Do not take over the owner's computer or
+phone screen while in use. Existing review/undo requirements for music-data
+operations remain in force. Keep RC35's published artifacts intact; RC36 is
+the next test batch, not an overwrite of RC35.
 
 ## Open-source reference and license rule
 
@@ -54,6 +68,8 @@ exception for playlist metadata import; audio streaming-service integration
 remains deferred.
 
 Build order (owner priority):
+A0. **Task42 — Add-ons & Updates buttons do nothing.** First, with the
+   add-on updater work in RC36.
 A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
    listening, DJ screen layout, manual-mixing info, tricks not firing). First.
    Inside Part A, start with **Task 28 items 11–14 (beat-grid review view)**
@@ -1666,6 +1682,31 @@ with permitted credentials separately from deterministic matching fixtures.
 
 ---
 
+## Task 42 — Simpler Add-ons & Updates screen (bug + redesign)
+
+Owner priority A0, December 6, 2026. Desktop and Android share this behavior.
+Cards show Installed and Update badges that currently do not perform the
+expected actions.
+
+1. Clicking a card with an available update starts download → verify →
+   install, with progress and clear completion/failure on that card.
+2. Yellow Update opens a small version-change/release-notes/size pop-up with
+   Update now and Cancel. Update now runs the same verified install path.
+3. Green Installed, or a card without an update, expands details in place:
+   installed version, publisher, description, permissions, install location,
+   last updated, release-notes link; Open, Check for updates, Disable and
+   Uninstall where supported. Bundled components explain their restrictions.
+4. One Update all button appears when multiple updates are waiting.
+5. Plain-language failures offer Retry and preserve the working old version.
+6. Preserve exact tag-pinned URLs, SHA-256/signature verification and all
+   existing trust/permission rules. This changes clicks/layout, not integrity.
+
+Acceptance: an older amp-downloader updates by clicking its card; its Update
+button shows the version/changes pop-up and Update now works; Installed
+expands details; a bad-checksum fixture fails clearly and the old version
+still runs. Verify actual actions, not only painted labels.
+
+---
 # Part 4 — LAN music library ("iTunes, but on the LAN") and remote playing
 
 Goal: the server library is the home of the music, playlists and analysis.

@@ -14,6 +14,19 @@ struct Entry {
     summary: &'static str,
     features: &'static [&'static str],
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdateOwner {
+    Core,
+    Analysis,
+    Podcasts,
+}
+fn update_owner(i: usize) -> UpdateOwner {
+    match ENTRIES[i].id {
+        "analysis" => UpdateOwner::Analysis,
+        "podcasts" => UpdateOwner::Podcasts,
+        _ => UpdateOwner::Core,
+    }
+}
 const ENTRIES: &[Entry] = &[
     Entry {
         id: "player",
@@ -132,6 +145,13 @@ pub struct Manager {
     seen: std::collections::BTreeSet<String>,
     initialized: bool,
     detail_tab: usize,
+    expanded: Option<usize>,
+    confirm_update: Option<usize>,
+    pending_updates: std::collections::BTreeSet<usize>,
+    failed_updates: std::collections::BTreeMap<usize, String>,
+    allow_failed_core: bool,
+    executable: Option<PathBuf>,
+    install_info: Vec<(Option<PathBuf>, Option<std::time::SystemTime>)>,
     lab: Option<PathBuf>,
     status: String,
     icon: Option<egui::TextureHandle>,
@@ -160,6 +180,13 @@ impl Default for Manager {
             seen: Default::default(),
             initialized: false,
             detail_tab: 0,
+            expanded: None,
+            confirm_update: None,
+            pending_updates: Default::default(),
+            failed_updates: Default::default(),
+            allow_failed_core: false,
+            executable: std::env::current_exe().ok(),
+            install_info: vec![(None, None); ENTRIES.len()],
             lab: std::env::var_os("AMP_LAB_EXE")
                 .map(PathBuf::from)
                 .filter(|p| p.is_file()),
@@ -169,6 +196,131 @@ impl Default for Manager {
     }
 }
 impl Manager {
+    fn poll_optional_updates(&mut self) {
+        if let Some(rx) = &self.podcast_download {
+            match rx.try_recv() {
+                Ok(result) => {
+                    if let Err(error) = &result {
+                        self.failed_updates.insert(7, error.clone());
+                    } else {
+                        self.failed_updates.remove(&7);
+                    }
+                    self.status = result.map_or_else(
+                        |e| e,
+                        |_| "AMP Podcasts installed; user data preserved.".into(),
+                    );
+                    self.podcast_download = None;
+                    self.local_dirty = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Podcast installation interrupted".into();
+                    self.failed_updates.insert(7, self.status.clone());
+                    self.podcast_download = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if let Some(receiver) = &self.download {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    if let Err(error) = &result {
+                        self.failed_updates.insert(5, error.clone());
+                    } else {
+                        self.failed_updates.remove(&5);
+                    }
+                    self.status = match result {
+                        Ok(()) => {
+                            "Analysis add-on downloaded and installed. Ready to analyze.".into()
+                        }
+                        Err(e) => format!("Download failed: {e}"),
+                    };
+                    self.download = None;
+                    self.local_dirty = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Download stopped unexpectedly. Please retry.".into();
+                    self.failed_updates.insert(5, self.status.clone());
+                    self.download = None;
+                    self.local_dirty = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+    pub fn poll_updates(&mut self, ctx: &egui::Context) {
+        self.poll_optional_updates();
+        for i in std::mem::take(&mut self.pending_updates) {
+            match i {
+                5 if self.download.is_none() => {
+                    self.failed_updates.remove(&5);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.download = Some(rx);
+                    self.status = "Downloading and verifying the analysis engine…".into();
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::engine_download::download());
+                        ctx.request_repaint();
+                    });
+                }
+                7 if self.podcast_download.is_none() => {
+                    self.failed_updates.remove(&7);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.podcast_download = Some(rx);
+                    self.status = "Downloading and verifying AMP Podcasts…".into();
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::podcast_plugin::download());
+                        ctx.request_repaint();
+                    });
+                }
+                0 => {
+                    self.pending_updates.insert(0);
+                }
+                _ => (),
+            }
+        }
+        // The app update restarts this process. Optional installs must finish first.
+        if self.pending_updates.contains(&0) && self.core_update_ready() {
+            self.pending_updates.remove(&0);
+            self.updater.start();
+        }
+        self.updater.poll(ctx);
+    }
+    fn core_update_ready(&self) -> bool {
+        self.download.is_none()
+            && self.podcast_download.is_none()
+            && (self.failed_updates.is_empty() || self.allow_failed_core)
+    }
+    fn queue_update(&mut self, i: usize, ctx: &egui::Context) {
+        if i < ENTRIES.len() {
+            let owner = update_owner(i);
+            if owner != UpdateOwner::Core && self.updater.running() {
+                self.status =
+                    "AMP Verse is updating; finish that update before changing another add-on."
+                        .into();
+                return;
+            }
+            if owner != UpdateOwner::Core {
+                self.allow_failed_core = false;
+            }
+            self.pending_updates.insert(match owner {
+                UpdateOwner::Core => 0,
+                UpdateOwner::Analysis => 5,
+                UpdateOwner::Podcasts => 7,
+            });
+            ctx.request_repaint();
+        }
+    }
+    fn toggle_details(&mut self, i: usize) {
+        self.selected = i;
+        self.detail_tab = 0;
+        self.expanded = if self.expanded == Some(i) {
+            None
+        } else {
+            Some(i)
+        };
+    }
     pub(crate) fn settings_summary(&self) -> String {
         if self.catalog.is_none() {
             return "Updates not checked — open Add-ons & updates to check".into();
@@ -187,6 +339,28 @@ impl Manager {
         self.podcast = snapshot.podcast;
         self.podcast_enabled = snapshot.podcast_enabled;
         self.engine_path = crate::engine::path();
+        self.install_info = (0..ENTRIES.len())
+            .map(|i| {
+                let path = match i {
+                    3 => self.executable.as_ref().and_then(|p| p.parent()).map(|p| {
+                        p.join(if cfg!(windows) {
+                            "amp-cast.exe"
+                        } else {
+                            "amp-cast"
+                        })
+                    }),
+                    5 => self.engine_path.clone(),
+                    7 => crate::addon_root::winner("amp-podcasts.ampplugin"),
+                    6 => None,
+                    _ => self.executable.clone(),
+                };
+                let modified = path
+                    .as_ref()
+                    .and_then(|p| p.metadata().ok())
+                    .and_then(|m| m.modified().ok());
+                (path, modified)
+            })
+            .collect();
         self.engine_managed = self.engine_path.is_some()
             && crate::addon_root::winner(crate::engine_download::engine_name()).as_ref()
                 == self.engine_path.as_ref();
@@ -260,44 +434,6 @@ impl Manager {
             self.refresh();
         }
 
-        if let Some(rx) = &self.podcast_download {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.status = result.map_or_else(
-                        |e| e,
-                        |_| "AMP Podcasts installed; user data preserved.".into(),
-                    );
-                    self.podcast_download = None;
-                    self.local_dirty = true;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.status = "Podcast installation interrupted".into();
-                    self.podcast_download = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
-
-        if let Some(receiver) = &self.download {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.status = match result {
-                        Ok(()) => {
-                            "Analysis add-on downloaded and installed. Ready to analyze.".into()
-                        }
-                        Err(e) => format!("Download failed: {e}"),
-                    };
-                    self.download = None;
-                    self.local_dirty = true;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.status = "Download stopped unexpectedly. Please retry.".into();
-                    self.download = None;
-                    self.local_dirty = true;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
         if self.local_dirty {
             self.refresh();
         }
@@ -314,6 +450,24 @@ impl Manager {
         }
         let mut action = None;
         let counts = self.counts();
+        if counts[2] > 1 && ui.button("Update all").clicked() {
+            for i in 0..ENTRIES.len() {
+                if self.is_update(i) {
+                    self.queue_update(i, ui.ctx());
+                }
+            }
+        }
+        if self.pending_updates.contains(&0)
+            && !self.failed_updates.is_empty()
+            && self.download.is_none()
+            && self.podcast_download.is_none()
+        {
+            ui.label("Some add-ons failed. Retry them below, or keep their installed versions and update AMP Verse only.");
+            if ui.button("Update AMP Verse only").clicked() {
+                self.allow_failed_core = true;
+                ui.ctx().request_repaint();
+            }
+        }
         skin::panel(ui, false, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -358,21 +512,11 @@ impl Manager {
                     ui.set_min_height(height);
                     self.sidebar(ui, &counts);
                 });
-                let list_width = ((width - 210.) * 0.48).max(340.);
+                let list_width = (width - 210.).max(340.);
                 skin::panel(ui, false, |ui| {
                     ui.set_width(list_width);
                     ui.set_min_height(height);
-                    self.list(ui, height - 25.);
-                });
-                skin::panel(ui, false, |ui| {
-                    ui.set_width(ui.available_width().max(280.) - 16.);
-                    ui.set_min_height(height);
-                    egui::ScrollArea::vertical()
-                        .id_salt("addon-details")
-                        .max_height(height - 24.)
-                        .show(ui, |ui| {
-                            self.details(ui, &mut action);
-                        });
+                    self.list(ui, height - 25., &mut action);
                 });
             });
         } else {
@@ -395,12 +539,7 @@ impl Manager {
                 .show(ui, |ui| {
                     skin::panel(ui, false, |ui| {
                         ui.set_width(ui.available_width() - 16.);
-                        self.list(ui, 260.);
-                    });
-                    ui.add_space(8.);
-                    skin::panel(ui, false, |ui| {
-                        ui.set_width(ui.available_width() - 16.);
-                        self.details(ui, &mut action);
+                        self.list(ui, ui.available_height().max(260.), &mut action);
                     });
                 });
         }
@@ -429,7 +568,64 @@ impl Manager {
         if !self.status.is_empty() {
             ui.label(RichText::new(&self.status).color(skin::accent(ui)));
         }
+        self.update_confirmation(ui.ctx());
         action
+    }
+    fn update_confirmation(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.confirm_update else { return };
+        let release = self.release(i).cloned();
+        let mut open = true;
+        let mut install = false;
+        let mut cancel = false;
+        egui::Window::new(format!("Update {}", ENTRIES[i].name))
+            .id(egui::Id::unique("addon-update-confirmation"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if let Some(release) = &release {
+                    ui.label(format!(
+                        "{} → {}",
+                        self.local[i]
+                            .version
+                            .as_deref()
+                            .unwrap_or("Unknown version"),
+                        release.version
+                    ));
+                    ui.label(
+                        release
+                            .size
+                            .map(|n| format!("Download: {:.1} MB", n as f64 / 1048576.))
+                            .unwrap_or_else(|| {
+                                "Download size will be verified before installation.".into()
+                            }),
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(220.)
+                        .show(ui, |ui| {
+                            ui.label(&release.notes);
+                        });
+                    ui.hyperlink_to("Full release notes", &release.url);
+                    ui.horizontal(|ui| {
+                        let now = ui.button("Update now");
+                        #[cfg(test)]
+                        ctx.data_mut(|d| {
+                            d.insert_temp(egui::Id::unique("addon-update-now-test"), now.rect)
+                        });
+                        install = now.clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                } else {
+                    ui.label("Release details are unavailable. Check for updates again.");
+                    cancel = ui.button("Close").clicked();
+                }
+            });
+        if install {
+            self.queue_update(i, ctx);
+        }
+        if install || cancel || !open {
+            self.confirm_update = None;
+        }
     }
     fn check_catalog(&mut self, ctx: &egui::Context) {
         if self.catalog_job.is_some() {
@@ -511,10 +707,13 @@ impl Manager {
         }
         ui.add_space(12.);
         egui::CollapsingHeader::new("Desktop app update").show(ui, |ui| {
-            self.updater.show(ui);
+            if ui.button("Queue desktop update").clicked() {
+                self.queue_update(0, ui.ctx());
+            }
+            self.updater.show_status(ui);
         });
     }
-    fn list(&mut self, ui: &mut egui::Ui, height: f32) {
+    fn list(&mut self, ui: &mut egui::Ui, height: f32, action: &mut Option<Module>) {
         ui.heading("ADD-ONS");
         ui.add(
             egui::TextEdit::singleline(&mut self.search)
@@ -559,74 +758,115 @@ impl Manager {
                         ))
                         .corner_radius(9.)
                         .inner_margin(10.);
-                    let row = frame.show(ui, |ui| {
-                        ui.set_width(ui.available_width() - 20.);
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(egui::vec2(40., 48.), egui::Sense::hover());
-                            crate::icons::draw(ui, rect, entry_icon(i), color);
-                            let text_width = (ui.available_width() - 112.).max(100.);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(text_width, 54.),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_max_width(text_width);
-                                    ui.spacing_mut().item_spacing.y = 2.;
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(entry.name).strong().size(17.),
-                                        )
-                                        .truncate()
-                                        .selectable(false),
+                    let mut badge_clicked = false;
+                    // The background is registered before child controls, so a
+                    // badge click cannot be swallowed by the enclosing card.
+                    let row = ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .id_salt(("addon-row", i))
+                            .sense(egui::Sense::click()),
+                        |ui| {
+                            frame.show(ui, |ui| {
+                                ui.set_width(ui.available_width() - 20.);
+                                ui.horizontal(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(40., 48.),
+                                        egui::Sense::hover(),
                                     );
-                                    ui.add(
-                                        egui::Label::new(entry.summary)
-                                            .truncate()
-                                            .selectable(false),
-                                    )
-                                    .on_hover_text(entry.summary);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(
-                                                self.local[i]
-                                                    .version
-                                                    .as_deref()
-                                                    .map(|v| format!("v{v} · {:?}", entry.kind))
-                                                    .unwrap_or_else(|| {
-                                                        if self.local[i].installed {
-                                                            "Version not recorded".into()
-                                                        } else {
-                                                            format!("{:?}", entry.kind)
-                                                        }
-                                                    }),
+                                    crate::icons::draw(ui, rect, entry_icon(i), color);
+                                    let text_width = (ui.available_width() - 112.).max(100.);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(text_width, 54.),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_max_width(text_width);
+                                            ui.spacing_mut().item_spacing.y = 2.;
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(entry.name).strong().size(17.),
+                                                )
+                                                .truncate()
+                                                .selectable(false),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(entry.summary)
+                                                    .truncate()
+                                                    .selectable(false),
                                             )
-                                            .size(12.),
-                                        )
-                                        .truncate()
-                                        .selectable(false),
+                                            .on_hover_text(entry.summary);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(
+                                                        self.local[i]
+                                                            .version
+                                                            .as_deref()
+                                                            .map(|v| {
+                                                                format!("v{v} · {:?}", entry.kind)
+                                                            })
+                                                            .unwrap_or_else(|| {
+                                                                if self.local[i].installed {
+                                                                    "Version not recorded".into()
+                                                                } else {
+                                                                    format!("{:?}", entry.kind)
+                                                                }
+                                                            }),
+                                                    )
+                                                    .size(12.),
+                                                )
+                                                .truncate()
+                                                .selectable(false),
+                                            );
+                                        },
                                     );
-                                },
-                            );
-                            ui.vertical(|ui| {
-                                self.badges(ui, i);
+                                    ui.vertical(|ui| {
+                                        badge_clicked = self.badges(ui, i);
+                                    });
+                                });
                             });
-                        });
-                    });
-                    let response = ui.interact(
-                        row.response.rect,
-                        ui.scope_id().with(("addon-row", i)),
-                        egui::Sense::click(),
+                        },
                     );
+                    let response = row.response;
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique(("addon-card-test", i)), response.rect)
+                    });
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), entry.name)
                     });
-                    if response.clicked() {
+                    if response.clicked() && !badge_clicked {
+                        if self.is_update(i) {
+                            self.queue_update(i, ui.ctx());
+                        } else {
+                            self.toggle_details(i);
+                        }
+                    }
+                    if update_owner(i) == UpdateOwner::Core && !self.updater.status().is_empty() {
+                        if self.updater.running() {
+                            ui.spinner();
+                        }
+                        self.updater.show_status(ui);
+                    } else if (i == 5 && self.download.is_some())
+                        || (i == 7 && self.podcast_download.is_some())
+                    {
+                        ui.spinner();
+                        ui.label("Downloading and verifying…");
+                    }
+                    if self.expanded == Some(i) {
                         self.selected = i;
-                        self.detail_tab = 0;
+                        skin::panel(ui, false, |ui| self.details(ui, action));
+                    }
+                    if let Some(error) = self.failed_updates.get(&i).cloned() {
+                        ui.colored_label(
+                            egui::Color32::RED,
+                            format!("Update failed: {error}. Existing installation kept."),
+                        );
+                        if ui.button("Retry update").clicked() {
+                            self.queue_update(i, ui.ctx());
+                        }
                     }
                     if response.hovered() {
                         ui.painter().rect_stroke(
-                            row.response.rect,
+                            response.rect,
                             9.,
                             egui::Stroke::new(1.5, color),
                             egui::StrokeKind::Inside,
@@ -640,28 +880,57 @@ impl Manager {
                 }
             });
     }
-    fn badges(&self, ui: &mut egui::Ui, i: usize) {
+    fn badges(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
+        let mut handled = false;
         ui.horizontal_wrapped(|ui| {
-            badge(
-                ui,
-                if self.local[i].installed {
-                    "Installed"
-                } else {
-                    "+ Available"
-                },
-                if self.local[i].installed {
-                    status_color(0, ui)
-                } else {
-                    ui.visuals().text_color()
-                },
+            let color = if self.local[i].installed {
+                status_color(0, ui)
+            } else {
+                status_color(1, ui)
+            };
+            let installed_button = ui.add(
+                egui::Button::new(
+                    RichText::new(if self.local[i].installed {
+                        "✓ Installed"
+                    } else {
+                        "+ Available"
+                    })
+                    .color(color),
+                )
+                .fill(color.gamma_multiply(0.14)),
             );
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique(("addon-installed-test", i)),
+                    installed_button.rect,
+                )
+            });
+            if installed_button.clicked() {
+                handled = true;
+                self.toggle_details(i);
+            }
             if self.is_update(i) {
-                badge(ui, "Update", status_color(1, ui));
+                let update_button = ui.add(egui::Button::new(
+                    RichText::new("↑ Update").color(status_color(1, ui)),
+                ));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique(("addon-update-test", i)),
+                        update_button.rect,
+                    )
+                });
+                if update_button.clicked() {
+                    handled = true;
+                    self.confirm_update = Some(i);
+                }
             }
             if self.is_new(i) {
                 badge(ui, "New", status_color(2, ui));
             }
         });
+        handled
     }
     fn details(&mut self, ui: &mut egui::Ui, action: &mut Option<Module>) {
         let entry = &ENTRIES[self.selected];
@@ -687,6 +956,26 @@ impl Manager {
         ui.label(format!("{:?}", entry.kind));
         ui.add_space(8.);
         ui.label(entry.summary);
+        ui.label("Publisher: AMP Verse contributors");
+        ui.weak("Included and native add-ons use AMP Verse's operating-system access; they do not have a separate permission sandbox.");
+        if let Some(path) = &self.install_info[self.selected].0 {
+            ui.label(format!("Installed at: {}", path.display()));
+        } else {
+            ui.weak("Install location: not recorded; check this module's setup.");
+        }
+        let updated = self.install_info[self.selected]
+            .1
+            .and_then(|t| t.elapsed().ok())
+            .map(|age| match age.as_secs() / 86400 {
+                0 => "Today".into(),
+                1 => "1 day ago".into(),
+                n => format!("{n} days ago"),
+            })
+            .unwrap_or_else(|| "Not recorded".into());
+        ui.label(format!("File last updated: {updated}"));
+        if ui.button("Check for updates").clicked() {
+            self.check_catalog(ui.ctx());
+        }
         ui.add_space(10.);
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Overview", "Details", "Change log"].iter().enumerate() {
@@ -748,8 +1037,10 @@ impl Manager {
                     .strong()
                     .color(status_color(1, ui)),
             );
-            if self.selected <= 4 {
-                self.updater.show(ui);
+            if update_owner(self.selected) == UpdateOwner::Core {
+                if ui.button("Queue update").clicked() {
+                    self.queue_update(self.selected, ui.ctx());
+                }
             }
         } else if self.local[self.selected].installed {
             ui.weak(if self.local[self.selected].version.is_none() {
@@ -783,18 +1074,7 @@ impl Manager {
                 }
             }
             3 => {
-                let companion = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| {
-                        p.parent().map(|p| {
-                            p.join(if cfg!(windows) {
-                                "amp-cast.exe"
-                            } else {
-                                "amp-cast"
-                            })
-                        })
-                    })
-                    .is_some_and(|p| p.is_file());
+                let companion = self.local[3].installed;
                 ui.label(if companion {
                     "Companion executable present beside AMP Verse"
                 } else {
@@ -874,13 +1154,7 @@ impl Manager {
                     )
                     .clicked()
                 {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    self.podcast_download = Some(rx);
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(crate::podcast_plugin::download());
-                        ctx.request_repaint();
-                    });
+                    self.queue_update(7, ui.ctx());
                 }
                 if ui.button("Install downloaded podcast package...").clicked()
                     && let Some(path) = rfd::FileDialog::new()
@@ -941,14 +1215,7 @@ impl Manager {
                     )
                     .clicked()
                 {
-                    let (sender, receiver) = std::sync::mpsc::channel();
-                    self.download = Some(receiver);
-                    self.status = "Downloading the engine from GitHub Releases...".into();
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let _ = sender.send(crate::engine_download::download());
-                        ctx.request_repaint();
-                    });
+                    self.queue_update(5, ui.ctx());
                 }
                 ui.hyperlink_to(
                     "Open releases in browser",
@@ -1052,7 +1319,136 @@ fn badge(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 
 #[cfg(test)]
 mod manager_tests {
+    #[test]
+    fn core_restart_waits_for_optional_install_and_failure_review() {
+        let mut manager = Manager::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        manager.download = Some(rx);
+        manager.pending_updates.insert(0);
+        assert!(!manager.core_update_ready());
+        tx.send(Err("Checksum mismatch; installed engine retained".into()))
+            .unwrap();
+        manager.poll_optional_updates();
+        assert!(manager.failed_updates.contains_key(&5));
+        assert!(!manager.core_update_ready());
+        assert!(!manager.updater.running());
+        manager.allow_failed_core = true;
+        assert!(manager.core_update_ready());
+    }
     use super::*;
+    fn card_frame(ctx: &egui::Context, manager: &mut Manager, events: Vec<egui::Event>) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                manager.list(ui, 800., &mut None);
+                manager.update_confirmation(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+    }
+    fn click_card(ctx: &egui::Context, manager: &mut Manager, point: egui::Pos2) {
+        for pressed in [true, false] {
+            card_frame(
+                ctx,
+                manager,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ],
+            );
+        }
+    }
+    #[test]
+    fn update_badge_opens_confirmation_while_card_starts_and_installed_expands() {
+        let ctx = egui::Context::default();
+        let mut manager = Manager {
+            initialized: true,
+            local_dirty: false,
+            ..Default::default()
+        };
+        manager.local[0] = catalog::Local {
+            installed: true,
+            version: Some("1.0.0".into()),
+        };
+        let mut catalog = catalog::Catalog::default();
+        catalog.releases[0] = Some(catalog::Release {
+            version: "2.0.0".into(),
+            notes: "Fixture changes".into(),
+            url: "https://github.com/gitwide-cloud/amp-verse/releases/tag/v2.0.0".into(),
+            size: Some(1024),
+        });
+        manager.catalog = Some(catalog);
+        for _ in 0..2 {
+            card_frame(&ctx, &mut manager, vec![]);
+        }
+        let update = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(("addon-update-test", 0usize))))
+            .unwrap();
+        click_card(&ctx, &mut manager, update.center());
+        assert_eq!(manager.confirm_update, Some(0));
+        assert!(
+            manager.pending_updates.is_empty(),
+            "Update badge must not also trigger the parent card"
+        );
+        for _ in 0..2 {
+            card_frame(&ctx, &mut manager, vec![]);
+        }
+        let now = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("addon-update-now-test")))
+            .unwrap();
+        click_card(&ctx, &mut manager, now.center());
+        assert_eq!(
+            manager.pending_updates,
+            std::collections::BTreeSet::from([0])
+        );
+        assert_eq!(manager.confirm_update, None);
+        manager.pending_updates.clear();
+        for _ in 0..2 {
+            card_frame(&ctx, &mut manager, vec![]);
+        }
+        let installed = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(("addon-installed-test", 0usize))))
+            .unwrap();
+        click_card(&ctx, &mut manager, installed.center());
+        assert_eq!(manager.expanded, Some(0));
+        assert!(manager.pending_updates.is_empty());
+        manager.expanded = None;
+        for _ in 0..2 {
+            card_frame(&ctx, &mut manager, vec![]);
+        }
+        let card = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(("addon-card-test", 0usize))))
+            .unwrap();
+        click_card(&ctx, &mut manager, card.left_center() + egui::vec2(4., 0.));
+        assert_eq!(
+            manager.pending_updates,
+            std::collections::BTreeSet::from([0])
+        );
+    }
+    #[test]
+    fn shared_core_updates_are_queued_once() {
+        let mut manager = Manager::default();
+        let ctx = egui::Context::default();
+        for i in [0, 1, 2, 3, 4, 6, 5, 7] {
+            manager.queue_update(i, &ctx);
+        }
+        assert_eq!(
+            manager.pending_updates,
+            std::collections::BTreeSet::from([0, 5, 7])
+        );
+    }
     #[test]
     fn unchanged_redraws_reuse_inventory_until_an_explicit_change() {
         let ctx = egui::Context::default();
@@ -1080,6 +1476,7 @@ mod manager_tests {
             let ctx = egui::Context::default();
             let mut manager = Manager {
                 initialized: true,
+                expanded: Some(5),
                 ..Default::default()
             };
             let mut right = 0.;

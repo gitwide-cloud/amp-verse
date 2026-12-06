@@ -18,6 +18,7 @@ pub struct Updater {
     cancel: Arc<AtomicBool>,
     status: String,
     loaded_result: bool,
+    installing: bool,
 }
 enum Event {
     Progress(String),
@@ -195,7 +196,36 @@ fn stage(cancel: &AtomicBool, tx: &mpsc::Sender<Event>) -> Result<Option<PathBuf
     Ok(Some(kept.join("job.json")))
 }
 impl Updater {
-    pub fn show(&mut self, ui: &mut egui::Ui) {
+    pub fn running(&self) -> bool {
+        self.rx.is_some() || self.installing
+    }
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+    pub fn start(&mut self) {
+        if self.running() {
+            return;
+        }
+        self.loaded_result = true;
+        self.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.cancel.clone();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.status = "Checking for updates…".into();
+        std::thread::spawn(move || match stage(&cancel, &tx) {
+            Ok(Some(job)) => {
+                let _ = tx.send(Event::Ready(job));
+            }
+            Ok(None) => {
+                let _ = tx.send(Event::Finished(Ok(())));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::Finished(Err(e)));
+            }
+        });
+    }
+    /// Consume worker events even when the Add-ons screen is no longer visible.
+    pub fn poll(&mut self, ctx: &egui::Context) {
         if !self.loaded_result {
             self.loaded_result = true;
             if let Some(path) = crate::theme::settings_path()
@@ -244,8 +274,9 @@ impl Updater {
                     }
                     match cmd.spawn() {
                         Ok(_) => {
+                            self.installing = true;
                             self.status = "Installing update and restarting…".into();
-                            ui.ctx().send_viewport_cmd_to(
+                            ctx.send_viewport_cmd_to(
                                 egui::ViewportId::ROOT,
                                 egui::ViewportCommand::Close,
                             );
@@ -258,33 +289,14 @@ impl Updater {
         if disconnected {
             self.rx = None;
         }
-        let running = self.rx.is_some();
-        if ui
-            .add_enabled(
-                !running,
-                egui::Button::new(if running { "Updating…" } else { "Update" }),
-            )
-            .clicked()
-        {
-            self.cancel = Arc::new(AtomicBool::new(false));
-            let cancel = self.cancel.clone();
-            let (tx, rx) = mpsc::channel();
-            self.rx = Some(rx);
-            self.status = "Checking for updates…".into();
-            std::thread::spawn(move || match stage(&cancel, &tx) {
-                Ok(Some(job)) => {
-                    let _ = tx.send(Event::Ready(job));
-                }
-                Ok(None) => {
-                    let _ = tx.send(Event::Finished(Ok(())));
-                }
-                Err(e) => {
-                    let _ = tx.send(Event::Finished(Err(e)));
-                }
-            });
+        if self.running() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
+    }
+    pub fn show_status(&mut self, ui: &mut egui::Ui) {
+        let running = self.running();
         ui.hyperlink_to("GitHub", GITHUB);
-        if running && ui.button("Cancel update").clicked() {
+        if running && !self.installing && ui.button("Cancel update").clicked() {
             self.cancel.store(true, Ordering::Relaxed);
             self.status = "Cancelling…".into();
         }

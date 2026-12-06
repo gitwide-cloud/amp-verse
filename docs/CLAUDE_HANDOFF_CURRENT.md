@@ -2,16 +2,26 @@
 
 ## Resume here
 
-RC35 is frozen. Continue source-only draft PRs; do not release, merge or
-install without owner approval. Do not change household music, tags, cues,
-playlists or settings. The dirty main Source checkout is separate maintenance
-work: leave it untouched. Source/build artifacts belong on the NAS.
+Owner rules changed on December6: merge finished increments and publish
+beta/test prereleases through the updater without another approval stop.
+Run checks and disclose non-critical failures; never claim an unrun check.
+Keep one PR per task and mark finished work ready. RC35's published assets
+stay intact; prepare RC36. Protect original music, tags, cues and playlists
+outside the tested features. Do not take over busy computer/phone screens.
+The dirty main Source checkout remains separate maintenance work: do not
+overwrite it. Source/build artifacts belong on the NAS.
 
 Use docs/AMP_VERSE_IMPROVEMENT_QUEUE.md as the canonical queue. Complete the
-remaining Task24/25 qualification and Task26/28 existing-data UI work before
+Task42 add-on button/update behavior first forRC36, then remaining Task24/25
+qualification and Task26/28 existing-data UI work before
 advancing its order. Skip unavailable physical/listening/model annotation
 checks while doing independent code work; never claim those checks passed.
 
+## Task 42 active checkpoint
+
+Built-in desktop cards now expose separate card/update/details actions and queue shared-core updates once. Optional installs complete before the core restart; failed optional installs pause the restart with explicit retry or core-only continuation. Core installer ownership remains busy after helper launch. Android Update all persists across recreation and repeated clicks without resetting a pending installer. Existing download/checksum/install algorithms remain in use.
+
+Verification: Android main/module/instrumentation sources compile with UTF-8; Rust check passed before the final queue/status refinements. Final Rust manager tests are running; do not claim them passed. New interaction/recreation tests still need emulator execution. Third-party downloader update integration and its API-2 host dependency remain unfinished, so Task 42 is not complete or release-qualified. No release, household install or original music change was made.
 ## Current drafts and evidence
 
 - Task24: PR47, fix/shared-loudness, worktree shared-loudness, source48c367b.
