@@ -1,4 +1,6 @@
 //! Offline BS.1770 metadata and session-only gain. No sidecars are written here.
+#[path = "loudness_settings.rs"]
+pub mod settings;
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "playback")]

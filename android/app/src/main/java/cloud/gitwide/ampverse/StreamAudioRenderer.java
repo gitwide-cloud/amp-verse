@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class StreamAudioRenderer extends MediaCodecAudioRenderer {
   private static final String FRAME = "AMPVerseSessionGain";
   private final OwnedMediaAudioSink owned;
+  private final Context context;
   private MediaSource.MediaPeriodId inputPeriod;
   private StreamLoudness inputGain;
   private Format outputFormat;
@@ -25,6 +26,7 @@ final class StreamAudioRenderer extends MediaCodecAudioRenderer {
       boolean decoderFallback, Handler handler, AudioRendererEventListener listener, OwnedMediaAudioSink sink) {
     super(context, factory, selector, decoderFallback, handler, listener, sink);
     owned = sink;
+    this.context=context;
   }
 
   @Override protected DecoderReuseEvaluation onInputFormatChanged(FormatHolder holder)
@@ -37,7 +39,7 @@ final class StreamAudioRenderer extends MediaCodecAudioRenderer {
       if (period != null && !period.isAd() && timeline.getIndexOfPeriod(period.periodUid) >= 0) {
         Timeline.Period current = timeline.getPeriodByUid(period.periodUid, new Timeline.Period());
         MediaItem item = timeline.getWindow(current.windowIndex, new Timeline.Window()).mediaItem;
-        StreamLoudness measured = StreamLoudness.from(item, -14);
+        StreamLoudness measured = StreamLoudness.from(item, PlaybackLoudness.forItem(context,item));
         inputGain = new StreamLoudness(token, measured.mediaId, measured.gainDb);
       } else inputGain = new StreamLoudness(token, null);
     }

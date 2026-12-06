@@ -31,7 +31,7 @@ final class StreamLoudness {
       preparation = new JSONObject(item.mediaMetadata.extras == null ? "{}"
           : item.mediaMetadata.extras.getString("amp-preparation", "{}"));
     } catch (Exception invalid) { preparation = new JSONObject(); }
-    return from(source, preparation, target);
+    return from(source, preparation, PlaybackLoudness.target(item,target));
   }
 
   static StreamLoudness from(String source, JSONObject preparation, double target) {

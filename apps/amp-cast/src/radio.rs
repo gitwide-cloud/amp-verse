@@ -99,7 +99,7 @@ async fn decode(
     let normalization = amp_core::loudness::probe::prepare(
         &path,
         &preparation,
-        amp_core::loudness::DEFAULT_TARGET_LUFS,
+        amp_core::loudness::settings::load(&cast.root)?.target_lufs,
     )
     .await?;
     let temp = tempfile::NamedTempFile::new()

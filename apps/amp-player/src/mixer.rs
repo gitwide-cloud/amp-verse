@@ -2435,6 +2435,7 @@ impl Engine {
             hold_stem_filters,
         } = options;
         track.preparation.validate()?;
+        let loudness_target = amp_core::loudness::settings::load(root)?.target_lufs;
         let stem_knobs = runtime_stem_knobs(&track.preparation, original)?;
         let stem_mode = !original
             && self.controls.on_demand_stems[deck].load(Relaxed)
@@ -2504,8 +2505,7 @@ impl Engine {
             RingBuffer::<DeckFrame>::new(self.sample_rate as usize * if onnx { 16 } else { 4 });
         let rate = self.sample_rate;
         let prep = track.preparation.clone();
-        let prepared_gain =
-            amp_core::loudness::gain_db(&prep, amp_core::loudness::DEFAULT_TARGET_LUFS)?;
+        let prepared_gain = amp_core::loudness::gain_db(&prep, loudness_target)?;
         let inherited_gain = section
             .is_some()
             .then(|| get(&self.controls.auto_gain_db[deck]));
@@ -2544,7 +2544,7 @@ impl Engine {
                         tokio::select! {
                             biased;
                             _ = cancelled => Err("Song loudness preparation cancelled".to_string()),
-                            result = amp_core::loudness::probe::prepare(&path, &prep, amp_core::loudness::DEFAULT_TARGET_LUFS) => result,
+                            result = amp_core::loudness::probe::prepare(&path, &prep, loudness_target) => result,
                         }
                     })?;
                     if stopped.load(Relaxed) {

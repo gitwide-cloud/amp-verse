@@ -3711,7 +3711,7 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "anullsrc=r=44100:cl=stereo",
+                    "sine=frequency=440:sample_rate=44100",
                     "-t",
                     "12"
                 ])
