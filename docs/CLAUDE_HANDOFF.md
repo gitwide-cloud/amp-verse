@@ -441,3 +441,37 @@ original music, cues, playlists, install, merge or release changed. RC35 frozen.
 
 Task26 first local cards run:7passed/2failed/1ignored (Build/task25-policy/dj-faders-cards-tests.log); it compiled an earlier drawing snapshot. Exact8bfbeb0 Linux job146045220648/run47637892404:604passed/4failed/75ignored. Failures are narrow card width, private cue geometry, compact eighth-pad clip and secondary neutral reset. Retain both receipts. Current corrections use direct-size round Dislike, no duplicate clipped headphone control, focus-page header actions rather than a wrapped extra toolbar row, actual toolbar-height budget, and pointer secondary-down/release reset because Slider does not report dial-style secondary_clicked. Targeted final local run session23830 remains compiling; no corrected-source pass claimed. Task26 still draft. Base5b44c2e all5gates pass; no release/install.
 
+
+## Task28 — manual-mixing readouts (partial draft, 2026-12-06)
+
+New worktree V:/AMPVerse/Worktrees/manual-mix-info, branch fix/manual-mix-info,
+stacked on Task26fix140f6fd (unpublished local source commit eae3880 plus guard).
+Read-only module manual_mix_info.rs provides larger current-rate remaining time
+with last30s warning, effective BPM/key using the production shared sounding_key,
+directional key hints and BPM/% delta, beat phase milliseconds on reliable grids,
+bar/phrase counters ONLY with explicit anchors, and v2 current/next section energy.
+Whole-track energy remains separately labelled; no full energy-curve JSON parse,
+network, analysis, file I/O, preparation mutation or new playback command.
+Corrected card total-source-time conversion: mixer.remaining is wall-clock seconds,
+so multiply by the actual rate before adding to source position for seek/duration.
+
+Spec review caught that KeyLock bypasses during scratch/manual vinyl. A shared UI
+steady-clock guard now suppresses key/BPM/ETA/phase estimates during manual scratch
+or an active Scratch transition; real source-position counters/energy remain.
+Both read-only reviews clean after guard. This is not completed Task28: phase bar
+under waveforms, overview energy curve, waveform/grid/cue details and section/model
+items6–10 remain open. Final full app compilation, strict checks and1920x1080
+readability/screenshots remain pending. Two direct-source pure-math checks passed
+for directional keys, tempo deltas and wrapped signed phase; this does not qualify
+app integration. Other native tests are included but not yet executed.
+
+Task26 verification update: local final cards run8passed/2failed/1ignored;
+compact pad8 clipping and narrow-card width still failed in that compiled source.
+Private cue geometry now passed. Log dj-faders-cards-final-tests.log retained.
+Fix140f6fd is pushed and exact-source full workflow47639032245 pending;
+Androidbeta47639032244 passed. Component-only egui reset harness hit compiler
+launch error193 at unicode-general-category BEFORE executing tests, retained in
+Build/task25-policy/egui-fader-component-check.log, no unchanged rerun. Do not
+claim corrected-source fader/reset/layout acceptance before final CI results.
+
+RC35 frozen; no merge/release/household apps/music/cues/playlists changed.

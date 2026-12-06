@@ -113,7 +113,20 @@ pub fn section_energy(p: &Preparation, position: f64) -> Option<(f64, Option<f64
 }
 
 impl crate::Player {
+    fn steady_mix_clock(&self, deck: usize) -> bool {
+        !self.audio.as_ref().is_some_and(|audio| {
+            audio.controls.scratching[deck].load(std::sync::atomic::Ordering::Acquire)
+                || audio.fading()
+                    && self.pair().contains(&deck)
+                    && self.run.trick_decision.chosen
+                        == Some(crate::transition_styles::Style::Scratch)
+        })
+    }
+
     fn displayed_key(&self, deck: usize) -> i32 {
+        if !self.steady_mix_clock(deck) {
+            return 0;
+        }
         let key = self
             .loaded_track(deck)
             .and_then(|track| track.preparation.harmonic_key.as_deref())
@@ -142,7 +155,9 @@ impl crate::Player {
             format!("{}{}", (own - 1) % 12 + 1, if own > 12 { "B" } else { "A" })
         };
         let bpm = |d: usize| {
-            self.loaded_track(d)
+            self.steady_mix_clock(d)
+                .then(|| self.loaded_track(d))
+                .flatten()
                 .and_then(|track| track.preparation.bpm)
                 .map(|bpm| bpm * self.deck_rate(d))
                 .filter(|bpm| bpm.is_finite() && *bpm > 0.)
@@ -166,13 +181,18 @@ impl crate::Player {
     ) {
         use eframe::egui;
         let left = self
-            .audio
-            .as_ref()
-            .and_then(|audio| audio.remaining(deck))
-            .map(f64::from)
-            .or_else(|| {
-                source_duration.map(|duration| (duration - position).max(0.) / self.deck_rate(deck))
-            });
+            .steady_mix_clock(deck)
+            .then(|| {
+                self.audio
+                    .as_ref()
+                    .and_then(|audio| audio.remaining(deck))
+                    .map(f64::from)
+                    .or_else(|| {
+                        source_duration
+                            .map(|duration| (duration - position).max(0.) / self.deck_rate(deck))
+                    })
+            })
+            .flatten();
         let text = left
             .and_then(|left| remaining(left, 0.))
             .unwrap_or_else(|| "−—:—".into());
@@ -213,7 +233,9 @@ impl crate::Player {
                     .and_then(|(track, audio)| {
                         beat_info(&track.preparation, audio.source_position(other))
                     });
-            if amp_core::mix_schedule::timing_reliable(preparation)
+            if self.steady_mix_clock(deck)
+                && self.steady_mix_clock(other)
+                && amp_core::mix_schedule::timing_reliable(preparation)
                 && self.loaded_track(other).is_some_and(|track| {
                     amp_core::mix_schedule::timing_reliable(&track.preparation)
                 })
