@@ -438,3 +438,6 @@ and actual-neutral reset for EQ/stems/deck/headphones. Compilation must finish
 before claiming these tests passed. Final exact-source strict checks, Linux
 screenshots and mouse/keyboard/layout review still required. No household app,
 original music, cues, playlists, install, merge or release changed. RC35 frozen.
+
+Task26 first local cards run:7passed/2failed/1ignored (Build/task25-policy/dj-faders-cards-tests.log); it compiled an earlier drawing snapshot. Exact8bfbeb0 Linux job146045220648/run47637892404:604passed/4failed/75ignored. Failures are narrow card width, private cue geometry, compact eighth-pad clip and secondary neutral reset. Retain both receipts. Current corrections use direct-size round Dislike, no duplicate clipped headphone control, focus-page header actions rather than a wrapped extra toolbar row, actual toolbar-height budget, and pointer secondary-down/release reset because Slider does not report dial-style secondary_clicked. Targeted final local run session23830 remains compiling; no corrected-source pass claimed. Task26 still draft. Base5b44c2e all5gates pass; no release/install.
+

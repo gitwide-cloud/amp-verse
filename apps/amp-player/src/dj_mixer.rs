@@ -144,7 +144,13 @@ pub(super) fn fader(
     );
     let reset = ui.small_button("↺").on_hover_text(format!("Reset {label}"));
     if reset.clicked()
-        || response.secondary_clicked()
+        || response.hovered()
+            && ui.input(|input| {
+                input.pointer.button_down(egui::PointerButton::Secondary)
+                    || input
+                        .pointer
+                        .button_released(egui::PointerButton::Secondary)
+            })
         || response.double_clicked()
         || response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Home))
     {

@@ -142,19 +142,16 @@ impl Player {
         }
     }
     fn card_dislike_button(&mut self, ui: &mut egui::Ui, deck: usize) {
-        let dislike = ui
-            .add_enabled_ui(self.can_dislike_deck(deck), |ui| {
-                ui.add_sized(
-                    [32., 32.],
-                    egui::Button::new(
-                        egui::RichText::new("−")
-                            .size(22.)
-                            .color(ui.visuals().error_fg_color),
-                    )
-                    .corner_radius(255),
-                )
-            })
-            .inner;
+        let dislike = ui.add_enabled(
+            self.can_dislike_deck(deck),
+            egui::Button::new(
+                egui::RichText::new("−")
+                    .size(22.)
+                    .color(ui.visuals().error_fg_color),
+            )
+            .min_size(egui::vec2(32., 32.))
+            .corner_radius(255),
+        );
         dislike.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, dislike.enabled(), "Dislike")
         });
@@ -741,7 +738,7 @@ impl Player {
             }
         }
     }
-    fn card_fader_strip(&mut self, ui: &mut egui::Ui, d: usize) {
+    fn card_fader_strip(&mut self, ui: &mut egui::Ui, d: usize, compact: bool) {
         let mode_key = egui::Id::unique(("card-knob-mode-stems", d));
         let mut stems = ui
             .ctx()
@@ -753,7 +750,10 @@ impl Player {
             if ui.small_button("Stem settings").clicked() {
                 self.card_open_tools(ui.ctx(), d, 1);
             }
-            self.card_dislike_button(ui, d);
+            if !compact {
+                self.card_dislike_button(ui, d);
+                self.deck_headphones_button(ui, d);
+            }
             if stems && let Some(audio) = &self.audio {
                 let knobs = std::array::from_fn(|i| {
                     f32::from_bits(audio.controls.stem_knobs[d][i].load(Relaxed))
@@ -830,7 +830,6 @@ impl Player {
                     {
                         self.mixer_panel.apply(audio);
                     }
-                    self.deck_headphones_button(ui, d);
                 });
             });
         });
@@ -921,7 +920,7 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let focused_controls = height < 370. && inline_page != 4;
+                        let focused_controls = height < 480. && inline_page != 4;
                         let minimum_wheel = if short_controls { 140. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .clamp(minimum_wheel, 218.)
@@ -1098,6 +1097,8 @@ impl Player {
                             ui.horizontal(|ui| {
                                 ui.colored_label(accent(d), NAMES[d]);
                                 self.card_clear_button(ui, d);
+                                self.card_dislike_button(ui, d);
+                                self.deck_headphones_button(ui, d);
                                 ui.add(egui::Label::new(self.title(d)).truncate());
                             });
                         }
@@ -1116,7 +1117,7 @@ impl Player {
                             let mut page = ui
                                 .ctx()
                                 .data(|data| data.get_temp::<u8>(page_key))
-                                .unwrap_or(if height < 370. { 4 } else { 3 });
+                                .unwrap_or(if height < 480. { 4 } else { 3 });
                             let tools = ui.horizontal_wrapped(|ui| {
                                 for (label, tab) in [
                                     ("Deck", 4),
@@ -1149,9 +1150,12 @@ impl Player {
                                         });
                                     }
                                 }
-                                self.card_dislike_button(ui, d);
-                                self.deck_headphones_button(ui, d);
+                                if !focused_controls {
+                                    self.card_dislike_button(ui, d);
+                                    self.deck_headphones_button(ui, d);
+                                }
                             });
+                            let tools_height = tools.response.rect.height();
                             ui.ctx().data_mut(|data| data.insert_temp(page_key, page));
                             #[cfg(test)]
                             ui.ctx().data_mut(|data| {
@@ -1168,14 +1172,17 @@ impl Player {
                             let _ = tools;
                             // Use one layout snapshot for this frame; a tab click changes
                             // the next frame without briefly drawing new controls over the platter.
-                            let rendered_page = if height < 370. { inline_page } else { page };
+                            let rendered_page = if height < 480. { inline_page } else { page };
                             if rendered_page != 4 {
                                 egui::ScrollArea::vertical()
                                     .id_salt(("deck-inline-controls", d))
-                                    .max_height((available - 40.).max(80.))
+                                    .max_height(
+                                        (available - tools_height - ui.spacing().item_spacing.y)
+                                            .max(40.),
+                                    )
                                     .show(ui, |ui| {
                                         if rendered_page == 0 || rendered_page == 1 {
-                                            self.card_fader_strip(ui, d);
+                                            self.card_fader_strip(ui, d, true);
                                         } else {
                                             self.card_pad_bank(ui, d, true);
                                         }
@@ -1185,7 +1192,7 @@ impl Player {
                             egui::ScrollArea::vertical()
                                 .id_salt(("deck-faders", d))
                                 .max_height(available - 140.)
-                                .show(ui, |ui| self.card_fader_strip(ui, d));
+                                .show(ui, |ui| self.card_fader_strip(ui, d, false));
                             self.card_pad_bank(ui, d, false);
                         }
                     });
