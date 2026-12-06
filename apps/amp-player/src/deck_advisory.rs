@@ -18,7 +18,16 @@ enum ReviewState {
     Idle,
     Saving,
     Completed(Box<Completion>),
-    BatchCompleted(Vec<Completion>),
+    Batch(BatchProgress),
+}
+struct BatchProgress {
+    indices: std::collections::HashMap<PathBuf, usize>,
+    receiver: std::sync::mpsc::Receiver<Completion>,
+    total: usize,
+    processed: usize,
+    failures: usize,
+    first_error: Option<String>,
+    transition_warning: Option<String>,
 }
 type Shared = Arc<Mutex<ReviewState>>;
 fn state(ctx: &egui::Context) -> Shared {
@@ -194,42 +203,59 @@ impl Player {
         if !matches!(*state, ReviewState::Idle) {
             return Err("A content marking is already being saved".into());
         }
-        *state = ReviewState::Saving;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+        let multiple = tracks.len() > 1;
+        *state = if multiple {
+            ReviewState::Batch(BatchProgress {
+                indices: self.library.as_ref().map_or_else(
+                    std::collections::HashMap::new,
+                    |library| {
+                        library
+                            .tracks
+                            .iter()
+                            .enumerate()
+                            .map(|(i, track)| (track.path.clone(), i))
+                            .collect()
+                    },
+                ),
+                receiver,
+                total: tracks.len(),
+                processed: 0,
+                failures: 0,
+                first_error: None,
+                transition_warning: None,
+            })
+        } else {
+            ReviewState::Saving
+        };
         drop(state);
         let library_generation = self.library_generation;
         let intents = std::array::from_fn(|deck| self.remote_intent_token(deck));
         let completion = shared.clone();
+        let live_path = self
+            .loaded_track(self.active_deck())
+            .map(|track| track.path.clone());
         let repaint = ctx.clone();
         let started = std::thread::Builder::new()
             .name("advisory-review".into())
             .spawn(move || {
-                let mut results: Vec<_> = tracks
-                    .into_iter()
-                    .map(|track| {
-                        let result = if track.preparation.source_sha256.is_none() {
-                            Err("Analyse this song before marking it, so its audio identity can be verified".into())
-                        } else {
-                            content_advisory::review(&root, &root.join(&track.path), &track.preparation, value)
-                                .map(|saved| advisory_baseline(&saved))
-                        };
-                        Completion {
-                            root: root.clone(),
-                            path: track.path,
-                            library_generation,
-                            intents: intents.clone(),
-                            result,
-                        }
-                    })
-                    .collect();
-                if let Ok(mut state) = completion.lock() {
-                    *state = if results.len() == 1
-                        && let Some(item) = results.pop()
-                    {
-                        ReviewState::Completed(Box::new(item))
+                let mut tracks = tracks;
+                tracks.sort_by_key(|track| live_path.as_ref() != Some(&track.path));
+                for track in tracks {
+                    let result = if track.preparation.source_sha256.is_none() {
+                        Err("Analyse this song before marking it, so its audio identity can be verified".into())
                     } else {
-                        ReviewState::BatchCompleted(results)
+                        content_advisory::review(&root, &root.join(&track.path), &track.preparation, value).map(|saved| advisory_baseline(&saved))
                     };
+                    let item = Completion { root: root.clone(), path: track.path, library_generation, intents: intents.clone(), result };
+                    if multiple {
+                        if sender.send(item).is_err() { return; }
+                    } else if let Ok(mut state) = completion.lock() {
+                        *state = ReviewState::Completed(Box::new(item));
+                    }
+                    repaint.request_repaint();
                 }
+                drop(sender);
                 repaint.request_repaint();
             });
         match started {
@@ -287,30 +313,43 @@ impl Player {
             let Ok(mut state) = shared.lock() else {
                 return;
             };
-            if !matches!(
-                *state,
-                ReviewState::Completed(_) | ReviewState::BatchCompleted(_)
-            ) {
+            if !matches!(*state, ReviewState::Completed(_) | ReviewState::Batch(_)) {
                 return;
             }
             std::mem::take(&mut *state)
         };
         match completed {
-            ReviewState::Completed(completed) => self.apply_advisory_completion(*completed),
-            ReviewState::BatchCompleted(completed) => {
-                let total = completed.len();
-                let failures = completed.iter().filter(|c| c.result.is_err()).count();
-                let first_error = completed
-                    .iter()
-                    .find_map(|c| c.result.as_ref().err().cloned());
-                // One catalogue pass, not one whole-library scan per reviewed song.
-                let by_path: std::collections::HashMap<_, _> =
-                    completed.iter().map(|item| (&item.path, item)).collect();
+            ReviewState::Completed(completed) => self.apply_advisory_completion(*completed, true),
+            ReviewState::Batch(mut progress) => {
+                let mut completed = Vec::with_capacity(16);
+                let mut disconnected = false;
+                for _ in 0..16 {
+                    match progress.receiver.try_recv() {
+                        Ok(item) => completed.push(item),
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
+                    }
+                }
+                let drained_budget = completed.len() == 16;
+                progress.processed += completed.len();
+                for item in &completed {
+                    if let Err(error) = &item.result {
+                        progress.failures += 1;
+                        progress.first_error.get_or_insert_with(|| error.clone());
+                    }
+                }
+                // The lookup is captured once for this library generation. Never
+                // traverse the whole catalogue on ordinary playback repaints.
                 if let Some(library) = &mut self.library {
-                    for track in &mut library.tracks {
-                        if let Some(item) = by_path.get(&track.path)
-                            && item.root == self.root
+                    for item in &completed {
+                        if item.root == self.root
                             && item.library_generation == self.library_generation
+                            && let Some(index) = progress.indices.get(&item.path)
+                            && let Some(track) = library.tracks.get_mut(*index)
+                            && track.path == item.path
                             && let Ok(saved) = &item.result
                             && track.preparation.source_sha256 == saved.source_sha256
                         {
@@ -318,7 +357,6 @@ impl Player {
                         }
                     }
                 }
-                let mut transition_warning = None;
                 for item in completed {
                     if self
                         .loaded_snapshot
@@ -326,25 +364,46 @@ impl Player {
                         .flatten()
                         .any(|track| track.path == item.path)
                     {
-                        self.apply_advisory_completion(item);
+                        self.apply_advisory_completion(item, false);
                         if self.status.contains("next mix needs attention") {
-                            transition_warning = Some(self.status.clone());
+                            progress.transition_warning = Some(self.status.clone());
                         }
                     }
                 }
+                let done = progress.processed == progress.total || disconnected;
                 self.status = format!(
-                    "Content markings: {} saved, {failures} not saved{}",
-                    total - failures,
-                    first_error.map_or(String::new(), |e| format!(" · {e}"))
+                    "Content markings: {} saved, {} not saved · {} of {} processed{}",
+                    progress.processed - progress.failures,
+                    progress.failures,
+                    progress.processed,
+                    progress.total,
+                    progress
+                        .first_error
+                        .as_ref()
+                        .map_or(String::new(), |e| format!(" · {e}"))
                 );
-                if let Some(warning) = transition_warning {
+                if disconnected && progress.processed != progress.total {
+                    self.status.push_str(
+                        " · Worker stopped before finishing; remaining songs were not marked",
+                    );
+                }
+                if let Some(warning) = &progress.transition_warning {
                     self.status.push_str(&format!(" · {warning}"));
+                }
+                if !done {
+                    // An event wakes the next frame; no timer or recurring status request.
+                    if drained_budget {
+                        ctx.request_repaint();
+                    }
+                    if let Ok(mut state) = shared.lock() {
+                        *state = ReviewState::Batch(progress);
+                    }
                 }
             }
             _ => {}
         }
     }
-    fn apply_advisory_completion(&mut self, completed: Completion) {
+    fn apply_advisory_completion(&mut self, completed: Completion, update_catalog: bool) {
         let Completion {
             root,
             path,
@@ -372,7 +431,8 @@ impl Player {
                                 && track.preparation.source_sha256 == saved.source_sha256
                         })
                 });
-        if root == self.root
+        if update_catalog
+            && root == self.root
             && library_generation == self.library_generation
             && (saved.source_sha256.is_some() || unchanged_loaded_source)
             && let Some(library) = &mut self.library
@@ -423,6 +483,45 @@ impl Player {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn batch_progress_is_event_driven_and_keeps_the_job_busy_until_done() {
+        let mut player = Player::default();
+        let ctx = egui::Context::default();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+        let completion = |path: &str| Completion {
+            root: PathBuf::new(),
+            path: path.into(),
+            library_generation: 0,
+            intents: std::array::from_fn(|deck| player.remote_intent_token(deck)),
+            result: Err("Source changed".into()),
+        };
+        sender.send(completion("one.mp3")).unwrap();
+        let second = completion("two.mp3");
+        *state(&ctx).lock().unwrap() = ReviewState::Batch(BatchProgress {
+            indices: std::collections::HashMap::new(),
+            receiver,
+            total: 2,
+            processed: 0,
+            failures: 0,
+            first_error: None,
+            transition_warning: Some("next mix needs attention: no eligible song".into()),
+        });
+        player.apply_advisory_review(&ctx);
+        assert!(matches!(
+            *state(&ctx).lock().unwrap(),
+            ReviewState::Batch(_)
+        ));
+        assert!(player.status.contains("1 of 2 processed"));
+        assert!(player.status.contains("next mix needs attention"));
+        sender.send(second).unwrap();
+        drop(sender);
+        player.apply_advisory_review(&ctx);
+        assert!(matches!(*state(&ctx).lock().unwrap(), ReviewState::Idle));
+        assert!(player.status.contains("0 saved, 2 not saved"));
+        assert!(player.status.contains("next mix needs attention"));
+        assert!(player.audio.is_none());
+    }
+
+    #[test]
     fn library_batch_updates_only_verified_songs_and_preserves_audio_and_cues() {
         let root = tempfile::tempdir().unwrap();
         for name in ["one.mp3", "two.mp3", "unanalysed.mp3"] {
@@ -448,7 +547,8 @@ mod tests {
         let ctx = egui::Context::default();
         player.mark_library_content(&ctx, vec![0, 1, 2], Classification::Explicit);
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while matches!(*state(&ctx).lock().unwrap(), ReviewState::Saving) {
+        while !matches!(*state(&ctx).lock().unwrap(), ReviewState::Idle) {
+            player.apply_advisory_review(&ctx);
             assert!(
                 std::time::Instant::now() < deadline,
                 "review worker did not complete"
