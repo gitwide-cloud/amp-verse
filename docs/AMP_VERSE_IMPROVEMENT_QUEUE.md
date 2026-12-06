@@ -49,7 +49,9 @@ share one license.
 Deferred integrations: Navidrome/Subsonic API, Music Assistant,
 Audiobookshelf, WhisperX unless speaker labels are needed, Mixxx controller
 mappings, new plugin hosting and streaming-service integrations. This does
-not remove existing third-party add-on support.
+not remove existing third-party add-on support. Task41 is the explicit
+exception for playlist metadata import; audio streaming-service integration
+remains deferred.
 
 Build order (owner priority):
 A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
@@ -59,7 +61,7 @@ A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
 0. **Task 0 — split the giant files.** After Task 6 finishes and before
    Tasks 7–10, because Tasks 9–10 work inside these files.
 1. **Engines** — Part 2 (Tasks 6–10), then Task 27 (DJ tricks).
-2. **Library and playlists rebuild** — Part B (Tasks 31–40), in order.
+2. **Library and playlists rebuild** — Part B (Tasks 31–41), in order.
    Task 31 (permanent song IDs) is the foundation for everything after it.
 3. **LAN library and remote playing** — Part 4 (Tasks 17–21).
 4. **Reliability** — Task 16, before relying on long unattended runs.
@@ -191,6 +193,8 @@ optional analysis add-on, using the existing add-on architecture.
 Owner detail (2026-12-06): prefer native whisper.cpp (C/C++, no Python
 runtime), with word timestamps, and reuse the same optional worker for the
 Transcribe page. Defer WhisperX unless speaker labels are later required.
+When a prepared vocal stem is available, use it for the optional timestamped
+transcription proposal; do not require separation or run a new model silently.
 Task 40's lyrics evidence can also feed these review proposals; neither a
 missing transcript nor a no-match profanity scan proves Clean.
 
@@ -1094,7 +1098,7 @@ finds no remaining download code paths (docs/history mentions are fine).
 
 ---
 
-# Part B — Library and playlists rebuild (Tasks 31–40)
+# Part B — Library and playlists rebuild (Tasks 31–41)
 
 Owner design sessions, 2026-12-05. Build in this order; each task is its own
 draft PR. Protect audio files, cues, preparation and playlist membership in
@@ -1539,6 +1543,89 @@ cache offline; an explicit lyric produces a proposal with its text position
 (and only supported timing); the Genius button builds a 25-song list that
 respects Clean only. Ambiguous/missing lyrics remain visible, manual choices
 win, and cancelling lookup/recommendation leaves library data unchanged.
+
+---
+
+## Task 41 — Import a streaming playlist by link and match it to the library
+
+Owner request (2026-12-06): paste a link to a Spotify / YouTube Music / other
+playlist, import its **track list only**, match it to the library, and show
+missing songs in red. Never downloads audio from streaming services.
+
+**Sources:**
+- **Spotify** — official Web API, owner logs in once (stored in the existing
+  secret store). Read title, artists, album, duration and **ISRC**. Some
+  Spotify-owned/algorithmic playlists may be unavailable to new apps; say so
+  clearly instead of failing silently.
+- **YouTube / YouTube Music** — YouTube Data API (API key) for public
+  playlists; owner's Google login for private ones. Clean messy titles
+  ("Artist - Song (Official Video)", "Lyrics", "HD") before matching.
+- **Manual import alternative** — explicitly choose to paste a text list, or import CSV / M3U8 (e.g. from
+  Exportify or TuneMyMusic; M3U8 also in Task 39).
+- Other services (Apple Music, TIDAL, Deezer, SoundCloud) later, behind the
+  same importer interface.
+
+**Matching (in order):**
+1. ISRC when both sides have it.
+2. Normalized artist + title (case, "feat.", "(Official Video)",
+   "Remastered", punctuation), featured artists counted.
+3. Duration within a few seconds to confirm.
+4. Version-aware (Clean/Explicit/Radio Edit/Extended/Remix): if only another
+   version is owned → **amber "other version owned"**, not missing.
+5. Low-confidence fuzzy matches → **amber "please confirm"**.
+Use permanent song IDs (Task 31) for the result.
+
+**Result screen:**
+- Tracks in playlist order: **green = matched**, **amber = other version /
+  confirm**, **red = missing**. Counts at the top.
+- Click a row to change the match (library search) or mark "skip".
+- **Save as an AMP playlist**; missing songs stay as red placeholders so the
+  order is kept. Can also be used as a smart playlist source (Task 34).
+- **Export missing** songs as text/CSV (e.g. for the owner's separate
+  downloader add-on).
+- **Auto re-check:** when new songs arrive through the Inbox (Task 21), red
+  placeholders that now match turn green and fill their spot.
+- Keep the source link; **Update from source** shows added/removed tracks
+  for review before applying (same review pattern as Task 34).
+
+**Rules:** nothing in the library changes except the new playlist; API
+calls rate-limited and cached; credentials never logged.
+
+**Acceptance:** a public YouTube playlist and a Spotify playlist import with
+correct green/amber/red states on a test library; saving keeps order with
+placeholders; adding a missing file to the Inbox turns its row green in the
+saved playlist; export lists exactly the red tracks.
+
+**Integration and acceptance details:** this is a queued requirement, not an
+implemented or verified API integration. Schedule after Tasks31–40; reuse
+Task31 permanent identities, Task32 shared Library, Task34 source/snapshot
+review, Task37 review/undo, Task39 playlist parsers and Task21 Inbox events.
+Verify current official API access, fields, scopes and terms before building
+each provider. An unavailable or restricted playlist must produce a clear
+error; never silently switch providers, scrape it or start another import.
+Text/CSV/M3U8 is a user-selected alternative, not an automatic fallback.
+
+Preserve recording/version distinctions while cleaning display noise:
+Clean/Explicit, radio/extended edits, remixes, remasters and featured artists
+must not be silently collapsed into an exact match. ISRC and duration are
+evidence, not permission to accept a contradictory version. Missing or
+ambiguous identity remains visible. Keep duplicate occurrences and source
+order, and distinguish a skipped row from a missing song.
+
+Library arrival events may resolve an unambiguous missing placeholder without
+polling; ambiguous matches still need confirmation. Do not replace a manual
+match/skip or change another playlist. Source refresh is explicit and shows
+adds/removals/reorders before adoption, retaining reviewed matches where
+valid. Preview/cancel must leave existing library data untouched. Store only
+provider metadata and references; this task creates no audio downloader.
+
+Test duplicate entries, unsupported/private/restricted links, expired access,
+rate limits, Unicode/featured artists, contradictory edits/ISRCs, uncertain
+fuzzy matches, cancellation, ordered placeholder save/reopen and manual undo.
+Verify that an Inbox arrival resolves only eligible missing rows, and that
+export includes exactly the missing rows. Qualify official provider calls
+with permitted credentials separately from deterministic matching fixtures.
+
 
 ---
 

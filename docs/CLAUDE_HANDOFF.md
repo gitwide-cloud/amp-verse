@@ -384,3 +384,23 @@ in-place Sampler/Cue bank switch. These are queued requirements, not shipped UI.
 
 Corrected fixture qualification: complete Android production/module/instrumentation javac passed;78 host contracts passed3.835s. Logs Build/task25-policy/dislike-schema-fixture-{compile,tests}.log. This does not substitute for the pending emulator publication scenario.
 
+
+### Owner queue addition — 2026-12-06
+
+Attachment422b743f-db0c-4afc-8d27-0c7538d4f511 adds Task41: streaming playlist
+metadata-only import via official providers or explicit text/CSV/M3U8 import;
+recording/version-aware matches, ordered missing placeholders, reviewed source
+refresh, missing export and Inbox-event rechecks. Master queue now covers31–41.
+Existing Lab/DJ faders, review protections, draft priority and RC35 freeze are
+retained. API details remain requirements to verify before implementation;
+no provider/audio integration is claimed complete. Prepared-vocal-stem input
+for optional whisper proposals is also recorded under Task25.
+
+Task25 desktop matching/Unknown-count regression passed on Windows (1test,
+684filtered;0.26s;12m30s build), log Build/task25-policy/content-count-test.log.
+Strict all-target amp-player Clippy is pending in content-count-clippy.log.
+Android exact3edffb0 cardUI run47634115109/job146033139961 now succeeds,
+qualifying the schema5 Dislike fixture correction. Beta47634115173,
+nativeaudio47634115187 and engines47634115147 succeeded too. Full platform
+run47634115275 remains pending at this checkpoint. No household installation,
+release, original audio, tags, cues or playlists changed.
