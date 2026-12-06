@@ -196,7 +196,7 @@ impl crate::Player {
             let x = rect.center().x + half * (ms / (beat_ms * 0.5)).clamp(-1., 1.) as f32;
             painter.circle_filled(egui::pos2(x, y), 3., crate::skin::CYAN);
         }
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         response.on_hover_text("Center = beats aligned. Positive means the B-side beat is ahead; negative means behind. This compares beats, not musical phrases. Unknown during scratching or without reliable grids.");
     }
     pub(super) fn manual_mix_key_tempo(&self, ui: &mut eframe::egui::Ui, deck: usize) {
