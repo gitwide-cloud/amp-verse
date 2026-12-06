@@ -53,7 +53,7 @@ public class LibrarySyncCardsDeviceTest {
                 OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>();subscribers.add(queue);try{while(true){JSONObject update=queue.take();if(!update.has("version"))break;out.write(("event: changed\ndata: "+update+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();}}finally{subscribers.remove(queue);}return;
             }
             else if(path.equals("/api/status"))body=status();
-            else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",4).put("smart_revision","smart-r1").put("documents",documents());
+            else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",5).put("smart_revision","smart-r1").put("documents",documents());
             else if(path.equals("/api/sync/v1/playlist-operations")){
                 assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
                 int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture operation size");StringBuilder encoded=new StringBuilder();for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}

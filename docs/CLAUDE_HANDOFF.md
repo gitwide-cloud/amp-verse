@@ -358,3 +358,29 @@ Added the owner's two-image request under Task14 without moving the current engi
 Replaced the two independent client schema ceilings with one MAX_SMART_DOCUMENT_VERSION used by both document and container checks, removing the drift that caused version5 rejection. Focused production compilation and all78 host contracts pass13.380s (Build/task25-policy/schema-five-constant-{compile,tests}.log); the future-version6 rejection checks remain intact.
 
 Queued the latest deck-controller screenshot request under Task26: mixer-style vertical EQ/stem/deck-volume/private-headphone faders, name/live value above each, round accessible Dislike preserving its action, and hot-cue rows1–4/5–8. Sampler/Cue switches the active bank in the same panel while retaining both banks, assignments, loops and saved cues; mode changes do not trigger sound. Main jog controls and compact quick-track workflow stay intact. This is queued UI specification, not an implemented controller redesign. Lab sliders are already queued under Task14 (26928b0). The owner's new Task40/reference/import additions remain in the master; source-only/frozen release rules unchanged.
+
+### 2026-12-06 exact-source Android follow-up
+
+Pushed source dc76f4cc829731c9cd6071973ba93a399faf2cca: Android beta,
+Rust engine and native audio workflows passed. Card UI run47632600550,
+job146028338941 executed64tests with one failure: streamed Dislike publication.
+The actual owned/legacy streamed MP3 continuity, Mark/Cancel/stale/deferred
+receipt, partial-refresh protection and conditional SQLite publication cases
+passed. Full Windows/Linux workflow47632600631 remains in progress.
+
+The remaining fixture advertised max_smart_document_version4 while publishing
+and editing a version5 AvoidExplicit playlist. The client correctly withheld an
+unsupported server operation. Corrected that fixture advertisement to5; no
+production validation relaxation, retries, wait inflation or skipped tests.
+Exact corrected instrumentation execution is still pending.
+
+Desktop Unknown counts now share the existing eligible-song pass; title hints
+are not treated as known Clean. Source reviewed, targeted native unit compiling
+under Build/task25-policy/content-count-test.log; do not count it passed yet.
+
+Owner's Lab and DJ vertical-fader/pad requests are saved under Tasks14/26 in the
+master queue. DJ requires round Dislike, eight hot cues in rows1–4/5–8 and an
+in-place Sampler/Cue bank switch. These are queued requirements, not shipped UI.
+
+Corrected fixture qualification: complete Android production/module/instrumentation javac passed;78 host contracts passed3.835s. Logs Build/task25-policy/dislike-schema-fixture-{compile,tests}.log. This does not substitute for the pending emulator publication scenario.
+
