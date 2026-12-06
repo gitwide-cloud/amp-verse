@@ -47,10 +47,14 @@ final class OwnedMasterLimiter {
   long heavilyLimitedFrames() { return published.heavy; }
   float maximumReductionDb() { return published.maximumDb; }
 
-  void render(float[] samples, short[] output, int frames) {
-    boolean unchanged = primed;
-    for (int i = 0; i < LOOKAHEAD * 2 && unchanged; i++)
-      unchanged = samples[i] == preview[i];
+  void render(float[] samples, short[] output, int frames, boolean continuousSources) {
+    // Ordinary gain changes travel through the existing five-millisecond FIFO.
+    // Never repair them by holding one old sample across a continuing waveform.
+    boolean unchanged = primed && continuousSources;
+    if (!unchanged) {
+      unchanged = primed;
+      for (int i = 0; i < LOOKAHEAD * 2 && unchanged; i++) unchanged = samples[i] == preview[i];
+    }
     if (!unchanged) {
       if (primed) { declickAt = 0; fromLeft = lastLeft; fromRight = lastRight; }
       // Discard invalidated preview on seek/clear/pause/owner changes. Only the
@@ -75,7 +79,9 @@ final class OwnedMasterLimiter {
       lastLeft = left; lastRight = right;
       output[i * 2] = quantize(left);
       output[i * 2 + 1] = quantize(right);
-      if (samples[i * 2] != 0 || samples[i * 2 + 1] != 0) {
+      // Count the delayed audio actually emitted, including a gain change's
+      // retained tail; current input may already be muted or belong to silence.
+      if (left != 0 || right != 0) {
         float gain = limiter.currentGain();
         if (gain < .999f) limitedFrames++;
         if (gain < .5011872f) heavilyLimitedFrames++;

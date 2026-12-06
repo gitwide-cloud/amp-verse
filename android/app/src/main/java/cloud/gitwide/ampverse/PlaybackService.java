@@ -58,6 +58,8 @@ public final class PlaybackService extends MediaSessionService {
     private static volatile PlaybackService instance;
     private DjEngine dj;
     private volatile OwnedAudioOutput ownedOutput;
+    private LoudnessProbeQueue loudnessProbes;
+    StationMediaSourceFactory playbackSources(){return new StationMediaSourceFactory(this,loudnessProbes);}
     private volatile PhoneMasterBroadcast phoneBroadcast;
     private PhoneAudioStream phoneAudioStream;
     private Runnable receiverReady;
@@ -209,9 +211,10 @@ public final class PlaybackService extends MediaSessionService {
         instance=this;
         // Candidate cutover stays off until sampler, scratch and handset acceptance pass.
         if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))ownedOutput=new OwnedAudioOutput();
+        if(ownedOutput!=null)loudnessProbes=new LoudnessProbeQueue(this);
         settings=getSharedPreferences("settings",MODE_PRIVATE);AudioDsp.load(settings);settings.registerOnSharedPreferenceChangeListener(changed);
         ExoPlayer player = new ExoPlayer.Builder(this,renderers(this,true))
-            .setMediaSourceFactory(new StationMediaSourceFactory(this))
+            .setMediaSourceFactory(playbackSources())
             .setBandwidthMeter(new androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(220000).build())
             .setTrackSelector(new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,new androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(2500,1500,2500,.7f)))
             .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1500,6000,1000,1500).setPrioritizeTimeOverSizeThresholds(true).build()).build();
@@ -340,6 +343,7 @@ public final class PlaybackService extends MediaSessionService {
         phoneRemoteVersion++;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
         instance=null;
         if(dj!=null){dj.close(this);dj=null;}
+        if(loudnessProbes!=null){loudnessProbes.close();loudnessProbes=null;}
         if(settings!=null)settings.unregisterOnSharedPreferenceChangeListener(changed);
         if (session != null) { session.getPlayer().release(); session.release(); }
         if(ownedOutput!=null){ownedOutput.close();ownedOutput=null;}

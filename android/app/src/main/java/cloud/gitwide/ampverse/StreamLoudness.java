@@ -6,6 +6,8 @@ import org.json.JSONObject;
 
 /** Immutable, session-only measurement snapshot. Never writes preparation or invents LUFS. */
 final class StreamLoudness {
+  static final String PROBE_EXTRA="amp-session-probe-lufs";
+  static final String LOCAL_TARGET_EXTRA="amp-session-local-target";
   final String source,mediaId;
   final Double gainDb;
   final float linear;
@@ -31,7 +33,17 @@ final class StreamLoudness {
       preparation = new JSONObject(item.mediaMetadata.extras == null ? "{}"
           : item.mediaMetadata.extras.getString("amp-preparation", "{}"));
     } catch (Exception invalid) { preparation = new JSONObject(); }
-    return from(source, preparation, PlaybackLoudness.target(item,target));
+    double selected=PlaybackLoudness.target(item,target);
+    StreamLoudness saved=from(source,preparation,selected);
+    if(saved.gainDb!=null)return saved;
+    if(preparation.has("mix_loudness")||preparation.has("loudness"))return saved;
+    if(item.mediaMetadata.extras!=null&&item.mediaMetadata.extras.containsKey(PROBE_EXTRA)){
+      Object value=item.mediaMetadata.extras.get(PROBE_EXTRA);
+      if(!(value instanceof Number)||!Double.isFinite(((Number)value).doubleValue()))
+        throw new IllegalArgumentException("Invalid session loudness measurement");
+      return new StreamLoudness(source,Math.max(-12,Math.min(9,selected-((Number)value).doubleValue())));
+    }
+    return saved;
   }
 
   static StreamLoudness from(String source, JSONObject preparation, double target) {
