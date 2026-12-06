@@ -15,6 +15,38 @@ import org.junit.runner.RunWith;
 /** Actual extractor/codec, generated cache audio only; no household music/output. */
 @RunWith(AndroidJUnit4.class)
 public final class LoudnessProbeDeviceTest {
+  @Test public void malformedSavedLoudnessFailsWithoutSubstitution()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();LoudnessProbeQueue queue=new LoudnessProbeQueue(context);
+    HandlerThread thread=new HandlerThread("LoudnessInvalidFixture");thread.start();Handler handler=new Handler(thread.getLooper());
+    CountDownLatch finished=new CountDownLatch(1);AtomicReference<Throwable> failure=new AtomicReference<>();
+    try{
+      handler.post(()->{
+        androidx.media3.exoplayer.source.MediaSource source=null;
+        androidx.media3.exoplayer.source.MediaSource.MediaSourceCaller caller=(selected,timeline)->failure.set(new AssertionError("Invalid preparation exposed a playback timeline"));
+        try{
+          Bundle extras=new Bundle();extras.putString("amp-preparation","{\"loudness\":{}}");
+          MediaItem item=MediaItem.fromUri("file:///missing-fixture.wav").buildUpon()
+              .setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setExtras(extras).build()).build();
+          source=new StationMediaSourceFactory(context,queue).createMediaSource(item);
+          source.prepareSource(caller,null,androidx.media3.exoplayer.analytics.PlayerId.UNSET);
+          assertThrows(IOException.class,source::maybeThrowSourceInfoRefreshError);
+        }catch(Throwable invalid){failure.set(invalid);}
+        finally{if(source!=null)source.releaseSource(caller);finished.countDown();}
+      });
+      assertTrue(finished.await(3,TimeUnit.SECONDS));assertNull(failure.get());
+    }finally{queue.close();thread.quitSafely();thread.join(3000);}
+  }
+  @Test public void reusedLocalTargetIsNotServerAuthority(){
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();LoudnessProbeQueue queue=new LoudnessProbeQueue(context);
+    try{
+      MediaItem server=PlaybackLoudness.withTarget(MediaItem.fromUri("file:///fixture.wav"),-18);
+      Bundle extras=new Bundle(server.mediaMetadata.extras);extras.putBoolean(StreamLoudness.LOCAL_TARGET_EXTRA,true);extras.putDouble(StreamLoudness.PROBE_EXTRA,-20);
+      MediaItem local=server.buildUpon().setMediaMetadata(server.mediaMetadata.buildUpon().setExtras(extras).build()).build();
+      MediaItem reset=new LoudnessMediaSource(context,queue,local).getMediaItem();
+      assertEquals(-22,PlaybackLoudness.target(reset,-22),0);assertFalse(reset.mediaMetadata.extras.containsKey(StreamLoudness.PROBE_EXTRA));
+      assertEquals(-18,PlaybackLoudness.target(new LoudnessMediaSource(context,queue,server).getMediaItem(),-22),0);
+    }finally{queue.close();}
+  }
   private static void little(DataOutputStream out,int value,int bytes)throws IOException{for(int i=0;i<bytes;i++)out.writeByte(value>>>(i*8));}
   private static File wave(Context context)throws IOException{
     File file=File.createTempFile("loudness-probe-",".wav",context.getCacheDir());
@@ -34,6 +66,36 @@ public final class LoudnessProbeDeviceTest {
       assertTrue("Probe callback deadline",finished.await(12,TimeUnit.SECONDS));assertNull(failure.get());assertNotNull(result.get());assertEquals(-15.05,result.get(),.15);
     }finally{
       CountDownLatch closed=new CountDownLatch(1);handler.post(()->{if(job.get()!=null)job.get().cancel();closed.countDown();});closed.await(3,TimeUnit.SECONDS);thread.quitSafely();thread.join(3000);file.delete();
+    }
+  }
+  @Test public void sourceTimelinePublishesOnlyItsMeasuredTarget()throws Exception{
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File file=wave(context);
+    HandlerThread thread=new HandlerThread("LoudnessSourceFixture");thread.start();Handler handler=new Handler(thread.getLooper());
+    LoudnessProbeQueue queue=new LoudnessProbeQueue(context);
+    CountDownLatch finished=new CountDownLatch(1);AtomicReference<MediaItem> result=new AtomicReference<>();
+    AtomicReference<androidx.media3.exoplayer.source.MediaSource> source=new AtomicReference<>();AtomicReference<Throwable> failure=new AtomicReference<>();
+    androidx.media3.exoplayer.source.MediaSource.MediaSourceCaller caller=(selected,timeline)->{
+      if(!timeline.isEmpty()){
+        MediaItem measured=timeline.getWindow(0,new androidx.media3.common.Timeline.Window()).mediaItem;
+        if(measured.mediaMetadata.extras!=null&&measured.mediaMetadata.extras.containsKey(StreamLoudness.PROBE_EXTRA)){
+          result.set(measured);finished.countDown();
+        }
+      }
+    };
+    try{
+      handler.post(()->{
+        try{
+          MediaItem item=PlaybackLoudness.withTarget(MediaItem.fromUri(android.net.Uri.fromFile(file)),-18);
+          androidx.media3.exoplayer.source.MediaSource next=new StationMediaSourceFactory(context,queue).createMediaSource(item);source.set(next);
+          next.prepareSource(caller,null,androidx.media3.exoplayer.analytics.PlayerId.UNSET);
+        }catch(Throwable invalid){failure.set(invalid);finished.countDown();}
+      });
+      assertTrue("Measured source timeline deadline",finished.await(12,TimeUnit.SECONDS));assertNull(failure.get());
+      assertNotNull(result.get());assertEquals(-18,PlaybackLoudness.target(result.get(),-14),0);
+      StreamLoudness gain=StreamLoudness.from(result.get(),-14);assertNotNull(gain.gainDb);assertEquals(-2.95,gain.gainDb,.15);
+    }finally{
+      CountDownLatch closed=new CountDownLatch(1);handler.post(()->{if(source.get()!=null)source.get().releaseSource(caller);closed.countDown();});closed.await(3,TimeUnit.SECONDS);
+      queue.close();thread.quitSafely();thread.join(3000);file.delete();
     }
   }
 }

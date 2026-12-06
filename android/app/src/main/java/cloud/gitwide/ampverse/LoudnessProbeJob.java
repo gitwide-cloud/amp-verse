@@ -53,7 +53,7 @@ final class LoudnessProbeJob {
         }
         @Override public void onPlayerError(PlaybackException error){if(ranges==null)finish(null,"Song loudness duration could not be read: "+error.getErrorCodeName());}
       });
-      player.setMediaItem(item);player.prepare();
+      player.setMediaItem(item.buildUpon().setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET).build());player.prepare();
     }catch(RuntimeException invalid){finish(null,"Song loudness preparation failed: "+invalid.getClass().getSimpleName());}
   }
   static ArrayList<long[]> plan(long durationMs,double cueIn,Double cueOut){
