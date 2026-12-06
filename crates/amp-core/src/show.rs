@@ -143,13 +143,26 @@ impl SmartPlaylist {
     pub fn allows_content(&self, track: &Track) -> bool {
         self.filters
             .iter()
-            .filter(|filter| filter.field() == crate::smart_filters::Field::Clean)
+            .filter(|filter| {
+                matches!(
+                    filter.field(),
+                    crate::smart_filters::Field::Clean | crate::smart_filters::Field::AvoidExplicit
+                )
+            })
             .all(|filter| filter.matches(track))
     }
     pub fn requires_advisory(&self) -> bool {
+        self.filters.iter().any(|f| {
+            matches!(
+                f.field(),
+                crate::smart_filters::Field::Clean | crate::smart_filters::Field::AvoidExplicit
+            )
+        })
+    }
+    pub fn requires_avoid_explicit(&self) -> bool {
         self.filters
             .iter()
-            .any(|f| f.field() == crate::smart_filters::Field::Clean)
+            .any(|f| f.field() == crate::smart_filters::Field::AvoidExplicit)
     }
 }
 fn default_recent() -> usize {
@@ -202,7 +215,9 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn required_version(&self) -> u32 {
-        if self.playlists.iter().any(|p| p.requires_annotations()) {
+        if self.playlists.iter().any(|p| p.requires_avoid_explicit()) {
+            5
+        } else if self.playlists.iter().any(|p| p.requires_annotations()) {
             4
         } else if self.playlists.iter().any(|p| p.requires_advisory()) {
             3
@@ -249,7 +264,7 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !(1..=4).contains(&self.version) || self.playlists.len() > 1000 {
+        if !(1..=5).contains(&self.version) || self.playlists.len() > 1000 {
             return Err("Unsupported show settings".into());
         }
         let mut ids = std::collections::HashSet::new();
@@ -262,6 +277,7 @@ impl Settings {
                 || p.recent_repeat > 1000
                 || (p.requires_advisory() && self.version < 3)
                 || (p.requires_annotations() && self.version < 4)
+                || (p.requires_avoid_explicit() && self.version < 5)
                 || p.filters.len() > 64
                 || p.filters.iter().any(|f| f.validate().is_err())
                 || p.genres.len() > 256
@@ -355,7 +371,9 @@ impl SmartPlaylistExport {
         }
         let package = Self {
             format: "ampverse-smart-playlist".into(),
-            version: if playlist.requires_annotations() {
+            version: if playlist.requires_avoid_explicit() {
+                6
+            } else if playlist.requires_annotations() {
                 5
             } else if playlist.requires_advisory() {
                 4
@@ -376,10 +394,13 @@ impl SmartPlaylistExport {
         Ok(bytes)
     }
     fn validate(&self) -> Result<(), String> {
-        if self.format != "ampverse-smart-playlist" || !(1..=5).contains(&self.version) {
+        if self.format != "ampverse-smart-playlist" || !(1..=6).contains(&self.version) {
             return Err("Unsupported AMP Smart Playlist file".into());
         }
         let p = &self.playlist;
+        if p.requires_avoid_explicit() && self.version < 6 {
+            return Err("Avoid-explicit rules require playlist export version 6".into());
+        }
         if p.requires_annotations() && self.version < 5 {
             return Err("Track category rules require playlist export version 5".into());
         }
@@ -398,7 +419,9 @@ impl SmartPlaylistExport {
         }
         Settings {
             sync: None,
-            version: if p.requires_annotations() {
+            version: if p.requires_avoid_explicit() {
+                5
+            } else if p.requires_annotations() {
                 4
             } else if p.requires_advisory() {
                 3

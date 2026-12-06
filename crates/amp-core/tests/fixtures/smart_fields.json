@@ -17,6 +17,11 @@
       "kind": "Flag"
     },
     {
+      "field": "AvoidExplicit",
+      "label": "Avoid explicit (allow unknown)",
+      "kind": "Flag"
+    },
+    {
       "field": "AiGenerated",
       "label": "Marked AI-generated",
       "kind": "Flag"
@@ -58,7 +63,7 @@
     },
     {
       "field": "Energy",
-      "label": "Energy (1\u201310)",
+      "label": "Energy (1–10)",
       "kind": "Number"
     },
     {
@@ -128,7 +133,7 @@
     },
     {
       "field": "SectionEnergy",
-      "label": "Any section energy (1\u201310)",
+      "label": "Any section energy (1–10)",
       "kind": "Number"
     },
     {

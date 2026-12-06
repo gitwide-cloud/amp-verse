@@ -6,6 +6,19 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void avoidExplicitWaitsForServerSupportAndCannotBeAcknowledgedAsOlderSchema()throws Exception {
+        JSONObject state=state(),remote=normal("Music",1).put("kind","smart").put("document_id","smart_policy").put("document_version",3);
+        remote.getJSONObject("document").put("id","policy");
+        PlaylistSyncModel.pull(state,snapshot(remote).put("max_smart_document_version",4));
+        JSONObject draft=PlaylistSyncModel.copy(remote.getJSONObject("document"));ContentPolicy.apply(draft,1);
+        PlaylistSyncModel.save(state,remote,draft);assertNull(PlaylistSyncModel.next(state));
+        assertEquals("server_update_required",state.getJSONObject("documents").getJSONObject("smart_policy").getJSONObject("blocked").getString("status"));
+        PlaylistSyncModel.pull(state,snapshot(remote).put("max_smart_document_version",5));
+        JSONObject operation=PlaylistSyncModel.next(state);assertNotNull(operation);assertEquals(5,operation.getInt("document_version"));
+        JSONObject receipt=ack(operation,2);receipt.getJSONObject("canonical").put("document_version",4);
+        assertThrows(JSONException.class,()->PlaylistSyncModel.reply(state,operation,200,receipt));
+        assertTrue(PlaylistSyncModel.equal(operation,PlaylistSyncModel.next(state)));
+    }
     @Test public void legacySmartRenameKeepsItsKnownContainerVersion() throws Exception {
         JSONObject s=state(),remote=normal("Old",1).put("kind","smart").put("document_id","smart_legacy");
         PlaylistSyncModel.pull(s,snapshot(remote));

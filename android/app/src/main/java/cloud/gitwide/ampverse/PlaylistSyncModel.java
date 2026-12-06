@@ -29,7 +29,7 @@ final class PlaylistSyncModel {
             if(!(kind.equals("normal")&&id.startsWith("normal_")||kind.equals("smart")&&id.startsWith("smart_")))throw new JSONException("Unsupported playlist document");
             int version=canonical.optInt("document_version",-1);
             if(kind.equals("smart")){hasSmartDocument=true;containerVersion=Math.max(containerVersion,version);}
-            if(version<1||version>4||kind.equals("normal")&&version!=1)throw new JSONException("Update AMP Verse to use this playlist format; saved drafts were kept");
+            if(version<1||version>5||kind.equals("normal")&&version!=1)throw new JSONException("Update AMP Verse to use this playlist format; saved drafts were kept");
             if(kind.equals("normal")){JSONArray refs=canonical.getJSONObject("document").getJSONArray("tracks");if(refs.length()>20000)throw new JSONException("Too many ordered references");for(int n=0;n<refs.length();n++){JSONObject ref=refs.getJSONObject(n);String path=ref.getString("relative_path");if(!state.getString("library_id").equals(ref.getString("library_id"))||path.isEmpty()||path.startsWith("/")||path.contains("\\")||path.contains(":")||Arrays.asList(path.split("/",-1)).contains("..")||Arrays.asList(path.split("/",-1)).contains("")||!trackKey(path).equals(ref.getString("track_key")))throw new JSONException("Server track reference identity is invalid");JSONObject known=copy(ref).put("title",path);if(!state.getJSONObject("catalog").has(ref.getString("track_key")))state.getJSONObject("catalog").put(ref.getString("track_key"),known);}}
             JSONObject entry=entries.optJSONObject(id);if(entry==null){entry=new JSONObject();entries.put(id,entry);}
             entry.put("current",canonical);if(!entry.has("desired")&&!entry.has("pending")&&!entry.has("blocked"))entry.put("baseline",canonical);
@@ -73,7 +73,7 @@ final class PlaylistSyncModel {
         int floor=state.optInt("smart_document_version",2);
         JSONObject current=entry.optJSONObject("current");
         if(current!=null&&"smart".equals(current.optString("kind")))floor=Math.max(floor,current.optInt("document_version",1));
-        return Math.max(floor,TrackCategories.requiredVersion(document));
+        return Math.max(floor,PhoneSmartRules.requiredVersion(document));
     }
     static void save(JSONObject state,JSONObject original,JSONObject document)throws JSONException {
         String name=document.optString("name");if(name.trim().isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>200)throw new JSONException("Playlist names must be 1–200 UTF-8 bytes");
@@ -120,7 +120,7 @@ final class PlaylistSyncModel {
             JSONObject revision=canonical.optJSONObject("revision");
             Object ordinal=revision==null?null:revision.opt("revision");
             Object schema=canonical.opt("document_version");int version=canonical.optInt("document_version",-1),requested=operation.getInt("document_version");
-            if(!(schema instanceof Number)||!schema.toString().matches("[0-9]+")||!canonical.optString("kind").equals(operation.getString("kind"))||version<requested||version>4
+            if(!(schema instanceof Number)||!schema.toString().matches("[0-9]+")||!canonical.optString("kind").equals(operation.getString("kind"))||version<requested||version>5
                 ||operation.getString("kind").equals("normal")&&version!=1
                 ||revision==null||!(ordinal instanceof Number)||!ordinal.toString().matches("[0-9]+")
                 ||!state.getString("library_id").equals(revision.optString("library_id")))

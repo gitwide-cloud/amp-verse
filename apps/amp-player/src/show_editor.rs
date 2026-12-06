@@ -188,6 +188,7 @@ impl Editor {
                 .as_nanos()
         );
         playlist.name = "New Smart Playlist".into();
+        amp_core::content_advisory::Policy::AvoidExplicit.apply(&mut playlist.filters);
         set_source_mode(&mut playlist, SourceMode::All);
         settings.playlists.push(playlist);
         self.selected = settings.playlists.len() - 1;
@@ -422,6 +423,19 @@ impl Editor {
                     if !self.seasonal_status.is_empty(){ui.label(&self.seasonal_status);}
                 }
 
+                ui.add_space(16.);
+                ui.strong("Content");
+                let content = amp_core::content_advisory::Policy::selected(&p.filters);
+                egui::ComboBox::from_id_salt("content-policy")
+                    .selected_text(content.map_or("Custom content rules", |policy| policy.label()))
+                    .show_ui(ui, |ui| {
+                        for policy in amp_core::content_advisory::Policy::ALL {
+                            if ui.selectable_label(content == Some(policy), policy.label()).clicked() {
+                                policy.apply(&mut p.filters);
+                            }
+                        }
+                    });
+                ui.weak("Unknown means not checked. Name hints need review before they count as clean.");
                 ui.add_space(16.);
                 ui.strong("Mixing style");
                 ui.horizontal(|ui| {
