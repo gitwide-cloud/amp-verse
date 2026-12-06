@@ -413,3 +413,6 @@ Task25 offline cleanup owner guard: LibraryOffline.synchronize captures exact ra
 
 ### December 6 — offline cleanup race qualification
 Source 8d1456e: Rust engines, Android beta and native master broadcast pass. Card UI ran 65 cases: 64 pass; new race fixture rejected before cleanup because its audio filename included the song_ identity prefix. Corrected fixture to use the existing 64-hex audio filename contract; production path checks remain unchanged. Native rerun pending; no household files changed.
+
+### December 6 — cross-repository To find queue
+Owner attachment90601263 adds Task41 missing-song handoff across AMP Verse and amp-downloader. Updated only Task41 additions in the canonical improvement queue; preserved existing task statuses, fader/Lab requirements, API/matching safeguards, build order and RC35 freeze. Downloader companion requirement docs added locally in Downloads/amp downloader/docs/TO_FIND_INTEGRATION.md; this is queued, not implemented. Existing downloader pre-push/private-provider hold preserved. Canonical list/playlist owner is AMP; downloader displays card, row Copy/manual link input; completion resolves only after accepted Library handoff with explicit uncertain-match review. No automatic search/download/polling.
