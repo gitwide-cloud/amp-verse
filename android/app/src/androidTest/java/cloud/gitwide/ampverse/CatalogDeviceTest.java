@@ -8,6 +8,16 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void newlyArrivingLegacyIndexesCannotBeShadowedByAnOlderSnapshot()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"legacy-arrival-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        try{
+            LibraryStore.Snapshot empty=LibraryStore.snapshot(isolated);File fallback=new File(sandbox,"library.json");String old="[{\"uri\":\"content://fixture/first\",\"id\":\"first\"}]";java.nio.file.Files.write(fallback.toPath(),old.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try{LibraryStore.write(isolated,empty,empty.items);fail("An arriving legacy index must not be hidden by a stale empty save");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}assertNull(CatalogStore.get(isolated,"library"));
+            LibraryStore.Snapshot fromFallback=LibraryStore.snapshot(isolated);File preferred=new File(sandbox,"ampdj/library.json");assertTrue(preferred.getParentFile().mkdirs());String newer=old.replace("first","second");java.nio.file.Files.write(preferred.toPath(),newer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try{LibraryStore.write(isolated,fromFallback,fromFallback.items);fail("A newer preferred index must not be hidden by the fallback snapshot");}catch(IOException expected){assertTrue(expected.getMessage().contains("newer edits were kept"));}assertNull(CatalogStore.get(isolated,"library"));assertEquals("second",LibraryStore.read(isolated).get(0).mediaId);
+        }finally{try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
     @Test public void localLibraryWriteRejectsStaleSnapshotsAndKeepsNewerPreparation()throws Exception{
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-review-owner-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
         Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};

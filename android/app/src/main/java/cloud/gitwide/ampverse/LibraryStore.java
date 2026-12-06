@@ -27,8 +27,7 @@ final class LibraryStore {
     /** Read and its expected publication are one owner snapshot, never a later write-time guess. */
     static synchronized Snapshot snapshot(Context context) {
         List<MediaItem> items = new ArrayList<>();
-        File index = new File(context.getFilesDir(), "ampdj/library.json");
-        if(!index.exists())index=new File(context.getFilesDir(),"library.json");
+        File index=legacyIndex(context);
         String packed=CatalogStore.get(context,"library");
         if (!index.exists()&&packed==null) return new Snapshot(context,items,null,null,null);
         String document;
@@ -58,6 +57,10 @@ final class LibraryStore {
             }
         } catch (Exception error) { throw new IllegalStateException("Cannot read saved library", error); }
         return new Snapshot(context,items,packed,packed==null?index:null,packed==null?document:null);
+    }
+    private static File legacyIndex(Context context){
+        File preferred=new File(context.getFilesDir(),"ampdj/library.json");
+        return preferred.exists()?preferred:new File(context.getFilesDir(),"library.json");
     }
     private static String savedTitle(JSONObject entry,String fallback) {
         String title=entry.optString("title","");return title.trim().isEmpty()?fallback:title;
@@ -100,7 +103,11 @@ final class LibraryStore {
                 array.put(entry);
             }
         }
-        if(snapshot.legacy!=null&&(!snapshot.legacy.isFile()||!snapshot.legacyDocument.equals(new String(Files.readAllBytes(snapshot.legacy.toPath()),StandardCharsets.UTF_8))))throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
+        if(snapshot.expected==null){
+            File currentLegacy=legacyIndex(context);
+            boolean changed=snapshot.legacy==null?currentLegacy.exists():!currentLegacy.equals(snapshot.legacy)||!currentLegacy.isFile()||!snapshot.legacyDocument.equals(new String(Files.readAllBytes(currentLegacy.toPath()),StandardCharsets.UTF_8));
+            if(changed)throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
+        }
         if(!CatalogStore.putIfUnchanged(snapshot.catalog,"library",snapshot.expected,array.toString()))throw new IOException("Library changed while this edit was open. Refresh and try again; newer edits were kept.");
     }
 }
