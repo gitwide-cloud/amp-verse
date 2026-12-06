@@ -806,7 +806,10 @@ fn render(
         }
         "spacer" => ui.add_space(n.value.as_f64().unwrap_or(8.).clamp(0., 200.) as f32),
         "button" => {
-            let r = ui.add_enabled(n.action.is_some(), egui::Button::new(&n.text));
+            let r = ui.add_enabled(
+                n.action.is_some(),
+                egui::Button::new(&n.text).selected(n.value.as_bool().unwrap_or(false)),
+            );
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::unique(("plugin-widget", &n.id)), (r.id, r.rect))
