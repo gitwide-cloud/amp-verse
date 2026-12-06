@@ -93,6 +93,7 @@ mod sample_editor;
 mod sample_library;
 mod sampler;
 mod saved_servers;
+mod scrolling_text;
 mod seasonal_lookup;
 mod section_controls;
 mod session;
@@ -1920,8 +1921,13 @@ impl Player {
                         );
                         ui.vertical(|ui| {
                             ui.set_max_width(235.);
-                            ui.add(
-                                egui::Label::new(RichText::new(self.title(0)).strong()).truncate(),
+                            crate::scrolling_text::show(
+                                ui,
+                                "player-title",
+                                self.title(0),
+                                ui.available_width(),
+                                egui::FontId::proportional(16.),
+                                ui.visuals().text_color(),
                             );
                             ui.weak(
                                 self.loaded_track(0)
@@ -2200,7 +2206,14 @@ impl Player {
             .size(23.)
             .color(skin::accent(ui)),
         );
-        ui.add(egui::Label::new(RichText::new(self.title(0)).strong()).truncate());
+        crate::scrolling_text::show(
+            ui,
+            "player-title",
+            self.title(0),
+            ui.available_width(),
+            egui::FontId::proportional(16.),
+            ui.visuals().text_color(),
+        );
         let metadata = self
             .loaded_track(0)
             .map(|track| {
@@ -2404,15 +2417,16 @@ impl Player {
                     }
                 });
                 if !mini {
-                    ui.add_sized(
-                        [480., 30.],
-                        egui::Label::new(
-                            RichText::new(self.title(0))
-                                .strong()
-                                .color(skin::signal(ui)),
-                        )
-                        .truncate(),
-                    );
+                    ui.allocate_ui(egui::vec2(480., 30.), |ui| {
+                        crate::scrolling_text::show(
+                            ui,
+                            "player-window-title",
+                            self.title(0),
+                            480.,
+                            egui::FontId::proportional(16.),
+                            skin::signal(ui),
+                        );
+                    });
                     let position = self.audio.as_ref().map_or(0., |a| a.source_position(0));
                     ui.label(format!(
                         "{:02}:{:02}",
@@ -2460,7 +2474,16 @@ impl Player {
                         }
                     }
                     if mini {
-                        ui.add_sized([170., 28.], egui::Label::new(self.title(0)).truncate());
+                        ui.allocate_ui(egui::vec2(170., 28.), |ui| {
+                            crate::scrolling_text::show(
+                                ui,
+                                "mini-player-title",
+                                self.title(0),
+                                170.,
+                                egui::FontId::proportional(14.),
+                                ui.visuals().text_color(),
+                            );
+                        });
                     }
                     ui.spacing_mut().slider_width = 90.;
                     ui.add(egui::Slider::new(&mut self.volume, 0..=100).show_value(false))

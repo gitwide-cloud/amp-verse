@@ -55,7 +55,7 @@ pub fn pads_count_named(
                 let response = ui
                     .add_enabled_ui(p.is_some(), |ui| {
                         ui.add_sized(
-                            egui::vec2(width, if count == 4 { 30. } else { 44. }),
+                            egui::vec2(width, if count == 4 { 30. } else { 40. }),
                             egui::Button::new("")
                                 .stroke(egui::Stroke::new(1., accent.gamma_multiply(0.6))),
                         )
@@ -82,7 +82,7 @@ pub fn pads_count_named(
                     if count == 4 {
                         response.rect.center()
                     } else {
-                        response.rect.center_top() + egui::vec2(0., 5.)
+                        response.rect.center_top() + egui::vec2(0., 3.)
                     },
                     if count == 4 {
                         egui::Align2::CENTER_CENTER
@@ -90,7 +90,7 @@ pub fn pads_count_named(
                         egui::Align2::CENTER_TOP
                     },
                     format!("{number}"),
-                    egui::FontId::proportional(13.),
+                    egui::FontId::proportional(if count == 4 { 13. } else { 11. }),
                     color,
                 );
                 let time = cue.map_or_else(
@@ -108,10 +108,10 @@ pub fn pads_count_named(
                         );
                     }
                     painter.text(
-                        response.rect.center_bottom() - egui::vec2(0., 5.),
+                        response.rect.center_bottom() - egui::vec2(0., 3.),
                         egui::Align2::CENTER_BOTTOM,
                         time,
-                        egui::FontId::proportional(11.),
+                        egui::FontId::proportional(9.),
                         color,
                     );
                 }

@@ -144,13 +144,19 @@ impl Player {
     fn card_dislike_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let dislike = ui.add_enabled(
             self.can_dislike_deck(deck),
-            egui::Button::new(
-                egui::RichText::new("−")
-                    .size(22.)
-                    .color(ui.visuals().error_fg_color),
-            )
-            .min_size(egui::vec2(32., 32.))
-            .corner_radius(255),
+            egui::Button::new("")
+                .min_size(egui::vec2(32., 32.))
+                .corner_radius(255),
+        );
+        icons::draw(
+            ui,
+            dislike.rect,
+            icons::Icon::Dislike,
+            if dislike.enabled() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().weak_text_color()
+            },
         );
         dislike.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, dislike.enabled(), "Dislike")
@@ -259,7 +265,7 @@ impl Player {
             return;
         }
         let available = (ui.available_width() - 40.).max(1.);
-        let total = available.min(1900.);
+        let total = available;
         let gap = 8.;
         let center = if total < 1250. { 94. } else { 108. };
         let mut banks = if self.rack.six {
@@ -549,14 +555,14 @@ impl Player {
                     });
                     ui.horizontal(|ui| {
                         self.card_clear_button(ui, deck);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(self.title(deck))
-                                    .color(spectrum_color(deck, self.rack.spectrum_palette)),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(self.title(deck));
+                        crate::scrolling_text::show(
+                            ui,
+                            ("quick-title", deck),
+                            self.title(deck),
+                            ui.available_width(),
+                            egui::FontId::proportional(14.),
+                            spectrum_color(deck, self.rack.spectrum_palette),
+                        );
                     });
                     let position = self.audio.as_ref().map_or(0., |audio| {
                         if self.loaded_track(deck).is_some() {
@@ -923,7 +929,7 @@ impl Player {
                         let focused_controls = height < 480. && inline_page != 4;
                         let minimum_wheel = if short_controls { 140. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
-                            .clamp(minimum_wheel, 218.)
+                            .clamp(minimum_wheel, 240.)
                             .min((width * 0.43).max(minimum_wheel));
                         let info = (width
                             - 20.
@@ -978,17 +984,16 @@ impl Player {
                                                 ui.horizontal(|ui| self.card_dislike_button(ui, d));
                                                 ui.horizontal(|ui| {
                                                     self.card_clear_button(ui, d);
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(self.title(d))
-                                                                .size(18.)
-                                                                .strong()
-                                                                .color(spectrum_color(
-                                                                    d,
-                                                                    self.rack.spectrum_palette,
-                                                                )),
-                                                        )
-                                                        .truncate(),
+                                                    crate::scrolling_text::show(
+                                                        ui,
+                                                        ("main-title", d),
+                                                        self.title(d),
+                                                        ui.available_width(),
+                                                        egui::FontId::proportional(18.),
+                                                        spectrum_color(
+                                                            d,
+                                                            self.rack.spectrum_palette,
+                                                        ),
                                                     );
                                                 });
                                                 let track = self.loaded_track(d);
@@ -999,11 +1004,13 @@ impl Player {
                                                     .and_then(|v| v.as_str())
                                                     .unwrap_or("Artist unavailable");
                                                 if width >= 400. {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(artist).size(16.),
-                                                        )
-                                                        .truncate(),
+                                                    crate::scrolling_text::show(
+                                                        ui,
+                                                        ("main-artist", d),
+                                                        artist,
+                                                        ui.available_width(),
+                                                        egui::FontId::proportional(16.),
+                                                        ui.visuals().text_color(),
                                                     );
                                                 }
                                                 self.manual_mix_key_tempo(ui, d);
@@ -1773,7 +1780,11 @@ mod tests {
 
     #[test]
     fn quick_track_promotion_targets_reach_admission_without_mutating_manual_state() {
-        for size in [egui::vec2(1280., 1100.), egui::vec2(1570., 1000.)] {
+        for size in [
+            egui::vec2(1280., 1100.),
+            egui::vec2(1570., 1000.),
+            egui::vec2(2560., 1440.),
+        ] {
             for deck in 2..6 {
                 let ctx = egui::Context::default();
                 crate::skin::configure(&ctx);
