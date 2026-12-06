@@ -50,6 +50,7 @@ final class RadioOffline {
                         preparationMetadata=meta.has("preparation")?meta:metadata(client,id,"preparation");
                         if(!sameSource(preparationMetadata,manifest)||!key.equals(preparationMetadata.optString("track_key",key))||!checksum.equalsIgnoreCase(preparationMetadata.optString("sha256"))||bytes!=preparationMetadata.optLong("bytes",-1))throw new IOException("Song changed while fetching preparation. Your saved copy was kept.");
                     }
+                    OfflineSongMetadata.requireSameSource(old,checksum);
                     String mediaId=old==null?"station-"+token+"-"+name:old.optString("media_id","station-"+token+"-"+old.getString("file"));
                     if(old!=null&&checksum.equals(OfflineSongMetadata.checksum(old))&&available(context,previousFolder,old,bytes,checksum,progress)){
                         item=new JSONObject(old.toString());reused++;

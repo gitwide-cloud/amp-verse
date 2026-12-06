@@ -117,6 +117,17 @@ public class RadioOfflineTest {
    assertEquals("my-drop",cues.getJSONArray("manual_cues").getJSONObject(0).getString("id"));
    assertEquals(3,cues.getJSONArray("manual_cues").getJSONObject(0).getInt("number"));
    assertEquals(0,LibraryStore.read(isolated).size());
+   // A local Clean choice must not migrate onto a replacement server file.
+   JSONObject reviewed=RadioOffline.album(saved);JSONArray reviewedItems=reviewed.getJSONArray("items");
+   for(int n=0;n<reviewedItems.length();n++)reviewedItems.getJSONObject(n).getJSONObject("preparation").put("content_advisory","Clean");
+   File catalog=new File(saved,"ampdj/catalog.ampdb");CatalogStore.put(catalog,"offline-playlist",reviewed.toString());
+   String protectedRecord=CatalogStore.get(catalog,"offline-playlist");byte[] protectedAudio=audio.clone();int beforeReplacement=audioRequests.get();
+   audio[0]^=1;StringBuilder replacementChecksum=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(audio))replacementChecksum.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+   metadata.put("sha256",replacementChecksum.toString());metadata.getJSONObject("preparation").put("content_advisory","Explicit");
+   try{RadioOffline.save(isolated,client,manifest,playlist,uncancelled,true);fail("Changed recording must require review before replacing downloaded cues/content");}catch(JSONException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("no longer matches"));}
+   assertEquals("Refuse before fetching replacement audio",beforeReplacement,audioRequests.get());assertEquals(protectedRecord,CatalogStore.get(catalog,"offline-playlist"));
+   try(InputStream in=isolated.getContentResolver().openInputStream(managed)){assertArrayEquals(protectedAudio,in.readAllBytes());}
+   assertEquals(2700,PhoneCues.seconds(isolated,RadioOffline.items(saved).get(0),0));
    manifest.put("station_id","changed");try{RadioOffline.save(isolated,client,manifest,playlist);fail("Must reject changed station");}catch(IOException expected){}
    assertEquals(1,RadioOffline.albums(isolated).size());
    assertEquals(1,new File(sandbox,"radio-offline").listFiles().length);

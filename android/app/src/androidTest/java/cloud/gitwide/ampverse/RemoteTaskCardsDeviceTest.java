@@ -50,7 +50,7 @@ public class RemoteTaskCardsDeviceTest {
    }catch(Exception error){throw new AssertionError(error);}});
    androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
    assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Mark Original track")),3000));
-   androidx.test.uiautomator.UiObject2 cancel=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Cancel")),3000);assertNotNull(cancel);cancel.click();
+   androidx.test.uiautomator.UiObject2 cancel=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.res("android:id/button2")),3000);assertNotNull("Native negative/Cancel button",cancel);cancel.click();
    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    ((java.util.concurrent.ExecutorService)field(panel[0],RemotePanel.class,"worker")).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
    assertFalse("Cancelling a review must not send a command",received.isDone());
