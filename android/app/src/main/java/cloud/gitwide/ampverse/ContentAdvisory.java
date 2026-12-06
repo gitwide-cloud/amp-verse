@@ -30,6 +30,9 @@ final class ContentAdvisory {
             if(!after.has(key)||!sameJson(before.get(key),after.get(key),0))return false;
         }return true;
     }
+    static boolean sameJson(Object first,Object second)throws org.json.JSONException {
+        return sameJson(first,second,0);
+    }
     private static boolean sameJson(Object first,Object second,int depth)throws org.json.JSONException {
         if(depth>64)return false;
         if(first instanceof JSONObject&&second instanceof JSONObject){
