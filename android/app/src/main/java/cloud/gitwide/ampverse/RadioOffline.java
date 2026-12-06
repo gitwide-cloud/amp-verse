@@ -115,7 +115,7 @@ final class RadioOffline {
     static List<File> albums(Context context){List<File> result=new ArrayList<>();File[] files=new File(context.getFilesDir(),"radio-offline").listFiles();if(files!=null)for(File file:files)if(!file.getName().startsWith(".")&&(new File(file,"playlist.json").isFile()||new File(file,"ampdj/catalog.ampdb").isFile())){if(LibraryOffline.isPublished(context,file))result.add(file);}return result;}
     static JSONObject album(File folder)throws Exception{String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");return new JSONObject(packed!=null?packed:new String(Files.readAllBytes(new File(folder,"playlist.json").toPath()),StandardCharsets.UTF_8));}
     static List<MediaItem> items(File folder)throws Exception {
-        List<MediaItem> result=new ArrayList<>();JSONObject saved=album(folder);JSONArray entries=saved.getJSONArray("items");double target=LoudnessTarget.envelope(saved.getJSONObject("source"));
+        List<MediaItem> result=new ArrayList<>();JSONObject saved=album(folder);JSONArray entries=saved.getJSONArray("items");double target=LoudnessTarget.offline(saved);
         for(int i=0;i<entries.length();i++){JSONObject entry=entries.getJSONObject(i);File audio=new File(folder,entry.getString("file"));android.net.Uri source;
             if(entry.has("uri")){source=android.net.Uri.parse(entry.getString("uri"));if(!"content".equals(source.getScheme())||!"media".equals(source.getAuthority()))throw new IOException("Invalid managed music reference");}
             else{if(!audio.getCanonicalPath().startsWith(folder.getCanonicalPath()+File.separator)||!audio.isFile())throw new IOException("Offline song unavailable");source=android.net.Uri.fromFile(audio);}

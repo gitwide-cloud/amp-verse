@@ -23,9 +23,23 @@ public class CatalogDeviceTest {
             assertNull(CatalogStore.get(db,"absent"));
             List<MediaItem> songs=RadioOffline.items(folder);assertEquals(497,songs.size());
             assertEquals("song-496",songs.get(496).mediaId);
+            assertEquals(-14,songs.get(496).mediaMetadata.extras.getDouble(PlaybackLoudness.EXTRA),0);
             assertEquals(data,new JSONObject(songs.get(496).mediaMetadata.extras.getString("amp-preparation")).getString("waveform"));
             assertArrayEquals(new byte[]{1,2,3,4},java.nio.file.Files.readAllBytes(audio.toPath()));
             CatalogStore.put(db,"empty","");assertEquals("",CatalogStore.get(db,"empty"));
+        } finally {try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(folder.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());}}
+    }
+    @Test public void offlineSourceTargetSurvivesCatalogRead()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File folder=new File(context.getCacheDir(),"offline-level-"+UUID.randomUUID());assertTrue(folder.mkdir());
+        File audio=new File(folder,"kept.wav");java.nio.file.Files.write(audio.toPath(),new byte[]{1,2,3,4});
+        try {
+            JSONObject source=new JSONObject().put("playback",new JSONObject().put("version",1).put("target_lufs",-16));
+            JSONObject document=new JSONObject().put("source",source).put("items",new JSONArray().put(new JSONObject().put("file","kept.wav").put("title","Saved song")));
+            CatalogStore.put(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist",document.toString());
+            List<MediaItem> songs=RadioOffline.items(folder);assertEquals(1,songs.size());
+            assertEquals(-16,songs.get(0).mediaMetadata.extras.getDouble(PlaybackLoudness.EXTRA),0);
+            assertArrayEquals(new byte[]{1,2,3,4},java.nio.file.Files.readAllBytes(audio.toPath()));
         } finally {try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(folder.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());}}
     }
     @Test public void oldJsonIsRetiredOnlyAfterVerifiedLocalCopy()throws Exception {
