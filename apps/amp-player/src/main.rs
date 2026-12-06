@@ -482,7 +482,7 @@ impl Player {
     }
     fn activate(&mut self, ui: &mut egui::Ui, module: Option<skin::Module>) {
         if module.is_some() && !matches!(&module, Some(skin::Module::Addons)) {
-            self.addons.plugins.close();
+            self.addons.plugins.hide();
         }
         if matches!(module, Some(skin::Module::Podcasts)) {
             self.workspace.enabled = true;
@@ -4320,7 +4320,7 @@ impl eframe::App for Player {
                             4 => self.cast_open = false,
                             _ => {
                                 self.addons_open = false;
-                                self.addons.plugins.close();
+                                self.addons.plugins.hide();
                             }
                         }
                     }

@@ -1,6 +1,17 @@
 # Downloader host handoff — 2026-12-06
 
-## Current continuation
+## Latest checkpoint
+
+Downloader 0.1.2 is published at https://github.com/gitwide-cloud/amp-downloader/releases/tag/v0.1.2 (source 3db0637). Package SHA-256: `229ada1011797002d9387033590a6a192109919f191d4de438d59c8b5651f042`. Exact-source GitHub Windows verification passed; local strict Clippy, 26 CLI, 15 executable GUI and 3 clean-package checks passed. No private provider or music published.
+
+Host fe4d81b passed GitHub Windows/Linux workspace tests and strict Clippy, Android beta/card UI/native broadcast and engine workflows. Packaging remains running. Isolated native UI verified removal/reinstall and catalog upgrade from 0.1.1 to 0.1.2, direct main-navigation access, original-path Library handoff, fixed footer. No household install changed; RC35 frozen.
+
+New source separates navigation hide from explicit close, retaining one bounded plug-in process across tab changes. Reopening revalidates saved identity/digest/grants and renders once after pending actions, without timer polling. Cargo check passed; child-process lifecycle test and remaining host tests running. Open test executable remains fe4d81b until rebuilt.
+
+TV parity: separate V:/AMPVerse/Worktrees/tv-parity, fix/tv-library-parity; shared Library playlists, direct Add-ons & Updates, D-pad image-button focus. Compilation pending, no TV runtime proof. Android downloader listing/local analysis still missing. OFFICECOMP read-only audit: RC22, 18,143 tracks, idle, no reported error. No server update applied.
+
+## Earlier continuation (historical)
+
 
 Owner authorized publishing the testing work on December 6. Downloader source is public at https://github.com/gitwide-cloud/amp-downloader (c1bdd14); Windows add-on 0.1.1 is a testing prerelease. Its published catalog/package SHA-256 is `0aa2458d97f8401db7fce063512540c37af19f0c068f0d816b3e857d3a26d19c`. Downloaded back from GitHub and verified. No source-specific private adapters or owner music are published.
 

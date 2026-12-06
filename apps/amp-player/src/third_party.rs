@@ -26,6 +26,8 @@ pub struct Manager {
     loaded: bool,
     pending: Option<package::Pending>,
     active: Option<String>,
+    view_open: bool,
+    refresh_view: bool,
     process: Option<Process>,
     tree: Option<Node>,
     state: Value,
@@ -196,21 +198,43 @@ impl Manager {
     }
     pub fn open(&mut self, id: &str) {
         self.load();
-        self.close();
         // Re-read grants on an explicit open; another window may have updated or
         // removed this module since navigation was built. Never use stale grants.
         match package::load_registry() {
-            Ok(records) => self.installed = records,
+            Ok(records) => {
+                let unchanged = self.active.as_deref() == Some(id)
+                    && self
+                        .installed
+                        .iter()
+                        .find(|p| p.manifest.id == id)
+                        .zip(records.iter().find(|p| p.manifest.id == id))
+                        .is_some_and(|(a, b)| {
+                            serde_json::to_value(a)
+                                .ok()
+                                .zip(serde_json::to_value(b).ok())
+                                .is_some_and(|(a, b)| a == b)
+                        });
+                if !unchanged {
+                    self.close();
+                }
+                self.refresh_view = unchanged;
+                self.installed = records;
+            }
             Err(error) => {
+                self.close();
                 self.status = error;
                 return;
             }
         }
         if self.installed.iter().any(|p| p.manifest.id == id) {
             self.active = Some(id.into());
+            self.view_open = true;
         } else {
             self.status = "This plug-in is no longer installed.".into();
         }
+    }
+    pub fn hide(&mut self) {
+        self.view_open = false;
     }
     pub fn close(&mut self) {
         if let Some(id) = &self.active
@@ -223,6 +247,8 @@ impl Manager {
         }
         self.process = None;
         self.active = None;
+        self.view_open = false;
+        self.refresh_view = false;
         self.tree = None;
         self.drafts.clear();
         self.queued.clear();
@@ -230,10 +256,10 @@ impl Manager {
         self.failed = false;
     }
     pub fn active(&self) -> bool {
-        self.active.is_some()
+        self.view_open && self.active.is_some()
     }
     pub fn is_active(&self, id: &str) -> bool {
-        self.active.as_deref() == Some(id)
+        self.view_open && self.active.as_deref() == Some(id)
     }
     pub fn needs_context(&self, generation: u64) -> bool {
         self.context_generation != Some(generation)
@@ -605,6 +631,18 @@ impl Manager {
                 self.process = None;
             }
             return;
+        }
+        if self.refresh_view && !self.busy && self.queued.is_empty() {
+            self.refresh_view = false;
+            self.submit(HostMessage::Render {
+                state: self.state.clone(),
+                viewport: Viewport {
+                    w: ui.available_width(),
+                    h: ui.available_height(),
+                },
+                grants: installed.grants.clone(),
+                context: self.context_for(&installed),
+            });
         }
         self.send_next(&installed);
         if self.busy {
@@ -1130,6 +1168,30 @@ mod tests {
                 context: json!({}),
             },
         }
+    }
+    #[test]
+    fn hiding_navigation_retains_process_and_its_reply_until_explicit_close() {
+        let mut manager = Manager {
+            active: Some("fixture".into()),
+            view_open: true,
+            process: Some(process("valid")),
+            ..Default::default()
+        };
+        let owner = manager.process.as_ref().unwrap().child.clone();
+        manager.hide();
+        assert!(!manager.active());
+        assert!(!manager.is_active("fixture"));
+        let retained = manager.process.as_ref().unwrap();
+        retained.send.send(request(2000)).unwrap();
+        let reply = retained
+            .receive
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.state["retained"], true);
+        manager.close();
+        assert!(manager.process.is_none());
+        assert!(owner.lock().unwrap().wait().unwrap().code() != Some(0));
     }
     #[test]
     fn process_protocol_handles_ui_and_fails_closed_without_replay() {

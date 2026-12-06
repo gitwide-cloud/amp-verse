@@ -131,7 +131,7 @@ impl Player {
         if navigate {
             self.lab_open = self.workspace.pane == 3;
             if self.workspace.pane != 5 {
-                self.addons.plugins.close();
+                self.addons.plugins.hide();
             }
         }
         ctx.data_mut(|d| {

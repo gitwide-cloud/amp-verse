@@ -329,7 +329,7 @@ impl Player {
                     && tab.contains_pointer()
                     && egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
                 if tab.clicked() || drag_to_dj {
-                    self.addons.plugins.close();
+                    self.addons.plugins.hide();
                     self.workspace.pane = pane;
                     self.lab_open = pane == 3;
                 }
