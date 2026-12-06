@@ -482,7 +482,8 @@ impl Manager {
             }
         }
         for p in &self.installed {
-            if self.online.iter().any(|e| e.id == p.manifest.id)
+            if (cfg!(all(target_os = "windows", target_arch = "x86_64"))
+                && self.online.iter().any(|e| e.id == p.manifest.id))
                 || !Self::package_visible(&p.manifest.name, true, false, filter, search)
             {
                 continue;
