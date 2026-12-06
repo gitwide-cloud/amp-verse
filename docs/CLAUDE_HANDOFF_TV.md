@@ -11,10 +11,12 @@ Branch: fix/tv-library-parity. Base fe4d81b (Downloader host draft, RC35 unchang
 - D-pad focus treatment includes playlist image buttons; existing navigation/background-owner test expanded and shared-library/no-takeover test added.
 
 ## Verification
-Full-source javac check passed including the style control. TV instrumentation source also type-checks against cached Android/test dependencies. Gradle Full debug source + Android-test compile running; shared native build skipped for this Java-only compile check. No claim of a packaged/release APK or executed instrumentation tests yet.
+Full-source javac check passed including the style control. TV instrumentation source also type-checks against cached Android/test dependencies. Gradle Full debug source and Android-test compilation passed (31m55s); shared native build skipped for this Java-only compile check. No claim of a packaged/release APK or executed instrumentation tests yet.
 No Android/TV device connected at 12:36 UTC. TV receiver implementation is still pending: this change adds library/control parity, not a live-audio receiver. Do not claim full TV parity or transplant the phone touch deck to TV.
 
 ## Next
 Complete Java/test compilation, run D-pad tests on Android TV emulator or SHIELD, verify streamed playlist to Player and DJ and offline completion. Then qualify a signed update through the normal app/GitHub route. Do not USB sideload or change signing identity.
 
 Server audit: OFFICECOMP /api/status is reachable, RC22, 18,143 tracks, idle, no error. No server update/config/playback mutation. Server source and cross-device acceptance need separate work before promising deployment.
+
+CI now explicitly includes TvDeviceTest in the emulator class list. Earlier green Android card runs did not execute this class. Emulator navigation does not replace physical SHIELD/audio checks.
