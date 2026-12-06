@@ -907,27 +907,30 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             0
         };
         emit(&mut current, before - review_lead, &mut input, &mut clock).await?;
-        let mut next = match (&mut prefetch.0).await.map_err(|e| e.to_string())? {
+        let source = cast.clone();
+        let rules = profile.clone();
+        let mut admission = AbortTask(tokio::spawn(async move {
+            // Keep prefetch ownership here: cancellation also aborts its decode.
+            // Waiting for that decode must not hold back available outgoing PCM.
+            let next = (&mut prefetch.0).await.map_err(|e| e.to_string())??;
+            admit_preloaded(
+                source,
+                next.index,
+                &next.preparation.source_sha256,
+                rules.as_ref(),
+            )
+            .await?;
+            Ok::<_, String>(next)
+        }));
+        emit(&mut current, review_lead, &mut input, &mut clock).await?;
+        let mut next = match (&mut admission.0).await.map_err(|e| e.to_string())? {
             Ok(next) => next,
             Err(error) => {
-                emit(&mut current, review_lead + tail, &mut input, &mut clock).await?;
+                // Never air a stale candidate or silently substitute a request.
+                emit(&mut current, tail, &mut input, &mut clock).await?;
                 return Err(error);
             }
         };
-        let source = cast.clone();
-        let admission_index = next.index;
-        let decoded_hash = next.preparation.source_sha256.clone();
-        let rules = profile.clone();
-        let mut admission = AbortTask(tokio::spawn(async move {
-            admit_preloaded(source, admission_index, &decoded_hash, rules.as_ref()).await
-        }));
-        emit(&mut current, review_lead, &mut input, &mut clock).await?;
-        if let Err(error) = (&mut admission.0).await.map_err(|e| e.to_string())? {
-            // Do not air a stale preloaded song or silently replace a request.
-            // Finish the outgoing tail and expose the refusal through station status.
-            emit(&mut current, tail, &mut input, &mut clock).await?;
-            return Err(error);
-        }
         if profile.is_none() {
             cursor = indices.iter().position(|i| *i == next.index).unwrap_or(0) + 1;
         }
@@ -1297,6 +1300,8 @@ mod reliability_tests {
         );
         let mut profile = show::Settings::default().playlists.remove(0);
         profile.recent_repeat = 1;
+        // Exercise actual encoded handoffs through the content-admission branch.
+        amp_core::content_advisory::Policy::AvoidExplicit.apply(&mut profile.filters);
         let ids: Vec<_> = (0..cast.tracks.len()).collect();
         *cast.selection.lock().unwrap() =
             Some(serde_json::json!({"kind":"smart","rules":profile,"tracks":ids}));
