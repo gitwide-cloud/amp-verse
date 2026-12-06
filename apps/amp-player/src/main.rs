@@ -106,6 +106,7 @@ mod smart_preview;
 #[cfg(test)]
 mod station_download;
 mod transcription;
+mod ui_capture_fixture;
 use dj_engine::stems;
 mod theme;
 mod track_columns;
@@ -4309,10 +4310,7 @@ impl eframe::App for Player {
         if let Some(path) = std::env::var_os("AMP_SCREENSHOT")
             && self.scan.is_none()
         {
-            self.screenshot_frames += 1;
-            if self.screenshot_frames == 20 {
-                capture(&ctx, path.into());
-            }
+            self.capture_test_frame(&ctx, path.into());
         }
         if self.recovery.needs_attention() {
             egui::Window::new("Session recovery")
