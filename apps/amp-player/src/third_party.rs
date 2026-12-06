@@ -1,5 +1,6 @@
 //! Trusted process modules: explicit install, bounded protocol, event-driven rendering.
 mod package;
+mod updates;
 use amp_plugin::{Action, Capability, HostMessage, Manifest, Node, Reply, Request, Viewport};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ pub struct Manager {
     installed: Vec<Installed>,
     loaded: bool,
     pending: Option<package::Pending>,
+    pending_owner: Option<Installed>,
     active: Option<String>,
     process: Option<Process>,
     tree: Option<Node>,
@@ -37,6 +39,17 @@ pub struct Manager {
     context_generation: Option<u64>,
     drafts: std::collections::BTreeMap<String, Value>,
     queued: std::collections::VecDeque<Action>,
+    updates: std::collections::BTreeMap<String, updates::Update>,
+    update_job: Option<mpsc::Receiver<Result<UpdateEvent, String>>>,
+    update_confirmation: Option<String>,
+    expanded_addon: Option<String>,
+    updates_checked: bool,
+    update_progress: Option<f32>,
+}
+enum UpdateEvent {
+    Progress(u64, u64),
+    Checked(String, Option<updates::Update>),
+    Downloaded(package::Pending, Installed),
 }
 struct Process {
     child: Arc<Mutex<crate::receiver_process::Decoder>>,
@@ -234,17 +247,98 @@ impl Manager {
         self.context = context;
         self.context_generation = Some(generation);
     }
+    pub fn poll_updates(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.update_job {
+            match rx.try_recv() {
+                Ok(Ok(UpdateEvent::Progress(done, total))) => {
+                    self.update_progress = Some(done as f32 / total.max(1) as f32);
+                    ctx.request_repaint();
+                }
+                Ok(Ok(UpdateEvent::Checked(id, update))) => {
+                    if let Some(update) = update {
+                        self.updates.insert(id, update);
+                    } else {
+                        self.updates.remove(&id);
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(Ok(UpdateEvent::Downloaded(pending, owner))) => {
+                    self.update_job = None;
+                    if pending.trusted {
+                        let id = pending.manifest.id.clone();
+                        self.close();
+                        match package::install_update(pending.clone(), &owner) {
+                            Ok(records) => {
+                                self.installed = records;
+                                self.updates.remove(&id);
+                                self.status = "Add-on updated; settings kept.".into();
+                            }
+                            Err(error) => {self.status = error;self.pending=Some(pending);self.pending_owner=Some(owner);},
+                        }
+                    } else {
+                        self.pending = Some(pending);
+                        self.pending_owner = Some(owner);
+                        self.status =
+                            "This update changes permissions. Review them before installing."
+                                .into();
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.update_job = None;
+                    self.status = error;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.update_job = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
     pub fn install_ui(&mut self, ui: &mut egui::Ui) {
         self.load();
         ui.heading("Third-party plug-ins");
+        let check_updates = ui
+            .add_enabled(
+                self.update_job.is_none(),
+                egui::Button::new("Check plug-in updates"),
+            )
+            .clicked();
+        if check_updates || (!self.updates_checked && self.update_job.is_none()) {
+            self.updates_checked = true;
+            let records = self.installed.clone();
+            let ctx = ui.ctx().clone();
+            let (tx, rx) = mpsc::channel();
+            self.update_job = Some(rx);
+            self.status = "Checking plug-in releases…".into();
+            std::thread::spawn(move || {
+                for installed in records {
+                    let result = updates::check(&installed)
+                        .map(|update| UpdateEvent::Checked(installed.manifest.id, update));
+                    let failed = result.is_err();
+                    let _ = tx.send(result);
+                    ctx.request_repaint();
+                    if failed {
+                        break;
+                    }
+                }
+            });
+        }
+        if self.update_job.is_some() {
+            ui.spinner();
+            ui.label("Checking or downloading add-on update…");
+            if let Some(progress) = self.update_progress {
+                ui.add(egui::ProgressBar::new(progress).show_percentage());
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
         ui.weak("Install a plug-in package from its developer. Opening a plug-in runs its program on this computer.");
-        if ui.button("Install plug-in package…").clicked()
+        if ui.add_enabled(self.update_job.is_none() && self.pending.is_none(),egui::Button::new("Install plug-in package…")).clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("AMP plug-in", &["ampplugin"])
                 .pick_file()
         {
             match package::inspect(&path) {
-                Ok(p) => self.pending = Some(p),
+                Ok(p) => {self.pending = Some(p);self.pending_owner=None;},
                 Err(e) => self.status = e,
             }
         }
@@ -267,12 +361,14 @@ impl Manager {
             if install {
                 self.close();
                 let pending = self.pending.take().unwrap();
-                match package::install(pending, &self.installed) {
+                let id=pending.manifest.id.clone();
+                let result=if let Some(owner)=&self.pending_owner {package::install_update(pending.clone(),owner)} else {package::install(pending.clone(),&self.installed)};
+                match result {
                     Ok(records) => {
                         self.installed = records;
-                        self.status = "Plug-in installed. Open its tab to start it.".into()
+                        self.updates.remove(&id);self.pending_owner=None;self.status = "Plug-in installed. Open its tab to start it.".into()
                     }
-                    Err(e) => self.status = e,
+                    Err(e) => {self.status = e;self.pending=Some(pending);},
                 }
             } else if cancel {
                 self.pending = None;
@@ -280,16 +376,102 @@ impl Manager {
         }
         let mut open = None;
         let mut remove = None;
+        let mut update_now = None;
         for p in &self.installed {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} · v{}", p.manifest.name, p.manifest.version));
-                ui.colored_label(egui::Color32::GREEN, "● Installed");
-                if ui.button("Open").clicked() {
-                    open = Some(p.manifest.id.clone())
+            let card = ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt((&p.manifest.id, "addon"))
+                    .sense(egui::Sense::click()),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} · v{}", p.manifest.name, p.manifest.version));
+                        if let Some(update) = self.updates.get(&p.manifest.id) {
+                            if ui
+                                .button(
+                                    egui::RichText::new("↑ Update").color(egui::Color32::YELLOW),
+                                )
+                                .clicked()
+                            {
+                                self.update_confirmation = Some(p.manifest.id.clone());
+                            }
+                            ui.label(format!("{} → {}", p.manifest.version, update.version));
+                        } else if ui
+                            .button(egui::RichText::new("✓ Installed").color(egui::Color32::GREEN))
+                            .clicked()
+                        {
+                            self.expanded_addon = Some(p.manifest.id.clone());
+                        }
+                        if ui.button("Open").clicked() {
+                            open = Some(p.manifest.id.clone())
+                        }
+                        if ui.button("Remove").clicked() {
+                            remove = Some(p.manifest.id.clone())
+                        }
+                    });
+                },
+            );
+            if card.response.clicked() {
+                if self.updates.contains_key(&p.manifest.id) {
+                    update_now = Some(p.manifest.id.clone());
+                } else {
+                    self.expanded_addon = Some(p.manifest.id.clone());
                 }
-                if ui.button("Remove").clicked() {
-                    remove = Some(p.manifest.id.clone())
+            }
+            if self.expanded_addon.as_deref() == Some(&p.manifest.id) {
+                ui.label(format!("Publisher: {}", p.manifest.publisher.name));
+                ui.label(format!("Permissions: {:?}", p.grants));
+                if let Ok(path) = package::directory(p) {
+                    ui.label(format!("Install location: {}", path.display()));
                 }
+            }
+        }
+        if let Some(id) = self.update_confirmation.clone()
+            && let Some(update) = self.updates.get(&id)
+        {
+            let mut close = false;
+            egui::Window::new("Update add-on")
+                .collapsible(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!(
+                        "New version: {} · {} bytes",
+                        update.version, update.size
+                    ));
+                    ui.label(&update.notes);
+                    ui.hyperlink_to("Release notes", &update.page);
+                    if ui.button("Update now").clicked() {
+                        update_now = Some(id.clone());
+                        close = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.update_confirmation = None;
+            }
+        }
+        if let Some(id) = update_now
+            && self.update_job.is_none()
+            && self.pending.is_none()
+            && let Some(installed) = self.installed.iter().find(|p| p.manifest.id == id).cloned()
+            && let Some(update) = self.updates.get(&id).cloned()
+        {
+            let (tx, rx) = mpsc::channel();
+            self.update_job = Some(rx);
+            self.update_progress = Some(0.);
+            self.status = format!("Downloading {}…", installed.manifest.name);
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let mut last = 0;
+                let result = updates::download(&update, &installed, |done, total| {
+                    if done / 1048576 > last || done == total {
+                        last = done / 1048576;
+                        let _ = tx.send(Ok(UpdateEvent::Progress(done, total)));
+                        ctx.request_repaint();
+                    }
+                });
+                let _ = tx.send(result.map(|pending|UpdateEvent::Downloaded(pending,installed)));
+                ctx.request_repaint();
             });
         }
         if let Some(id) = remove {

@@ -249,6 +249,7 @@ impl Manager {
         }
     }
     pub fn poll_updates(&mut self, ctx: &egui::Context) {
+        self.plugins.poll_updates(ctx);
         self.poll_optional_updates();
         for i in std::mem::take(&mut self.pending_updates) {
             match i {
@@ -512,7 +513,8 @@ impl Manager {
                     ui.set_min_height(height);
                     self.sidebar(ui, &counts);
                 });
-                let list_width = (width - 210.).max(340.);
+                // Both panels add 8px padding and a 1px border on each side.
+                let list_width = (width - 170. - 36. - ui.spacing().item_spacing.x).max(340.);
                 skin::panel(ui, false, |ui| {
                     ui.set_width(list_width);
                     ui.set_min_height(height);
