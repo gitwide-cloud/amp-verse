@@ -90,7 +90,13 @@ public final class LoudnessProbeDeviceTest {
           next.prepareSource(caller,null,androidx.media3.exoplayer.analytics.PlayerId.UNSET);
         }catch(Throwable invalid){failure.set(invalid);finished.countDown();}
       });
-      assertTrue("Measured source timeline deadline",finished.await(12,TimeUnit.SECONDS));assertNull(failure.get());
+      boolean ready=finished.await(12,TimeUnit.SECONDS);
+      if(!ready){
+        CountDownLatch inspected=new CountDownLatch(1);
+        handler.post(()->{try{if(source.get()!=null)source.get().maybeThrowSourceInfoRefreshError();}catch(Throwable error){failure.set(error);}finally{inspected.countDown();}});
+        assertTrue("Source error inspection deadline",inspected.await(3,TimeUnit.SECONDS));
+      }
+      assertTrue("Measured source timeline deadline: "+failure.get(),ready);assertNull(failure.get());
       assertNotNull(result.get());assertEquals(-18,PlaybackLoudness.target(result.get(),-14),0);
       StreamLoudness gain=StreamLoudness.from(result.get(),-14);assertNotNull(gain.gainDb);assertEquals(-2.95,gain.gainDb,.15);
     }finally{

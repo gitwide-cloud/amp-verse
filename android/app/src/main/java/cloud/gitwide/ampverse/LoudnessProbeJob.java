@@ -26,7 +26,14 @@ final class LoudnessProbeJob {
   private int excerpt;
   private Double loudest;
   private boolean closed;
-  private final Runnable deadline=()->finish(null,"Song loudness preparation exceeded eight seconds");
+  private LoudnessProbeSink currentSink;
+  private final Runnable deadline=()->finish(null,"Song loudness preparation exceeded eight seconds"
+      +" (excerpt="+excerpt+", state="+(player==null?-1:player.getPlaybackState())
+      +", position_ms="+(player==null?-1:player.getCurrentPosition())
+      +", play="+(player!=null&&player.getPlayWhenReady())
+      +", suppression="+(player==null?-1:player.getPlaybackSuppressionReason())
+      +", range="+(ranges==null||excerpt>=ranges.size()?"unknown":java.util.Arrays.toString(ranges.get(excerpt)))
+      +", measured_frames="+(currentSink==null?0:currentSink.measuredFrames())+")");
 
   LoudnessProbeJob(Context context,Handler handler,MediaItem item,double cueIn,Double cueOut,Completion completion){
     if(completion==null||!Double.isFinite(cueIn)||cueIn<0||cueOut!=null&&(!Double.isFinite(cueOut)||cueOut<=cueIn))
@@ -72,6 +79,7 @@ final class LoudnessProbeJob {
     return ranges;
   }
   private ExoPlayer build(LoudnessProbeSink sink){
+    currentSink=sink;
     DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
       @Override protected AudioSink buildAudioSink(Context context,boolean floating,boolean parameters){return sink;}
       @Override protected void buildVideoRenderers(Context context,int extensionMode,androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean fallback,Handler events,androidx.media3.exoplayer.video.VideoRendererEventListener listener,long joining,ArrayList<Renderer> renderers){}

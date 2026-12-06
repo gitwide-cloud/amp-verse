@@ -17,6 +17,8 @@ final class LoudnessProbeSink implements AudioSink {
   private Format format;
   private long position=C.TIME_UNSET;
   private boolean done,released;
+  private volatile int observedFrames;
+  int measuredFrames(){return observedFrames;}
   private AudioAttributes attributes=AudioAttributes.DEFAULT;
   LoudnessProbeSink(int maximumFrames,Completion completion){
     if(maximumFrames<19200||maximumFrames>PcmLoudness.MAX_FRAMES||completion==null)
@@ -40,7 +42,7 @@ final class LoudnessProbeSink implements AudioSink {
     if(released||pcm==null)throw new WriteException(-1,format,false);
     if(done){buffer.position(buffer.limit());return true;}
     int count=buffer.remaining()/(format.channelCount*2);
-    try{pcm.accept(buffer);position=pts+count*1000000L/format.sampleRate;if(pcm.complete())finish();}
+    try{pcm.accept(buffer);observedFrames=pcm.frames();position=pts+count*1000000L/format.sampleRate;if(pcm.complete())finish();}
     catch(RuntimeException invalid){throw new WriteException(-1,format,false);}
     return true;
   }
@@ -50,7 +52,7 @@ final class LoudnessProbeSink implements AudioSink {
   @Override public boolean hasPendingData(){return false;}
   @Override public long getCurrentPositionUs(boolean ended){return position==C.TIME_UNSET?CURRENT_POSITION_NOT_SET:position;}
   @Override public void flush(){
-    if(pcm!=null)pcm.close();pcm=null;position=C.TIME_UNSET;done=false;
+    if(pcm!=null)pcm.close();pcm=null;position=C.TIME_UNSET;done=false;observedFrames=0;
     if(format!=null&&!released)try{pcm=new LoudnessProbePcm(format.sampleRate,format.channelCount,maximumFrames);}
     catch(Exception invalid){throw new IllegalStateException("Loudness format no longer supported",invalid);}
   }
