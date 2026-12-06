@@ -33,7 +33,7 @@ impl Player {
             self.note_remote_intent(deck);
         }
     }
-    fn remote_intent_token(&self, deck: usize) -> RemoteIntent {
+    pub(super) fn remote_intent_token(&self, deck: usize) -> RemoteIntent {
         RemoteIntent {
             app: self.remote_intent[deck],
             engine: self

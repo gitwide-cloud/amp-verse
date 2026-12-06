@@ -16,6 +16,7 @@ mod catalog_export;
 mod control;
 mod controllers;
 mod crossfade_settings;
+mod deck_advisory;
 mod deck_rack;
 mod dj_browser;
 #[path = "mixer.rs"]
@@ -3815,6 +3816,7 @@ impl eframe::App for Player {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.reports.attach(ctx);
+        self.apply_advisory_review(ctx);
         if !cfg!(test) {
             static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
             NETWORK_STARTED.get_or_init(|| {

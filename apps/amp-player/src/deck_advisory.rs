@@ -1,0 +1,331 @@
+//! Explicit user advisory edits complete off the UI/audio threads.
+use super::*;
+use amp_core::{
+    Preparation, Track,
+    content_advisory::{self, Classification},
+};
+use std::sync::{Arc, Mutex};
+struct Completion {
+    root: PathBuf,
+    path: PathBuf,
+    library_generation: u64,
+    intents: [library_remote_player::RemoteIntent; 6],
+    result: Result<Preparation, String>,
+}
+#[derive(Default)]
+enum ReviewState {
+    #[default]
+    Idle,
+    Saving,
+    Completed(Box<Completion>),
+}
+type Shared = Arc<Mutex<ReviewState>>;
+fn state(ctx: &egui::Context) -> Shared {
+    let id = egui::Id::unique("deck-advisory-review");
+    ctx.data_mut(|data| {
+        data.get_temp::<Shared>(id).unwrap_or_else(|| {
+            let shared = Arc::new(Mutex::new(ReviewState::Idle));
+            data.insert_temp(id, shared.clone());
+            shared
+        })
+    })
+}
+fn patch(target: &mut Preparation, reviewed: &Preparation) {
+    if let Some(value) = reviewed.extensions.get("content_advisory") {
+        target
+            .extensions
+            .insert("content_advisory".into(), value.clone());
+    }
+}
+impl Player {
+    pub(super) fn deck_advisory_button(&mut self, ui: &mut egui::Ui, deck: usize) {
+        let Some(advisory) = self
+            .loaded_track(deck)
+            .map(|track| content_advisory::classification(&track.preparation))
+        else {
+            return;
+        };
+        let shared = state(ui.ctx());
+        let available = shared
+            .lock()
+            .is_ok_and(|state| matches!(*state, ReviewState::Idle));
+        ui.add_enabled_ui(available, |ui| {
+            let label = advisory.label();
+            ui.menu_button(format!("Content: {label}"), |ui| {
+                for value in [
+                    Classification::Explicit,
+                    Classification::Clean,
+                    Classification::Unknown,
+                ] {
+                    if ui.button(format!("Mark {}", value.label())).clicked()
+                        && let Some(track) = self.loaded_track(deck).cloned()
+                    {
+                        let root = self.loaded_origin[deck]
+                            .clone()
+                            .unwrap_or_else(|| self.root.clone());
+                        self.start_advisory_review(ui.ctx(), root, track, value, shared.clone());
+                        ui.close();
+                    }
+                }
+                ui.weak("Saves this content marking in AMP. The music file stays unchanged.");
+            });
+        });
+    }
+    fn start_advisory_review(
+        &mut self,
+        ctx: &egui::Context,
+        root: PathBuf,
+        track: Track,
+        value: Classification,
+        shared: Shared,
+    ) {
+        let Ok(mut state) = shared.lock() else {
+            self.status = "Content marking is unavailable".into();
+            return;
+        };
+        if !matches!(*state, ReviewState::Idle) {
+            return;
+        }
+        *state = ReviewState::Saving;
+        drop(state);
+        let library_generation = self.library_generation;
+        let intents = std::array::from_fn(|deck| self.remote_intent_token(deck));
+        let completion = shared.clone();
+        let repaint = ctx.clone();
+        let started = std::thread::Builder::new()
+            .name("advisory-review".into())
+            .spawn(move || {
+                let result = content_advisory::review(
+                    &root,
+                    &root.join(&track.path),
+                    &track.preparation,
+                    value,
+                );
+                if let Ok(mut state) = completion.lock() {
+                    *state = ReviewState::Completed(Box::new(Completion {
+                        root,
+                        path: track.path,
+                        library_generation,
+                        intents,
+                        result,
+                    }));
+                }
+                repaint.request_repaint();
+            });
+        match started {
+            Ok(_) => self.status = "Saving content marking...".into(),
+            Err(error) => {
+                if let Ok(mut state) = shared.lock() {
+                    *state = ReviewState::Idle;
+                }
+                self.status = error.to_string();
+            }
+        }
+    }
+    pub(super) fn apply_advisory_review(&mut self, ctx: &egui::Context) {
+        let shared = state(ctx);
+        let completed = {
+            let Ok(mut state) = shared.lock() else {
+                return;
+            };
+            if !matches!(*state, ReviewState::Completed(_)) {
+                return;
+            }
+            std::mem::take(&mut *state)
+        };
+        let ReviewState::Completed(completed) = completed else {
+            return;
+        };
+        let Completion {
+            root,
+            path,
+            library_generation,
+            intents,
+            result,
+        } = *completed;
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let current_intents: [_; 6] = std::array::from_fn(|deck| self.remote_intent_token(deck));
+        let unchanged_loaded_source =
+            self.loaded_snapshot
+                .iter()
+                .enumerate()
+                .any(|(deck, track)| {
+                    intents[deck] == current_intents[deck]
+                        && self.loaded_origin[deck].as_ref().unwrap_or(&self.root) == &root
+                        && track.as_ref().is_some_and(|track| {
+                            track.path == path
+                                && track.preparation.source_sha256 == saved.source_sha256
+                        })
+                });
+        if root == self.root
+            && library_generation == self.library_generation
+            && (saved.source_sha256.is_some() || unchanged_loaded_source)
+            && let Some(library) = &mut self.library
+        {
+            for track in &mut library.tracks {
+                if track.path == path && track.preparation.source_sha256 == saved.source_sha256 {
+                    patch(&mut track.preparation, &saved);
+                }
+            }
+        }
+        let mut disallowed_live = false;
+        let active = self.active_deck();
+        let active_playing = self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.playing(active));
+        for deck in 0..self.loaded_snapshot.len() {
+            if intents[deck] != current_intents[deck]
+                || self.loaded_origin[deck].as_ref().unwrap_or(&self.root) != &root
+            {
+                continue;
+            }
+            if let Some(track) = &mut self.loaded_snapshot[deck]
+                && track.path == path
+                && track.preparation.source_sha256 == saved.source_sha256
+            {
+                patch(&mut track.preparation, &saved);
+                if deck == active
+                    && active_playing
+                    && self.run.auto
+                    && let Some(profile) = &self.run.profile
+                {
+                    disallowed_live = profile.filters.iter().any(|filter| {
+                        filter.field() == amp_core::smart_filters::Field::Clean
+                            && !filter.matches(track)
+                    });
+                }
+            }
+        }
+        self.status = format!(
+            "Marked {}",
+            content_advisory::classification(&saved).label()
+        );
+        if disallowed_live
+            && let Err(error) = self.execute_control(control::Action::MixNext { immediate: true })
+        {
+            self.status = format!("Content marking saved; next mix needs attention: {error}");
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn applying_review_does_not_replace_loaded_cues_or_loudness() {
+        let mut loaded = Preparation {
+            bpm: Some(128.),
+            cue_in: 12.,
+            manual_override: true,
+            ..Default::default()
+        };
+        loaded.extensions.insert(
+            "loudness".into(),
+            serde_json::json!({"integrated_lufs":-18.}),
+        );
+        let original = loaded.clone();
+        let mut saved = Preparation {
+            bpm: Some(100.),
+            cue_in: 1.,
+            ..Default::default()
+        };
+        content_advisory::set_manual(&mut saved, Classification::Explicit);
+        patch(&mut loaded, &saved);
+        assert_eq!(
+            content_advisory::classification(&loaded),
+            Classification::Explicit
+        );
+        loaded.extensions.remove("content_advisory");
+        assert_eq!(loaded, original);
+    }
+    #[test]
+    fn marking_a_paused_clean_only_deck_does_not_start_audio_or_mix() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("song.mp3"), b"fixture audio").unwrap();
+        let library = amp_core::scan(root.path()).unwrap();
+        let track = library.tracks[0].clone();
+        let mut player = Player {
+            root: root.path().into(),
+            library: Some(library),
+            ..Default::default()
+        };
+        player.loaded[0] = Some(0);
+        player.loaded_snapshot[0] = Some(track.clone());
+        player.loaded_origin[0] = Some(root.path().into());
+        player.run.auto = true;
+        let mut profile = amp_core::show::Settings::default().playlists.remove(0);
+        profile.filters.push(amp_core::smart_filters::Filter::new(
+            amp_core::smart_filters::Field::Clean,
+        ));
+        player.run.profile = Some(profile);
+        let mut marked = track.preparation;
+        content_advisory::set_manual(&mut marked, Classification::Explicit);
+        let ctx = egui::Context::default();
+        *state(&ctx).lock().unwrap() = ReviewState::Completed(Box::new(Completion {
+            root: root.path().into(),
+            path: track.path,
+            library_generation: player.library_generation,
+            intents: std::array::from_fn(|deck| player.remote_intent_token(deck)),
+            result: Ok(marked),
+        }));
+        player.apply_advisory_review(&ctx);
+        assert!(player.audio.is_none());
+        assert!(player.run.pending.is_none());
+        assert!(player.queue.is_empty());
+        assert_eq!(
+            content_advisory::classification(&player.loaded_track(0).unwrap().preparation),
+            Classification::Explicit
+        );
+        assert_eq!(
+            std::fs::read(root.path().join("song.mp3")).unwrap(),
+            b"fixture audio"
+        );
+    }
+    #[test]
+    fn completion_never_marks_a_reloaded_same_path_without_a_fingerprint() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("song.mp3"), b"fixture audio").unwrap();
+        let library = amp_core::scan(root.path()).unwrap();
+        let track = library.tracks[0].clone();
+        let mut player = Player {
+            root: root.path().into(),
+            library: Some(library),
+            ..Default::default()
+        };
+        player.loaded[0] = Some(0);
+        player.loaded_snapshot[0] = Some(track.clone());
+        player.loaded_origin[0] = Some(root.path().into());
+        assert!(track.preparation.source_sha256.is_none());
+        let intents = std::array::from_fn(|deck| player.remote_intent_token(deck));
+        let mut marked = track.preparation;
+        content_advisory::set_manual(&mut marked, Classification::Explicit);
+        let ctx = egui::Context::default();
+        *state(&ctx).lock().unwrap() = ReviewState::Completed(Box::new(Completion {
+            root: root.path().into(),
+            path: track.path,
+            library_generation: player.library_generation,
+            intents,
+            result: Ok(marked),
+        }));
+        player.note_remote_intent(0); // The same-path replacement owns a new load intent.
+        player.apply_advisory_review(&ctx);
+        assert_eq!(
+            content_advisory::classification(&player.loaded_track(0).unwrap().preparation),
+            Classification::Unknown
+        );
+        assert_eq!(
+            content_advisory::classification(
+                &player.library.as_ref().unwrap().tracks[0].preparation
+            ),
+            Classification::Unknown
+        );
+        assert!(player.audio.is_none());
+        assert!(player.run.pending.is_none());
+    }
+}
