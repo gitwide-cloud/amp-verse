@@ -16,6 +16,13 @@ final class ContentAdvisory {
     static boolean valid(Object value) {
         return "Clean".equals(value)||"Explicit".equals(value)||"Unknown".equals(value);
     }
+    /** Both supported locations belong to the captured review, including masked legacy values. */
+    static boolean sameManual(JSONObject before,JSONObject after)throws org.json.JSONException {
+        if(before.has("content_advisory")!=after.has("content_advisory")||!SyncMerge.same(before.opt("content_advisory"),after.opt("content_advisory")))return false;
+        JSONObject a=before.optJSONObject("extensions"),b=after.optJSONObject("extensions");
+        boolean oldPresent=a!=null&&a.has("content_advisory"),newPresent=b!=null&&b.has("content_advisory");
+        return oldPresent==newPresent&&SyncMerge.same(a==null?null:a.opt("content_advisory"),b==null?null:b.opt("content_advisory"));
+    }
     static JSONObject withManual(JSONObject preparation,String value)throws org.json.JSONException {
         if(!valid(value))throw new IllegalArgumentException("Unknown content marking");
         return new JSONObject(preparation.toString()).put("content_advisory",value);

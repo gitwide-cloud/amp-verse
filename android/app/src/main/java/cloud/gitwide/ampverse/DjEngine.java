@@ -64,11 +64,11 @@ final class DjEngine {
     private static final java.util.concurrent.ExecutorService CONTENT_REVIEWS=new java.util.concurrent.ThreadPoolExecutor(0,1,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>());
     private java.util.concurrent.Future<?> contentWork;
     private boolean contentSaving,contentNeedsCheck;
-    private final ContentReviewProtocol.SavedStreamReview[] pendingContent=new ContentReviewProtocol.SavedStreamReview[4];
+    private final ContentReviewProtocol.SavedReview[] pendingContent=new ContentReviewProtocol.SavedReview[4];
     static final class ContentMark {
         private final DjEngine owner;private final int deck;private final MediaItem item;
-        private final ContentReviewProtocol.StreamReview request;
-        private ContentMark(DjEngine owner,int deck,MediaItem item)throws Exception{this.owner=owner;this.deck=deck;this.item=item;request=new ContentReviewProtocol.StreamReview(item);}
+        private final ContentReviewProtocol.Review request;
+        private ContentMark(DjEngine owner,int deck,MediaItem item)throws Exception{this.owner=owner;this.deck=deck;this.item=item;request=ContentReviewProtocol.capture(owner.context,item);}
         String title(){return item.mediaMetadata.title==null?"this song":item.mediaMetadata.title.toString();}
     }
     boolean contentSaving(){return contentSaving;}
@@ -82,27 +82,27 @@ final class DjEngine {
     }
     void markContent(ContentMark mark,String next){
         if(closed||contentSaving||mark.owner!=this||!mark.item.equals(decks[mark.deck].getCurrentMediaItem())){message="The selected song changed. Open Mark content again.";return;}
-        contentSaving=true;message="Saving content marking on the song's server…";
+        contentSaving=true;message="Saving content marking "+mark.request.destination()+"…";
         try{contentWork=CONTENT_REVIEWS.submit(()->{
-            try{ContentReviewProtocol.SavedStreamReview saved=mark.request.save(next);handler.post(()->{if(closed)return;contentSaving=false;applyContent(saved);});}
+            try{ContentReviewProtocol.SavedReview saved=mark.request.save(next);handler.post(()->{if(closed)return;contentSaving=false;applyContent(saved);});}
             catch(Exception error){handler.post(()->{if(closed)return;contentSaving=false;message="Content marking not confirmed: "+error.getMessage();PlaybackService.phoneStateChanged();});}
         });}catch(java.util.concurrent.RejectedExecutionException busy){contentSaving=false;message="Another content marking is still waiting for its server. Try again when it finishes.";}
     }
-    private void updateContent(List<MediaItem> items,ContentReviewProtocol.SavedStreamReview saved)throws Exception{
+    private void updateContent(List<MediaItem> items,ContentReviewProtocol.SavedReview saved)throws Exception{
         for(int i=0;i<items.size();i++){MediaItem changed=saved.adopt(items.get(i));if(changed!=null)items.set(i,changed);}
     }
-    private void applyContent(ContentReviewProtocol.SavedStreamReview saved){
+    private void applyContent(ContentReviewProtocol.SavedReview saved){
         try{
             for(int deck=0;deck<decks.length;deck++){
                 if(saved.adopt(decks[deck].getCurrentMediaItem())!=null){pendingContent[deck]=saved;adoptPendingContent(deck);}
                 MediaItem changed=saved.adopt(staged[deck]);if(changed!=null)staged[deck]=changed;
             }
             updateContent(autoQueue,saved);updateContent(autoSource,saved);saved.refreshSession();
-            plannedAuto=-1;contentNeedsCheck=true;message="Marked "+saved.label+" on the server.";PlaybackService.phoneStateChanged();
-        }catch(Exception error){contentRefreshFailed("Saved on the server; phone metadata could not refresh: "+error.getMessage());}
+            plannedAuto=-1;contentNeedsCheck=true;message="Marked "+saved.label+" "+saved.destination()+".";PlaybackService.phoneStateChanged();
+        }catch(Exception error){contentRefreshFailed("Content marking saved; phone metadata could not refresh: "+error.getMessage());}
     }
     private void adoptPendingContent(int deck)throws Exception{
-        ContentReviewProtocol.SavedStreamReview saved=pendingContent[deck];if(saved==null)return;
+        ContentReviewProtocol.SavedReview saved=pendingContent[deck];if(saved==null)return;
         MediaItem changed=saved.adopt(decks[deck].getCurrentMediaItem());
         if(changed==null){pendingContent[deck]=null;return;}
         if(decks[deck].getPlaybackState()!=Player.STATE_READY)return;
@@ -112,7 +112,7 @@ final class DjEngine {
     }
     private void contentSourceReady(int deck){
         try{adoptPendingContent(deck);}
-        catch(Exception error){contentRefreshFailed("Saved on the server; reopen this song to refresh its marking: "+error.getMessage());}
+        catch(Exception error){contentRefreshFailed("Content marking saved; reopen this song to refresh its marking: "+error.getMessage());}
     }
     private void contentRefreshFailed(String issue){
         if(mixing&&reportAutomatic){int outgoing=mixOutgoing;cancelMix();pause(1-outgoing);setFader(outgoing);}
@@ -216,7 +216,7 @@ final class DjEngine {
     }
     private boolean contentAllowed(MediaItem item){
         if(!PhoneSmartRules.requiresContent(autoRules))return true;
-        try{for(ContentReviewProtocol.SavedStreamReview pending:pendingContent)if(pending!=null){MediaItem changed=pending.adopt(item);if(changed!=null){item=changed;break;}}return PhoneSmartRules.allowsContent(preparation(item),autoRules);}
+        try{for(ContentReviewProtocol.SavedReview pending:pendingContent)if(pending!=null){MediaItem changed=pending.adopt(item);if(changed!=null){item=changed;break;}}return PhoneSmartRules.allowsContent(preparation(item),autoRules);}
         catch(Exception invalid){return false;}
     }
     private boolean prepareAutoDeck(int deck){
