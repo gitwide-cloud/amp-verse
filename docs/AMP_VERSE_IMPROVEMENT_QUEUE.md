@@ -990,6 +990,38 @@ Android `android/features/lab`.
    clips becomes a sampler bank or an intro list, so current Companion
    buttons can be remapped quickly.
 
+**Lab processing UI — mixer-style sliders (owner 2026-12-06)**
+
+Use the supplied CQ12T mixer screenshot as a channel-strip/fader reference
+for the Lab's Stems / EQ / Filter section. This is a queued Lab UI update;
+it does not change the active engine work order.
+
+- Replace the stem/filter knobs and cramped EQ controls with readable,
+  mixer-style **vertical faders**, arranged as channel strips for the actual
+  available controls (Vocals, Instruments, Beat, EQ and filters). Keep AMP's
+  visual identity; do not invent mixer inputs or copy proprietary artwork.
+- Put the **parameter name and current numeric value above each fader**.
+  Values update as the slider moves, with real units: stem amount/gain as
+  appropriate, dB for gain, Hz/kHz for frequency, and a clear filter mode.
+- Expose frequency, gain and other applicable filter parameters through
+  their real processing bindings/ranges. Do not add decorative/unbound
+  sliders. Preserve existing neutral/reset meanings, preview/export behavior
+  and the distinction between low-pass and high-pass filtering.
+- Give each fader a usable scale, neutral marker and accessible reset.
+  Preserve desktop reset shortcuts and provide a visible touch alternative.
+  Adapt channel banks for phone portrait, landscape and narrow windows;
+  do not shrink labels or touch targets to fit all controls at once.
+- Keep editing/trim state while adjusting processing or switching views.
+  Slider motion must not restart the file, change audio ownership or trigger
+  full-file analysis/decoding on every movement. Processing changes apply to
+  the processed preview/export; original music remains untouched.
+
+**Acceptance:** labels and values stay synchronized while dragging stems,
+frequency, gain and filters; reset restores the correct neutral values;
+processed preview and export audibly use the displayed settings. Verify
+mouse/keyboard and touch, narrow/large-text layouts, and preservation of
+trim points, cues and original audio.
+
 ---
 
 ## Task 15 — Remove YouTube and Suno download
