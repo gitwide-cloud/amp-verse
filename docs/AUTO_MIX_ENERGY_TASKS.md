@@ -175,3 +175,15 @@ external recommendation services remain out of scope.
 Receiving Player glows and identifies sender device + Player/DJ. AMP Verse's own
 active audio navigation tabs replace their icons with the animated spectrum.
 These are queued behind this engine work; they are not implemented by this document.
+
+## Owner reference details (2026-12-06)
+
+The master queue now covers Part B Tasks 31–40. It adds exact upstream
+inspection paths, reported benchmark/resource figures to verify (not AMP
+results), native whisper.cpp reuse for Transcribe, fixed auto-cue roles,
+per-stem preset curves and optional persistent model packs. Task 39 includes
+M3U8/PLS/XSPF round trips. Task 40 adds optional Genius metadata proposals,
+LRCLIB lyric evidence and local-library Genius recommendations, with manual
+preparation and classification protected. Follow the master queue's license
+and deferred-integration rules; no new code/model/provider is installed by
+these notes. Current Task 24/25 qualification and the RC35 freeze are unchanged.
