@@ -76,3 +76,18 @@ before compilation; no code diagnostics. Runnable native-fast11184 pending.
 User has now made PC available; old isolated window794060 closed via Alt+F4,
 household202284 unchanged. Reopen the isolated test launcher after build; actual
 new rendered UI has not yet been inspected. Public package0.1.2 unchanged.
+
+
+Final host:7efca7d native-fastPASS9m47,
+SHA805ACB276FDD72E27CFBF7574FD2B4487109D7C44B324E49103923211AFD0575.
+All8hostUI/protocol testsPASS; strict all-targetClippy48123PASS2m01 after
+Windows193compiler-start failures on53558/50636. Downloader21b0290 public source
+includes contextual cards/serialqueue;15GUI+26CLI+4package checksPASS. Final
+small Explorer separator normalization rebuild60570 pending at this note.
+Visual: actual149-row source with artwork/source quality,0selected; Start above
+track list, footer fixed165px with readable status/bar/folder/Library/Lab;
+queue contextual view verified. No new music download. Restart retains draft.
+Private provider urllib import scoping bug fixed only in private directories.
+No source-specific code published. Public add-on0.1.2 unchanged; local0.1.3
+candidate requires this new host, do not offer it to an old API2 host without
+compatibility qualification. Android redesigned layout remains pending.
