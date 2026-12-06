@@ -42,3 +42,37 @@ Open: Android local analysis/enrichment; physical-device cross-process/grant/res
 Normal native Cargo build passed after closing the isolated test executable (the earlier error5 was a locked test binary, not a compiler failure). Native SHA2871D823870240404D4DF276154A7313DE7A5501A3996BF311AAC541D1B4BB1B. Paste now works. Generated-audio35sec download completed while Library was visible; returning to Downloader automatically showed Finished. Actual MP3 decoded successfully (25,748bytes). Private evidence: Build/amp-downloader/navigation-download-proof.json. Restored original playlist/provider/output/completed-song selection;50 preview tracks,0selected,no active job. No original audio downloaded again or household state changed. Open isolatedPID43500/window794060. Native Windows/Linux CI packaging still running; Android/engine checks passed.
 
 TV1ab77f9 repairs focus-in-touch-mode after first explicit emulator run found1failure in61 (new Library test passed). New run pending. SHIELD online but ADB5555 refused; owner debugging reply pending. OFFICECOMP RC22 serves actual audio range206; Sager has no AMP process/listener,2.9GB available memory. No server installation or playback changes.
+## Contextual Downloader redesign checkpoint — December 6
+
+Owner request: minimal left feature cards; URL X/check; explicit inspection
+before download; one right workflow; per-job queue progress and Explorer,
+Library, Lab actions. Implementation is uncommitted in downloader and PR55
+worktree. Matching host adds small vector icon buttons, bounded artwork,
+read-only push invalidation (no timer), and validated asynchronous batch
+Library references. No audio copies or tag writes. New source file
+apps/amp-player/src/plugin_import.rs must be included when committing.
+
+Standalone release build and strict all-target Clippy passed. Executable GUI
+14 and CLI26 checks passed before the final inspection-size guard (final
+rerun pending). amp-plugin4 tests and amp-core batch atomicity/source-preserving
+regression passed. Host eight renderer/protocol tests still building in session
+20550. Do not claim rendered visual acceptance or an installed new UI.
+
+Package0.1.2 assets and running isolated app remain unchanged. Private provider
+edits stay outside all Git/package staging. Android revised UI is not done.
+No computer takeover during the owner's post-8:30 meeting restriction; obtain
+availability before the final visual test. Other chats' source/worktrees and
+household music/installations remain untouched.
+
+
+Latest qualification: standalone source4de2eb4 release binary passed15GUI,
+26CLI and4clean-package checks; strict all-targetClippy passed. Local candidate
+package0.1.3 SHA56a4b5dfdd9556f42d44206252599269be9cf0cde58be53b04aab1adb8e9caf4
+is installed only in the isolated test profile, not publicly released. Host
+all8third_party tests passed (7m36link), including push without command and
+300px X/check geometry. amp-plugin4 and source-preserving batch1 passed.
+Final host Clippy attempt53558 failed to launch compiler with Windows193
+before compilation; no code diagnostics. Runnable native-fast11184 pending.
+User has now made PC available; old isolated window794060 closed via Alt+F4,
+household202284 unchanged. Reopen the isolated test launcher after build; actual
+new rendered UI has not yet been inspected. Public package0.1.2 unchanged.

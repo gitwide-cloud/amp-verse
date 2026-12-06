@@ -267,6 +267,7 @@ pub struct Reply {
 pub enum Call {
     LabOpen { path: String },
     LibraryAddReference { path: String },
+    LibraryAddReferences { paths: Vec<String> },
     PlayerPlay,
     PlayerPause,
     PlayerStop,
@@ -276,7 +277,9 @@ impl Call {
     pub fn capability(&self) -> Capability {
         match self {
             Self::LabOpen { .. } => Capability::LabOpen,
-            Self::LibraryAddReference { .. } => Capability::LibraryAddReference,
+            Self::LibraryAddReference { .. } | Self::LibraryAddReferences { .. } => {
+                Capability::LibraryAddReference
+            }
             _ => Capability::PlayerControl,
         }
     }
@@ -294,6 +297,16 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
         .any(|c| !grants.contains(&c.capability()))
     {
         return Err("Module requested an ungranted capability".into());
+    }
+    for call in &reply.calls {
+        if let Call::LibraryAddReferences { paths } = call
+            && (paths.is_empty()
+                || paths.len() > 1000
+                || paths.iter().any(|p| p.is_empty() || p.len() > 16384)
+                || paths.iter().map(String::len).sum::<usize>() > 250_000)
+        {
+            return Err("Invalid batch of audio references".into());
+        }
     }
     validate_tree(&reply.tree)
 }
@@ -326,6 +339,25 @@ mod tests {
         };
         assert!(validate_reply(&reply, 1, &[Capability::LabOpen]).is_err());
         assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_ok());
+    }
+    #[test]
+    fn batch_file_handoff_is_bounded_and_requires_the_library_grant() {
+        let mut reply = Reply {
+            request_id: 1,
+            tree: serde_json::from_value(serde_json::json!({"kind":"label","id":"ready"})).unwrap(),
+            state: Value::Null,
+            calls: vec![Call::LibraryAddReferences {
+                paths: vec!["/audio/one.mp3".into(), "/audio/two.mp3".into()],
+            }],
+        };
+        assert!(validate_reply(&reply, 1, &[Capability::LabOpen]).is_err());
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_ok());
+        reply.calls = vec![Call::LibraryAddReferences { paths: vec![] }];
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_err());
+        reply.calls = vec![Call::LibraryAddReferences {
+            paths: vec!["a".into(); 1001],
+        }];
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_err());
     }
     #[test]
     fn manifest_contract_and_legacy_are_separate() {

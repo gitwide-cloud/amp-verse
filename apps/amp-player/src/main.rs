@@ -48,6 +48,7 @@ mod onnx_stem_stream;
 mod onnx_stem_worker;
 mod output_admission;
 mod playlist_stem_prep;
+mod plugin_import;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
@@ -3757,6 +3758,72 @@ impl Player {
             }
         }
     }
+    fn add_download_references(&mut self, ui: &mut egui::Ui, paths: &[String]) {
+        self.addons.plugins.status = match self.addons.plugins.imports.start(
+            self.root.clone(),
+            paths.iter().map(PathBuf::from).collect(),
+            ui.ctx().clone(),
+        ) {
+            Ok(()) => "Adding original-file references to Library…".into(),
+            Err(error) => error,
+        };
+    }
+    fn complete_download_import(&mut self, ui: &mut egui::Ui) {
+        let Some(result) = self.addons.plugins.imports.take() else {
+            return;
+        };
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.addons.plugins.status = error;
+                return;
+            }
+        };
+        if prepared.root != self.root {
+            self.addons.plugins.status="Source references were added to the Library selected when you clicked Library. Current Library was kept.".into();
+            return;
+        }
+        self.source_roots = prepared.sources;
+        self.scan = None;
+        self.scan();
+        if !prepared.tracks.is_empty() {
+            let sample = amp_core::Library {
+                tree: amp_core::Folder {
+                    name: "Downloaded audio".into(),
+                    tracks: (0..prepared.tracks.len()).collect(),
+                    folders: vec![],
+                },
+                tracks: prepared.tracks.clone(),
+            };
+            self.lookup.start_batch(&self.root, &sample);
+            if crate::engine::path().is_some() {
+                self.preparer
+                    .resume_cached(self.root.clone(), &prepared.tracks);
+            }
+        }
+        self.addons.plugins.status = format!(
+            "Added {} source references; metadata suggestions requested. {}{}",
+            prepared.count,
+            if crate::engine::path().is_some() {
+                "Analysis queued."
+            } else {
+                "Install the analysis engine to prepare these songs."
+            },
+            if prepared.unreadable > 0 {
+                format!(
+                    " {} files need preparation/path review.",
+                    prepared.unreadable
+                )
+            } else {
+                String::new()
+            }
+        );
+        self.status = self.addons.plugins.status.clone();
+        self.library_page = 0;
+        if self.addons.plugins.active() {
+            self.activate(ui, Some(skin::Module::Library));
+        }
+    }
     fn addons_ui(&mut self, ui: &mut egui::Ui) {
         skin::panel(ui, false, |ui| {
             ui.set_min_size(ui.available_size());
@@ -3777,73 +3844,11 @@ impl Player {
                         continue;
                     }
                     amp_plugin::Call::LibraryAddReference { path } => {
-                        match amp_core::music_sources::add_file(
-                            &self.root,
-                            std::path::Path::new(path),
-                        ) {
-                            Ok(sources) => {
-                                self.source_roots = sources;
-                                self.scan = None;
-                                self.scan();
-                                // Only this explicit handoff enters analysis/metadata review.
-                                let relative = self.root.canonicalize().ok().and_then(|root| {
-                                    std::fs::canonicalize(path)
-                                        .ok()
-                                        .and_then(|audio| amp_core::relative_folder(&audio, &root))
-                                });
-                                if let Some(relative) = relative {
-                                    let audio = std::path::Path::new(path);
-                                    let mut preparation = match amp_core::preparation::load(audio) {
-                                        Ok(p) => p,
-                                        Err(error) => {
-                                            self.addons.plugins.status = format!(
-                                                "Source reference added, but preparation could not be read: {error}"
-                                            );
-                                            continue;
-                                        }
-                                    };
-                                    amp_core::genres::read_embedded(audio, &mut preparation);
-                                    let track = amp_core::Track {
-                                        path: relative,
-                                        title: preparation
-                                            .extensions
-                                            .get("title")
-                                            .and_then(|value| value.as_str())
-                                            .filter(|title| !title.trim().is_empty())
-                                            .map(str::to_owned)
-                                            .unwrap_or_else(|| {
-                                                audio
-                                                    .file_stem()
-                                                    .unwrap_or_default()
-                                                    .to_string_lossy()
-                                                    .into()
-                                            }),
-                                        preparation,
-                                    };
-                                    let sample = amp_core::Library {
-                                        tracks: vec![track.clone()],
-                                        tree: amp_core::Folder {
-                                            name: "Downloaded audio".into(),
-                                            tracks: vec![0],
-                                            folders: vec![],
-                                        },
-                                    };
-                                    self.lookup.start_batch(&self.root, &sample);
-                                    if crate::engine::path().is_some() {
-                                        self.preparer.resume_cached(self.root.clone(), &[track]);
-                                        self.addons.plugins.status = "Added source reference; analysis queued and metadata lookup started. Review matches in Library > Tags & artwork.".into();
-                                    } else {
-                                        self.addons.plugins.status = "Added source reference and requested metadata suggestions. Install the analysis engine to prepare it.".into();
-                                    }
-                                } else {
-                                    self.addons.plugins.status = "Source reference added, but its path could not be resolved for analysis.".into();
-                                }
-                                self.status = self.addons.plugins.status.clone();
-                                self.library_page = 0;
-                                self.activate(ui, Some(skin::Module::Library));
-                            }
-                            Err(error) => self.addons.plugins.status = error,
-                        }
+                        self.add_download_references(ui, std::slice::from_ref(path));
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryAddReferences { paths } => {
+                        self.add_download_references(ui, paths);
                         continue;
                     }
                     _ => {}
@@ -3867,7 +3872,8 @@ impl Player {
                     amp_plugin::Call::PlayerStop => self.stop_player(),
                     amp_plugin::Call::PlayerNext => self.next(),
                     amp_plugin::Call::LabOpen { .. }
-                    | amp_plugin::Call::LibraryAddReference { .. } => {}
+                    | amp_plugin::Call::LibraryAddReference { .. }
+                    | amp_plugin::Call::LibraryAddReferences { .. } => {}
                 }
             }
             self.activate(ui, action);
@@ -3913,6 +3919,7 @@ impl eframe::App for Player {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.complete_download_import(ui);
         let _output_scope = output_admission::scope(self.output_admission.clone());
         self.minimized_controls(ui.ctx());
         if self.output_admission.leased() {

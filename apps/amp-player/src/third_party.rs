@@ -28,6 +28,7 @@ pub struct Manager {
     active: Option<String>,
     view_open: bool,
     refresh_view: bool,
+    render_pending: bool,
     process: Option<Process>,
     tree: Option<Node>,
     state: Value,
@@ -36,6 +37,7 @@ pub struct Manager {
     sequence: u64,
     pub status: String,
     pub calls: Vec<amp_plugin::Call>,
+    pub imports: crate::plugin_import::Manager,
     context: Value,
     context_generation: Option<u64>,
     drafts: std::collections::BTreeMap<String, Value>,
@@ -50,6 +52,7 @@ struct Process {
     send: mpsc::SyncSender<Request>,
     receive: mpsc::Receiver<Result<Reply, String>>,
     ended: Arc<std::sync::atomic::AtomicBool>,
+    invalidated: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -112,12 +115,24 @@ impl Process {
         });
         let (line_tx, line_rx) = mpsc::sync_channel(1);
         let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader_invalidated = invalidated.clone();
         let reader_ended = ended.clone();
         let reader_ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
                 let line = read_line(&mut reader);
+                if line.as_ref().is_ok_and(|bytes| {
+                    serde_json::from_slice::<Value>(bytes)
+                        .ok()
+                        .is_some_and(|v| v == json!({"event":"invalidate"}))
+                }) {
+                    if !reader_invalidated.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                        reader_ctx.request_repaint();
+                    }
+                    continue;
+                }
                 let done = line.is_err();
                 if done {
                     reader_ended.store(true, std::sync::atomic::Ordering::Release);
@@ -175,6 +190,7 @@ impl Process {
             send,
             receive,
             ended,
+            invalidated,
         })
     }
 }
@@ -587,10 +603,30 @@ impl Manager {
                 }
             }
         }
+        if self.process.as_ref().is_some_and(|p| {
+            p.invalidated
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        }) {
+            self.refresh_view = true;
+        }
         if let Some(process) = &self.process {
             match process.receive.try_recv() {
                 Ok(Ok(reply)) => {
-                    self.drafts.clear();
+                    if !self.render_pending {
+                        self.drafts.clear();
+                    }
+                    if let Some(old) = &self.tree {
+                        fn changed_draft(node: &Node, id: &str, value: &Value) -> bool {
+                            if node.id == id {
+                                return &node.value != value;
+                            }
+                            node.children
+                                .iter()
+                                .any(|child| changed_draft(child, id, value))
+                        }
+                        self.drafts
+                            .retain(|id, value| changed_draft(old, id, value));
+                    }
                     self.tree = Some(reply.tree);
                     self.state = reply.state;
                     self.calls.extend(reply.calls);
@@ -695,6 +731,7 @@ impl Manager {
         }
     }
     fn submit(&mut self, message: HostMessage) {
+        self.render_pending = matches!(&message, HostMessage::Render { .. });
         self.sequence += 1;
         if let Some(p) = &self.process {
             match p.send.try_send(Request {
@@ -771,7 +808,9 @@ fn render(
                     );
                     ui.separator();
                     ui.vertical(|ui| {
-                        let body_height = (height - 165.).max(100.);
+                        let footer_height =
+                            n.children[2].value.as_f64().unwrap_or(165.).clamp(0., 250.) as f32;
+                        let body_height = (height - footer_height).max(100.);
                         egui::ScrollArea::vertical()
                             .id_salt("results-scroll")
                             .auto_shrink([false, false])
@@ -817,6 +856,131 @@ fn render(
                     render(ui, c, drafts, actions);
                 }
             });
+        }
+        "input_actions" => {
+            ui.horizontal(|ui| {
+                if let Some(input) = n.children.first() {
+                    let width = (ui.available_width() - 92.).max(40.);
+                    ui.scope(|ui| {
+                        ui.set_width(width);
+                        render(ui, input, drafts, actions);
+                    });
+                }
+                for child in n.children.iter().skip(1) {
+                    render(ui, child, drafts, actions);
+                }
+            });
+        }
+        "icon_button" => {
+            let icon = n.value["icon"].as_str().unwrap_or("");
+            let named = n.value["label"].as_bool().unwrap_or(false);
+            let text = if named {
+                format!("     {}", n.text)
+            } else {
+                String::new()
+            };
+            let response = ui.add_enabled(
+                n.action.is_some(),
+                egui::Button::new(text).min_size(egui::vec2(32., 30.)),
+            );
+            let rect = egui::Rect::from_min_size(
+                response.rect.min + egui::vec2(4., 4.),
+                egui::vec2(24., 22.),
+            );
+            let color = ui.visuals().text_color();
+            match icon {
+                "close" => {
+                    let r = rect.shrink(5.);
+                    let stroke = egui::Stroke::new(2., color);
+                    ui.painter()
+                        .line_segment([r.left_top(), r.right_bottom()], stroke);
+                    ui.painter()
+                        .line_segment([r.right_top(), r.left_bottom()], stroke);
+                }
+                "check" => {
+                    let r = rect.shrink(3.);
+                    ui.painter().add(egui::Shape::line(
+                        vec![
+                            r.left_center(),
+                            egui::pos2(r.center().x - 1., r.bottom() - 2.),
+                            r.right_top(),
+                        ],
+                        egui::Stroke::new(2., color),
+                    ));
+                }
+                _ => crate::icons::draw(
+                    ui,
+                    rect,
+                    match icon {
+                        "folder" => crate::icons::Icon::Folder,
+                        "lab" => crate::icons::Icon::Flask,
+                        _ => crate::icons::Icon::Layers,
+                    },
+                    color,
+                ),
+            }
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique(("plugin-widget", &n.id)),
+                    (response.id, response.rect),
+                )
+            });
+            if response.clicked() {
+                emit(actions, n.action.clone(), true);
+            }
+            response.on_hover_text(&n.text);
+        }
+        "image" => {
+            use std::hash::{Hash, Hasher};
+            let bytes = n.value["bytes"]
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .map(|v| v.as_u64().and_then(|v| u8::try_from(v).ok()))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .filter(|a| a.len() <= 49_152);
+            let mut texture = None;
+            if let Some(bytes) = bytes {
+                let mut hash = std::hash::DefaultHasher::new();
+                bytes.hash(&mut hash);
+                let key = egui::Id::unique(("plugin-artwork", hash.finish()));
+                texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key));
+                if texture.is_none() {
+                    let dimensions = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|r| r.into_dimensions().ok());
+                    if dimensions.is_some_and(|(w, h)| w > 0 && h > 0 && w <= 512 && h <= 512)
+                        && let Ok(image) = image::load_from_memory(&bytes)
+                    {
+                        let image = image.to_rgba8();
+                        let color = egui::ColorImage::from_rgba_unmultiplied(
+                            [image.width() as usize, image.height() as usize],
+                            image.as_raw(),
+                        );
+                        let loaded = ui.ctx().load_texture(
+                            format!("plugin-art-{}", hash.finish()),
+                            color,
+                            Default::default(),
+                        );
+                        ui.ctx().data_mut(|d| d.insert_temp(key, loaded.clone()));
+                        texture = Some(loaded);
+                    }
+                }
+            }
+            if let Some(texture) = texture {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(80., 80.)));
+            } else {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(80., 80.), egui::Sense::hover());
+                crate::icons::draw(
+                    ui,
+                    rect,
+                    crate::icons::Icon::Layers,
+                    ui.visuals().text_color(),
+                );
+            }
         }
         "row" => {
             ui.horizontal_wrapped(|ui| {
@@ -922,7 +1086,8 @@ fn render(
         "progress" => {
             ui.add(
                 egui::ProgressBar::new(n.value.as_f64().unwrap_or(0.).clamp(0., 1.) as f32)
-                    .text(&n.text),
+                    .text(&n.text)
+                    .animate(n.value.is_null()),
             );
         }
         "table" => {
@@ -1194,6 +1359,82 @@ mod tests {
         assert!(owner.lock().unwrap().wait().unwrap().code() != Some(0));
     }
     #[test]
+    fn module_invalidation_pushes_repaint_without_a_command_or_reply() {
+        let ctx = egui::Context::default();
+        let (send, repaints) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = send.send(());
+        });
+        let mut command = Command::new(fixture().join(if cfg!(windows) {
+            "fixture.exe"
+        } else {
+            "fixture"
+        }));
+        command.arg("notify");
+        let process = Process::spawn_command(command, Vec::new(), ctx.clone()).unwrap();
+        process.send.send(request(2000)).unwrap();
+        assert!(
+            process
+                .receive
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .is_ok()
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !process
+            .invalidated
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let mut output = ctx.run_ui(Default::default(), |_| {});
+            output.textures_delta.clear();
+            if process
+                .invalidated
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                break;
+            }
+            repaints
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        }
+        assert!(
+            process.receive.try_recv().is_err(),
+            "a notification cannot masquerade as an action reply"
+        );
+    }
+    #[test]
+    fn url_actions_fit_beside_the_input_in_a_narrow_feature_card() {
+        let ctx = egui::Context::default();
+        let tree:Node=serde_json::from_value(json!({"kind":"card","id":"feature","children":[{"kind":"input_actions","id":"entry","children":[{"kind":"text_input","id":"url","value":"https://example.invalid/a-long-title"},{"kind":"icon_button","id":"clear","text":"Clear URL","value":{"icon":"close"},"action":{"name":"clear"}},{"kind":"icon_button","id":"confirm","text":"Inspect URL","value":{"icon":"check"},"action":{"name":"inspect"}}]}]})).unwrap();
+        let mut drafts = Default::default();
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300., 300.),
+                )),
+                ..Default::default()
+            },
+            |ui| render(ui, &tree, &mut drafts, &mut actions),
+        );
+        output.textures_delta.clear();
+        let rect = |id: &str| {
+            ctx.data(|d| {
+                d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique(("plugin-widget", id)))
+            })
+            .unwrap()
+            .1
+        };
+        assert!(rect("url").right() <= rect("clear").left());
+        assert!(rect("clear").right() <= rect("confirm").left());
+        assert!(
+            rect("confirm").right() <= 300.,
+            "confirm must not overflow the feature card"
+        );
+        assert!(rect("clear").width() <= 34. && rect("confirm").width() <= 34.);
+    }
+    #[test]
     fn process_protocol_handles_ui_and_fails_closed_without_replay() {
         let p = process("valid");
         p.send.send(request(2000)).unwrap();
@@ -1207,7 +1448,14 @@ mod tests {
         let owner = p.child.clone();
         drop(p);
         assert!(owner.lock().unwrap().wait().unwrap().code() != Some(0));
-        for mode in ["die", "malformed", "oversized", "timeout", "unauthorized"] {
+        for mode in [
+            "die",
+            "malformed",
+            "oversized",
+            "timeout",
+            "unauthorized",
+            "notify-calls",
+        ] {
             let p = process(mode);
             p.send
                 .send(request(if mode == "timeout" { 100 } else { 2000 }))
