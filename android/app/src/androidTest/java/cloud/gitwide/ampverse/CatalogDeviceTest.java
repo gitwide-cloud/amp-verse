@@ -8,6 +8,33 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void offlinePruneKeepsAnEditPublishedWhileTheAudioRetirementIsWaiting()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"prune-edit-race-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}@Override public Context getApplicationContext(){return this;}};
+        String binding="race-"+UUID.randomUUID(),id="normal-race",key=PlaylistSync.hash(binding+"\n"+id),removeKey=PlaylistSyncModel.trackKey("remove.mp3"),keepKey=PlaylistSyncModel.trackKey("keep.mp3");
+        File folder=new File(sandbox,"radio-offline/library-"+key+"-"+UUID.randomUUID());assertTrue(folder.mkdirs());File catalog=new File(folder,"ampdj/catalog.ampdb"),removed=new File(folder,"track-"+removeKey+".mp3"),kept=new File(folder,"track-"+keepKey+".mp3");
+        java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+        java.lang.reflect.Field field=LibraryOffline.class.getDeclaredField("WORK");field.setAccessible(true);java.util.concurrent.ExecutorService work=(java.util.concurrent.ExecutorService)field.get(null);
+        try{
+            work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+            java.nio.file.Files.write(removed.toPath(),new byte[]{1});java.nio.file.Files.write(kept.toPath(),new byte[]{2});
+            JSONArray items=new JSONArray();for(String path:new String[]{"remove.mp3","keep.mp3"}){String track=PlaylistSyncModel.trackKey(path);items.put(new JSONObject().put("track_key",track).put("file","track-"+track+".mp3").put("bytes",1).put("analysis_available",true).put("preparation",new JSONObject().put("cue_in",2)));}
+            JSONObject album=new JSONObject().put("source",new JSONObject().put("server_id","server-race").put("library_id","library-race")).put("playlist",new JSONObject().put("id",id).put("tracks",new JSONArray().put("remove.mp3").put("keep.mp3"))).put("items",items);
+            CatalogStore.put(catalog,"offline-playlist",album.toString());File index=new File(sandbox,"library-offline-index/"+key+".json");assertTrue(index.getParentFile().mkdirs());java.nio.file.Files.write(index.toPath(),new JSONObject().put("folder",folder.getName()).put("count",2).put("bytes",2).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            JSONObject envelope=new JSONObject().put("kind","normal").put("revision","revision-2").put("document",new JSONObject().put("tracks",new JSONArray().put(new JSONObject().put("track_key",keepKey))));
+            JSONObject state=new JSONObject().put("server_id","server-race").put("library_id","library-race").put("documents",new JSONObject().put(id,new JSONObject().put("baseline",envelope)));
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{entered.countDown();try{release.await(10,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException error){Thread.currentThread().interrupt();}});
+            assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));LibraryOffline.synchronize(isolated,binding,state);
+            String planned=null;long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while(System.nanoTime()<deadline){String value=CatalogStore.get(catalog,"offline-playlist");if(new JSONObject(value).optJSONArray("pending_removals")!=null){planned=value;break;}Thread.sleep(10);}
+            assertNotNull("Cleanup must publish its durable plan before retiring audio",planned);assertTrue(removed.isFile());
+            JSONObject edited=new JSONObject(planned);edited.getJSONArray("items").getJSONObject(0).getJSONObject("preparation").put("content_advisory","Clean").put("cue_in",6);
+            String reviewed=edited.toString();assertTrue(CatalogStore.putIfUnchanged(catalog,"offline-playlist",planned,reviewed));release.countDown();work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+            assertFalse("Only the confirmed excluded downloaded copy is retired",removed.exists());assertTrue(kept.isFile());assertEquals("Finishing cleanup must not erase the later field review",reviewed,CatalogStore.get(catalog,"offline-playlist"));
+            LibraryOffline.synchronize(isolated,binding,state);work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+            JSONObject finished=RadioOffline.album(folder),preparation=finished.getJSONArray("items").getJSONObject(0).getJSONObject("preparation");assertEquals("Clean",preparation.getString("content_advisory"));assertEquals(6,preparation.getInt("cue_in"));assertEquals(0,finished.getJSONArray("pending_removals").length());assertEquals(1,new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath()),java.nio.charset.StandardCharsets.UTF_8)).getInt("count"));
+        }finally{release.countDown();work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
     @Test public void concurrentCatalogEditsHaveOneWinnerAndNeverOverwriteAFreshRecord()throws Exception{
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();File folder=new File(context.getCacheDir(),"catalog-race-"+UUID.randomUUID());assertTrue(folder.mkdir());File db=new File(folder,"ampdj/catalog.ampdb");
         java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(2);java.util.concurrent.CountDownLatch ready=new java.util.concurrent.CountDownLatch(2),start=new java.util.concurrent.CountDownLatch(1);
