@@ -6,8 +6,8 @@ Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
 review) is in Codex's own queue and is folded into Task 37 below.
 
 This file is the single work queue. Work top to bottom; keep each task in its
-own draft PR, source-only, and publish an app release only when the owner
-asks or a batch of fixes is fully verified.
+own draft PR, source-only, and publish an app release only when a batch is fully verified AND the owner
+explicitly approves it. RC35 remains frozen until both conditions hold.
 
 Build order (owner priority):
 A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
