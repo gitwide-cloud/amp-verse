@@ -480,3 +480,6 @@ RC35 frozen; no merge/release/household apps/music/cues/playlists changed.
 
 Task28 follow-up source: beat-alignment strip now renders beneath the shared waveform lanes using actual pair clocks, reliable grids and the same scratch guard. It explicitly reports unknown without valid data. Added bounded (at most1024points) v2 energy curve to overview thumbnails using their already-read profile, no new decode/profile copy. Formatting passes; exact-source compile/screenshot checks pending. This addresses phase strip/overview curve source work, not their final visual acceptance; waveform/grid/cue detail and section-model items remain open.
 
+
+Task28 overview follow-up reuses one energy-profile parse per lane paint instead of two, bounds overview curve points to1024 and follows deck color. Existing explicit bar anchors now draw stronger bar lines on normal DJ waveforms as well as the frequency view; unanchored review estimates are labelled Est.bar rather than claiming confirmed bar1. Formatting passes; exactsourceUIcheckspending. Exact21df822 fourmanual_mix_info nativeunitspass inLinuxjob146050837136 (609pass/3base-layoutfail/75ignored overall). Those base failures were addressed subsequently inTask26; no cleanwholeTask28 gateclaim yet.
+

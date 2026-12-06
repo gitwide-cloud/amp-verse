@@ -473,7 +473,8 @@ impl Lane {
                 Some((start + (at.x - rect.left()) as f64 / rect.width() as f64 * span).max(0.));
         }
         if let Some(t) = track {
-            if let Some(profile) = amp_core::energy_profile::read(&t.preparation) {
+            let activity = amp_core::energy_profile::read(&t.preparation);
+            if let Some(profile) = &activity {
                 for (index, section) in profile.sections.iter().enumerate() {
                     let left = time_x(section.start, camera, span, rect).max(rect.left());
                     let right = time_x(section.end, camera, span, rect).min(rect.right());
@@ -563,14 +564,17 @@ impl Lane {
                     ),
                 );
             }
-            if self.frequency_colors && amp_core::grid_review::valid(&t.preparation) {
+            let bar_anchor = t
+                .preparation
+                .extensions
+                .get("mix_bar_anchor")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v >= 0.);
+            if (self.frequency_colors || bar_anchor.is_some())
+                && amp_core::grid_review::valid(&t.preparation)
+            {
                 let beat = 60. / t.preparation.bpm.unwrap_or(120.);
-                let anchor = t
-                    .preparation
-                    .extensions
-                    .get("mix_bar_anchor")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(t.preparation.beat_offset.unwrap_or(0.));
+                let anchor = bar_anchor.unwrap_or(t.preparation.beat_offset.unwrap_or(0.));
                 let first = ((start - anchor) / beat).ceil() as i64;
                 for n in first..first + ((span / beat).ceil() as i64).min(2048) {
                     let time = anchor + n as f64 * beat;
@@ -595,7 +599,15 @@ impl Lane {
                         painter.text(
                             egui::pos2(x + 3., rect.top()),
                             egui::Align2::LEFT_TOP,
-                            format!("Bar {}", n.div_euclid(4) + 1),
+                            format!(
+                                "{} {}",
+                                if bar_anchor.is_some() {
+                                    "Bar"
+                                } else {
+                                    "Est. bar"
+                                },
+                                n.div_euclid(4) + 1
+                            ),
                             egui::FontId::monospace(12.),
                             Color32::GOLD,
                         );
@@ -603,12 +615,15 @@ impl Lane {
                 }
             }
             if self.overview
-                && let Some(profile) = amp_core::energy_profile::read(&t.preparation)
+                && let Some(profile) = &activity
             {
+                let budget = rect.width().clamp(2., 1024.) as usize;
+                let stride = profile.curve.len().div_ceil(budget).max(1);
                 let points: Vec<_> = profile
                     .curve
                     .iter()
                     .enumerate()
+                    .step_by(stride)
                     .map(|(i, e)| {
                         egui::pos2(
                             time_x((i as f64 + 0.5) * profile.step, camera, span, rect),
@@ -616,10 +631,7 @@ impl Lane {
                         )
                     })
                     .collect();
-                painter.add(egui::Shape::line(
-                    points,
-                    Stroke::new(1.5, Color32::LIGHT_GREEN),
-                ));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
             let mut markers: Vec<(f64, &str, Color32)> = t
                 .preparation
