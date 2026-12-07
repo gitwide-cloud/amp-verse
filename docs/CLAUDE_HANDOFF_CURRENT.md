@@ -18,19 +18,19 @@ put platters/full deck details and lower cue rows behind card scrolling; some
 Linux reset glyphs need font polish. Keep improving these after this release.
 Never claim every control fits simultaneously or physical listening passed.
 
-**Continue now:** Task6 compressed-audio decode/resample parity, then optional
-worker/protected proposal integration. PR75 chunk proof mergedde8e4d3;
-PR77 whole-waveform proof merged6581f03 (24tests/oracle47909053606 passed).
-PR78 source6e78a3b adds explicit generatedPCM16mono/stereo decode/downmix:
-30localtests/strictClippy and oracle47911538214 passed after provisioning the
-missingFFmpeg6 test backend. Decodedf32 channels, f64means and f32mono matched
-exactly; model event deltas0ms. Verbatim receipts: BEAT_THIS_WAV_DECODE.md and
-benchmarks/beat-this-wav-decode-*.json. Research for MP3/externalFFmpeg and exact
-SoXRsettings is in BEAT_THIS_DECODE_RESEARCH.md. This is developer proof, not a
-shipped neural pack, general decoder/resampler or real-song accuracy result.
-Existing evaluator tools/evaluate_beat_grid.py was verified with10passing tests;
-do not recreate it. Keep PartA UI polish moving; PartB remains Library Codex's
-lane and Task0 waits forTask32.
+**Continue now:** PartA deck pad-space polish (fix/deck-pad-budget) while Task6
+continues into resampling/whole-decoded-song integration, then optional worker/
+protected proposals. PR75/77/78 mergedde8e4d3/6581f03/25db5d0: chunk, waveform
+and PCM16 proofs passed. PR79 sourced9724aa adds generated22050stereoMP3 via
+explicit bounded FFmpeg, exact intermediate PCM checks and recorded same-build
+codec identity. Oracle47914621334 passed; local33tests/strictClippy/Python syntax
+passed. Reports: BEAT_THIS_MP3_DECODE.md and benchmarks/beat-this-mp3-decode-*.json.
+Broad Windows/Linux run47907895087 also passed; duplicate app jobs on byte-
+identical application inputs were canceled, not claimed passed. No production
+neural pack, resampler or real-song accuracy claim. Existing evaluator has10
+passing checks; do not rebuild it. UI cue-row regression cannot run locally
+because root app compiler launch hits Windows193; qualify in CI. PartB stays
+with Library Codex; Task0 waits forTask32. No owner media/install/screen changes.
 
 Evidence: `V:/AMPVerse/Build/rc37-delivery-r3/` contains source-cut.json,
 PUBLIC-VERIFICATION.json, FULL-RELEASE-VERIFICATION.json, UI-VISUAL-REVIEW.json,

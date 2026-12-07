@@ -27,3 +27,17 @@ CLI dependencies fromldd; require identical observed libavcodec/libavformat/
 libavutil paths, record all relevant native library hashes/package identities,
 and limit qualification to those same default decoder builds. This does not
 claim codec parity across other distributions or decoder selections.
+
+## Qualified generated-MP3 increment
+
+Source d9724aa passed independent oracle47914621334. Exact source metadata,
+decoded interleavedf32, f64means and f32mono matched. The generated MP3 case
+had17beats/16downbeats and0ms event differences; maximum melerror0.0000707734,
+maximum logiterror0.0000209808. These are synthetic parity counts, not musical
+truth. Local33tests/strictClippy/Python syntax passed; fresh reviews resolved
+native library identity and shared encoded-variable naming findings. Reports,
+actual library paths/hashes/package versions and provenance are checked in.
+No code/model inputs changed after the qualifying source, only evidence/docs.
+Broader app inputs remain byte-identical to240b204, whose Windows/Linux build
+run47907895087 completed successfully. Duplicate app runs were canceled, not
+represented as passes. No runtime/model pack or source-rate conversion shipped.
