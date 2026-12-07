@@ -1790,7 +1790,18 @@ impl Player {
                     // Bound each pane before rendering: an outer scroll area otherwise gives
                     // Library infinite remaining height and pushes attached children away.
                     ui.set_max_height(height);
-                    self.pane_ui(ui, host);
+                    if host == 2 {
+                        egui::ScrollArea::vertical()
+                            .id_salt("dj-pane-overflow")
+                            .max_height(height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_max_height(height);
+                                self.pane_ui(ui, host);
+                            });
+                    } else {
+                        self.pane_ui(ui, host);
+                    }
                     ctx.data_mut(|d| {
                         d.insert_temp(egui::Id::unique(("pane-bounds", host)), ui.min_rect());
                         d.insert_temp(egui::Id::unique(("pane-layer", host)), ui.layer_id())

@@ -278,7 +278,9 @@ impl Player {
             [0.; 2]
         };
         if banks.iter().sum::<f32>() > budget {
-            banks = [budget / 2.; 2];
+            let excess_room = (banks.iter().sum::<f32>() - 296.).max(1.);
+            let scale = ((budget - 296.) / excess_room).clamp(0., 1.);
+            banks = banks.map(|bank| 148. + (bank - 148.) * scale);
         }
         let rendered_banks = banks;
         let main = ((total
@@ -302,7 +304,7 @@ impl Player {
                     ui,
                     "dj-deck-left-divider",
                     &mut banks[0],
-                    148. ..=maximum_bank,
+                    148. ..=(budget - rendered_banks[1]).max(148.),
                     true,
                     1.,
                     height,
@@ -322,7 +324,7 @@ impl Player {
                     ui,
                     "dj-deck-right-divider",
                     &mut banks[1],
-                    148. ..=maximum_bank,
+                    148. ..=(budget - banks[0]).max(148.),
                     true,
                     -1.,
                     height,
@@ -791,6 +793,7 @@ impl Player {
         });
         ui.ctx().data_mut(|data| data.insert_temp(mode_key, stems));
         let knobs = ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().slider_width = (height - 78.).max(24.);
             ui.columns(6, |columns| {
                 for (band, label) in [(0, "LOW"), (1, "MID"), (2, "HIGH")] {
@@ -951,8 +954,8 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let focused_controls = height < 420. || height < 480. && inline_page != 4;
-                        let minimum_wheel = if short_controls { 140. } else { 160. };
+                        let focused_controls = height < 480. && inline_page != 4;
+                        let minimum_wheel = if height < 420. { 130. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .max(minimum_wheel)
                             .min((width * 0.43).max(minimum_wheel));
@@ -1133,7 +1136,8 @@ impl Player {
                         ui.separator();
                         // Sampling readiness is independent of the responsive presentation.
                         self.card_restore_samples(d);
-                        let available = (height
+                        let controls_budget_height = if inline_page == 4 { height.max(360.) } else { height };
+                        let available = (controls_budget_height
                             - (ui.cursor().top() - ui.min_rect().top())
                             - if focused_controls { 12. } else { 24. })
                         .max(80.);
@@ -1562,6 +1566,7 @@ mod tests {
             player.rack.six = six;
             let mut point = egui::Pos2::ZERO;
             let mut before = 0.;
+            let mut visible_before = 0.;
             for frame in 0..7 {
                 let events = match frame {
                     2 => vec![
@@ -1609,6 +1614,15 @@ mod tests {
                             data.get_temp::<f32>(egui::Id::unique("dj-requested-rack-height"))
                         })
                         .unwrap();
+                    visible_before = ctx
+                        .data(|data| {
+                            data.get_temp::<(egui::Rect, egui::LayerId)>(egui::Id::unique(
+                                "quick-rack-viewport",
+                            ))
+                        })
+                        .unwrap()
+                        .0
+                        .height();
                 }
             }
             let after = ctx
@@ -1618,12 +1632,25 @@ mod tests {
                 after > before + 30.,
                 "Dragging Library down must grow decks: {before} -> {after}"
             );
+            let visible_after = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Rect, egui::LayerId)>(egui::Id::unique(
+                        "quick-rack-viewport",
+                    ))
+                })
+                .unwrap()
+                .0
+                .height();
+            assert!(
+                visible_after > visible_before + 30.,
+                "Visible rack must grow with divider: {visible_before} -> {visible_after}"
+            );
             assert!(player.audio.is_none());
         }
     }
     #[test]
     fn default_deck_view_shows_faders_without_opening_a_tool_tab() {
-        for height in [270., 296., 329., 369., 470., 540., 760.] {
+        for height in [369., 419., 420., 470., 540., 760.] {
             let ctx = egui::Context::default();
             crate::skin::configure(&ctx);
             let root = tempfile::tempdir().unwrap();

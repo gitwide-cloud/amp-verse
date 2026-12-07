@@ -1,5 +1,30 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Active UI correction — 2026-12-07
+
+Owner RC36 report: default Deck page blank, Library drag seems inert even
+fullscreen. PR69 (`fix/visible-deck-faders`) is the current priority before RC37.
+It displays default faders and cue/sampler controls, makes deck/auxiliary/meter
+sizes follow available space, converts Lab processing to the same faders, and
+adds explanatory hover text including C/E/? content badges. Broader desktop
+sizing caps found in Lab, Player EQ/spectrum, controller review and add-on notes
+are replaced by finite viewport budgets. This is pending tests/screenshots;
+not a published or installed update.
+
+PR68 playback lifetime fix merged331498ce after source2a462e3 passed18native,
+80Android UI and beta build. RC37’s old891c43a artifacts remain held; recut from
+main after this UI fix qualifies. Engine Codex alone publishes; no agreement
+step. Library Codex owns PartB and only merges ready work; Task31 still unmerged
+at the last check. Do not modify its branch or the independently dirty Source.
+
+Checks: first UI CI f55 had640pass/4fail; ee267 had641pass/3fail. Those failures
+exposed test texture cleanup, a clipped369px fader, Lab label case regression,
+and900x600 pane overflow. Fixes are in the next candidate; no unchanged reruns
+are used to clear them. Local rebuild also hit Windows compiler launch193;
+GitHub Windows/Linux qualification is authoritative for the current candidate.
+Original music, preparation, cues, playlists and household installs untouched.
+
+
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 
 with a built-in DJ and player. Casting, syncing and downloading are parts of

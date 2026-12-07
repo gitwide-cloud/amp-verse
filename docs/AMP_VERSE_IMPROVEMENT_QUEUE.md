@@ -1,5 +1,13 @@
 # AMP Verse — improvement task list
 
+**Owner UI direction (2026-12-07):** size panels and faders dynamically from
+available space; no arbitrary maximum display sizes. Reflow or scroll when the
+window is small, retain usable controls. Every button needs hover help explaining
+its action, including the C/E/? content badge next to Dislike. Fix RC36's blank
+Deck faders and ineffective Library divider before the next test RC. PartB
+remains owned by Library Codex; coordinate shared surfaces through its handoff.
+
+
 **Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
 
 Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
