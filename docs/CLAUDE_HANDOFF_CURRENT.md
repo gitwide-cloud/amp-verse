@@ -149,3 +149,7 @@ PR71 original regression b37e67e failed exactly the hidden initial fader case at
 
 ## Compact layout qualification correction
 Source18675ea failed7tests (640passed), recorded Build/compact-layout-sixth.log. Native standalone scene bypass expanded failures and is reverted; no claim it fixed startup. Current correction uses remaining clipped height below the card top, not full inherited clip height. Still needs startup/default/max-divider qualification and actual captures before RC37. Earlier b96a345 passed644/647 tests, with3layoutfailures. No release published.
+
+
+## Current integration checkpoint (supersedes older pending-Task31 notes)
+Task31 PR66 merged83fc34a5c3363b4bcb4778a89fa95e49dcb1c794; PR72 preparation-record planning merged5c04cd27457eee358f8dd93aceda9f52e66bd15c. Engine/UI branch was immediately rebased onto5c04cd2 as requested. Both handoff conflict sections retained; owner media unchanged. Latest pre-rebase measured-layout sourcec3a9640; current tree retains it. Windows sourcee9ccc12 passed650tests with one narrow-crossfader failure; current code moves that crossfader before the cards. Startup default/max-Library faders passed at e9ccc12. Current reservation measures minimum actual row geometry and removes variable slider travel for stable feedback. Fresh rebased checks and actual capture verification remain required before merging PR71 or cutting RC37. RC37 remains unpublished; source31e0d27 is still held. Next release includes all main at cut, including Library work; Engine Codex remains sole publisher.
