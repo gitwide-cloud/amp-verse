@@ -10,10 +10,12 @@ use std::{
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod playlist;
+mod prepared_song;
 mod scan_plan;
 pub(crate) use playlist::{
     attach_document as attach_playlist_document, resolve_document as resolve_playlist_document,
 };
+pub use prepared_song::{PreparedSong, load_preparation};
 pub use scan_plan::{ScanPlan, ScanProgress, prepare_scan};
 pub const ID_FIELD: &str = "amp_song_id";
 

@@ -44,6 +44,12 @@ explicitly retain the registered ID after verifying the audio content.
 
 - Persistent ledger, immutable load revisions and guarded publication. Existing
   identities/content/path aliases cannot be discarded by publication.
+- ID-addressed preparation read/edit snapshots now use the existing catalog
+  namespace and atomic publication, with exact revision, source-content and
+  library/backend checks. Seven workflow tests and the analysis-enabled core
+  suite pass; details in [REGISTERED_PREPARATION.md](REGISTERED_PREPARATION.md).
+  Initial record seeding, activation and existing-reader/automatic-writer routing
+  are still required. This is not an enabled migration.
 - Read-only migration of ordered/repeated legacy playlist references and ID
   decisions; unknown offline exclusions are retained.
 - Read-only scan projection relinks original preparation records and retains exact
@@ -96,7 +102,8 @@ explicitly retain the registered ID after verifying the audio content.
 
 Normal application scans do not yet invoke migration. Still open: worker/UI
 wiring and incremental hash evidence; atomic adoption/preparation
-location lookup; remaining smart/runtime reference consumers; consolidation;
+record initialization and preparation reader/writer routing; remaining
+smart/runtime reference consumers; consolidation;
 server/Android/offline synchronization; full application acceptance. The existing
 analysis `audio_sha256` is decoded-audio evidence; `source_sha256` is whole-file
 evidence. They must not be compared as the same hash scheme.
