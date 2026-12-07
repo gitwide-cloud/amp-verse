@@ -273,7 +273,11 @@ impl Manager {
                                 self.updates.remove(&id);
                                 self.status = "Add-on updated; settings kept.".into();
                             }
-                            Err(error) => {self.status = error;self.pending=Some(pending);self.pending_owner=Some(owner);},
+                            Err(error) => {
+                                self.status = error;
+                                self.pending = Some(pending);
+                                self.pending_owner = Some(owner);
+                            }
                         }
                     } else {
                         self.pending = Some(pending);
@@ -332,13 +336,21 @@ impl Manager {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         ui.weak("Install a plug-in package from its developer. Opening a plug-in runs its program on this computer.");
-        if ui.add_enabled(self.update_job.is_none() && self.pending.is_none(),egui::Button::new("Install plug-in package…")).clicked()
+        if ui
+            .add_enabled(
+                self.update_job.is_none() && self.pending.is_none(),
+                egui::Button::new("Install plug-in package…"),
+            )
+            .clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("AMP plug-in", &["ampplugin"])
                 .pick_file()
         {
             match package::inspect(&path) {
-                Ok(p) => {self.pending = Some(p);self.pending_owner=None;},
+                Ok(p) => {
+                    self.pending = Some(p);
+                    self.pending_owner = None;
+                }
                 Err(e) => self.status = e,
             }
         }
@@ -361,14 +373,23 @@ impl Manager {
             if install {
                 self.close();
                 let pending = self.pending.take().unwrap();
-                let id=pending.manifest.id.clone();
-                let result=if let Some(owner)=&self.pending_owner {package::install_update(pending.clone(),owner)} else {package::install(pending.clone(),&self.installed)};
+                let id = pending.manifest.id.clone();
+                let result = if let Some(owner) = &self.pending_owner {
+                    package::install_update(pending.clone(), owner)
+                } else {
+                    package::install(pending.clone(), &self.installed)
+                };
                 match result {
                     Ok(records) => {
                         self.installed = records;
-                        self.updates.remove(&id);self.pending_owner=None;self.status = "Plug-in installed. Open its tab to start it.".into()
+                        self.updates.remove(&id);
+                        self.pending_owner = None;
+                        self.status = "Plug-in installed. Open its tab to start it.".into()
                     }
-                    Err(e) => {self.status = e;self.pending=Some(pending);},
+                    Err(e) => {
+                        self.status = e;
+                        self.pending = Some(pending);
+                    }
                 }
             } else if cancel {
                 self.pending = None;
@@ -470,7 +491,7 @@ impl Manager {
                         ctx.request_repaint();
                     }
                 });
-                let _ = tx.send(result.map(|pending|UpdateEvent::Downloaded(pending,installed)));
+                let _ = tx.send(result.map(|pending| UpdateEvent::Downloaded(pending, installed)));
                 ctx.request_repaint();
             });
         }
