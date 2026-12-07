@@ -8,7 +8,7 @@ Put on an album while you work. Make a playlist for a road trip. Mix music for a
 
 Ordinary local playback needs no cloud account or music subscription. Your music can stay on your computer, shared storage, or home server.
 
-**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC34](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.34)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
+**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC35](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.35)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
 
 ## Find your way in
 
@@ -35,6 +35,8 @@ Desktop, Android and server can share playlists through the server. Discovery, s
 
 ## A little help with the mixing
 
+During a mix, open **Requests** from Remote Control or the host's web DJ to search by song or artist and queue a choice. The current song keeps playing.
+
 Auto Mix uses available information about a song's tempo, musical key, energy and structure to help choose transitions. Styles such as Hype, Steady and Chill let you try different approaches.
 
 You can also take over and mix manually. Stem controls let you adjust parts of a song, such as its vocals or instruments, separately. Live stems process the loaded music in memory. Optional playlist preparation saves a compressed local cache for later use; preparing the whole library is not required. The number of tracks that can use live stems depends on your computer and its tested capabilities.
@@ -43,11 +45,11 @@ These tools are still improving. They are a starting point for making a mix your
 
 ## Install or update
 
-**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/AMP-Verse-Desktop-Setup-1.1.0-rc.34.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/amp-verse-full-1.1.0-rc.34-b78-arm64-v8a.apk)**
+**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.35/AMP-Verse-Desktop-Setup-1.1.0-rc.35.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.35/amp-verse-full-1.1.0-rc.35-b79-arm64-v8a.apk)**
 
-**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/amp-verse-linux-v1.1.0-rc.34.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/amp-verse-server-windows-v1.1.0-rc.34.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.34/amp-verse-server-linux-v1.1.0-rc.34.zip)**
+**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.35/amp-verse-linux-v1.1.0-rc.35.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.35/amp-verse-server-windows-v1.1.0-rc.35.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.35/amp-verse-server-linux-v1.1.0-rc.35.zip)**
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.34) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.35) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
 
 Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
 
@@ -59,7 +61,7 @@ On Android, Library separates phone-only and server playlists. **Sync now** shar
 
 Add-ons show their status on each card: green **Installed**, red **Update available**, or yellow **Available**. A separate add-on app may need its own update even when it is included in Full.
 
-The website and GitHub downloads above are public. See [the RC34 test guide](docs/TESTING_RC34.md) for Auto Mix, Library and casting checks.
+The website and GitHub downloads above are public. See [the RC35 testing notes](docs/RC35_TEST_NOTES.md) and [the detailed Auto Mix, Library and casting checklist](docs/TESTING_RC34.md).
 
 ## Where the project stands
 
@@ -84,7 +86,7 @@ Feedback is welcome: [report a problem or suggest an improvement](https://github
 To build from source, install Rust and the audio/runtime dependencies described in the platform documentation:
 
 ```bash
-git checkout v1.1.0-rc.34
+git checkout v1.1.0-rc.35
 cargo build --workspace --release --locked
 cargo test --workspace --locked
 cargo run -p amp-player -- /path/to/music
@@ -98,7 +100,7 @@ AMP Verse's project code is MIT licensed. Bundled tools, codecs and other depend
 
 AMP Lab builds on work from the separate [MP3 Lab project](https://github.com/gitwide-cloud/mp3-lab).
 
-Current published beta: RC34 / Android build 78. Release assets include exact-source build and verification records.
+Current published beta: RC35 / Android build 79. Release assets include exact-source build and verification records.
 
 ## Third-party plug-in development
 
