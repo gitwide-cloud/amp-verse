@@ -194,9 +194,23 @@ def experiment(source, checkpoint, output):
         return {"file": path.name, "sha256": fingerprint(path)}
 
     chunk_cases = []
-    for frames, use_model in [(n, False) for n in (1, 1487, 1488, 1489, 1500, 2976, 2977, 6001)] + [(3001, True)]:
-        name = ("model-whole-" if use_model else "helper-whole-") + str(frames)
+    for frames, kind in [(n, "helper") for n in (1, 1487, 1488, 1489, 1500, 2976, 2977, 6001)] + [(3001, "model"), (3001, "waveform")]:
+        use_model, use_waveform = kind != "helper", kind == "waveform"
+        name = f"{kind}-whole-{frames}"
+        whole_signal = None
         spect = torch.rand(frames, 128) * 8 if use_model else (torch.arange(frames, dtype=torch.float32) + 1).unsqueeze(1).repeat(1, 128)
+        if use_waveform:
+            # Non-hop-aligned endpoint and transients around model seams verify
+            # full-waveform STFT centering, not independently padded audio chunks.
+            time_axis = torch.arange(22050 * 60 + 293, dtype=torch.float32) / 22050
+            whole_signal = .25 * torch.sin(2 * torch.pi * 75 * time_axis) * torch.exp(-24 * torch.remainder(time_axis, .5))
+            whole_signal += .06 * torch.sin(2 * torch.pi * 7100 * time_axis) * torch.exp(-65 * torch.remainder(time_axis, .25))
+            for at in (0, 1488 * 441 - 1, 1488 * 441, 2976 * 441, len(whole_signal) - 1):
+                whole_signal[at] += .35
+            with torch.inference_mode():
+                spect = frontend(whole_signal)
+            if tuple(spect.shape) != (frames, 128):
+                raise ValueError("Whole-waveform oracle frame shape changed")
         pieces, starts = split_piece(spect, 1500, border_size=6, avoid_short_end=True)
         predictions, descriptors = [], []
         for index, (piece, start) in enumerate(zip(pieces, starts)):
@@ -241,7 +255,10 @@ def experiment(source, checkpoint, output):
         files.update({head: store_chunk_values(name, head, values[0], "<f8") for head, values in zip(("beat_events", "downbeat_events"), expected_events)})
         chunk_cases.append({"name": name, "frames": frames, "model": use_model, "chunks": descriptors, "files": files,
             "event_counts": [len(values[0]) for values in expected_events]})
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 4, "model_sha256": fingerprint(model_path),
+        if whole_signal is not None:
+            pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
+            chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 5, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
