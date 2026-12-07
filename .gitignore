@@ -5,6 +5,7 @@
 /android/**/build/
 /android/local.properties
 __pycache__/
+/tools/beat_this_ort_check/target/
 /integrations/companion/node_modules/
 /integrations/companion/pkg/
 

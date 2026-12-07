@@ -99,6 +99,7 @@ def experiment(source, checkpoint, output):
         raise ValueError("Unexpected inference provider")
     post = Postprocessor(type="minimal", fps=50)
     cases = []
+    rust_cases = []
     tensors = [(f"seeded-log-mel-{frames}", torch.rand(1, frames, 128) * 8)
                for frames in (128, 300, 511, 1500)]
     # A generated rhythmic signal checks the upstream frontend contract too.
@@ -134,10 +135,18 @@ def experiment(source, checkpoint, output):
                 raise ValueError(f"{name}: postprocessed event timing differs by more than 10 ms")
             event_counts.append(len(old))
             event_errors_ms.append(float(np.max(np.abs(old - new))) * 1000 if len(old) else 0.0)
+        files = {}
+        for kind, array in [("input", mel.numpy()), ("beat", expected[0].numpy()), ("downbeat", expected[1].numpy())]:
+            path = output / f"{name}.{kind}.f32"
+            path.write_bytes(array.astype("<f4").tobytes(order="C"))
+            files[kind] = {"file": path.name, "sha256": fingerprint(path)}
+        rust_cases.append({"name": name, "frames": int(mel.shape[1]), "files": files})
         cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
                       "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 1, "model_sha256": fingerprint(model_path),
+        "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
