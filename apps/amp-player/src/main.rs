@@ -1728,7 +1728,10 @@ impl Player {
                 .ctx()
                 .data_mut(|d| d.get_persisted::<f32>(egui::Id::unique("dj-wave-height")))
                 .unwrap_or(72.)
-                .clamp(56., 140.);
+                .clamp(
+                    56.,
+                    (ui.available_height().min(ui.clip_rect().height()) / 3.).max(56.),
+                );
             let preferred = |p| {
                 if p == 0 {
                     135.
@@ -1790,7 +1793,18 @@ impl Player {
                     // Bound each pane before rendering: an outer scroll area otherwise gives
                     // Library infinite remaining height and pushes attached children away.
                     ui.set_max_height(height);
-                    self.pane_ui(ui, host);
+                    if host == 2 {
+                        egui::ScrollArea::vertical()
+                            .id_salt("dj-pane-overflow")
+                            .max_height(height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_max_height(height);
+                                self.pane_ui(ui, host);
+                            });
+                    } else {
+                        self.pane_ui(ui, host);
+                    }
                     ctx.data_mut(|d| {
                         d.insert_temp(egui::Id::unique(("pane-bounds", host)), ui.min_rect());
                         d.insert_temp(egui::Id::unique(("pane-layer", host)), ui.layer_id())
@@ -1988,8 +2002,7 @@ impl Player {
                         |ui| {
                             ui.spacing_mut().item_spacing.y = 0.;
                             ui.spacing_mut().interact_size.y = 14.;
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() - 38.).clamp(45., 115.);
+                            ui.spacing_mut().slider_width = (ui.available_width() - 38.).max(45.);
                             for (band, label) in ["Low", "Mid", "High"].iter().enumerate() {
                                 if ui
                                     .add(

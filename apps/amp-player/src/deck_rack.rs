@@ -179,7 +179,11 @@ fn transport_button(
             )
         });
     }
-    response
+    response.on_hover_text(if playing {
+        "Pause this deck"
+    } else {
+        "Play this deck"
+    })
 }
 impl Player {
     pub(super) fn deck_workspace_ui(&mut self, ui: &mut egui::Ui) {
@@ -199,6 +203,8 @@ impl Player {
         let short_window = native_height < 800.;
         let compact_wave_captions = short_window;
         let wave_id = egui::Id::unique("dj-wave-height");
+        let maximum_wave_height =
+            (ui.available_height().min(ui.clip_rect().height()) / 3.).max(28.);
         let mut wave_height = if self.rack.six {
             if compact {
                 24.
@@ -211,7 +217,7 @@ impl Player {
             ui.ctx()
                 .data_mut(|data| data.get_persisted::<f32>(wave_id))
                 .unwrap_or(if compact { 40. } else { 56. })
-                .clamp(28., 96.)
+                .clamp(28., maximum_wave_height)
         };
         if compact_wave_captions && !self.rack.six {
             wave_height = wave_height.min(28.);
@@ -408,7 +414,7 @@ impl Player {
                 ui,
                 "dj-wave-divider",
                 &mut wave_height,
-                28. ..=96.,
+                28. ..=maximum_wave_height,
                 false,
                 0.5,
                 8.,
@@ -462,23 +468,7 @@ impl Player {
             } else {
                 library_height + if self.rack.six { 64. } else { 52. }
             })
-        .max(minimum_rack)
-        .min(if self.rack.six {
-            if narrow_cards { 600. } else { 470. }
-        } else if narrow_cards {
-            if self.rack.expanded { 470. } else { 430. }
-        } else if self.rack.expanded {
-            430.
-        } else {
-            380.
-        });
-        // Magnetic fitting expands logical space; budget the short native window
-        // as well so its browser remains reachable without changing saved sizes.
-        let height = if !self.rack.six && !narrow_cards && native_height < 760. {
-            height.min(270.)
-        } else {
-            height
-        };
+        .max(minimum_rack);
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::unique("dj-requested-rack-height"), height)
@@ -501,7 +491,7 @@ impl Player {
             / 2.;
         let minimum = if compact { 112. } else { 140. };
         let min_jog = 280f32.min((half - minimum).max(240.));
-        let maximum = (half - min_jog).clamp(minimum, 400.);
+        let maximum = (half - min_jog).max(minimum);
         let mut strips = self
             .rack
             .strip_ratios
@@ -518,12 +508,12 @@ impl Player {
                 minimum_library + if self.rack.six { 64. } else { 52. }
             })
         .max(80.);
-        if self.rack.six || height > viewport_height {
+        if rack_width >= 640. || self.rack.six || height > viewport_height {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
             let rack = egui::ScrollArea::vertical()
                 .id_salt("two-jogs-six-quick-tracks")
-                .max_height(viewport_height)
+                .max_height(height.min(viewport_height))
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.card_rack(ui, height));
             #[cfg(test)]
@@ -543,8 +533,6 @@ impl Player {
             });
             #[cfg(not(test))]
             let _ = rack;
-        } else if rack_width >= 640. {
-            self.card_rack(ui, height);
         } else {
             // Below the native DJ window minimum, retain a reachable overflow
             // path rather than clipping the right bank or shrinking its controls.
@@ -764,7 +752,7 @@ impl Player {
                         });
                         ui.add(egui::Label::new(egui::RichText::new(self.title(d)).color(spectrum_color(d, self.rack.spectrum_palette))).truncate());
                         let track=self.loaded_snapshot[d].as_ref().or_else(||self.loaded[d].and_then(|i|self.library.as_ref()?.tracks.get(i)));
-                        if let Some(at) = self.waveforms[d].thumbnail(ui,self.loaded_origin[d].as_deref().unwrap_or(&self.root),track,self.audio.as_ref().map_or(0.,|a|a.source_position(d)),spectrum_color(d, self.rack.spectrum_palette), ((height - 16.) / 3. - if compact { 68. } else { 130. }).clamp(26., 140.)) {
+                        if let Some(at) = self.waveforms[d].thumbnail(ui,self.loaded_origin[d].as_deref().unwrap_or(&self.root),track,self.audio.as_ref().map_or(0.,|a|a.source_position(d)),spectrum_color(d, self.rack.spectrum_palette), ((height - 16.) / 3. - if compact { 68. } else { 130. }).max(26.)) {
                             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("section-target", d)), at));
                             self.select_deck_section(d,at);
                         }
@@ -1018,14 +1006,14 @@ impl Player {
                     ui.set_width(width - 18.);
                     let room = width - 18.;
                     let bank_width = if width > 335. {
-                        (room * 0.31).clamp(130., 190.)
+                        (room * 0.31).max(130.)
                     } else {
                         0.
                     };
                     let wheel_size =
                         (room - bank_width - 42. - if bank_width > 0. { 24. } else { 8. })
                             .min((height - if expanded_cues { 290. } else { 210. }).max(110.))
-                            .clamp(110., 340.);
+                            .max(110.);
                     ui.horizontal_top(|ui| {
                         if d.is_multiple_of(2) {
                             let cluster = wheel_size + 34. + bank_width
@@ -1264,10 +1252,9 @@ impl Player {
                                     skin::meter(
                                         ui,
                                         self.audio.as_ref().map_or(0., |a| a.peak(d)),
-                                        egui::vec2(18., (height - 190.).clamp(90., 250.)),
+                                        egui::vec2(18., (height - 190.).max(90.)),
                                     );
-                                    ui.spacing_mut().slider_width =
-                                        (height - 190.).clamp(90., 250.);
+                                    ui.spacing_mut().slider_width = (height - 190.).max(90.);
                                     if ui
                                         .add(
                                             egui::Slider::new(&mut self.channel_gain[d], 0. ..=1.)

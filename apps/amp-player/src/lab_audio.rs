@@ -16,39 +16,47 @@ pub(super) fn controls(ui: &mut egui::Ui, p: &mut Processing) {
     crate::skin::panel(ui, false, |ui| {
         ui.set_width(ui.available_width());
         ui.strong("Stems / EQ / Filter");
-        ui.columns(4, |columns| {
-            for (i, label) in ["Vocals", "Instruments", "Beat"].iter().enumerate() {
-                columns[i].add_enabled_ui(installed, |ui| {
-                    ui.label(*label);
-                    crate::dj_mixer::dial(
-                        ui,
-                        label,
-                        &mut p.stems[i],
-                        -1. ..=1.,
-                        egui::Color32::YELLOW,
-                    );
-                });
-            }
-            columns[3].label("Filter");
-            crate::dj_mixer::dial(
-                &mut columns[3],
-                "Filter",
-                &mut p.filter,
-                -1. ..=1.,
-                egui::Color32::YELLOW,
-            );
-        });
-        ui.columns(3, |columns| {
-            for (i, label) in ["Low", "Mid", "High"].iter().enumerate() {
-                columns[i].label(*label);
-                let response =
-                    columns[i].add(egui::Slider::new(&mut p.eq_db[i], -24. ..=12.).suffix(" dB"));
-                if response.secondary_clicked() {
-                    p.eq_db[i] = 0.;
+        let per_row = if ui.available_width() < 640. { 4 } else { 7 };
+        let track_height = (ui.available_height().min(ui.clip_rect().height()) * 0.22).max(48.);
+        for start in (0..7).step_by(per_row) {
+            let count = per_row.min(7 - start);
+            ui.columns(count, |columns| {
+                for (offset, column) in columns.iter_mut().enumerate() {
+                    let index = start + offset;
+                    column.vertical_centered(|ui| {
+                        ui.spacing_mut().slider_width = track_height;
+                        let (label, value, range, unit) = match index {
+                            0 => ("Vocals", &mut p.stems[0], -1. ..=1., "%"),
+                            1 => ("Instruments", &mut p.stems[1], -1. ..=1., "%"),
+                            2 => ("Beat", &mut p.stems[2], -1. ..=1., "%"),
+                            3 => ("Filter", &mut p.filter, -1. ..=1., ""),
+                            4 => ("Low", &mut p.eq_db[0], -24. ..=12., "dB"),
+                            5 => ("Mid", &mut p.eq_db[1], -24. ..=12., "dB"),
+                            _ => ("High", &mut p.eq_db[2], -24. ..=12., "dB"),
+                        };
+                        ui.add_enabled_ui(index >= 3 || installed, |ui| {
+                            crate::dj_mixer::fader(
+                                ui,
+                                label,
+                                value,
+                                range,
+                                0.,
+                                unit,
+                                egui::Color32::YELLOW,
+                            )
+                            .on_disabled_hover_text(
+                                "Install the live stem module to adjust this stem",
+                            );
+                        });
+                    });
                 }
-            }
-        });
-        if ui.button("Reset processing").clicked() {
+            });
+        }
+        if ui
+            .button("Reset processing")
+            .on_hover_text("Restore all stem, equalizer and filter controls to unchanged")
+            .clicked()
+        {
             *p = Processing::default();
         }
         ui.weak("0 = unchanged · negative stem values cut, positive boost · filter left: low-pass / right: high-pass · right-click to reset.");
@@ -738,5 +746,57 @@ mod render_tests {
         let output = d.path().join("timeline.mp3");
         timeline(d.path(), &[clip], &output).unwrap();
         assert!((crate::lab_editor::duration(&output).unwrap() - 1.5).abs() < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod responsive_fader_tests {
+    use super::*;
+    #[test]
+    fn lab_faders_are_finite_inside_scroll_content_and_preserve_processing() {
+        for size in [egui::vec2(480., 480.), egui::vec2(1000., 800.)] {
+            let ctx = egui::Context::default();
+            let mut processing = Processing {
+                stems: [0.1, -0.2, 0.3],
+                eq_db: [-3., 2., 0.],
+                filter: 0.2,
+            };
+            let before = processing;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| controls(ui, &mut processing));
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            for label in [
+                "Vocals",
+                "Instruments",
+                "Beat",
+                "Filter",
+                "Low",
+                "Mid",
+                "High",
+            ] {
+                let (rect, clip) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "visible-mixer-fader",
+                            label,
+                        )))
+                    })
+                    .expect("Every Lab fader must be rendered");
+                assert!(
+                    rect.is_finite() && clip.contains_rect(rect),
+                    "{label} at {size:?}: {rect:?} outside {clip:?}"
+                );
+            }
+            assert_eq!(processing, before);
+        }
     }
 }

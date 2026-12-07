@@ -325,7 +325,7 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
             .ctx()
             .data(|data| data.get_temp::<Vec<f32>>(egui::Id::unique("workspace-master-scope")))
             .unwrap_or_default();
-        let width = (center_right - center_left).min(480.);
+        let width = center_right - center_left;
         let left = (center_left + center_right - width) / 2.;
         for index in 0..48 {
             let level = bars.get(index).copied().unwrap_or(0.).clamp(0., 1.);
