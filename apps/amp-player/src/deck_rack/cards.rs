@@ -1801,7 +1801,7 @@ mod tests {
                         "VOC",
                     )))
                 }) {
-                    inner_point = egui::pos2(clip.right() - 2., clip.center().y);
+                    inner_point = clip.center();
                 }
             }
             for (index, label) in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
