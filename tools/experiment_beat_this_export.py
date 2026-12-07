@@ -39,6 +39,46 @@ def verify_source(path):
         raise ValueError("Experiment requires a clean checkout of the pinned Beat This source")
 
 
+
+def generated_wav_cases(output, frontend, torch, torchaudio, np):
+    """Explicit first-loader oracle: PCM16 WAV, no resampling or fallback."""
+    import wave
+    fixtures = {}
+    t = np.arange(22050 * 8 + 17, dtype=np.float64) / 22050
+    rhythm = .5 * np.sin(2 * np.pi * 83 * t) * np.exp(-25 * np.remainder(t, .5))
+    for channels, label in ((1, "mono"), (2, "stereo")):
+        left = (rhythm * 32767).astype("<i2")
+        left[:5] = [-32768, -1, 0, 1, 32767]
+        pcm = left[:, None] if channels == 1 else np.stack((left, np.roll(left, 37) // 2), axis=1)
+        pcm[10:523] = 0
+        if channels == 2:
+            pcm[523:1037, 1] = -pcm[523:1037, 0]
+            pcm[1037:1551, 1] = pcm[1037:1551, 0]
+            pcm[1551:1555] = [[32767,0],[0,-32768],[-32768,0],[0,32767]]
+        name = f"generated-pcm16-{label}"
+        path = output / f"{name}.wav"
+        with wave.open(str(path), "wb") as target:
+            target.setnchannels(channels)
+            target.setsampwidth(2)
+            target.setframerate(22050)
+            target.writeframes(pcm.astype("<i2").tobytes())
+        decoded, rate = torchaudio.load(str(path), channels_first=False, backend="ffmpeg")
+        expected = pcm.astype(np.float32) / 32768
+        if rate != 22050 or not np.array_equal(decoded.numpy(), expected):
+            raise ValueError("Pinned TorchAudio PCM16 decode changed")
+        mean = decoded.numpy().astype(np.float64).mean(axis=1)
+        mono = mean.astype(np.float32)
+        decoded_path = output / f"{name}.decoded.f32"
+        mean_path = output / f"{name}.mean.f64"
+        decoded_path.write_bytes(decoded.numpy().astype("<f4").tobytes())
+        mean_path.write_bytes(mean.astype("<f8").tobytes())
+        tensor = torch.from_numpy(mono)
+        with torch.inference_mode():
+            mel = frontend(tensor).unsqueeze(0)
+        fixtures[name] = (mel, mono, path)
+    return fixtures
+
+
 def experiment(source, checkpoint, output):
     verify_source(source)
     verify_checkpoint(checkpoint)
@@ -52,6 +92,7 @@ def experiment(source, checkpoint, output):
     import onnxruntime as ort
     import torch
     import torchaudio
+    from torchaudio.utils import ffmpeg_utils
     from beat_this.model.beat_tracker import BeatThis
     from beat_this.model.postprocessor import Postprocessor
     from beat_this.preprocessing import LogMelSpect
@@ -111,6 +152,8 @@ def experiment(source, checkpoint, output):
     frontend = LogMelSpect(device="cpu").eval()
     with torch.inference_mode():
         tensors.append(("synthetic-audio-upstream-frontend", frontend(signal).unsqueeze(0)))
+    wav_cases = generated_wav_cases(output, frontend, torch, torchaudio, np)
+    tensors.extend((name, data[0]) for name, data in wav_cases.items())
     for name, mel in tensors:
         case_started = time.monotonic()
         with torch.inference_mode():
@@ -152,6 +195,16 @@ def experiment(source, checkpoint, output):
             wave_path.write_bytes(signal.numpy().astype("<f4").tobytes(order="C"))
             rust_case["waveform"] = {"file": wave_path.name, "sha256": fingerprint(wave_path),
                                      "samples": len(signal), "sample_rate": 22050}
+        if name in wav_cases:
+            _, mono, wav_path = wav_cases[name]
+            mono_path = output / f"{name}.mono.f32"
+            mono_path.write_bytes(mono.astype("<f4").tobytes())
+            rust_case["waveform"] = {"file": mono_path.name, "sha256": fingerprint(mono_path),
+                "samples": len(mono), "sample_rate": 22050,
+                "wav": {"file": wav_path.name, "sha256": fingerprint(wav_path), "bytes": wav_path.stat().st_size,
+                    "channels": 1 if name.endswith("-mono") else 2,
+                    "decoded": {"file": f"{name}.decoded.f32", "sha256": fingerprint(output / f"{name}.decoded.f32")},
+                    "mean": {"file": f"{name}.mean.f64", "sha256": fingerprint(output / f"{name}.mean.f64")}}}
         rust_cases.append(rust_case)
         cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
@@ -258,7 +311,7 @@ def experiment(source, checkpoint, output):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 5, "model_sha256": fingerprint(model_path),
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 6, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
@@ -266,6 +319,7 @@ def experiment(source, checkpoint, output):
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
+            "wav_backend": "torchaudio.ffmpeg", "ffmpeg_libraries": ffmpeg_utils.get_versions(), "wav_decoder": "independent bounded Rust PCM16 RIFF reader",
             "adversarial_event_oracles": len(event_cases), "whole_piece_chunk_oracles": len(chunk_cases),
             "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
             "export_and_comparison_seconds": time.monotonic() - started,

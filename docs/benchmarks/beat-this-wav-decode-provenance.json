@@ -1,0 +1,9 @@
+{
+  "run": 47911538214,
+  "source": "6e78a3bb5c3c14b39d6bc51a38f1f47a7ea2cf99",
+  "tested_merge": "d4948cdd5a312327e75e02f529ffac3a11e3896b",
+  "artifact": 16101955930,
+  "archive_sha256": "6e7b5550b1ff68ed40abb6280b6211dc2578ce06feab024b93fbed9a82f3c145",
+  "earlier_failed_run": 47911076484,
+  "scope": "Two generated PCM16 WAV mono/stereo22050 cases; exact channel/float64mean/float32mono parity,frontend and direct ORT/events; no resampling/production claim"
+}
