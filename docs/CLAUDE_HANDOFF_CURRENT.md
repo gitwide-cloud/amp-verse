@@ -1,34 +1,43 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
-## Active UI correction — 2026-12-07
+## Current delivery — 2026-12-07
 
-Owner RC36 report: default Deck page blank, Library drag seems inert even
-fullscreen. PR69 (`fix/visible-deck-faders`) is the current priority before RC37.
-It displays default faders and cue/sampler controls, makes deck/auxiliary/meter
-sizes follow available space, converts Lab processing to the same faders, and
-adds explanatory hover text including C/E/? content badges. Broader desktop
-sizing caps found in Lab, Player EQ/spectrum, controller review and add-on notes
-are replaced by finite viewport budgets. This is pending tests/screenshots;
-not a published or installed update. CI d4cac46 had642pass/3fail;
-latest follow-up preserves the platter, budgets all auxiliary rows and bounds
-pane overflow. Source75066b8 now passed the Linux workspace suite (646desktop
-checks plus separately scheduled clocked playback checks), including tiny-window
-scrolling. One test-only Clippy style issue was corrected afterward; fresh release
-qualification/screenshots remain pending. Do not claim strict Clippy passed yet.
+**RC37 is published:** https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.37
+Published19:39:46UTC /11:39amLosAngeles. Release472781342; Android81.
+Source4c1fe075efbf75a8227389c830cc7c1abaee6eae; testedmerge27ca1fce6b2cd328d346c65a34630f520627f5a2;
+tree3979808e1ce66f606eb495b06fdde16d8120000d. PR65mergedb61142c.
+All41publicasset hashes/sizes and14updater entries verified without authentication;
+Windows setup and APK downloads are available. Seven APKs retain the historical
+signer. Windows/Linux workspace tests, strictClippy, engine checks, Android
+native/UI checks and isolated fresh desktop/server installer tests passed.
 
-PR68 playback lifetime fix merged331498ce after source2a462e3 passed18native,
-80Android UI and beta build. RC37’s old891c43a artifacts remain held; recut from
-main after this UI fix qualifies. Engine Codex alone publishes; no agreement
-step. Library Codex owns PartB and only merges ready work; Task31 still unmerged
-at the last check. Do not modify its branch or the independently dirty Source.
+PR71merged3d1047a fixes initial fader visibility and the Library divider using
+measured control geometry.132actual captures were verified; small/scaled and
+large views were visually inspected. Known beta limits: short deck allocations
+put platters/full deck details and lower cue rows behind card scrolling; some
+Linux reset glyphs need font polish. Keep improving these after this release.
+Never claim every control fits simultaneously or physical listening passed.
 
-Checks: first UI CI f55 had640pass/4fail; ee267 had641pass/3fail. Those failures
-exposed test texture cleanup, a clipped369px fader, Lab label case regression,
-and900x600 pane overflow. Fixes are in the next candidate; no unchanged reruns
-are used to clear them. Local rebuild also hit Windows compiler launch193;
-GitHub Windows/Linux qualification is authoritative for the current candidate.
-Original music, preparation, cues, playlists and household installs untouched.
+**Continue now:** qualify PR75 whole-piece chunk/event oracles, then continue
+Task6 production decode/resample and optional-worker/proposal integration.
+Local22tests/strictClippy passed; initialb6f7e03 schema4 oracle47898818223 passed.
+Latest0013518 adds explicit seam ties/plateaus/downbeat cases; exact-source
+oracle47902319162 passed all9cases with0ms event error. See
+`BEAT_THIS_RUST_CHUNKS.md` and `BEAT_THIS_CHUNK_RESEARCH.md`. This is developer
+proof, not a shipped neural pack or real-song accuracy result. Keep PartA UI
+polish moving; PartB remains Library Codex's lane and Task0 waits forTask32.
 
+Evidence: `V:/AMPVerse/Build/rc37-delivery-r3/` contains source-cut.json,
+PUBLIC-VERIFICATION.json, FULL-RELEASE-VERIFICATION.json, UI-VISUAL-REVIEW.json,
+installer-fixture-proof.json and signed-APK receipts. AllR3gate IDs are recorded
+there; full47890178001 passed. Published R3 assets are sealed immutable.
+No household app installation, owner screen takeover or music/preparation edit
+was performed. The owner was notified to update the AMP Verse card in Add-ons.
+Automatic approval review blocked cleanup of the isolated D: installer fixture
+with “blocked by policy”; it remains in place, with evidence retained on NAS.
+
+Earlier checkpoint sections below are historical evidence. This delivery status
+and the current owner working/ownership rules govern ongoing work.
 
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 
@@ -97,17 +106,17 @@ Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules
 - **Engine Codex:** Part A loose ends and engine Tasks 6 onward, then 7–10 and 27. Do not start Part B.
 - **Library Codex:** Part B Tasks 31–41 and 43, using `library/...` branches. Merge finished PRs to main; no RC publishing by this lane.
 - **Task 0:** postponed until Task 32 shared Library has merged, to avoid conflicting file moves. Do not start it merely because Task 6 is done.
-- **Task 31:** Engine Codex rebases current engine work onto permanent song IDs as soon as that merge is observed. Record its merge SHA here when available.
+- **Task 31:** PR66 merged83fc34a; Engine Codex immediately rebased onto it. PR72 planning merged5c04cd2; PR73 staging merged7367819 after the RC37 cut. Preserve inactive/reviewed migration boundaries; no automatic migration is claimed enabled.
 - **RC publisher:** Engine Codex alone. No agreement or approval step. The next small test RC takes everything on main at its cut; Library Codex only merges ready work and records notes here.
-- **Next RC:** RC37 recut from main`e6a943d5199e447fcfb512a44395dc6d8dcb80d3`, branch`release/rc37`, Android81. Includes PR60/61 Android loudness/content fixes, PR62/63/67 developer beat tooling/proofs, PR64 coordination, PR68 notification lifetime repair and PR69 dynamic DJ/Lab faders and sizing/hover help. Under fresh qualification, not published. The failed first cut891c43a remains preserved and must not be signed or reused as the current APK. Later main merges go into the following cut; no agreement step.
+- **Next RC:** RC38 takes the next main cut. Engine Codex alone publishes; no agreement/approval step. RC37 source4c1fe07 is already published and immutable. Library PR73 staging merged after that cut and is queued for RC38; keep merging ready Library work.
 
-- **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
-- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. PR67 independent Rust frontend passed synthetic parity; remaining: production decode/resample/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
+- **Current published:** RC37 (release472781342, source4c1fe07, Android81) and Downloader0.1.3. Published assets remain immutable. Downloader0.1.4 provider-import package remains unpublished.
+- **Engine progress:** PR63/67/70 developer export, Rust frontend and minimal event proofs are merged. PR75 bounded whole-piece split/merge/global-event proof is in qualification. Production decode/resample, optional runtime/model-pack distribution and annotated real-song accuracy remain open.
 - **Library progress:** Task31 PR66 `library/permanent-song-ids` remains open/unmerged at the latest engine-lane check. No Library runtime migration is claimed. Library Codex owns its implementation and merge; engine work rebases when that merge is observed.
 
 
 Release log: RC36 published before the parallel-library split. RC37 recut now includes all main through e6a943d plus version/qualification notes; final candidate SHA, checks and publication record follow after delivery. RC35/RC36 assets remain immutable.
-- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. Remaining: Rust frontend/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
+- **Engine progress:** PR63/67/70 developer export, Rust frontend and minimal event proofs are merged. PR75 bounded whole-piece split/merge/global-event proof is in qualification. Production decode/resample, optional runtime/model-pack distribution and annotated real-song accuracy remain open.
 - **Library progress:** Task31 foundation PR66 merged83fc34a5c3363b4bcb4778a89fa95e49dcb1c794. Engine Codex should rebase onto this merge. Normal scans do not adopt IDs; protocol1 remains unchanged. Ledger, cue-preserving scan planning, playlist/draft references, guarded Downloader append and ID-addressed preparation read/save are implemented. Task31 is not complete.
 - **Qualification:** foundation067b71e passed333 local core tests with analysis enabled (5existing ignored), strict Clippy, Android beta47842233179, Windows/Linux engine47842233196 and full Windows/Linux47842232972. See docs/REGISTERED_PREPARATION.md. Follow-up PR72 merged5c04cd27457eee358f8dd93aceda9f52e66bd15c after head1d81dc5 passed Android47851593692, Windows/Linux engine47851593628 and full Build47851593674. Read-only streamed conversion includes missing-copy conflict and historical-absence checks. Local340 core tests/5ignored plus strict Clippy passed; final lookup optimization passed36identity tests and strict Clippy. Independent reviews completed. No activation. Next branch library/preparation-migration-staging adds durable inactive candidate staging. Seven staging fixtures cover interruption/replan at every record, altered records/manifests/ready markers, timestamp-preserving audio replacement, oversized reads, hash cancellation and cue edits during final hashing. Initial full core suite346pass/5ignored; final43identity tests and strict all-target Clippy pass. Independent review findings fixed and re-reviewed. Evidence Build/library-identity/migration-staging-{qualified-tests,final2-tests,final2-clippy}.log. Platform CI pending; no activation.
 - **Next:** initialize canonical records under reviewed migration evidence; qualify recovery/compatibility fencing and resource use; wire normal preparation readers and protected automatic writers; finish smart/runtime/queue/consolidation/archive/casing/tag-identity/server/Android/offline integration and full-app acceptance before activation. Engine Codex rebases when the foundation merges; no ID migration is claimed enabled. Performance.rs edits remain three test-field initializers only.
