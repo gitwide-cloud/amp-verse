@@ -40,8 +40,8 @@ def verify_source(path):
 
 
 
-def generated_wav_cases(output, frontend, torch, torchaudio, np):
-    """Explicit first-loader oracle: PCM16 WAV, no resampling or fallback."""
+def generated_decode_cases(output, frontend, torch, torchaudio, np):
+    """Explicit generated PCM16/MP3 oracle, no resampling or fallback."""
     import wave
     fixtures = {}
     t = np.arange(22050 * 8 + 17, dtype=np.float64) / 22050
@@ -76,7 +76,55 @@ def generated_wav_cases(output, frontend, torch, torchaudio, np):
         with torch.inference_mode():
             mel = frontend(tensor).unsqueeze(0)
         fixtures[name] = (mel, mono, path)
+    name = "generated-mp3-stereo"
+    path = output / f"{name}.mp3"
+    subprocess.run(["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(output / "generated-pcm16-stereo.wav"), "-map_metadata", "-1",
+        "-c:a", "libmp3lame", "-b:a", "128k", str(path)], check=True, timeout=20)
+    decoded, rate = torchaudio.load(str(path), channels_first=False, backend="ffmpeg")
+    if rate != 22050 or decoded.shape[1] != 2:
+        raise ValueError("Generated MP3 rate/channel identity changed")
+    mean = decoded.numpy().astype(np.float64).mean(axis=1)
+    mono = mean.astype(np.float32)
+    (output / f"{name}.decoded.f32").write_bytes(decoded.numpy().astype("<f4").tobytes())
+    (output / f"{name}.mean.f64").write_bytes(mean.astype("<f8").tobytes())
+    with torch.inference_mode():
+        mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
+    fixtures[name] = (mel, mono, path)
     return fixtures
+
+
+
+def native_decoder_identity():
+    """Constrain this proof to the same observed default codec-library build."""
+    prefixes = ("libavcodec", "libavformat", "libavutil", "libswresample", "libavfilter", "libswscale", "libavdevice")
+    loaded = set()
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6 and fields[5].startswith("/"):
+            path = Path(fields[5])
+            if path.name.startswith(prefixes):
+                loaded.add(path.resolve())
+    linked = set()
+    for line in subprocess.check_output(["ldd", "/usr/bin/ffmpeg"], text=True, timeout=10).splitlines():
+        if " => " in line:
+            target = line.split(" => ", 1)[1].split(" (", 1)[0].strip()
+            if target.startswith("/") and Path(target).name.startswith(prefixes):
+                linked.add(Path(target).resolve())
+    for prefix in ("libavcodec", "libavformat", "libavutil"):
+        torch_paths = {p for p in loaded if p.name.startswith(prefix + ".so")}
+        cli_paths = {p for p in linked if p.name.startswith(prefix + ".so")}
+        if len(torch_paths) != 1 or torch_paths != cli_paths:
+            raise ValueError("TorchAudio and CLI must use the same observed default codec build")
+    libraries = []
+    for path in sorted(loaded | linked):
+        package = subprocess.check_output(["dpkg-query", "-S", str(path)], text=True, timeout=10).strip()
+        owner = package.rsplit(": ", 1)[0]
+        version = subprocess.check_output(["dpkg-query", "-W", "-f=${Package} ${Version} ${Architecture}", owner], text=True, timeout=10).strip()
+        libraries.append({"path": str(path), "sha256": fingerprint(path), "package": package, "package_version": version,
+                          "torchaudio_loaded": path in loaded, "ffmpeg_linked": path in linked})
+    return {"scope": "Observed default decoders of these same recorded codec libraries only; not generic cross-build codec parity",
+            "libraries": libraries}
 
 
 def experiment(source, checkpoint, output):
@@ -152,8 +200,8 @@ def experiment(source, checkpoint, output):
     frontend = LogMelSpect(device="cpu").eval()
     with torch.inference_mode():
         tensors.append(("synthetic-audio-upstream-frontend", frontend(signal).unsqueeze(0)))
-    wav_cases = generated_wav_cases(output, frontend, torch, torchaudio, np)
-    tensors.extend((name, data[0]) for name, data in wav_cases.items())
+    encoded_cases = generated_decode_cases(output, frontend, torch, torchaudio, np)
+    tensors.extend((name, data[0]) for name, data in encoded_cases.items())
     for name, mel in tensors:
         case_started = time.monotonic()
         with torch.inference_mode():
@@ -195,13 +243,13 @@ def experiment(source, checkpoint, output):
             wave_path.write_bytes(signal.numpy().astype("<f4").tobytes(order="C"))
             rust_case["waveform"] = {"file": wave_path.name, "sha256": fingerprint(wave_path),
                                      "samples": len(signal), "sample_rate": 22050}
-        if name in wav_cases:
-            _, mono, wav_path = wav_cases[name]
+        if name in encoded_cases:
+            _, mono, encoded_path = encoded_cases[name]
             mono_path = output / f"{name}.mono.f32"
             mono_path.write_bytes(mono.astype("<f4").tobytes())
             rust_case["waveform"] = {"file": mono_path.name, "sha256": fingerprint(mono_path),
                 "samples": len(mono), "sample_rate": 22050,
-                "wav": {"file": wav_path.name, "sha256": fingerprint(wav_path), "bytes": wav_path.stat().st_size,
+                ("mp3" if encoded_path.suffix == ".mp3" else "wav"): {"file": encoded_path.name, "sha256": fingerprint(encoded_path), "bytes": encoded_path.stat().st_size,
                     "channels": 1 if name.endswith("-mono") else 2,
                     "decoded": {"file": f"{name}.decoded.f32", "sha256": fingerprint(output / f"{name}.decoded.f32")},
                     "mean": {"file": f"{name}.mean.f64", "sha256": fingerprint(output / f"{name}.mean.f64")}}}
@@ -311,7 +359,7 @@ def experiment(source, checkpoint, output):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 6, "model_sha256": fingerprint(model_path),
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 7, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
@@ -319,7 +367,11 @@ def experiment(source, checkpoint, output):
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
-            "wav_backend": "torchaudio.ffmpeg", "ffmpeg_libraries": ffmpeg_utils.get_versions(), "wav_decoder": "independent bounded Rust PCM16 RIFF reader",
+            "native_decoder_identity": native_decoder_identity(),
+            "ffmpeg_cli_version": subprocess.check_output(["/usr/bin/ffmpeg", "-version"], text=True, timeout=10),
+            "ffmpeg_cli_buildconf": subprocess.check_output(["/usr/bin/ffmpeg", "-buildconf"], text=True, stderr=subprocess.STDOUT, timeout=10),
+            "ffmpeg_cli_sha256": fingerprint(Path("/usr/bin/ffmpeg")),
+            "wav_backend": "torchaudio.ffmpeg", "ffmpeg_libraries": ffmpeg_utils.get_versions(), "wav_decoder": "independent bounded Rust PCM16 RIFF reader", "mp3_decoder": "explicit external FFmpeg, same recorded default codec build",
             "adversarial_event_oracles": len(event_cases), "whole_piece_chunk_oracles": len(chunk_cases),
             "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
             "export_and_comparison_seconds": time.monotonic() - started,

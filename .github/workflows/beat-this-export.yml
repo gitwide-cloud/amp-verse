@@ -58,7 +58,7 @@ jobs:
       - name: Verify Rust ORT reads and runs the same exported model
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
-          cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" > test-output/beat-this/rust-report.json
+          cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg > test-output/beat-this/rust-report.json
       - name: Save evidence only, never a distributable model
         if: always()
         uses: actions/upload-artifact@v4

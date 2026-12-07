@@ -88,3 +88,11 @@ is installed only in the isolated export-proof environment; no python-soxr or
 libsoxr implementation/binary is copied into the base player, workers or release
 assets by this experiment. Its runtime import is not a production resampler
 implementation. The package includes libsoxr (LGPL2.1+) and PFFFT notices.
+
+The isolated developer checker uses wait-timeout0.2.1 (Alex Crichton,
+MIT OR Apache-2.0, https://github.com/alexcrichton/wait-timeout/tree/0.2.1)
+for bounded native decoder waits. It is not linked into the base player or
+optional release workers by this experiment. MP3 oracle generation/decoding
+invokes the explicitly provisioned external FFmpeg6; its version/build flags
+are recorded, no FFmpeg implementation or binary is copied into the crate
+or release assets by this proof. Generated signals contain no owner music.
