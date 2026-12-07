@@ -1,0 +1,8 @@
+{
+  "run": 47909053606,
+  "source": "921be9b",
+  "tested_merge": "21538993304128ff23da2503a31b4859455336b4",
+  "artifact": 16100162109,
+  "archive_sha256": "1af0443731de2cd7cb1f2c1a180e06e1f5967e0ac25b81257a3740e82813460b",
+  "scope": "Generated mono22050 whole-waveform frontend, chunk logits and global events; no file decode/resample or musical accuracy claim"
+}

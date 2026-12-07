@@ -17,3 +17,14 @@ proof; full-song musical accuracy still requires annotated recordings.
 Local tests, strict Clippy and independent Python/Rust parity must be recorded
 before this increment is qualified. No owner audio, cues, preparation, app
 installation or RC37 assets are changed.
+
+## Qualification
+
+Source921be9b:24localtests and strictClippy passed. Fresh Spec review's missing-
+waveform bypass was fixed and regression-tested; Standards review had no hard
+findings. Independent Python/Rust workflow47909053606 passed all10chunk cases.
+The whole-waveform case produced155beats/49downbeats with0ms event deltas;
+mel maximum error0.0000455976 and chunk/merged logit maximum error0.0000538826.
+These synthetic event counts are parity observations, not musical truth labels.
+Verbatim report and archive provenance are in docs/benchmarks/beat-this-whole-
+frontend-{rust-report,provenance}.json. No owner recordings were read.
