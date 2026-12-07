@@ -184,7 +184,12 @@ fn identity(path: &Path) -> Result<String, String> {
             || (id.version == 2
                 && path
                     .parent()
-                    .is_some_and(|p| p.join("catalog.ampdb").is_file()));
+                    .is_some_and(|p| p.join("catalog.ampdb").is_file()))
+            || (id.version == 3
+                && path.file_name().is_some_and(|name| name == "library.json")
+                && path.parent().and_then(Path::parent).is_some_and(|root| {
+                    crate::song_registry::uses_registered_preparation(root).unwrap_or(false)
+                }));
         if !supported || uuid::Uuid::parse_str(&id.id).is_err() {
             return Err("Unsupported identity record".into());
         }
@@ -476,7 +481,7 @@ impl Lease {
         let _migration = Lock::acquire(&root.join("ampdj/catalog-migration"))?;
         let library = library_id(root)?;
         let audio = crate::resolve(root, relative).map_err(|e| e.to_string())?;
-        let record = crate::preparation::portable(&audio);
+        let record = crate::preparation::document(&audio)?;
         directory(record.parent().unwrap().parent().unwrap())?;
         directory(record.parent().unwrap())?;
         let Some(_lock) = Lock::try_acquire(&record)? else {

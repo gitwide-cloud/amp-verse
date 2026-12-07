@@ -135,6 +135,13 @@ pub fn portable(path: &Path) -> std::path::PathBuf {
     name.push(".json");
     root.join("ampdj/tracks").join(name)
 }
+/// Shared preparation/lease address. Legacy callers can still explicitly
+/// inspect `portable`, but writes and claims must use this guarded selector.
+pub fn document(audio: &Path) -> Result<std::path::PathBuf, String> {
+    Ok(crate::song_registry::active_target(audio)?
+        .map(|target| target.document)
+        .unwrap_or_else(|| portable(audio)))
+}
 fn legacy(path: &Path) -> std::path::PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".json");
@@ -144,6 +151,11 @@ fn legacy(path: &Path) -> std::path::PathBuf {
         .join(name)
 }
 fn record(path: &Path) -> std::io::Result<Vec<u8>> {
+    if let Some(target) =
+        crate::song_registry::active_target(path).map_err(std::io::Error::other)?
+    {
+        return target.read().map_err(std::io::Error::other);
+    }
     if let Some(bytes) = crate::catalog_db::read(&portable(path)).map_err(std::io::Error::other)? {
         return Ok(bytes);
     }
@@ -238,7 +250,7 @@ fn save_record(
         return Err("Audio changed since preparation; analyze it again".into());
     }
     crate::storage::register(&root.canonicalize().map_err(|e| e.to_string())?);
-    let target = portable(&audio);
+    let target = document(&audio)?;
     let metadata_folder = root.join("ampdj");
     if fs::symlink_metadata(&metadata_folder).is_ok_and(|m| m.file_type().is_symlink())
         || fs::symlink_metadata(target.parent().unwrap()).is_ok_and(|m| m.file_type().is_symlink())
@@ -424,6 +436,9 @@ fn save_record(
     let merged = crate::coordination::merge(&base, &current_json, &proposed, &device, &library)?;
     let checked: Preparation = serde_json::from_value(merged).map_err(|e| e.to_string())?;
     checked.validate()?;
+    if let Some(target) = crate::song_registry::active_target(&audio)? {
+        target.validate(&checked)?;
+    }
     // Refuse a metadata symlink instead of overwriting an unrelated file.
     if fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("Metadata sidecar must be a regular file".into());

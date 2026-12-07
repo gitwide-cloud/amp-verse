@@ -37,7 +37,7 @@ pub fn fence_legacy_clients(root: &Path) -> Result<(), String> {
     let _lock = crate::coordination::Lock::acquire(&file)?;
     let mut value: serde_json::Value =
         serde_json::from_slice(&fs::read(&file).map_err(error)?).map_err(error)?;
-    if !matches!(value["version"].as_u64(), Some(1 | 2))
+    if !matches!(value["version"].as_u64(), Some(1..=3))
         || value["id"]
             .as_str()
             .and_then(|s| uuid::Uuid::parse_str(s).ok())
@@ -45,7 +45,13 @@ pub fn fence_legacy_clients(root: &Path) -> Result<(), String> {
     {
         return Err("Invalid library identity; unchanged".into());
     }
-    value["version"] = serde_json::json!(2);
+    if value["version"] == 3 {
+        if value["preparation"] != "song-id" {
+            return Err("Invalid ID preparation format".into());
+        }
+    } else {
+        value["version"] = serde_json::json!(2);
+    }
     value["store"] = serde_json::json!("catalog.ampdb");
     crate::coordination::atomic_write(&file, &value)
 }
