@@ -499,7 +499,7 @@ impl Player {
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
         let viewport_height = height;
-        if rack_width >= 640. || self.rack.six {
+        if rack_width >= 600. || self.rack.six {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
             let rack = egui::ScrollArea::vertical()

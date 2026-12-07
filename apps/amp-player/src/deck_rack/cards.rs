@@ -1134,7 +1134,7 @@ impl Player {
                         let visible_height = height.min(ui.clip_rect().height());
                         let mixer_first = visible_height < 480. && inline_page == 4;
                         let focused_controls = visible_height < 480. && inline_page != 4;
-                        let minimum_wheel = if height < 420. { 130. } else { 160. };
+                        let minimum_wheel = if self.rack.six && height < 420. { 130. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .max(minimum_wheel)
                             .min((width * 0.43).max(minimum_wheel));
@@ -1662,7 +1662,7 @@ mod tests {
                     let clip = transform * clip;
                     assert!(
                         clip.contains_rect(rect) && screen.contains_rect(rect),
-                        "Initial deck{deck} {label} hidden at {physical:?}/{scale}: {rect:?}, clip{clip:?}"
+                        "Initial deck{deck} {label} hidden at {physical:?}/{scale}, maximum_library={maximum_library}: {rect:?}, clip{clip:?}"
                     );
                     assert!(
                         rect.height() * scale >= 24.,
