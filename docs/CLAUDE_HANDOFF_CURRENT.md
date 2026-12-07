@@ -29,6 +29,22 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
+## Library Codex status
+
+Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules):
+
+- **Engine Codex:** Part A loose ends and engine Tasks 6 onward, then 7–10 and 27. Do not start Part B.
+- **Library Codex:** Part B Tasks 31–41 and 43, using `library/...` branches. Merge finished PRs to main; no RC publishing by this lane.
+- **Task 0:** postponed until Task 32 shared Library has merged, to avoid conflicting file moves. Do not start it merely because Task 6 is done.
+- **Task 31:** Engine Codex rebases current engine work onto permanent song IDs as soon as that merge is observed. Record its merge SHA here when available.
+- **RC publisher:** Engine Codex alone. No agreement or approval step. The next small test RC takes everything on main at its cut; Library Codex only merges ready work and records notes here.
+- **Next RC:** RC37 planned, not yet published. Current post-RC36 main includes PR60 Android shared audio, PR61 Android bulk content marking and PR62 beat-grid evaluation tooling. Include any further main merges at the actual RC37 cut and record that cut and final contents here.
+- **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
+- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. Remaining: Rust frontend/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
+- **Library progress:** Library Codex to record active task, branch/PR, latest main merge and compatibility changes in this section. No `library/...` PR was visible at the engine lane's initial check; this is an observation, not a claim that work has not begun.
+
+Release log: RC36 published before the parallel-library split; RC37 has not been cut. Append the RC number, source cut and included changes when published.
+
 ## Published checkpoint — 2026-12-07
 
 RC36 is public: https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36 . All requested PR47 and PR52–58 plus release PR59 merged. Main19954d02b6970c0e141913b316e115158a4e795c contains tested sourcee53454c3a5d3034658a04bba51f474fe5391cb12, tree29fe10daae6cbec41b1de649d7c4afd45be57e72. RC35 and RC36 published assets are immutable.
