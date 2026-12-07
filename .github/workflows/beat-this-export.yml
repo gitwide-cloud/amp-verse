@@ -43,6 +43,12 @@ jobs:
       - name: Export and compare reference CPU outputs
         run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check the bounded Rust audio frontend
+        run: |
+          cargo test --locked --manifest-path tools/beat_this_ort_check/Cargo.toml
+          cargo clippy --locked --manifest-path tools/beat_this_ort_check/Cargo.toml --all-targets -- -D warnings
       - name: Verify Rust ORT reads and runs the same exported model
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
