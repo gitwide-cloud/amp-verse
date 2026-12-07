@@ -451,7 +451,11 @@ impl Player {
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
-            .unwrap_or(workspace_height * 0.23)
+            .unwrap_or(
+                (workspace_height * 0.35)
+                    .max(220.)
+                    .min(workspace_height * 0.45),
+            )
             .clamp(minimum_library, max_library);
         let height = (workspace_height
             - if self.dj_library_hidden {

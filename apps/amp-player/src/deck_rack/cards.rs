@@ -763,37 +763,39 @@ impl Player {
             .ctx()
             .data(|data| data.get_temp::<bool>(mode_key))
             .unwrap_or(true);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut stems, false, "EQ")
-                .on_hover_text("Show low, mid and high equalizer faders");
-            ui.selectable_value(&mut stems, true, "Stems")
-                .on_hover_text("Show vocal, drum/beat and instrument stem faders");
-            if ui
-                .small_button("Stem settings")
-                .on_hover_text(
-                    "Open separation quality and stem preparation settings for this deck",
-                )
-                .clicked()
-            {
-                self.card_open_tools(ui.ctx(), d, 1);
-            }
-            if !compact {
-                self.card_dislike_button(ui, d);
-                self.deck_headphones_button(ui, d);
-            }
-            if stems && let Some(audio) = &self.audio {
-                let knobs = std::array::from_fn(|i| {
-                    f32::from_bits(audio.controls.stem_knobs[d][i].load(Relaxed))
-                });
-                ui.small(if !amp_core::stem_mix::changed(knobs) {
-                    "Idle"
-                } else if audio.controls.stems_loaded[d].load(Relaxed) {
-                    "Active"
-                } else {
-                    "Preparing…"
-                });
-            }
-        });
+        if !compact {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut stems, false, "EQ")
+                    .on_hover_text("Show low, mid and high equalizer faders");
+                ui.selectable_value(&mut stems, true, "Stems")
+                    .on_hover_text("Show vocal, drum/beat and instrument stem faders");
+                if ui
+                    .small_button("Stem settings")
+                    .on_hover_text(
+                        "Open separation quality and stem preparation settings for this deck",
+                    )
+                    .clicked()
+                {
+                    self.card_open_tools(ui.ctx(), d, 1);
+                }
+                if !compact {
+                    self.card_dislike_button(ui, d);
+                    self.deck_headphones_button(ui, d);
+                }
+                if stems && let Some(audio) = &self.audio {
+                    let knobs = std::array::from_fn(|i| {
+                        f32::from_bits(audio.controls.stem_knobs[d][i].load(Relaxed))
+                    });
+                    ui.small(if !amp_core::stem_mix::changed(knobs) {
+                        "Idle"
+                    } else if audio.controls.stems_loaded[d].load(Relaxed) {
+                        "Active"
+                    } else {
+                        "Preparing…"
+                    });
+                }
+            });
+        }
         ui.ctx().data_mut(|data| data.insert_temp(mode_key, stems));
         #[cfg(test)]
         let fader_labels = if stems {
@@ -812,7 +814,7 @@ impl Player {
         });
         let knobs = ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.;
-            ui.spacing_mut().slider_width = (height - 78.).max(24.);
+            ui.spacing_mut().slider_width = (height - if compact { 48. } else { 78. }).max(24.);
             ui.columns(6, |columns| {
                 for (band, label) in [(0, "LOW"), (1, "MID"), (2, "HIGH")] {
                     columns[band].vertical_centered(|ui| {
@@ -1247,7 +1249,7 @@ impl Player {
                                     .show(ui, |ui| {
                                         let controls_height = (available - tools_height - 8.).max(80.);
                                         if rendered_page == 4 {
-                                            self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7));
+                                            self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7).min(controls_height));
                                             self.card_pad_bank(ui, d, false);
                                         } else if rendered_page == 0 || rendered_page == 1 {
                                             self.card_fader_strip(ui, d, true, controls_height);
