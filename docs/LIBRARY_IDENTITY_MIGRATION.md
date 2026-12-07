@@ -81,6 +81,12 @@ explicitly retain the registered ID after verifying the audio content.
   Five planner tests and strict all-target core Clippy pass. The eventual
   publisher must hold the shared metadata lock through final verification and
   publication; preflight alone does not establish an atomic adoption transaction.
+- Initial hashing reports progress and accepts cancellation within a source in
+  bounded 1 MiB reads. A large-file fixture cancels before completion, leaves
+  original bytes unchanged and verifies a completed read matches the existing
+  source-SHA256 scheme. Latest local qualification: 269 core tests passed, two
+  existing tests ignored; strict all-target core Clippy passed. No normal scan
+  or household library has been switched to this migration path.
 
 Normal application scans do not yet invoke migration. Still open: worker/UI
 wiring and incremental hash evidence; atomic adoption/preparation

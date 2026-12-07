@@ -1,12 +1,47 @@
 //! Background bootstrap planning. Reports progress and supports explicit cancellation;
 //! no registry, audio, preparation or playlist is written by this stage.
 use super::{Observation, Projection, Registry, Snapshot, load, project};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub struct ScanProgress {
     pub completed: usize,
     pub total: usize,
     pub path: Option<PathBuf>,
+    /// Byte progress within the current source, allowing cancellation during a
+    /// long audiobook rather than only after the whole file has been hashed.
+    pub file_bytes_completed: u64,
+    pub file_bytes_total: u64,
+}
+
+fn fingerprint(
+    audio: &Path,
+    length: u64,
+    mut advanced: impl FnMut(u64) -> Result<(), String>,
+) -> Result<String, String> {
+    let mut file = std::fs::File::open(audio).map_err(|e| e.to_string())?;
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut hash = Sha256::new();
+    let mut completed = 0;
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        completed += count as u64;
+        if completed > length {
+            return Err("Song grew while identity was measured".into());
+        }
+        hash.update(&buffer[..count]);
+        if completed < length {
+            advanced(completed)?;
+        }
+    }
+    if completed != length {
+        return Err("Song shrank while identity was measured".into());
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 pub struct ScanPlan {
     pub root: PathBuf,
@@ -124,6 +159,8 @@ pub fn prepare_scan(
         completed: 0,
         total,
         path: None,
+        file_bytes_completed: 0,
+        file_bytes_total: 0,
     })?;
     let mut observed = Vec::with_capacity(total);
     let mut sources = Vec::with_capacity(total);
@@ -131,7 +168,15 @@ pub fn prepare_scan(
         let audio = crate::resolve(&root, &track.path).map_err(|e| e.to_string())?;
         let before = std::fs::metadata(&audio).map_err(|e| e.to_string())?;
         let modified = before.modified().map_err(|e| e.to_string())?;
-        let sha256 = crate::preparation::fingerprint(&audio)?;
+        let sha256 = fingerprint(&audio, before.len(), |bytes| {
+            progress(ScanProgress {
+                completed: i,
+                total,
+                path: Some(track.path.clone()),
+                file_bytes_completed: bytes,
+                file_bytes_total: before.len(),
+            })
+        })?;
         let after = std::fs::metadata(&audio).map_err(|e| e.to_string())?;
         if before.len() != after.len() || modified != after.modified().map_err(|e| e.to_string())? {
             return Err(format!(
@@ -157,6 +202,8 @@ pub fn prepare_scan(
             completed: i + 1,
             total,
             path: Some(track.path.clone()),
+            file_bytes_completed: before.len(),
+            file_bytes_total: before.len(),
         })?;
     }
     let registry = base.registry().reconcile(&observed)?;
@@ -175,6 +222,32 @@ pub fn prepare_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_file_hashing_is_cancellable_before_the_file_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let bytes = vec![42; 3 * 1024 * 1024];
+        std::fs::write(temp.path().join("long.wav"), &bytes).unwrap();
+        let mut partial = None;
+        let result = prepare_scan(temp.path(), |event| {
+            if event.completed == 0 && event.file_bytes_completed > 0 {
+                partial = Some((event.file_bytes_completed, event.file_bytes_total));
+                return Err("Cancelled during source read".into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.err().unwrap(), "Cancelled during source read");
+        let (read, total) = partial.unwrap();
+        assert!(read > 0 && read < total);
+        assert_eq!(total, bytes.len() as u64);
+        assert!(!temp.path().join("ampdj/song-registry.json").exists());
+        assert_eq!(std::fs::read(temp.path().join("long.wav")).unwrap(), bytes);
+        let plan = prepare_scan(temp.path(), |_| Ok(())).unwrap();
+        assert_eq!(
+            plan.registry.songs.values().next().unwrap().sha256,
+            crate::preparation::fingerprint(&temp.path().join("long.wav")).unwrap()
+        );
+    }
 
     fn write_preparation(root: &Path, path: &str, cue: f64) -> Vec<u8> {
         let target = crate::preparation::portable(&root.join(path));
