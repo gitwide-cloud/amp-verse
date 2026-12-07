@@ -1,11 +1,57 @@
 # AMP Verse — improvement task list
 
-Status (RC34): Tasks 1–5 and 15 are done and released. Task 6 is in progress
-on a separate branch.
+Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
+(grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
+Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
+review) is in Codex's own queue and is folded into Task 37 below.
+
+Draft work since RC35: Task 24 ([PR 47](https://github.com/gitwide-cloud/amp-verse/pull/47))
+and Task 25 ([PR 52](https://github.com/gitwide-cloud/amp-verse/pull/52)) remain in
+progress, source-only. Resume their unfinished work, then Task 26 and the
+remaining Task 28 items. Completed steps stay complete. The reference notes
+and Task 39 below are queued requirements, not shipped features.
 
 This file is the single work queue. Work top to bottom; keep each task in its
-own draft PR, source-only, and publish an app release only when the owner
-asks or a batch of fixes is fully verified.
+own draft PR, source-only, and publish an app release only when a batch is fully verified AND the owner
+explicitly approves it. RC35 remains frozen until both conditions hold.
+
+## Open-source reference and license rule
+
+Owner addition, 2026-12-05. These are implementation references, not completed
+features or permission to change the build order, household installs or music.
+Keep AMP Verse open source and preserve its MIT base-player boundary.
+
+| Reference | Upstream root license checked | Use in this plan |
+| --- | --- | --- |
+| [ClubCraft](https://github.com/beneaze/ClubCraft) | [MIT](https://github.com/beneaze/ClubCraft/blob/main/LICENSE-MIT) / [Apache-2.0](https://github.com/beneaze/ClubCraft/blob/main/LICENSE-APACHE) | Eligible code reference after checking the specific component, attribution and dependencies. |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | [MIT](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE) | Eligible optional local analysis worker; no neural runtime/model in the base player. |
+| [beets](https://github.com/beetbox/beets) | [MIT](https://github.com/beetbox/beets/blob/master/LICENSE) | Rule/workflow reference for native AMP implementations; do not bundle its Python code. |
+| [AutoMix Engine](https://github.com/VertexSelection/automix-engine) | [LGPL-2.1](https://github.com/VertexSelection/automix-engine/blob/main/LICENSE) | Behavior/ideas only under this plan; independently implement vocal-gap and drum-alignment checks. Do not copy its code into the MIT base. |
+
+Before importing code, pin the upstream commit, inspect the actual file and
+its dependencies, and retain required copyright, license, NOTICE and
+attribution records in THIRD_PARTY_NOTICES.md. Verify model checkpoints,
+exports, training/data assets and runtimes separately; the repository license
+does not automatically cover them. GPL/AGPL, unlicensed or incompatible
+components remain reference-only for the base. An optional process does not
+waive license requirements. No third-party code or model is imported by
+these queue additions. License links were checked on 2026-12-05; recheck the
+pinned version before reuse.
+
+Owner additions (2026-12-06): MIT / Apache / BSD components may be considered
+only after that review and attribution. openDJ, Mixxx, AutoMix Engine,
+Essentia, Navidrome and Audiobookshelf remain **ideas-only references** in
+this plan; do not copy GPL/AGPL/LGPL code into the base. For beets, borrow the
+rules rather than its Python implementation. Verify actual component/model
+licenses before use; this policy is not a claim that all upstream components
+share one license.
+
+Deferred integrations: Navidrome/Subsonic API, Music Assistant,
+Audiobookshelf, WhisperX unless speaker labels are needed, Mixxx controller
+mappings, new plugin hosting and streaming-service integrations. This does
+not remove existing third-party add-on support. Task41 is the explicit
+exception for playlist metadata import; audio streaming-service integration
+remains deferred.
 
 Build order (owner priority):
 A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
@@ -15,9 +61,11 @@ A. **RC34 follow-ups** — Tasks 22–26, 28 and 29 (bugs heard while
 0. **Task 0 — split the giant files.** After Task 6 finishes and before
    Tasks 7–10, because Tasks 9–10 work inside these files.
 1. **Engines** — Part 2 (Tasks 6–10), then Task 27 (DJ tricks).
-2. **LAN library and remote playing** — Part 4 (Tasks 17–21).
-3. **Reliability** — Task 16, before relying on long unattended runs.
-4. **Companion / meeting show control** — Part 3 (Tasks 11–14), last.
+2. **Library and playlists rebuild** — Part B (Tasks 31–41), in order.
+   Task 31 (permanent song IDs) is the foundation for everything after it.
+3. **LAN library and remote playing** — Part 4 (Tasks 17–21).
+4. **Reliability** — Task 16, before relying on long unattended runs.
+5. **Companion / meeting show control** — Part 3 (Tasks 11–14), last.
 
 ---
 
@@ -96,8 +144,6 @@ those 2 with all fields filled; the log survives an app restart.
 
 ## Task 24 — Volume normalization still uneven
 
-Source work is in progress; see [current implementation and remaining checks](LOUDNESS_PLAYBACK.md).
-
 Heard on RC34: levels between songs are still a little off.
 Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
 `apps/amp-player/src/live_mix.rs` and `apps/amp-cast/src/{radio,studio}.rs`
@@ -136,6 +182,21 @@ Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
 ---
 
 ## Task 25 — Explicit songs get into Auto Mix
+
+**Reference (open-source):** evaluate whisper.cpp for the optional local
+explicit-lyric detector. Use timestamped transcription/profanity proposals
+with confidence and review; missing or uncertain transcription never proves
+Clean. Preserve manual choices and keep audio local. Verify the model's own
+license and CPU/RAM/cancellation limits; ship the worker/model only as an
+optional analysis add-on, using the existing add-on architecture.
+
+Owner detail (2026-12-06): prefer native whisper.cpp (C/C++, no Python
+runtime), with word timestamps, and reuse the same optional worker for the
+Transcribe page. Defer WhisperX unless speaker labels are later required.
+When a prepared vocal stem is available, use it for the optional timestamped
+transcription proposal; do not require separation or run a new model silently.
+Task 40's lyrics evidence can also feed these review proposals; neither a
+missing transcript nor a no-match profanity scan proves Clean.
 
 Heard on RC34: a very explicit track ("The Goodfellas Haven't You Heard
 Of L…", artist missing, 128 BPM 12A) played in Auto Mix.
@@ -203,9 +264,44 @@ Owner request after using RC34 (desktop DJ view).
 large empty side margins, larger main and mini decks, and a long title that
 scrolls fully. Existing UI tests pass.
 
+**Mixer-style deck controls and pads (owner 2026-12-06)**
+
+Use the same CQ12T-inspired vertical-fader approach queued for Lab (Task14)
+on the **main DJ deck controls**:
+- Replace EQ/stem knobs and volume controls with clear vertical faders for
+  EQ, stems, deck volume and headphone/cue volume. Keep each control's name
+  and live numeric value above it, with appropriate units and a neutral mark.
+  Preserve parameter ranges/reset meanings and existing processing/routing.
+  The headphone fader controls private cue audio, not the master or live cast.
+- Make **Dislike a round button**, with a clear icon, tooltip/accessibility
+  label and usable hit area. Preserve its playlist-removal and live/waiting
+  replacement behavior; changing the shape must not alter that action.
+- Keep **eight hot-cue pads visible in two rows: 1–4 on top, 5–8 below**.
+  Show their actual names/state. Retain both hot cues and sampler access in
+  the **same deck panel/window**.
+- Make **Sampler / Cue** switch the pad bank in place between sampler pads
+  and hot cues. Clearly label the active bank; switching must not play a
+  pad, reset assignments or discard either bank. Preserve existing sampler
+  assignments, loops and additional saved cue/bank access.
+- Keep the two main jog-wheel workflow and compact auxiliary quick-track
+  transports. Adapt the equivalent phone controls without cramped strips;
+  preserve deck colors, touch target sizes and keyboard control.
+
+**Additional acceptance:** all requested faders adjust the displayed real
+parameter; headphone changes leave master/cast levels unchanged; Dislike's
+round hit target works on live and waiting decks; hot cues 1–8 occupy the
+specified two rows; toggling Sampler/Cue retains both banks in the same
+window without starting audio or losing edits. Check narrow and large-text
+layouts and uninterrupted playback while switching pad banks.
+
 ---
 
 ## Task 28 — More DJ information on screen for manual mixing
+
+**Reference (open-source):** add a beat **and phrase counter** per deck,
+using openDJ as an ideas-only reference. Write AMP's own implementation;
+do not copy GPL code or replace reviewed beat-grid anchors.
+
 
 Owner feedback: the DJ screen doesn't show enough to mix by hand, compared
 with djay Pro 6. Do the parts that use data AMP already has now; the parts
@@ -490,6 +586,20 @@ Breakdown/drop candidates come from relative energy only.
 
 ## Task 5 — Give each mix style an energy arc
 
+**Reference (open-source) — follow-up, not a reopened RC34 completion claim:**
+Compare ClubCraft's whole-set ordering with AMP's bounded ordering for the Hype
+arc. Evaluate a whole-set proposal against the current greedy/beam result,
+using elapsed set energy, smooth steps, protected peaks and resets. Preserve
+track membership, explicit requests, locked transitions and manually ordered
+playlists; show a proposed order before applying it. Keep deterministic
+fixtures and a real listening comparison.
+
+Owner detail (2026-12-06): inspect ClubCraft's
+`crates/core/src/planner.rs` and its simulated-annealing whole-set proposal
+for key, tempo and the energy arc, with first/last tracks locked. Verify the
+pinned source before adapting eligible code; the owner's reported remaining
+Hype-arc limitation is a follow-up, not a reversal of RC34's completed work.
+
 **Where:** `crates/amp-core/src/smart.rs::order`,
 `crates/amp-dj-policy/src/lib.rs::pair_cost`/`pair_cost_with_context`,
 `crates/amp-core/src/show.rs` (`target_energy`, `Style`).
@@ -543,6 +653,19 @@ and do not trigger unsolicited library reanalysis.
 
 ## Task 6 — Neural beat and downbeat grid
 
+**Reference (open-source):** compare ClubCraft's beat-grid pipeline with the
+current Beat This! experiment on the same human-annotated recordings. Compare
+bar-1/downbeat accuracy, drift, confidence and resource cost before choosing
+or replacing a model. Check each checkpoint/runtime license independently;
+keep neural analysis optional and existing manual grids protected.
+
+Owner detail (2026-12-06): inspect ClubCraft's
+`crates/analysis/src/beatgrid.rs` and an evaluation harness like its
+`--example eval`. The supplied review reports 99.3% BPM, 98.5% beat phase and
+96.3% downbeat accuracy on 137 tracks. These are **reported upstream numbers,
+not verified AMP results**. Compare accuracy and measured CPU/RAM on the
+owner's hand-checked songs before choosing the lighter/better implementation.
+
 **Where:** new crate e.g. `crates/amp-structure` (feature-gated), wired into
 `crates/amp-core/src/analysis.rs` / `analysis_queue.rs` and the optional engine.
 
@@ -567,6 +690,20 @@ through a whole song with a tempo drift (live drummer track).
 ---
 
 ## Task 7 — Labeled sections with bar counts
+
+**Reference (open-source):** evaluate ClubCraft's song-structure model alongside
+the current allin1 proposal on the same annotated set. Keep model provenance,
+confidence, odd bar lengths and proposal-only adoption. Model/code licenses
+and export parity must be established before packaging.
+
+Owner detail (2026-12-06): inspect ClubCraft's
+`crates/analysis/src/allinone.rs`, `structure.rs` and `models/README.md`.
+Evaluate its Rust/ONNX structure pipeline and bar snapping against AMP's
+annotated set without forcing odd-length sections onto four-bar boundaries.
+The supplied review estimates 15–30 seconds and about 2 GB RAM per track
+with stems; measure actual bounds rather than promising those figures.
+Ship optional, separately versioned, checksum-verified **model packs** that
+survive ordinary app updates. Verify each model/export/runtime license.
 
 **Where:** `crates/amp-structure`, `energy_profile.rs` (Profile v3),
 `apps/amp-player/src/{waveform,section_controls,preparer}.rs`.
@@ -620,6 +757,22 @@ one key.
 
 ## Task 9 — Section-aware DJ controls
 
+**Reference (open-source):** use ClubCraft's eight fixed automatic cue slots
+and vocal map as references for consistent cue roles and vocal-aware controls.
+Inspect the actual upstream slot definitions before mapping them; preserve
+AMP's existing manual cue banks and keep proposed auto cues separate. Vocal
+activity comes from a measured map with confidence, not section names alone.
+
+Owner detail (2026-12-06): inspect ClubCraft's
+`crates/analysis/src/cues.rs`. Proposed fixed auto-pad roles are **1 Start,
+2 Mix In, 3 Vocal, 4 Build/Break, 5 Drop, 6 Break, 7 Drop/Outro, 8 Mix Out**.
+Use supported downbeats/phrase lines; propose Mix In at least 32 beats before
+the first drop/vocal when the recording provides room, and Mix Out at the
+outro or 32–64 beats before the music ends. Report short/uncertain cases
+instead of inventing timing. Keep these automatic proposals separate from
+existing manual cue banks; manual cues win. Include beat and phrase counters
+(openDJ idea only, independently implemented).
+
 **Where:** `apps/amp-player/src/{mixer,live_mix,transition_controls,hot_cues}.rs`,
 `crates/amp-dj-policy/src/transition.rs`, Android `DjEngine.java` (via Remote).
 
@@ -652,6 +805,21 @@ from 10 cued songs.
 
 ## Task 10 — Phrase-aware Auto Mix
 
+**Reference (open-source):** use ClubCraft's vocal map and AutoMix Engine's
+behavioral ideas to prefer a vocal gap and verify rendered drum attacks align
+before a blend is accepted. Implement the AutoMix checks independently under
+the license rule above. Log gap/alignment evidence; unsupported evidence
+stays explicit, and manual boundaries still win.
+
+Owner detail (2026-12-06): inspect ClubCraft's
+`crates/analysis/src/vocals.rs` for singing versus stem-leakage evidence and
+fine-grained vocal activity (the review describes sixteenth-note resolution).
+Evaluate several incoming entries and their drum alignment; optional gentle
+tempo return after a blend must preserve the landing. For on-demand
+transition analysis, separate only the required transition window and reuse
+prepared stems when available. This does not remove playlist stem preparation.
+Task 40's synced lyrics may add timing hints, never proof of silence.
+
 **Where:** `crates/amp-core/src/{mix_schedule,transition_plan,show,dj_phrasing}.rs`,
 `crates/amp-dj-policy`, `apps/amp-player/src/{performance,live_mix}.rs`.
 
@@ -679,6 +847,20 @@ listening log on 20 real transitions with pass/fail notes per transition.
 ---
 
 ## Task 27 — Auto Mix DJ tricks that sound like a real DJ
+
+**Reference (open-source):** consolidate tricks into one shared performance
+system for manual DJ and Auto Mix, with per-stem routing/amount controls when
+prepared stems exist. Use ClubCraft's stem automation as a reference after
+component/license review; keep selection, bar scheduling, render and reports
+shared across desktop/server/Android rather than creating separate trick
+engines. Respect manual settings, cue protection and the master limiter.
+No new stem-separation model is implied.
+
+Owner detail (2026-12-06): use per-stem **Off / Swap / Crossfade** curves
+within that one system. Reference presets: Stem blend, Bass swap, Crossfade,
+Vocal over, Filter out, Echo out, Cut and Mashup. Use Task 10's measured vocal
+map to propose a cappella/mashup phrases, without weakening limiter or cue
+protection.
 
 Owner request after watching djay Pro 6 demos with scratching. Builds on
 Tasks 6–7 (downbeats and sections); do it after Task 10.
@@ -842,6 +1024,38 @@ Android `android/features/lab`.
    clips becomes a sampler bank or an intro list, so current Companion
    buttons can be remapped quickly.
 
+**Lab processing UI — mixer-style sliders (owner 2026-12-06)**
+
+Use the supplied CQ12T mixer screenshot as a channel-strip/fader reference
+for the Lab's Stems / EQ / Filter section. This is a queued Lab UI update;
+it does not change the active engine work order.
+
+- Replace the stem/filter knobs and cramped EQ controls with readable,
+  mixer-style **vertical faders**, arranged as channel strips for the actual
+  available controls (Vocals, Instruments, Beat, EQ and filters). Keep AMP's
+  visual identity; do not invent mixer inputs or copy proprietary artwork.
+- Put the **parameter name and current numeric value above each fader**.
+  Values update as the slider moves, with real units: stem amount/gain as
+  appropriate, dB for gain, Hz/kHz for frequency, and a clear filter mode.
+- Expose frequency, gain and other applicable filter parameters through
+  their real processing bindings/ranges. Do not add decorative/unbound
+  sliders. Preserve existing neutral/reset meanings, preview/export behavior
+  and the distinction between low-pass and high-pass filtering.
+- Give each fader a usable scale, neutral marker and accessible reset.
+  Preserve desktop reset shortcuts and provide a visible touch alternative.
+  Adapt channel banks for phone portrait, landscape and narrow windows;
+  do not shrink labels or touch targets to fit all controls at once.
+- Keep editing/trim state while adjusting processing or switching views.
+  Slider motion must not restart the file, change audio ownership or trigger
+  full-file analysis/decoding on every movement. Processing changes apply to
+  the processed preview/export; original music remains untouched.
+
+**Acceptance:** labels and values stay synchronized while dragging stems,
+frequency, gain and filters; reset restores the correct neutral values;
+processed preview and export audibly use the displayed settings. Verify
+mouse/keyboard and touch, narrow/large-text layouts, and preservation of
+trim points, cues and original audio.
+
 ---
 
 ## Task 15 — Remove YouTube and Suno download
@@ -881,6 +1095,574 @@ finds no remaining download code paths (docs/history mentions are fine).
 4. 24-hour soak test: continuous Auto DJ + periodic intro/recognition
    commands; report memory, handles, underruns and any stalls.
 5. (Moved to Task 0 — file splitting.)
+
+---
+
+# Part B — Library and playlists rebuild (Tasks 31–41)
+
+Owner design sessions, 2026-12-05. Build in this order; each task is its own
+draft PR. Protect audio files, cues, preparation and playlist membership in
+every step; anything that moves, rewrites or deletes is review-first with
+undo.
+
+**Current state (RC35 code survey):**
+- Song IDs are a hash of the file **path** (`show::song_id`); moving or
+  renaming a file changes the ID. A separate repeat identity (artist + title)
+  exists only for repeat protection.
+- "Organise library" (`consolidate.rs`) already does review-first,
+  content-verified copying into a new library with optional Artist naming,
+  and remaps IDs inside smart playlists.
+- Library UI is duplicated: `organized_library.rs` (normal Library),
+  `library_cards.rs` (cards), `dj_browser.rs` (DJ library, owner likes it),
+  Lab's music source, Android, Remote, server Studio.
+- Smart playlists (`show::SmartPlaylist`, `ampdj/smart-playlists.json`) are
+  **live** rule sets: genres (separate OR picker), filters, folders, playlist
+  sources, allowed/restrict, excluded, preferred, style, energy plan, etc.
+  No crates, single-song sources, snapshots, suggestions or list stems.
+- Filters already include Clean, Instrumental, Acappella, BPM, Key, Energy,
+  Duration, analysis/grid/cue/section fields, Artist, Album, Year, Rating…
+- Regular playlists are JSON queue snapshots; cue in/out is stored **on the
+  song**, not per playlist entry.
+- Media kind (music/podcast/speech/audiobook) is already detected.
+
+**Vocabulary (use these exact meanings in code and UI):**
+- **Folder** = real folder on disk, storage only.
+- **Crate** = saved filter, always live, for browsing (label it
+  "Crates (filters)" — in Serato crates are hand-picked).
+- **Playlist** = hand-picked songs in the owner's order.
+- **Smart playlist** = generated **snapshot** for playback/Auto Mix, built
+  from sources + filters; changes only through Update + review.
+
+---
+
+## Task 31 — Permanent song IDs (foundation)
+
+**Do:**
+1. Give every song a permanent ID that survives moves and renames (e.g.
+   stored ID keyed by audio content hash, with path as a lookup only).
+2. Migrate all references: regular playlists, smart playlists (allowed,
+   excluded, preferred, sources), cues/regions, playlist-entry in/out
+   (Task 35), transition log, Companion buttons, offline bundles, server and
+   Android sync.
+3. Moving/renaming a file outside AMP is detected on rescan and re-linked by
+   content, not treated as a new song.
+4. Keep `consolidate.rs` remapping as a safety net and extend it to every
+   reference above.
+
+**Acceptance:** move and rename 20 songs on disk; after rescan every
+playlist, cue, smart playlist entry and log reference still points to the
+same songs; no duplicates created.
+
+---
+
+## Task 32 — One shared Library for every module
+
+Start from the **DJ library** and the **card view** (the parts the owner
+likes); retire the weak normal Library view.
+
+**Views:**
+- **Sources:** playlists, smart playlists etc. as cards (keep current).
+- **Crates:** crates as **cards** (name, song count, artwork collage, quick
+  play / load / open actions; a "New crate" card). Replaces the current
+  "Folders" genre-category cards.
+- **Folders:** a real expandable **tree** of the Music folder on disk
+  (Music → Artist → Album …); selecting a folder lists its songs (option to
+  include sub-folders).
+- **Playlists / Smart playlists:** as today, using the new builder (Task 34).
+- **Artist view is virtual:** a song appears under every credited artist
+  (main, featured, joint, remixer) even though the file sits in one folder.
+
+**Shared behavior:**
+- One component embedded in Player, DJ, Lab, Cast/Studio, Android and
+  Remote, with the same search, columns, sorting and right-click menu.
+  Each module adds only its own actions (Player: play/queue; DJ: load to
+  deck; Lab: open in editor; Cast: send to room; Sampler: add to bank).
+- **Playable sources everywhere:** crates, smart playlists, playlists and
+  single songs.
+- **DJ is music-only:** podcasts/speech/audiobooks are hidden from DJ
+  sources; the Player plays them.
+- Edits (tags, playlists, exclusions, save-to-playlist) show up in every
+  module and device right away.
+
+**Acceptance:** the same playlist/crate/folder opens with identical
+contents in Player, DJ, Lab and Remote; DJ never lists a podcast; first
+step of the PR is a written survey of every current library implementation
+and how each maps to the shared component.
+
+---
+
+## Task 33 — Crates (saved filters)
+
+**Do:**
+1. Crates are named saved filters, always live.
+2. Filter set = every metadata and analysis field. **Genre becomes a normal
+   filter** (not a separate picker). A clear **Clean** control:
+   Clean only / Avoid explicit / Any.
+3. Live song count while editing; crates usable as sources everywhere.
+4. Starter crates created on day one from the owner's current genre folders
+   (crate "R&B" = genre R&B), plus a built-in **"Long Mixes"** crate.
+
+**Acceptance:** creating a crate from filters lists matching songs; a tag
+edit moves a song in/out of the crate immediately; starter crates match the
+old genre folders.
+
+---
+
+## Task 34 — Smart playlist builder and snapshot model
+
+**Reference (open-source):** Suggest music may reuse Task 5's planner /
+annealing fit costs to explain how an outside song fits the list. Suggestions
+remain previews until explicitly included; this is also the local-library
+ranking foundation for Task 40's Genius button.
+
+
+Replaces the current confusing smart playlist / filter screen. Same builder
+on desktop, Android and Remote.
+
+**1. Sources**
+- **Full Library** selected by default with a **+/−** button
+  (+ = pull songs from it, − = leave them out).
+- **Add** → a crate, playlist, folder or single song; each source has its
+  own +/− and a × to remove. Example: "Crate Hip-Hop + Playlist Bangers −
+  Playlist Never Play".
+
+**2. Filters** — same filter set as crates (Task 33), incl. Genre and the
+Clean control; live count.
+
+**3. Stems (DJ only)** — one list-wide stem preset used when the DJ plays
+this list: **Full** (default), **Instrumental**, **Vocals low**,
+**Acapella moments allowed**. Ignored by the Player.
+
+**4. Generate list (snapshot)**
+- Builds the full list once; it then stays fixed (new songs and tag edits
+  don't change it by themselves).
+- Each song: checkbox to select/deselect (deselected = excluded), preview
+  play, **Exclude** button (also multi-select + keyboard shortcut),
+  **Pin** to keep a song even if it stops matching.
+- "Excluded (n)" and "Pinned (n)" views with Restore.
+- Exclude also works from the decks/Player while the list plays (on-air song
+  fades to the next).
+- Excluding affects only this smart playlist, never the library or other
+  lists.
+
+**5. Suggest music — near-misses**
+- Button at the bottom of the list. Suggests songs **not in the list that
+  just miss the filters but fit the list's sound** (alternate mixes/remixes
+  of songs in the list, slightly outside BPM/energy, different genre tag
+  that sounds the same, mildly explicit in a clean list).
+- Each shows **why** it's outside the filters ("BPM 108, range 90–105",
+  "explicit: 1 word").
+- **5 at a time**, each with preview play, **+ = include** (exception, stays
+  through updates) and **− = reject** (blocked from this list for good;
+  never suggested or pulled in again; not removed from the library). A new
+  suggestion replaces a rejected one.
+- Button greys out when there are no more; **Close suggestions** at the
+  bottom exits suggestion mode.
+- v1 fit score can reuse the DJ ranking costs (energy, BPM/key, genre,
+  sound features); explain the score in a tooltip.
+
+**6. Update (review first)**
+- **Update** re-runs everything like a brand-new list (sources, filters,
+  suggestions) but **never applies right away**: a review screen shows
+  "+12 new, −3 no longer match" with reasons and previews; accept/reject
+  each or all, then **Apply**; Cancel changes nothing.
+- Memory always carries over: rejects, excludes, includes and pins.
+- Show "last updated" and a hint when sources changed ("40 new songs since
+  last update — Update?"). Never updates by itself.
+- Generated order is kept until the next Update; Auto DJ still picks its own
+  play order.
+
+**Data:** extend `SmartPlaylist` (map `excluded` → Rejected/Excluded,
+`preferred`/`allowed` → Included/Pinned), add crate and single-song
+sources, snapshot list, suggestion rejects, stems preset; migrate existing
+smart playlists by generating their first snapshot (with review).
+
+**Acceptance:** build a list from Full Library − one playlist + Clean only;
+exclude 3, pin 1, include 2 suggestions, reject 2; Update shows a review
+with new songs and keeps all of those decisions; Cancel leaves the list
+unchanged.
+
+---
+
+## Task 35 — Playlist entries with cue in/out (Player), DJ and Auto DJ cue rules
+
+**Player — per-entry in/out:**
+- Regular playlists store **entries**: song ID + optional in-cue + out-cue +
+  fade-in/out. Default = full song. The same song can have different in/out
+  in different playlists. Companion intro regions (Task 11) use the same
+  structure.
+- Each playlist row shows a badge: `1/6` (in Cue 1, out Cue 6), `-/-`
+  (full song), `2/-` (from Cue 2 to the end), `-/5` (start to Cue 5).
+- A toggle expands the row into a **mini DJ-deck cue editor**: waveform
+  with numbered, colored cue markers, play/scrub, zoom, cue pads 1–8,
+  **Set In / Set Out**, add/rename/recolor/nudge/delete cue (snaps to the
+  grid when reviewed), preview the cut (lead into Out, start from In),
+  fade lengths. Preview plays through headphones/cue output, not the room.
+- Cues created in the editor are saved to the song (shared with DJ and
+  Library); the In/Out choice is saved only on that playlist entry.
+- Same look and controls as the DJ deck cue section.
+
+**DJ:** the Hype / Steady / Chill buttons decide default entry/exit points;
+Player in/out choices don't affect DJ mixing.
+
+**Auto DJ:** picks entry/exit from the energy style; the song's manual cues
+stay on the cue pad, and pressing one jumps there — Auto DJ continues from
+that point instead of snapping back.
+
+**Acceptance:** a playlist with `2/5` on one entry plays only Cue 2 → Cue 5
+in the Player with fades; the same song in another playlist plays in full;
+DJ mixing of that song is unchanged; a manual cue press during Auto DJ is
+respected.
+
+---
+
+## Task 36 — Save the playing song to a playlist
+
+- **Save to playlist** button on the Player, every DJ deck (main and mini,
+  plus the deck "…" menu), Android Player/DJ, Remote now-playing, and later a
+  Companion action.
+- Picker: recent playlists first, search, "New playlist…"; smart playlists
+  shown greyed out (they're generated).
+- Up to **4 pinned quick-save playlists** as one-tap buttons.
+- Duplicate check by permanent song ID ("already in playlist").
+- Toast naming the song with **Undo**; in DJ mode a global "Save what's
+  playing" saves the audible (louder) deck.
+- Android/Remote saves sync to the server; offline saves queue and sync
+  later. Never changes audio, cues or other playlists.
+
+**Acceptance:** from each surface, save to a chosen playlist and a quick
+slot; song appears once on all devices; Undo works.
+
+---
+
+## Task 37 — Review inbox: AI tag editor, genre review, library health
+
+**Reference (open-source):** use beets' rule-based library/tagging workflows
+for the genre tree, cautious auto-fix proposals, duplicate review and DJ-pool
+tag cleanup. Keep evidence, confidence, before/after preview and undo. Match
+by audio identity; never turn a weak title/tag match into an automatic rewrite
+or deletion. AMP-only overrides remain the default unless Write to file is
+explicitly selected.
+
+Owner detail (2026-12-06): borrow beets' rules/workflows, **not its Python
+implementation**. Use one canonical genre tree and whitelist (`lastgenre`)
+for labels such as “Soul and R&B”, “Rap/Hip Hop” and DJ-pool spam. Evaluate
+AcoustID/`chroma`, `duplicates`, `missing`, `zero`/`scrub`, `fetchart` and
+`embedart` as behavior references. Strong-match auto-fixes belong only in an
+explicitly enabled mode; uncertain matches stay in review (“timid” behavior).
+AMP-only reviewed overrides remain the default; file writes still require
+Write to file. Essentia is a developer-side reference check only, never a
+shipped dependency under this plan.
+
+One Library screen with tabs; replaces separate tools. Includes Codex
+**Task 30 (genre review queue)** — merge it here.
+
+**Tabs:**
+- **Tags (AI editor):** select songs/folder → AI proposes title, artist,
+  featured artists, version (Radio Edit / Extended / Remix by / Clean /
+  Dirty / Intro / Transition), genre, mood, explicit, year; cleans DJ-pool
+  spam ("www…", "Quick Hit/", "[DjStarski]"). Sources: existing tags,
+  file/folder names, MusicBrainz/AcoustID, AMP analysis. Old → new side by
+  side with reason and confidence; accept one/all or edit; undo history.
+  Choose "AMP library only" or "also write to file". Local vs cloud AI is an
+  open decision — start with a pluggable interface.
+- **Genre:** Task 30 rules (tag/sound mismatches with reasons; Keep / Change
+  genre / Exclude from playlist; bulk by pack/folder).
+- **Folders:** save each song's current **genre folder** as a genre/category
+  before any move; flag songs that don't fit their folder's category.
+- **Duplicates:** same audio or same song in several edits; choose which to
+  keep; repoint playlists/cues to the kept copy (Task 31 IDs).
+- **Broken / quality:** unreadable, zero-length, very low bitrate.
+- **Missing info:** no artist/title, inconsistent artist spellings
+  ("Jay-Z" vs "JAY Z"), junk tags.
+- **Analysis:** never analyzed, failed, grid needs review, explicit unknown.
+- **Unused:** songs in no playlist / never played (optional archive);
+  empty folders, stray non-audio files.
+
+Rules: nothing changes without approval; deletes go to a holding folder
+first; never touches audio, cues, preparation or playlist membership except
+through the approved action.
+
+**Acceptance:** each tab lists real examples with reasons; accepting a tag
+change updates the library (and file only if chosen) with undo; Task 30's
+three example tracks appear in the Genre tab.
+
+---
+
+## Task 38 — Reorganize the music folder by artist
+
+**Reference (open-source):** compare beets' naming and path rules with this
+owner-approved artist layout. Preserve distinctions between artist, album
+artist, remixer and long DJ sets; uncertain names go to Task 37. Generate a
+reviewable move plan, preserve Task 31 identities/references and verify copies
+before retiring old files. This reference does not authorize moving music now.
+
+Owner detail (2026-12-06): compare album-artist, singleton and compilation
+path templates and beets' `ftintitle` rule. Propose moving a featured credit
+from the artist field into the title while retaining the credit, genuine
+co-primary artists, album artists and remix distinctions. Apply only through
+the reviewed naming/move plan, not as an unrequested rewrite now.
+
+Build on the existing organizer (`consolidate.rs`), after Tasks 31 and 37.
+
+**Layout:**
+```
+Music/
+  Rihanna/
+    Loud (2010)/            original album tracks
+    Singles/                originals with no album
+    Live/                   live recordings
+    Remixes & Edits/        remixes, extended/intro/clean/dirty DJ edits,
+                            mashups and bootlegs of Rihanna songs
+  Jay-Z & Kanye West/       joint releases, named as the release credits them
+    Watch the Throne (2011)/
+  Long Mixes/
+    DJ Name/                continuous DJ mixes, grouped by the mixing DJ
+      Mix Title.mp3
+    Unknown DJ/
+```
+
+**Rules:**
+1. File under the **releasing artist** (album artist). Featured artists
+   don't get the file ("Umbrella (feat. Jay-Z)" → Rihanna).
+2. **Joint releases** get their own folder named exactly as credited.
+3. **Remixes belong to the original artist**; remixer kept in tags.
+4. No "Various Artists" folder; compilation songs go under their own artist
+   (album kept in tags).
+5. Album folders include the year when known.
+6. **Long mixes:** about 10+ minutes **and** a mix word ("mix", "megamix",
+   "minimix", "continuous", "set", "live set") or many artists in one file →
+   `Long Mixes/<DJ>/` (unknown DJ → `Unknown DJ/`). Extended songs (6–9 min)
+   are not long mixes. Mark media kind **"DJ mix"**: Auto DJ skips them by
+   default; the Player plays them start to finish; they can be added to
+   playlists.
+7. Anything uncertain (version, album, artist, mix or not) goes to the
+   review inbox (Task 37), never a guessed folder.
+8. Clean artist names first (Task 37), then **preview the whole move**
+   (old path → new path), then move only after approval. Old files are kept
+   until the new layout is verified (organizer behavior).
+
+**Acceptance:** preview on a copy of the owner's library shows every move
+with reasons; after applying, all playlists, cues, smart playlists, crates
+and Companion references still work (Task 31); starter crates still match.
+
+---
+
+## Task 39 — Import DJ preparation and playlists as proposals
+
+**Do:**
+1. Read supported VirtualDJ `database.xml`, rekordbox XML exports, Serato
+   crates plus cue/loop/grid file tags, and Mixxx library databases
+   without writing to the originals. Import available cue points, loops,
+   beat grids/anchors, playlist order and supported metadata. Also support
+   UTF-8 M3U8, PLS and XSPF playlist import/export, including relative paths
+   and deliberate duplicates. Exports create new files, never alter sources.
+2. Match songs through Task 31 permanent identity/audio evidence and reviewed
+   path mapping. Ambiguous or missing songs remain visible for review;
+   never attach a cue/grid to a guessed recording or edit.
+3. Stage imports as suggestions with source application/version, original
+   values, timing units, confidence and a preview of the target song. Convert
+   frames, milliseconds, seconds and beat positions explicitly; preserve
+   variable grids, cue names/colors and supported odd meter/tempo changes.
+4. The user chooses which suggestions to adopt. Existing AMP cues, manual
+   beat-grid anchors, reviewed preparation and playlists are never overwritten
+   automatically. Keep imported playlist proposals separate, preserve order,
+   and make approved adoption undoable.
+5. List unsupported fields/formats and conversion warnings instead of
+   silently discarding them. Use documented exports and properly licensed
+   parsers; keep importer-specific code outside the real-time audio path.
+
+**Reference (open-source):** compare ClubCraft's interoperability approach
+and eligible community parsers under the license rule above. openDJ is an
+ideas-only reference; write independent importers. A parser's
+license does not grant permission to copy proprietary application code.
+
+**Dependencies:** Tasks 31/32 (shared song identity/library), 35 (cue/region
+model) and 37 (review/undo). Schedule after the existing Part B tasks; this
+addition does not interrupt current Task 24/25 qualification.
+
+**Acceptance:** fixture imports for all four DJ applications and M3U8 preserve
+track order and representable cue/grid timing; relative/Unicode paths,
+missing files, duplicate entries, wrong-edit matches and malformed inputs
+are tested. Before adoption, hashes of AMP preparation/playlists and all
+source documents stay unchanged. Reviewed/manual AMP data wins conflicts;
+adoption and undo are tested on a copied fixture library.
+Also test M3U8/PLS/XSPF export-to-import round trips and show matched,
+unmatched and conflicting items before adoption.
+
+---
+
+## Task 40 — Genius song details, LRCLIB lyrics, and a “Genius” button
+
+Owner addition (2026-12-06). Queued after Tasks 31–39; depends on the shared
+Library/identity model, review inbox (37), fit scoring (34) and cue/region
+model (35). These are requirements, not claims of installed integrations.
+
+**A. Genius.com song details — official API only**
+- Offer an optional API token in settings using the existing credential
+  handling. Verify supported official fields before implementation: release
+  date, album, primary/featured artists, producers, writers and relationships
+  such as samples, remixes and covers.
+- Feed Task 37 as old → new proposals with source and confidence. Never
+  silently write tags. Do not scrape Genius pages or use it as a lyric scraper.
+
+**B. LRCLIB plain and time-synced lyrics**
+- Look up by artist, title and duration, keeping recording/version ambiguity
+  visible. Cache permitted results in AMP's library data for offline use;
+  support an optional per-song editor. Check API/storage/display terms before
+  packaging. Writing lyrics into a music file remains an explicit choice.
+- Show synced lyrics in Player and DJ, driven by the existing playback clock.
+  Preserve plain text when timing is unavailable; never invent word timing.
+- Feed Task 25 with reviewed Explicit/Clean proposals and matching word/text
+  positions. A no-match or incomplete lyric is not proof of Clean and never
+  changes effective classification automatically. Use the optional native
+  whisper.cpp worker when lyrics are unavailable.
+- Feed Tasks 10/35 with synced-line vocal-timing hints. Distinguish line times,
+  word times and measured vocal activity; a line boundary does not prove a
+  silent gap or authorize cutting a lyric.
+
+**C. “Genius” — songs from this library that fit together**
+- From any song, propose a list using sound features, energy, BPM/key, genre
+  and era through Task 34's fit score. This is local-library matching and
+  works independently of the Genius metadata API.
+- Offer 25 songs / 50 songs / about one hour and the existing Clean control.
+  Show reasons and previews. Explicit Save creates a playlist or Smart
+  Playlist snapshot; explicit Start Auto DJ uses the proposed queue.
+- Learn from likes/dislikes, Save to playlist (36) and rejected suggestions
+  without silently changing existing playlist membership or source rules.
+
+**Rules:** lookups are optional, rate-limited and cached, run on request or
+existing task events, with no periodic API/server polling or silent provider
+substitution. Preserve audio, cues, reviewed preparation and existing
+playlist membership. Separate metadata proposals, lyric evidence and
+recommendation scores; never turn a weak match into a genre or Clean fact.
+
+**Acceptance:** a known song returns Genius details as reviewable proposals;
+LRCLIB synced lyrics follow playback in Player/DJ and still work from the
+cache offline; an explicit lyric produces a proposal with its text position
+(and only supported timing); the Genius button builds a 25-song list that
+respects Clean only. Ambiguous/missing lyrics remain visible, manual choices
+win, and cancelling lookup/recommendation leaves library data unchanged.
+
+---
+
+## Task 41 — Import a streaming playlist by link and match it to the library
+
+Owner request (2026-12-06): paste a link to a Spotify / YouTube Music / other
+playlist, import its **track list only**, match it to the library, and show
+missing songs in red. Never downloads audio from streaming services.
+
+**Sources:**
+- **Spotify** — official Web API, owner logs in once (stored in the existing
+  secret store). Read title, artists, album, duration and **ISRC**. Some
+  Spotify-owned/algorithmic playlists may be unavailable to new apps; say so
+  clearly instead of failing silently.
+- **YouTube / YouTube Music** — YouTube Data API (API key) for public
+  playlists; owner's Google login for private ones. Clean messy titles
+  ("Artist - Song (Official Video)", "Lyrics", "HD") before matching.
+- **Manual import alternative** — explicitly choose to paste a text list, or import CSV / M3U8 (e.g. from
+  Exportify or TuneMyMusic; M3U8 also in Task 39).
+- Other services (Apple Music, TIDAL, Deezer, SoundCloud) later, behind the
+  same importer interface.
+
+**Matching (in order):**
+1. ISRC when both sides have it.
+2. Normalized artist + title (case, "feat.", "(Official Video)",
+   "Remastered", punctuation), featured artists counted.
+3. Duration within a few seconds to confirm.
+4. Version-aware (Clean/Explicit/Radio Edit/Extended/Remix): if only another
+   version is owned → **amber "other version owned"**, not missing.
+5. Low-confidence fuzzy matches → **amber "please confirm"**.
+Use permanent song IDs (Task 31) for the result.
+
+**Result screen:**
+- Tracks in playlist order: **green = matched**, **amber = other version /
+  confirm**, **red = missing**. Counts at the top.
+- Click a row to change the match (library search) or mark "skip".
+- **Save as an AMP playlist**; missing songs stay as red placeholders so the
+  order is kept. Can also be used as a smart playlist source (Task 34).
+- **Send to downloader:** sends the red (missing) songs to the AMP
+  Downloader add-on (`gitwide-cloud/amp-downloader`) as a **"To find"** list
+  for that playlist. (Optional checkbox: include amber "other version".)
+- **"To find" list in the downloader** (cross-repo: AMP host passes the list
+  through the add-on API; downloader shows it as its own card):
+  - each row: `Artist - Title (version)`, the playlist it belongs to, and a
+    **Copy** button that copies **only that song** to the clipboard;
+  - the owner searches other sources by hand, copies a link, and pastes it
+    into the downloader — either into that row's own link box (exact) or the
+    normal link box;
+  - after the download finishes and is sent to the Library, AMP **detects
+    which "To find" song it is** (pasted-into-row link = exact; otherwise
+    match by tags/title/duration/fingerprint, same rules as above) and
+    **removes it from the list**; the red placeholder in the playlist turns
+    green and fills its spot;
+  - uncertain matches ask "Is this <song>?" instead of guessing;
+  - manual "Found elsewhere / remove" per row, and a "Copy all" button for
+    the whole remaining list;
+  - the list survives restarts and syncs with the playlist.
+- No automatic searching or downloading from any service: the owner finds
+  and pastes links manually.
+- Also available: whole missing list as text/CSV export.
+- **Auto re-check:** when new songs arrive through the Inbox (Task 21), red
+  placeholders that now match turn green and fill their spot.
+- Keep the source link; **Update from source** shows added/removed tracks
+  for review before applying (same review pattern as Task 34).
+
+**Rules:** nothing in the library changes except the new playlist; API
+calls rate-limited and cached; credentials never logged.
+
+**Acceptance:** a public YouTube playlist and a Spotify playlist import with
+correct green/amber/red states on a test library; saving keeps order with
+placeholders; adding a missing file to the Inbox turns its row green in the
+saved playlist; Send to downloader shows exactly the red rows (amber only when selected). Each row Copy copies only that song; a completed Library handoff fills only its matching placeholder and removes that To find row. Uncertain matches require confirmation; restart and sync retain remaining rows.
+
+**Cross-repository ownership (owner 2026-12-06):** this covers both
+`gitwide-cloud/amp-verse` and `gitwide-cloud/amp-downloader`. AMP owns playlist
+identities, ordered missing placeholders, match review and resolution events;
+the downloader owns the To find card, per-row Copy/link controls and download
+progress. Use the existing add-on API, stable playlist/occurrence IDs and
+correlated completion receipts. Requesting, resolving or removing a row must
+be idempotent across restart/reconnection; no periodic polling, automatic
+searching or automatic downloads. Persist one canonical queue with playlist
+sync, not independent competing lists in each screen. A download receipt is
+not success until Library accepts the file. Preserve manual matches/skips,
+version distinctions, duplicates and other playlists. Row-specific links bind
+the requested row; unrelated normal-link downloads need the normal matching
+and confirmation flow. Preserve the downloader's existing private-provider
+exclusions and its current fixture-review/publication instructions. This addition stays at Task41's
+existing place in the build order; it does not reopen RC35 or authorize
+household/library modifications.
+
+**Integration and acceptance details:** this is a queued requirement, not an
+implemented or verified API integration. Schedule after Tasks31–40; reuse
+Task31 permanent identities, Task32 shared Library, Task34 source/snapshot
+review, Task37 review/undo, Task39 playlist parsers and Task21 Inbox events.
+Verify current official API access, fields, scopes and terms before building
+each provider. An unavailable or restricted playlist must produce a clear
+error; never silently switch providers, scrape it or start another import.
+Text/CSV/M3U8 is a user-selected alternative, not an automatic fallback.
+
+Preserve recording/version distinctions while cleaning display noise:
+Clean/Explicit, radio/extended edits, remixes, remasters and featured artists
+must not be silently collapsed into an exact match. ISRC and duration are
+evidence, not permission to accept a contradictory version. Missing or
+ambiguous identity remains visible. Keep duplicate occurrences and source
+order, and distinguish a skipped row from a missing song.
+
+Library arrival events may resolve an unambiguous missing placeholder without
+polling; ambiguous matches still need confirmation. Do not replace a manual
+match/skip or change another playlist. Source refresh is explicit and shows
+adds/removals/reorders before adoption, retaining reviewed matches where
+valid. Preview/cancel must leave existing library data untouched. Store only
+provider metadata and references; this task creates no audio downloader.
+
+Test duplicate entries, unsupported/private/restricted links, expired access,
+rate limits, Unicode/featured artists, contradictory edits/ISRCs, uncertain
+fuzzy matches, cancellation, ordered placeholder save/reopen and manual undo.
+Verify that an Inbox arrival resolves only eligible missing rows, and that
+export includes exactly the missing rows. Qualify official provider calls
+with permitted credentials separately from deterministic matching fixtures.
+
 
 ---
 
@@ -988,13 +1770,27 @@ rewrites only that song's files.
 
 ## Task 21 — Library ingestion from the separate downloader
 
+**Reference (open-source):** use an **Inbox → In Prep → Play Ready** ingestion
+flow. New arrivals are identified, deduplicated and reviewed in Inbox; analysis
+and required preparation run in In Prep; only successfully qualified items
+become Play Ready. Show failures and review reasons without marking failed
+analysis ready or silently changing files. Reuse Tasks 31/37/38 identity,
+review and approved naming rules.
+
+Owner detail (2026-12-06): openDJ is an ideas-only reference for these
+collection stages; Auto DJ should prefer Play Ready material. Add explicit
+import choices for copy versus move and writing tags versus keeping files
+untouched, plus incremental detection of previously imported material
+(beets workflow ideas). Defaults and review must preserve existing music.
+
 The MP3 downloader is a separate app. AMP only needs a clean drop-off point.
 
 **Do:**
 1. Watched **Inbox** folder on the server library: new files are hashed,
    deduplicated against the library, tagged via the existing MusicBrainz
-   lookup (plus AcoustID fingerprint when tags are missing), moved to
-   `Artist/Album/Artist - Title.ext`, and queued for analysis.
+   lookup (plus AcoustID fingerprint when tags are missing), moved into the
+   Task 38 layout (`Artist/Album (Year)/…`, `Remixes & Edits`, `Long Mixes`),
+   and queued for analysis.
 2. Never overwrite or rename a file that already has preparation or is
    referenced by a playlist/cue/Companion button; renames go through the
    library so song IDs are updated everywhere.
@@ -1011,3 +1807,7 @@ unidentified file lands in the review list, not in a random folder.
 - New stem-separation models or stem effects.
 - Stronger network security for the control API (closed network by design).
 - Any change that rewrites saved cues, manual overrides or reviewed preparation.
+
+## Wish list
+
+Empty. The owner's requested additions are assigned to tasks above; a reference note is not an implementation/completion claim.

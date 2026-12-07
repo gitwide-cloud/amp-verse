@@ -6,7 +6,7 @@ import java.io.IOException;
 
 /** One hardware clock for all owned master voices; cue tracks never use this output. */
 final class OwnedAudioOutput implements AutoCloseable, OwnedPcmOutput {
-  final OwnedPcmMixer mixer = new OwnedPcmMixer();
+  final OwnedPcmMixer mixer = new OwnedPcmMixer(true);
   private volatile long presentedFrames;
   private volatile IOException failure;
   private volatile boolean closed, suppressed, unsupported;

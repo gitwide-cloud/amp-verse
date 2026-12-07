@@ -282,10 +282,12 @@ async fn manifest(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response
     if !allowed(&cast, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let work=tokio::task::spawn_blocking(move||lists(&cast).map(|playlists|{
+    let work=tokio::task::spawn_blocking(move|| -> Result<Value,String> {
+        let playlists=lists(&cast)?;
+        let playback=amp_core::loudness::settings::load(&cast.root)?;
         let shared:std::collections::HashSet<u64>=playlists.iter().filter_map(|p|p["tracks"].as_array()).flatten().filter_map(Value::as_u64).collect();
-        json!({"version":1,"server_id":cast.server_id,"station_id":cast.station_id,"library_id":cast.library_id,"name":cast.station_name,"playlists":playlists,"tracks":cast.tracks.iter().enumerate().filter(|(id,_)|shared.contains(&(*id as u64))).map(|(id,t)|json!({"id":id,"title":t.title,"track_key":amp_core::show::song_id(t),"extension":t.path.extension().unwrap_or_default().to_string_lossy()})).collect::<Vec<_>>()})
-    })).await;
+        Ok(json!({"version":1,"server_id":cast.server_id,"station_id":cast.station_id,"library_id":cast.library_id,"name":cast.station_name,"playback":playback,"playlists":playlists,"tracks":cast.tracks.iter().enumerate().filter(|(id,_)|shared.contains(&(*id as u64))).map(|(id,t)|json!({"id":id,"title":t.title,"track_key":amp_core::show::song_id(t),"extension":t.path.extension().unwrap_or_default().to_string_lossy()})).collect::<Vec<_>>() }))
+    }).await;
     match work {
         Ok(Ok(value)) => Json(value).into_response(),
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),

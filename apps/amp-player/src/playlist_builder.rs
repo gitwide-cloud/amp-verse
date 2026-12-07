@@ -1,5 +1,26 @@
 // Shared Library and normal-playlist picker. Selection never owns playback.
 impl Player {
+    fn library_advisory_menu(&mut self, ui: &mut egui::Ui) {
+        use amp_core::content_advisory::Classification;
+        ui.menu_button("Mark content…", |ui| {
+            ui.weak("Saves AMP markings; music files stay unchanged.");
+            ui.weak("Songs need analysis first to verify their audio identity.");
+            for folder in [false, true] {
+                ui.menu_button(if folder { "Whole folder" } else { "Checked songs" }, |ui| {
+                    for value in [Classification::Clean, Classification::Explicit, Classification::Unknown] {
+                        if ui.button(format!("Mark {}", value.label())).clicked() {
+                            let indices = self.library.as_ref().map_or_else(Vec::new, |lib| lib.tracks.iter().enumerate().filter(|(_, t)|
+                                if folder { t.path.starts_with(&self.folder) } else { self.library_builder.checked.contains(&t.path) })
+                                .map(|(i, _)| i).collect());
+                            self.mark_library_content(ui.ctx(), indices, value);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     fn library_browser_results(&mut self) -> Vec<usize> {
         let fresh = self.library_builder.results.as_ref().is_some_and(|r| {
             r.generation == self.library_generation
@@ -197,6 +218,7 @@ impl Player {
         let checked = self.checked_library_indices().len();
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{checked} checked · {} matching", filtered.len()));
+            self.library_advisory_menu(ui);
             if ui.button("Check results").clicked()
                 && let Some(lib) = &self.library
             {

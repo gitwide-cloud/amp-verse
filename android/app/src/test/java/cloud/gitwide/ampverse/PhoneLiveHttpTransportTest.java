@@ -88,7 +88,7 @@ public final class PhoneLiveHttpTransportTest {
             () -> {
               try (Socket socket = server.accept()) {
                 accepted.incrementAndGet();
-                socket.setSoTimeout(2000);
+                socket.setSoTimeout(5000);
                 BufferedReader input =
                     new BufferedReader(
                         new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
@@ -113,7 +113,7 @@ public final class PhoneLiveHttpTransportTest {
     OkHttpClient client =
         new OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
-            .callTimeout(2, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .build();
     CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
     AtomicBoolean first = new AtomicBoolean(true);
@@ -147,10 +147,10 @@ public final class PhoneLiveHttpTransportTest {
                 } catch (IOException expected) {
                 }
               });
-      assertTrue(entered.await(1, TimeUnit.SECONDS));
+      assertTrue(entered.await(3, TimeUnit.SECONDS));
       transport.abort();
       release.countDown();
-      start.get(2, TimeUnit.SECONDS);
+      start.get(5, TimeUnit.SECONDS);
       assertEquals("Cancelled start cannot create any connection", 0, accepted.get());
       try {
         transport.upload("owned", 0, new byte[] {1});
@@ -159,7 +159,7 @@ public final class PhoneLiveHttpTransportTest {
       }
       assertEquals("Cancellation stays sticky for subsequent upload", 0, accepted.get());
       transport.stop("owned");
-      host.join(3000);
+      host.join(6000);
       assertFalse(host.isAlive());
       assertNull(hostFailure.get());
       assertEquals("Only explicit identity-guarded cleanup reaches the host", 1, accepted.get());

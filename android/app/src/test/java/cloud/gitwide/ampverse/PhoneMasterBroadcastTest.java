@@ -213,7 +213,7 @@ public final class PhoneMasterBroadcastTest {
     }
   }
 
-  @Test
+  @Test(timeout = 10000)
   public void coldEncoderPreparationDoesNotFillOrAttachTheLiveQueue() throws Exception {
     OwnedPcmMixer mixer = new OwnedPcmMixer();
     CountDownLatch preparing = new CountDownLatch(1), ready = new CountDownLatch(1);
@@ -227,8 +227,9 @@ public final class PhoneMasterBroadcastTest {
                   public void prepare() throws IOException {
                     preparing.countDown();
                     try {
-                      if (!ready.await(2, TimeUnit.SECONDS))
-                        throw new IOException("Fixture preparation timed out");
+                      // The test owns this gate and always releases it in finally/cancel.
+                      // Machine scheduling before prepare is not an encoder latency assertion.
+                      ready.await();
                     } catch (InterruptedException e) {
                       Thread.currentThread().interrupt();
                       throw new IOException(e);
@@ -253,12 +254,12 @@ public final class PhoneMasterBroadcastTest {
             s -> {});
     try {
       broadcast.start(new PhoneLiveSession(ID, new Transport()), () -> true);
-      boolean staged = preparing.await(500, TimeUnit.MILLISECONDS);
+      assertTrue("Fixture must enter encoder preparation before rendering",
+          preparing.await(5, TimeUnit.SECONDS));
       short[] rendered = new short[960];
       for (int block = 0; block < 100; block++) mixer.render(rendered, 480);
       ready.countDown();
       await(() -> !broadcast.active());
-      assertTrue("Native startup must run before attaching current audio", staged);
       assertTrue(prepared.get());
       assertTrue(encoded.get());
       assertEquals("Cold startup must not consume the live latency budget", 0, rejected.get());

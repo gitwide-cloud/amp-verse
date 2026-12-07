@@ -123,7 +123,7 @@ pub fn kind(document: &Path) -> Option<(PathBuf, Kind)> {
         Kind::Preparation
     } else if text == "music-sources.json" {
         Kind::Catalog
-    } else if text == "library.json" {
+    } else if text == "library.json" || text == "playback.json" {
         Kind::Library
     } else {
         return None;

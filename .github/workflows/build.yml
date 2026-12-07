@@ -55,14 +55,9 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 10
         run: |
-          cat > "$RUNNER_TEMP/amp-ubuntu.list" <<'SOURCES'
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse
-          SOURCES
-          sources=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/amp-ubuntu.list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 "${sources[@]}" update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 "${sources[@]}" install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils ffmpeg xvfb
+          # Use the runner's configured signed Ubuntu sources.
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils ffmpeg xvfb
       - name: Windows audio test dependencies
         if: runner.os == 'Windows'
         timeout-minutes: 10
@@ -149,6 +144,7 @@ jobs:
           cargo test -p amp-core -p amp-player -p amp-cast f10 --locked -- --ignored --nocapture --test-threads=1
           cargo test -p amp-core --test sag65_vectors --locked -- --nocapture --test-threads=1
           cargo test -p amp-core --features analysis --test loudness_playback --locked -- --ignored --nocapture --test-threads=1
+          cargo test -p amp-core --features playback --lib f12_unprepared --locked -- --ignored --nocapture --test-threads=1
           cargo test -p amp-player --bin amp-player f11_live_encoder --locked -- --ignored --nocapture --test-threads=1
       - name: Verify Smart station full playable cycle with generated real audio
         run: cargo test -p amp-cast --lib smart_cycle_station --locked -- --ignored --test-threads=1
@@ -199,7 +195,22 @@ jobs:
         run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 python3 tools/smoke_show_control.py target/release/amp-player
       - name: Capture actual desktop UI
         if: runner.os == 'Linux'
+        env:
+          ALSA_CONFIG_PATH: ${{ runner.temp }}/amp-automix-asound.conf
+          PULSE_SERVER: unix:${{ runner.temp }}/amp-automix-pulse/native
         run: |
+          # Reuse the earlier clocked silent-output configuration; that step
+          # retired its own server. Loaded, paused decks still need a device.
+          test -f "$RUNNER_TEMP/amp-automix-pulse/startup.pa"
+          test -f "$ALSA_CONFIG_PATH"
+          pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 -n --file="$RUNNER_TEMP/amp-automix-pulse/startup.pa" --log-target="file:$RUNNER_TEMP/amp-automix-pulse/capture-server.log" &
+          pulse_pid=$!
+          trap 'kill "$pulse_pid" 2>/dev/null || true; wait "$pulse_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..50}; do
+            if pactl info >/dev/null 2>&1; then break; fi
+            sleep 0.1
+          done
+          pactl info
           fixture_music="$(mktemp -d)"
           ffmpeg -y -f lavfi -i sine=frequency=440:duration=3 "$fixture_music/Tone.wav"
           target/release/amp-prepare "$fixture_music"
@@ -213,13 +224,35 @@ jobs:
               test -s "test-output/$theme-$view.png"
             done
           done
+          python3 -m unittest discover -s tools -p test_dj_ui_fixture.py
+          loaded_fixture="$(mktemp -d)"
+          python3 tools/dj_ui_fixture.py create "$loaded_fixture"
+          target/release/amp-prepare "$loaded_fixture"
+          python3 tools/dj_ui_fixture.py annotate "$loaded_fixture"
+          for theme in classic modern-dark modern-light; do
+            for size in 1280x720 1920x1080 2560x1440; do
+              for scale in 1 1.5; do
+                for page in deck faders pads; do
+                  image="test-output/loaded-$theme-$size-$scale-$page.png"
+                  timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24 -dpi 96" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME="$theme" AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE="$size" AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_UI_SCALE="$scale" AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
+                  python3 tools/dj_ui_fixture.py verify-image "$image" --size "$size"
+                done
+              done
+            done
+          done
+          # Keep the optional two-deck layout's short, enlarged controls reachable too.
+          for page in deck faders pads; do
+            image="test-output/loaded-two-deck-1280x720-1.5-$page.png"
+            timeout 35s xvfb-run -a -s "-screen 0 3840x2160x24 -dpi 96" env LIBGL_ALWAYS_SOFTWARE=1 AMP_THEME=modern-dark AMP_VERSE_CONFIG_DIR=test-output/loaded-ui-config AMP_SCREENSHOT_VIEW=dj AMP_SCREENSHOT_SIZE=1280x720 AMP_SCREENSHOT_DJ_FIXTURE=1 AMP_SCREENSHOT_DJ_SLOTS=2 AMP_SCREENSHOT_UI_SCALE=1.5 AMP_SCREENSHOT_DJ_PAGE="$page" AMP_SCREENSHOT="$image" target/release/amp-player "$loaded_fixture"
+            python3 tools/dj_ui_fixture.py verify-image "$image" --size 1280x720
+          done
       - name: Verify magnetic native windows on X11
         if: runner.os == 'Linux'
         run: |
           timeout 35s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 AMP_DOCK_SMOKE=test-output/native-docking.json target/release/amp-player
           python3 -c "import json; r=json.load(open('test-output/native-docking.json')); assert all(r.values()), r"
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
+        if: always() && runner.os == 'Linux'
         with:
           name: amp-player-ui
           path: test-output/*.png

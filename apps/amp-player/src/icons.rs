@@ -2,6 +2,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub enum Icon {
     Microphone,
+    Dislike,
     Headphones,
     Flask,
     Cast,
@@ -29,6 +30,28 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: egui::Color32) {
         p.line_segment([point(a.0, a.1), point(b.0, b.1)], stroke);
     };
     match icon {
+        Icon::Dislike => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(point(0.05, 0.12), point(0.23, 0.61)),
+                1.,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            p.add(egui::Shape::closed_line(
+                vec![
+                    point(0.3, 0.12),
+                    point(0.82, 0.12),
+                    point(0.94, 0.22),
+                    point(0.82, 0.61),
+                    point(0.58, 0.61),
+                    point(0.58, 0.82),
+                    point(0.47, 0.96),
+                    point(0.36, 0.84),
+                    point(0.3, 0.61),
+                ],
+                stroke,
+            ));
+        }
         Icon::Microphone => {
             p.rect_stroke(
                 egui::Rect::from_min_max(point(0.33, 0.), point(0.67, 0.6)),

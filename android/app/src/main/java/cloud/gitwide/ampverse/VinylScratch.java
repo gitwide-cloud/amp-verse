@@ -24,8 +24,8 @@ final class VinylScratch {
     }
     private static final class Session {
         final int deck;final long epoch,token;final String key;final VinylPcm pcm;
-        final VinylRelease release;final OwnedAudioOutput owned;volatile OwnedPcmMixer.Voice ownedVoice;volatile float gain;volatile AudioTrack track;long playedFrames;boolean launched;
-        Session(int deck,long epoch,long token,String key,ExoPlayer player,VinylPcm window){this.deck=deck;this.epoch=epoch;this.token=token;this.key=key;owned=deck<2?PlaybackService.ownedOutput():null;release=new VinylRelease(player.getPlayWhenReady());gain=player.getVolume();pcm=new VinylPcm(window.samples,window.rate,window.startMs,player.getCurrentPosition());pcm.hold(System.nanoTime());}
+        final VinylRelease release;final OwnedAudioOutput owned;final StreamLoudness normalization;volatile OwnedPcmMixer.Voice ownedVoice;volatile float gain;volatile AudioTrack track;long playedFrames;boolean launched;
+        Session(int deck,long epoch,long token,String key,ExoPlayer player,VinylPcm window,StreamLoudness normalization){this.deck=deck;this.epoch=epoch;this.token=token;this.key=key;this.normalization=normalization;owned=deck<2?PlaybackService.ownedOutput():null;release=new VinylRelease(player.getPlayWhenReady());gain=player.getVolume();pcm=new VinylPcm(window.samples,window.rate,window.startMs,player.getCurrentPosition());pcm.hold(System.nanoTime());}
         void stop(boolean resume){synchronized(this){if(!release.stop(resume))return;OwnedPcmMixer.Voice voice=ownedVoice;if(voice!=null){playedFrames=Math.max(0,voice.positionFrames(owned.presentedFrames()));voice.pause();voice.flush();}AudioTrack current=track;if(current!=null)try{current.pause();playedFrames=current.getPlaybackHeadPosition()&0xffffffffL;current.flush();}catch(IllegalStateException ignored){}}}
     }
     private final Context context;private final ExoPlayer[] decks;private final Consumer<String> message;private final Barrier owner;
@@ -81,7 +81,10 @@ final class VinylScratch {
         MediaItem source=decks[deck].getCurrentMediaItem();
         if(source==null||source.localConfiguration==null||!("file".equals(source.localConfiguration.uri.getScheme())||"content".equals(source.localConfiguration.uri.getScheme()))){message.accept("Scratch needs a local or downloaded song. Current playback was not changed.");return false;}
         if(!ready(deck)){prepare(deck);message.accept("Vinyl is preparing local audio. Playback was not interrupted; wait, then touch the record again.");return false;}
-        Slot slot=slots[deck];Session session=new Session(deck,slot.epoch,++nextToken,key(deck),decks[deck],slot.window);slot.session=session;
+        StreamLoudness normalization=null;OwnedAudioOutput owned=deck<2?PlaybackService.ownedOutput():null;
+        if(owned!=null){normalization=owned.mixer.preparedLoudness(deck==0?OwnedPcmMixer.Source.DECK_A:OwnedPcmMixer.Source.DECK_B,StreamLoudness.identity(source));
+            if(normalization==null){message.accept("Song audio is still preparing. Try the platter again when it is ready.");return false;}}
+        Slot slot=slots[deck];Session session=new Session(deck,slot.epoch,++nextToken,key(deck),decks[deck],slot.window,normalization);slot.session=session;
         decks[deck].pause();message.accept("Vinyl held · rotate forward or backward to scratch.");
         // This message is ordered after pause on ExoPlayer's playback thread.
         // Scratch cannot start until that thread has stopped its normal renderer.
@@ -144,16 +147,15 @@ final class VinylScratch {
             session.owned.prepare();
             voice=session.owned.mixer.voice(session.deck==0?OwnedPcmMixer.Source.SCRATCH_A:OwnedPcmMixer.Source.SCRATCH_B,960);
             synchronized(session){session.ownedVoice=voice;if(session.release.stopped())return;voice.play();}
-            short[] pcm=new short[480];AudioDsp dsp=new AudioDsp(false);
-            dsp.configure(new androidx.media3.common.audio.AudioProcessor.AudioFormat(48000,2,C.ENCODING_PCM_16BIT));dsp.flush();
-            java.nio.ByteBuffer input=java.nio.ByteBuffer.allocateDirect(960).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            float[] normalized=new float[480];
+            OwnedScratchPcm pcm=new OwnedScratchPcm(session.pcm,session.normalization,session.deck==0?OwnedPcmMixer.Source.SCRATCH_A:OwnedPcmMixer.Source.SCRATCH_B);
+            voice.loudness(session.normalization);
             long generation=voice.generation();
             while(!session.release.stopped()){
                 if(session.owned.failure()!=null)throw new java.io.IOException("Owned scratch output stopped");
-                session.pcm.render(pcm,240);input.clear();for(short sample:pcm)input.putShort(sample);input.flip();dsp.queueInput(input);
-                java.nio.ByteBuffer processed=dsp.getOutput().order(java.nio.ByteOrder.LITTLE_ENDIAN);for(int i=0;i<pcm.length;i++)pcm[i]=processed.getShort();
+                pcm.render(normalized,240);
                 int offset=0;while(offset<240&&!session.release.stopped()){
-                    voice.gain(session.gain);int wrote=voice.write(pcm,offset,240-offset,generation);
+                    voice.gain(session.gain);int wrote=voice.writeFloat(normalized,offset,240-offset,generation);
                     if(wrote==0)Thread.sleep(1);else offset+=wrote;
                 }
             }

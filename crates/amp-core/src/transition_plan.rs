@@ -4,7 +4,7 @@ pub use amp_dj_policy::{
     FallbackReason, Handoff, RequestedTiming, TempoMatch, TrackTiming, TransitionDecision,
     TransitionTier, plan_transition, tempo_distance, tempo_match,
 };
-pub use amp_dj_policy::{harmonic_cost, key_code, stem_handoff};
+pub use amp_dj_policy::{harmonic_cost, key_code, sounding_key, stem_handoff};
 pub fn timing_snapshot(p: &Preparation, stems_loaded: bool) -> TrackTiming {
     let anchor = |key| p.extensions.get(key).and_then(|v| v.as_f64());
     TrackTiming {

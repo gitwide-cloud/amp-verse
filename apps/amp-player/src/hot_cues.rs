@@ -17,6 +17,21 @@ pub fn slot(p: &Preparation, number: u16) -> Option<&Cue> {
         .chain(&p.cues)
         .find(|c| c.number == Some(number))
 }
+/// A beat offset is not bar one; show bar positions only from an explicit anchor.
+pub(super) fn bar_number(p: &Preparation, seconds: f64) -> Option<u64> {
+    let bpm = p
+        .bpm
+        .filter(|bpm| bpm.is_finite() && (40. ..=300.).contains(bpm))?;
+    let anchor = p
+        .extensions
+        .get("mix_bar_anchor")?
+        .as_f64()
+        .filter(|anchor| anchor.is_finite() && *anchor >= 0.)?;
+    if !seconds.is_finite() || seconds < anchor {
+        return None;
+    }
+    (((seconds - anchor) / (240. / bpm) + 1e-9).floor() as u64).checked_add(1)
+}
 pub fn pads(ui: &mut egui::Ui, p: Option<&Preparation>, accent: egui::Color32) -> Option<Action> {
     pads_count(ui, p, accent, 8)
 }
@@ -39,7 +54,11 @@ pub fn pads_count_named(
     if count == 8 && heading {
         ui.label("HOT CUES");
     }
-    let columns = if ui.available_width() < 210. { 2 } else { 4 };
+    let columns = if count == 8 || ui.available_width() >= 210. {
+        4
+    } else {
+        2
+    };
     let width = ((ui.available_width() - ui.spacing().item_spacing.x * (columns - 1) as f32)
         / columns as f32)
         .max(30.);
@@ -51,12 +70,23 @@ pub fn pads_count_named(
                 let response = ui
                     .add_enabled_ui(p.is_some(), |ui| {
                         ui.add_sized(
-                            egui::vec2(width, if count == 4 { 30. } else { 48. }),
+                            egui::vec2(width, if count == 4 { 30. } else { 40. }),
                             egui::Button::new("")
                                 .stroke(egui::Stroke::new(1., accent.gamma_multiply(0.6))),
                         )
                     })
                     .inner;
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("hot-cue-pad", number)), response.rect)
+                });
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique(("hot-cue-pad", number)).with("clip"),
+                        ui.clip_rect(),
+                    )
+                });
                 let painter = ui.painter().with_clip_rect(response.rect.shrink(2.));
                 let color = if cue.is_some() {
                     accent
@@ -67,7 +97,7 @@ pub fn pads_count_named(
                     if count == 4 {
                         response.rect.center()
                     } else {
-                        response.rect.center_top() + egui::vec2(0., 5.)
+                        response.rect.center_top() + egui::vec2(0., 3.)
                     },
                     if count == 4 {
                         egui::Align2::CENTER_CENTER
@@ -75,19 +105,39 @@ pub fn pads_count_named(
                         egui::Align2::CENTER_TOP
                     },
                     format!("{number}"),
-                    egui::FontId::proportional(13.),
+                    egui::FontId::proportional(if count == 4 { 13. } else { 11. }),
                     color,
                 );
                 let time = cue.map_or_else(
                     || "Set cue".into(),
-                    |cue| format!("{:02}:{:05.2}", cue.seconds as u64 / 60, cue.seconds % 60.),
+                    |cue| {
+                        p.and_then(|p| bar_number(p, cue.seconds)).map_or_else(
+                            || format!("{:02}:{:05.2}", cue.seconds as u64 / 60, cue.seconds % 60.),
+                            |bar| {
+                                format!(
+                                    "Bar{bar} {}:{:02}",
+                                    cue.seconds as u64 / 60,
+                                    cue.seconds as u64 % 60
+                                )
+                            },
+                        )
+                    },
                 );
                 if count != 4 {
+                    if let Some(cue) = cue {
+                        painter.text(
+                            response.rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &cue.label,
+                            egui::FontId::proportional(10.),
+                            color,
+                        );
+                    }
                     painter.text(
-                        response.rect.center_bottom() - egui::vec2(0., 5.),
+                        response.rect.center_bottom() - egui::vec2(0., 3.),
                         egui::Align2::CENTER_BOTTOM,
                         time,
-                        egui::FontId::proportional(11.),
+                        egui::FontId::proportional(9.),
                         color,
                     );
                 }
@@ -243,5 +293,25 @@ mod tests {
         };
         update_snapshot(&mut loaded, saved);
         assert_eq!(loaded.bpm, Some(120.));
+    }
+}
+
+#[cfg(test)]
+mod bar_position_tests {
+    use super::*;
+    #[test]
+    fn cue_bar_positions_require_a_real_bar_anchor() {
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            ..Default::default()
+        };
+        assert_eq!(bar_number(&p, 18.), None);
+        p.extensions
+            .insert("mix_bar_anchor".into(), serde_json::json!(2.));
+        assert_eq!(bar_number(&p, 18.), Some(9));
+        assert_eq!(bar_number(&p, 1.99), None);
+        assert_eq!(bar_number(&p, f64::NAN), None);
+        assert_eq!(bar_number(&p, f64::MAX), None);
     }
 }

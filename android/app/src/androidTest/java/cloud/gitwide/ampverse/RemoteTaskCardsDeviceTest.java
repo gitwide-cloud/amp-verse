@@ -15,6 +15,58 @@ import static org.junit.Assert.*;
 
 /** Populated screenshot inventory is test-only; no hosts or credentials are persisted. */
 public class RemoteTaskCardsDeviceTest {
+ @Test public void contentDialogKeepsCapturedDeckAndShowsRejectionWithoutDisconnecting()throws Exception{
+  org.junit.Assume.assumeTrue(BuildConfig.EDITION.equals("full"));
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  RemotePanel[] panel=new RemotePanel[1];
+  java.util.concurrent.ExecutorService serverWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+  try(java.net.ServerSocket server=new java.net.ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));
+      ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+   java.util.concurrent.Future<JSONObject> received=serverWorker.submit(()->{
+    try(java.net.Socket socket=server.accept()){
+     socket.setSoTimeout(5000);
+     java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+     assertEquals("POST /api/v1/command HTTP/1.1",reader.readLine());String line;int length=0;boolean session=false;
+     while((line=reader.readLine())!=null&&!line.isEmpty()){
+      String header=line.toLowerCase(java.util.Locale.ROOT);
+      if(header.startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());
+      if(header.equals("x-amp-session: captured-session"))session=true;
+     }
+     assertTrue(session);assertTrue(length>0&&length<8192);char[] body=new char[length];int count=0;
+     while(count<length){int n=reader.read(body,count,length-count);if(n<0)throw new java.io.EOFException();count+=n;}
+     byte[] reply="{\"error\":\"Song changed; refresh before marking.\"}".getBytes(StandardCharsets.UTF_8);
+     socket.getOutputStream().write(("HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: "+reply.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+     socket.getOutputStream().write(reply);return new JSONObject(new String(body));
+    }
+   });
+   screen.onActivity(activity->{try{
+    panel[0]=populate(activity);
+    for(String name:new String[]{"base","session","deck"}){Field f=RemotePanel.class.getDeclaredField(name);f.setAccessible(true);f.set(panel[0],name.equals("base")?"http://127.0.0.1:"+server.getLocalPort():name.equals("session")?"captured-session":"a3");}
+    Field connected=RemotePanel.class.getDeclaredField("connected");connected.setAccessible(true);connected.setBoolean(panel[0],true);
+    JSONObject state=new JSONObject().put("deck_layers",new org.json.JSONArray().put(new JSONObject().put("deck","a3").put("loaded",true).put("title","Original track").put("advisory_token",String.join("",java.util.Collections.nCopies(64,"a")))));
+    Field latest=RemotePanel.class.getDeclaredField("latestState");latest.setAccessible(true);latest.set(panel[0],state);
+    ((View)field(panel[0],RemotePanel.class,"controls")).setVisibility(View.VISIBLE);
+    View marking=text(panel[0],"Mark selected song · Clean / Explicit");assertNotNull(marking);assertTrue(marking.performClick());
+   }catch(Exception error){throw new AssertionError(error);}});
+   androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+   assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Mark Original track")),3000));
+   androidx.test.uiautomator.UiObject2 cancel=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.res("android:id/button2")),3000);assertNotNull("Native negative/Cancel button",cancel);cancel.click();
+   InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   ((java.util.concurrent.ExecutorService)field(panel[0],RemotePanel.class,"worker")).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+   assertFalse("Cancelling a review must not send a command",received.isDone());
+   screen.onActivity(activity->{View marking=text(panel[0],"Mark selected song · Clean / Explicit");assertNotNull(marking);assertTrue(marking.performClick());});
+   assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Mark Original track")),3000));
+   screen.onActivity(activity->{try{
+    Field deck=RemotePanel.class.getDeclaredField("deck");deck.setAccessible(true);deck.set(panel[0],"b2");
+    JSONObject state=(JSONObject)field(panel[0],RemotePanel.class,"latestState");state.getJSONArray("deck_layers").getJSONObject(0).put("title","Replacement track").put("advisory_token",String.join("",java.util.Collections.nCopies(64,"b")));
+   }catch(Exception error){throw new AssertionError(error);}});
+   androidx.test.uiautomator.UiObject2 explicit=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Explicit")),3000);assertNotNull(explicit);explicit.click();
+   JSONObject command=received.get(5,java.util.concurrent.TimeUnit.SECONDS);assertEquals("mark_content",command.getString("action"));assertEquals("a3",command.getString("deck"));assertEquals("Explicit",command.getString("value"));assertEquals(String.join("",java.util.Collections.nCopies(64,"a")),command.getString("expected"));
+   ((java.util.concurrent.ExecutorService)field(panel[0],RemotePanel.class,"worker")).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+   InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   screen.onActivity(activity->{try{assertTrue((boolean)field(panel[0],RemotePanel.class,"connected"));String message=((TextView)field(panel[0],RemotePanel.class,"status")).getText().toString();assertTrue(message,message.contains("Content marking not confirmed")&&message.contains("Song changed"));}catch(Exception error){throw new AssertionError(error);}});
+  }finally{serverWorker.shutdownNow();if(panel[0]!=null)InstrumentationRegistry.getInstrumentation().runOnMainSync(()->panel[0].close());}
+ }
  private static Object field(Object value,Class<?> owner,String name)throws Exception{Field f=owner.getDeclaredField(name);f.setAccessible(true);return f.get(value);}
  private static void call(RemotePanel panel,String name,Class<?> type,Object value)throws Exception{Method m=RemotePanel.class.getDeclaredMethod(name,type);m.setAccessible(true);m.invoke(panel,value);}
  private static View text(View root,String value){if(root instanceof TextView&&value.contentEquals(((TextView)root).getText()))return root;if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){View found=text(((ViewGroup)root).getChildAt(i),value);if(found!=null)return found;}return null;}

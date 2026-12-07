@@ -44,6 +44,19 @@ public final class SettingsActivity extends Activity {
             samplerStop=new Button(this);samplerStop.setText("Stop sampler pads");samplerStop.setAllCaps(false);samplerStop.setTag("mixer-stop-pads");samplerStop.setTextColor(colors.text);samplerStop.setBackgroundTintList(android.content.res.ColorStateList.valueOf(colors.surface));
             samplerStop.setOnClickListener(view->{PlaybackService.stopSamplerPads();Toast.makeText(this,"Sampler pads stopped.",Toast.LENGTH_SHORT).show();refreshMixerOption();});
             page.addView(samplerStop);refreshMixerOption();
+            label("Playback loudness",18,colors.text);
+            TextView targetLabel=new TextView(this);targetLabel.setTextColor(colors.text);page.addView(targetLabel);
+            SeekBar target=new SeekBar(this);target.setMax(15);
+            try{target.setProgress((int)Math.round(PlaybackLoudness.local(this)+24));}
+            catch(RuntimeException invalid){label("The saved playback level is invalid. Choose a level and save it to repair the setting.",14,colors.muted);target.setProgress(10);}
+            target.setEnabled(prefs.getBoolean("owned-pcm-master-candidate",false));target.setTag("playback-loudness-target");page.addView(target);
+            targetLabel.setText((target.getProgress()-24)+" LUFS (default -14)");
+            target.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar value){}public void onStopTrackingTouch(SeekBar value){}public void onProgressChanged(SeekBar value,int progress,boolean user){targetLabel.setText((progress-24)+" LUFS (default -14)");}});
+            button("Save playback level",()->{if(!prefs.getBoolean("owned-pcm-master-candidate",false)){Toast.makeText(this,"Enable Live casting audio to use volume leveling.",Toast.LENGTH_LONG).show();return;}
+                if(prefs.edit().putFloat(PlaybackLoudness.KEY,target.getProgress()-24).commit())Toast.makeText(this,"Saved for newly opened phone music. Current songs keep their gain.",Toast.LENGTH_LONG).show();
+                else Toast.makeText(this,"Playback level was not saved.",Toast.LENGTH_LONG).show();});
+            label("Applies to newly opened phone music. Server and offline playlists keep their library's playback level. Volume leveling requires the shared audio option above.",14,colors.muted);
+
         }
         label("Playback",20,colors.text);
         CheckBox repeat=new CheckBox(this);repeat.setText("Repeat queue");repeat.setTag("repeat");repeat.setTextColor(colors.text);repeat.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));repeat.setChecked(prefs.getBoolean("repeat",false));repeat.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("repeat",checked).apply());page.addView(repeat);

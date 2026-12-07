@@ -16,6 +16,7 @@ mod catalog_export;
 mod control;
 mod controllers;
 mod crossfade_settings;
+mod deck_advisory;
 mod deck_rack;
 mod dj_browser;
 #[path = "mixer.rs"]
@@ -40,6 +41,7 @@ mod library_cache;
 mod library_organizer;
 mod live_mix;
 mod manual_load;
+mod manual_mix_info;
 mod mashup;
 mod media_lookup;
 mod mix_schedule;
@@ -71,6 +73,7 @@ mod library_commit_publisher;
 mod library_events;
 mod library_remote;
 mod library_remote_player;
+mod loudness_settings;
 mod playback_owner;
 mod player_sequence;
 mod playlist_sync;
@@ -91,6 +94,7 @@ mod sample_editor;
 mod sample_library;
 mod sampler;
 mod saved_servers;
+mod scrolling_text;
 mod seasonal_lookup;
 mod section_controls;
 mod session;
@@ -103,6 +107,7 @@ mod smart_preview;
 #[cfg(test)]
 mod station_download;
 mod transcription;
+mod ui_capture_fixture;
 use dj_engine::stems;
 mod theme;
 mod track_columns;
@@ -1918,8 +1923,13 @@ impl Player {
                         );
                         ui.vertical(|ui| {
                             ui.set_max_width(235.);
-                            ui.add(
-                                egui::Label::new(RichText::new(self.title(0)).strong()).truncate(),
+                            crate::scrolling_text::show(
+                                ui,
+                                "player-title",
+                                self.title(0),
+                                ui.available_width(),
+                                egui::FontId::proportional(16.),
+                                ui.visuals().text_color(),
                             );
                             ui.weak(
                                 self.loaded_track(0)
@@ -2198,7 +2208,14 @@ impl Player {
             .size(23.)
             .color(skin::accent(ui)),
         );
-        ui.add(egui::Label::new(RichText::new(self.title(0)).strong()).truncate());
+        crate::scrolling_text::show(
+            ui,
+            "player-title",
+            self.title(0),
+            ui.available_width(),
+            egui::FontId::proportional(16.),
+            ui.visuals().text_color(),
+        );
         let metadata = self
             .loaded_track(0)
             .map(|track| {
@@ -2402,15 +2419,16 @@ impl Player {
                     }
                 });
                 if !mini {
-                    ui.add_sized(
-                        [480., 30.],
-                        egui::Label::new(
-                            RichText::new(self.title(0))
-                                .strong()
-                                .color(skin::signal(ui)),
-                        )
-                        .truncate(),
-                    );
+                    ui.allocate_ui(egui::vec2(480., 30.), |ui| {
+                        crate::scrolling_text::show(
+                            ui,
+                            "player-window-title",
+                            self.title(0),
+                            480.,
+                            egui::FontId::proportional(16.),
+                            skin::signal(ui),
+                        );
+                    });
                     let position = self.audio.as_ref().map_or(0., |a| a.source_position(0));
                     ui.label(format!(
                         "{:02}:{:02}",
@@ -2458,7 +2476,16 @@ impl Player {
                         }
                     }
                     if mini {
-                        ui.add_sized([170., 28.], egui::Label::new(self.title(0)).truncate());
+                        ui.allocate_ui(egui::vec2(170., 28.), |ui| {
+                            crate::scrolling_text::show(
+                                ui,
+                                "mini-player-title",
+                                self.title(0),
+                                170.,
+                                egui::FontId::proportional(14.),
+                                ui.visuals().text_color(),
+                            );
+                        });
                     }
                     ui.spacing_mut().slider_width = 90.;
                     ui.add(egui::Slider::new(&mut self.volume, 0..=100).show_value(false))
@@ -3246,12 +3273,18 @@ impl Player {
         accent: egui::Color32,
         count: usize,
     ) {
+        self.main_hot_cues_count_heading(ui, deck, accent, count, !self.rack.six);
+    }
+    fn main_hot_cues_count_heading(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: usize,
+        accent: egui::Color32,
+        count: usize,
+        heading: bool,
+    ) {
         let prep = self.loaded_track(deck).map(|t| t.preparation.clone());
-        let action = if self.rack.six {
-            hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, false)
-        } else {
-            hot_cues::pads_count(ui, prep.as_ref(), accent, count)
-        };
+        let action = hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading);
         if let Some(action) = action {
             let position = self.audio.as_ref().map_or(0., |a| a.source_position(deck));
             match action {
@@ -3933,6 +3966,7 @@ impl eframe::App for Player {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.reports.attach(ctx);
+        self.apply_advisory_review(ctx);
         if !cfg!(test) {
             static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
             NETWORK_STARTED.get_or_init(|| {
@@ -4396,10 +4430,7 @@ impl eframe::App for Player {
         if let Some(path) = std::env::var_os("AMP_SCREENSHOT")
             && self.scan.is_none()
         {
-            self.screenshot_frames += 1;
-            if self.screenshot_frames == 20 {
-                capture(&ctx, path.into());
-            }
+            self.capture_test_frame(&ctx, path.into());
         }
         if self.recovery.needs_attention() {
             egui::Window::new("Session recovery")
@@ -5257,6 +5288,12 @@ mod window_tests {
             },
             ..Default::default()
         };
+        // Select the in-place Cue page before checking its real visible geometry.
+        ctx.data_mut(|data| {
+            for deck in 0usize..2 {
+                data.insert_temp(egui::Id::unique(("card-inline-controls", deck)), 3u8);
+            }
+        });
         for (size, expanded, _below) in [
             (egui::vec2(1920., 1080.), true, true),
             (egui::vec2(1440., 900.), true, true),

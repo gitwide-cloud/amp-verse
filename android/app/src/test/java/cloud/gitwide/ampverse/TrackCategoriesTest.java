@@ -32,9 +32,9 @@ public class TrackCategoriesTest {
         assertFalse(TrackCategories.marked(new JSONObject("{\"genre\":\"\",\"embedded_genres\":[\"Instrumental\"]}"),"Instrumental"));
     }
     @Test public void categoriesRequireTheNewDocumentVersion() throws Exception {
-        assertEquals(1,TrackCategories.requiredVersion(new JSONObject()));
-        assertEquals(2,TrackCategories.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Bpm\"}]}")));
-        assertEquals(3,TrackCategories.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Clean\"}]}")));
-        assertEquals(4,TrackCategories.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Clean\"},{\"field\":\"Clip\"}]}")));
+        assertEquals(1,PhoneSmartRules.requiredVersion(new JSONObject()));
+        assertEquals(2,PhoneSmartRules.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Bpm\"}]}")));
+        assertEquals(3,PhoneSmartRules.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Clean\"}]}")));
+        assertEquals(4,PhoneSmartRules.requiredVersion(new JSONObject("{\"filters\":[{\"field\":\"Clean\"},{\"field\":\"Clip\"}]}")));
     }
 }

@@ -15,6 +15,7 @@ const BIN: usize = 160; // 20 ms, independent of device sample rate.
 #[derive(Default)]
 pub struct Lane {
     pub height: Option<f32>,
+    pub loop_region: Option<(f64, f64)>,
     pub frequency_colors: bool,
     pub overview: bool,
     pub overlay: bool,
@@ -180,8 +181,45 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<[f32; 5]>, String> {
     }
     result
 }
+pub(super) const PLAYHEAD_FRACTION: f64 = 0.5;
 fn time_x(time: f64, position: f64, span: f64, rect: egui::Rect) -> f32 {
-    rect.left() + ((time - position) / span + 0.3) as f32 * rect.width()
+    rect.left() + ((time - position) / span + PLAYHEAD_FRACTION) as f32 * rect.width()
+}
+fn paint_loop(painter: &egui::Painter, rect: egui::Rect, start: f32, end: f32) {
+    if !start.is_finite()
+        || !end.is_finite()
+        || end <= start
+        || end < rect.left()
+        || start > rect.right()
+    {
+        return;
+    }
+    let region = egui::Rect::from_min_max(
+        egui::pos2(start.max(rect.left()), rect.top()),
+        egui::pos2(end.min(rect.right()), rect.bottom()),
+    );
+    painter.rect_filled(region, 0., Color32::GOLD.gamma_multiply(0.15));
+    painter.line_segment(
+        [region.left_top(), region.right_top()],
+        Stroke::new(2., Color32::GOLD),
+    );
+    for x in [start, end] {
+        if rect.x_range().contains(x) {
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                Stroke::new(2., Color32::GOLD),
+            );
+        }
+    }
+    if region.width() >= 34. {
+        painter.text(
+            region.center_top(),
+            egui::Align2::CENTER_TOP,
+            "Loop",
+            egui::FontId::proportional(10.),
+            Color32::GOLD,
+        );
+    }
 }
 // Keep a real graph area even in compact lanes; headers must not invert it.
 fn graph_rect(rect: egui::Rect) -> egui::Rect {
@@ -377,11 +415,44 @@ impl Lane {
                 );
             }
             let duration = n as f64 / 50.;
+            if let Some((start, end)) = self.loop_region {
+                paint_loop(
+                    &painter,
+                    rect,
+                    rect.left() + (start / duration) as f32 * rect.width(),
+                    rect.left() + (end / duration) as f32 * rect.width(),
+                );
+            }
             let x = rect.left() + (position / duration).clamp(0., 1.) as f32 * rect.width();
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1., egui::Color32::WHITE),
             );
+        }
+        // A bounded activity curve uses the already-read normalized profile;
+        // no new analysis, decoding, or profile copy runs in the paint path.
+        if let Some(profile) = profile
+            .as_ref()
+            .filter(|profile| profile.version == 2 && profile.curve.len() > 1)
+        {
+            let budget = rect.width().clamp(2., 1024.) as usize;
+            let stride = profile.curve.len().div_ceil(budget);
+            let height = (rect.height() * 0.3).clamp(3., 14.);
+            let points = profile
+                .curve
+                .iter()
+                .enumerate()
+                .step_by(stride)
+                .map(|(index, value)| {
+                    egui::pos2(
+                        rect.left()
+                            + (index as f64 * profile.step / profile.duration).clamp(0., 1.) as f32
+                                * rect.width(),
+                        rect.top() + 2. + (1. - *value as f32) * height,
+                    )
+                })
+                .collect::<Vec<_>>();
+            painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, accent)));
         }
         if profile.is_none() && track.is_some() {
             painter.text(
@@ -438,8 +509,12 @@ impl Lane {
             painter.rect_filled(rect, 3., Color32::from_rgb(5, 7, 10));
         }
         let graph = graph_rect(rect);
-        let camera = if self.overview { span * 0.3 } else { position };
-        let start = camera - span * 0.3;
+        let camera = if self.overview {
+            span * PLAYHEAD_FRACTION
+        } else {
+            position
+        };
+        let start = camera - span * PLAYHEAD_FRACTION;
         if !self.ignore_seek
             && response.clicked()
             && let Some(at) = response.interact_pointer_pos()
@@ -448,7 +523,8 @@ impl Lane {
                 Some((start + (at.x - rect.left()) as f64 / rect.width() as f64 * span).max(0.));
         }
         if let Some(t) = track {
-            if let Some(profile) = amp_core::energy_profile::read(&t.preparation) {
+            let activity = amp_core::energy_profile::read(&t.preparation);
+            if let Some(profile) = &activity {
                 for (index, section) in profile.sections.iter().enumerate() {
                     let left = time_x(section.start, camera, span, rect).max(rect.left());
                     let right = time_x(section.end, camera, span, rect).min(rect.right());
@@ -473,6 +549,20 @@ impl Lane {
                             rect.y_range(),
                             Stroke::new(1., color.gamma_multiply(0.5)),
                         );
+                        let label_rect = egui::Rect::from_min_max(
+                            egui::pos2(left, rect.top()),
+                            egui::pos2(right, graph.top()),
+                        );
+                        if label_rect.height() >= 10. && label_rect.width() >= 50. {
+                            painter.rect_filled(label_rect, 0., color.gamma_multiply(0.3));
+                            painter.with_clip_rect(label_rect.shrink(1.)).text(
+                                label_rect.left_center() + egui::vec2(3., 0.),
+                                egui::Align2::LEFT_CENTER,
+                                &section.name,
+                                egui::FontId::proportional(11.),
+                                color,
+                            );
+                        }
                         if right - left >= 28. {
                             painter.text(
                                 egui::pos2(left + 3., rect.bottom()),
@@ -538,14 +628,17 @@ impl Lane {
                     ),
                 );
             }
-            if self.frequency_colors && amp_core::grid_review::valid(&t.preparation) {
+            let bar_anchor = t
+                .preparation
+                .extensions
+                .get("mix_bar_anchor")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v >= 0.);
+            if (self.frequency_colors || bar_anchor.is_some())
+                && amp_core::grid_review::valid(&t.preparation)
+            {
                 let beat = 60. / t.preparation.bpm.unwrap_or(120.);
-                let anchor = t
-                    .preparation
-                    .extensions
-                    .get("mix_bar_anchor")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(t.preparation.beat_offset.unwrap_or(0.));
+                let anchor = bar_anchor.unwrap_or(t.preparation.beat_offset.unwrap_or(0.));
                 let first = ((start - anchor) / beat).ceil() as i64;
                 for n in first..first + ((span / beat).ceil() as i64).min(2048) {
                     let time = anchor + n as f64 * beat;
@@ -566,11 +659,19 @@ impl Lane {
                             },
                         ),
                     );
-                    if bar && span <= 64. {
+                    if self.frequency_colors && bar && span <= 64. {
                         painter.text(
                             egui::pos2(x + 3., rect.top()),
                             egui::Align2::LEFT_TOP,
-                            format!("Bar {}", n.div_euclid(4) + 1),
+                            format!(
+                                "{} {}",
+                                if bar_anchor.is_some() {
+                                    "Bar"
+                                } else {
+                                    "Est. bar"
+                                },
+                                n.div_euclid(4) + 1
+                            ),
                             egui::FontId::monospace(12.),
                             Color32::GOLD,
                         );
@@ -578,12 +679,15 @@ impl Lane {
                 }
             }
             if self.overview
-                && let Some(profile) = amp_core::energy_profile::read(&t.preparation)
+                && let Some(profile) = &activity
             {
+                let budget = rect.width().clamp(2., 1024.) as usize;
+                let stride = profile.curve.len().div_ceil(budget).max(1);
                 let points: Vec<_> = profile
                     .curve
                     .iter()
                     .enumerate()
+                    .step_by(stride)
                     .map(|(i, e)| {
                         egui::pos2(
                             time_x((i as f64 + 0.5) * profile.step, camera, span, rect),
@@ -591,10 +695,7 @@ impl Lane {
                         )
                     })
                     .collect();
-                painter.add(egui::Shape::line(
-                    points,
-                    Stroke::new(1.5, Color32::LIGHT_GREEN),
-                ));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
             let mut markers: Vec<(f64, &str, Color32)> = t
                 .preparation
@@ -663,6 +764,14 @@ impl Lane {
                     }
                 }
             }
+        }
+        if let Some((start, end)) = self.loop_region {
+            paint_loop(
+                &painter,
+                rect,
+                time_x(start, camera, span, rect),
+                time_x(end, camera, span, rect),
+            );
         }
         let playhead = time_x(position, camera, span, rect);
         painter.line_segment(
@@ -824,10 +933,10 @@ mod tests {
     #[test]
     fn cues_scroll_past_fixed_playhead() {
         let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 80.));
-        assert_eq!(time_x(10., 10., 20., r), 300.);
-        assert_eq!(time_x(12., 10., 20., r), 400.);
-        assert_eq!(time_x(12., 12., 20., r), 300.);
-        assert_eq!(time_x(10., 12., 20., r), 200.);
+        assert_eq!(time_x(10., 10., 20., r), r.center().x);
+        assert_eq!(time_x(12., 10., 20., r), r.center().x + 100.);
+        assert_eq!(time_x(12., 12., 20., r), r.center().x);
+        assert_eq!(time_x(10., 12., 20., r), r.center().x - 100.);
     }
 }
 

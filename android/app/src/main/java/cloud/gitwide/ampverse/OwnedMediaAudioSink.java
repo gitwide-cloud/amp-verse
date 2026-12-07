@@ -15,7 +15,9 @@ final class OwnedMediaAudioSink implements AudioSink {
   private final OwnedInputPcm input = new OwnedInputPcm();
   private final SonicAudioProcessor sonic = new SonicAudioProcessor();
   private final AudioProcessingPipeline processors;
-  private final short[] transfer = new short[OwnedPcmMixer.MAX_RENDER_FRAMES * 2];
+  private final AudioDsp dsp;
+  private StreamLoudness loudness = new StreamLoudness("initial-stream", null), pendingLoudness;
+  private final float[] transfer = new float[OwnedPcmMixer.MAX_RENDER_FRAMES * 2];
   private Listener listener;
   private Format format, pendingFormat;
   private PlaybackParameters parameters = PlaybackParameters.DEFAULT, pendingParameters;
@@ -29,8 +31,18 @@ final class OwnedMediaAudioSink implements AudioSink {
     voice = output.mixer().voice(source);
     generation = voice.generation();
     sonic.setOutputSampleRateHz(48000);
-    processors =
-        new AudioProcessingPipeline(ImmutableList.of(input, new AudioDsp(playerFade, source), sonic));
+    dsp = new AudioDsp(playerFade, source, true);
+    processors = new AudioProcessingPipeline(ImmutableList.of(input, sonic, dsp));
+  }
+
+  /** Decoder-thread boundary: queued old PCM keeps its original gain until fully presented. */
+  void bindStream(StreamLoudness next) {
+    if (next == null) throw new IllegalArgumentException("Stream loudness required");
+    if (anchorUs == C.TIME_UNSET && pendingFormat == null) {
+      loudness = next;
+      dsp.streamGain(next.linear);
+      voice.loudness(next);
+    } else if (!next.source.equals(loudness.source) || !java.util.Objects.equals(next.gainDb,loudness.gainDb)) pendingLoudness = next;
   }
 
   @Override
@@ -79,7 +91,7 @@ final class OwnedMediaAudioSink implements AudioSink {
                   next.sampleRate, next.channelCount, C.ENCODING_PCM_16BIT));
       if (result.sampleRate != 48000
           || result.channelCount != 2
-          || result.encoding != C.ENCODING_PCM_16BIT)
+          || result.encoding != C.ENCODING_PCM_FLOAT)
         throw new IllegalArgumentException("Owned output format changed");
       processors.flush();
       format = next;
@@ -103,15 +115,22 @@ final class OwnedMediaAudioSink implements AudioSink {
       throw new InitializationException("Owned master output unavailable", 0, format, false, error);
     }
     if (pendingFormat != null
+        || pendingLoudness != null
         || pendingParameters != null
         || (discontinuous && anchorUs != C.TIME_UNSET)) {
       if (!drain()) return false;
-      boolean newTrack = pendingFormat != null || discontinuous;
+      boolean newTrack = pendingFormat != null || pendingLoudness != null || discontinuous;
       long nextAnchor = currentPosition();
       generation = voice.flush();
       if (pendingParameters != null) {
         parameters = pendingParameters;
         pendingParameters = null;
+      }
+      if (pendingLoudness != null) {
+        loudness = pendingLoudness;
+        pendingLoudness = null;
+        dsp.streamGain(loudness.linear);
+        voice.loudness(loudness);
       }
       Format next = pendingFormat == null ? format : pendingFormat;
       try {
@@ -149,12 +168,12 @@ final class OwnedMediaAudioSink implements AudioSink {
     while (processed.hasRemaining()) {
       int frames =
           Math.min(
-              Math.min(processed.remaining() / 4, voice.writableFrames()), transfer.length / 2);
+              Math.min(processed.remaining() / 8, voice.writableFrames()), transfer.length / 2);
       if (frames == 0) return;
       int start = processed.position();
-      for (int i = 0; i < frames * 2; i++) transfer[i] = processed.getShort();
-      int accepted = voice.write(transfer, 0, frames, generation);
-      processed.position(start + accepted * 4);
+      for (int i = 0; i < frames * 2; i++) transfer[i] = processed.getFloat();
+      int accepted = voice.writeFloat(transfer, 0, frames, generation);
+      processed.position(start + accepted * 8);
       if (accepted < frames) return;
       processed = processors.getOutput().order(ByteOrder.LITTLE_ENDIAN);
     }
@@ -162,7 +181,7 @@ final class OwnedMediaAudioSink implements AudioSink {
 
   private boolean drain() {
     if (!eos) {
-      if (pendingParameters != null && pendingFormat == null) input.checkpoint();
+      if (pendingParameters != null && pendingFormat == null && pendingLoudness == null) input.checkpoint();
       processors.queueEndOfStream();
       eos = true;
     }
@@ -275,6 +294,7 @@ final class OwnedMediaAudioSink implements AudioSink {
   @Override
   public void flush() {
     generation = voice.flush();
+    pendingLoudness = null;
     processors.flush();
     anchorUs = C.TIME_UNSET;
     eos = false;

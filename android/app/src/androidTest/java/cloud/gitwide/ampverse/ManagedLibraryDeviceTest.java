@@ -19,9 +19,9 @@ public class ManagedLibraryDeviceTest {
   try{
    Uri original=Uri.parse("content://example.documents/tree/music/document/original");
    MediaItem item=LibraryStore.reference(isolated,original,"Original song",new JSONObject().put("bpm",128).put("cue_in",3.5).toString());
-   LibraryStore.write(isolated,Arrays.asList(item));List<MediaItem> read=LibraryStore.read(isolated);
+   LibraryStore.write(isolated,LibraryStore.snapshot(isolated),Arrays.asList(item));List<MediaItem> read=LibraryStore.read(isolated);
    assertEquals(1,read.size());assertEquals(original,read.get(0).localConfiguration.uri);assertEquals(item.mediaId,read.get(0).mediaId);assertEquals(3500,DjLogic.cueIn(read.get(0)));assertFalse(new File(sandbox,"audio").exists());
-   LibraryStore.write(isolated,Collections.emptyList());assertTrue(LibraryStore.read(isolated).isEmpty());
+   LibraryStore.write(isolated,LibraryStore.snapshot(isolated),Collections.emptyList());assertTrue(LibraryStore.read(isolated).isEmpty());
   }finally{try(java.util.stream.Stream<Path> paths=Files.walk(sandbox.toPath())){paths.sorted(Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
  }
  private MediaItem song(double bpm)throws Exception{return new MediaItem.Builder().setUri("content://example/song").setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setExtras(DjEngine.preparedExtras(new JSONObject().put("bpm",bpm).toString())).build()).build();}

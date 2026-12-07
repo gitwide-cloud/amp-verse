@@ -393,4 +393,28 @@ public final class OwnedPcmMixerTest {
   public static void main(String[] args) {
     org.junit.runner.JUnitCore.main(OwnedPcmMixerTest.class.getName());
   }
+  @org.junit.Test
+  public void floatingHeadroomSurvivesUntilMasterGainAndRetiredStreamsCannotWrite() {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    OwnedPcmMixer.Voice voice = mixer.voice(OwnedPcmMixer.Source.PLAYER, 4);
+    voice.play(); voice.gain(.25f);
+    long generation = voice.generation();
+    org.junit.Assert.assertEquals(1, voice.writeFloat(new float[]{2f,-2f},0,1,generation));
+    short[] output = new short[2]; mixer.render(output,1);
+    org.junit.Assert.assertArrayEquals(new short[]{16384,-16384},output);
+    voice.flush();
+    org.junit.Assert.assertEquals(0, voice.writeFloat(new float[]{1f,1f},0,1,generation));
+    org.junit.Assert.assertEquals(0,mixer.clippedSamples());
+  }
+  @org.junit.Test
+  public void invalidFloatSamplesCannotPoisonOtherVoices() {
+    OwnedPcmMixer mixer = new OwnedPcmMixer();
+    OwnedPcmMixer.Voice invalid = mixer.voice(OwnedPcmMixer.Source.PLAYER, 4);
+    OwnedPcmMixer.Voice valid = mixer.voice(OwnedPcmMixer.Source.PLAYER, 4);
+    invalid.play(); valid.play(); invalid.gain(0);
+    invalid.writeFloat(new float[]{Float.MAX_VALUE, -Float.MAX_VALUE,Float.NaN,Float.POSITIVE_INFINITY},0,2,invalid.generation());
+    valid.write(new short[]{123,456,789,1000},0,2,valid.generation());
+    short[] output = new short[4]; mixer.render(output,2);
+    org.junit.Assert.assertArrayEquals(new short[]{123,456,789,1000},output);
+  }
 }

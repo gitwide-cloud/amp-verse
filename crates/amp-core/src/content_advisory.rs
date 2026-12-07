@@ -1,5 +1,11 @@
 //! Shared advisory metadata. Absence and ambiguous tags never prove clean audio.
 use crate::Preparation;
+mod hints;
+mod policy;
+mod review;
+pub use hints::{NameHint, name_hints};
+pub use policy::Policy;
+pub use review::review;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Classification {

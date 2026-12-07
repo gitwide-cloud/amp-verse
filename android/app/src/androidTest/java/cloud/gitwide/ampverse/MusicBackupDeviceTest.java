@@ -47,7 +47,7 @@ public class MusicBackupDeviceTest {
     socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));socket.getOutputStream().write(body);
    }}catch(Throwable error){failure.set(error);}});service.start();
    try{
-    java.nio.file.Files.write(source.toPath(),original);LibraryStore.write(c,Collections.singletonList(new MediaItem.Builder().setMediaId("fixture").setUri(Uri.fromFile(source)).build()));
+    java.nio.file.Files.write(source.toPath(),original);LibraryStore.write(c,LibraryStore.snapshot(c),Collections.singletonList(new MediaItem.Builder().setMediaId("fixture").setUri(Uri.fromFile(source)).build()));
     JSONObject access=new JSONObject().put("base","http://127.0.0.1:"+server.getLocalPort()).put("password","fixture-password").put("server_id","first-server").put("library_id","shared-library");
     List<String> mappings=new ArrayList<>();String owner=PlaybackService.owner();
     run(c,access,()->true,(path,id,title)->mappings.add(path));assertEquals(1,uploads.get());assertEquals(1,mappings.size());assertArrayEquals(original,java.nio.file.Files.readAllBytes(source.toPath()));
@@ -75,7 +75,7 @@ public class MusicBackupDeviceTest {
    }}catch(Throwable error){if(!server.isClosed())failure.set(error);}},"Finite backup fixture");service.start();
    try{
     File directory=new File(c.getFilesDir(),"audio");directory.mkdirs();for(int n=0;n<17;n++){File file=File.createTempFile("finite-backup-",".wav",directory);files.add(file);java.nio.file.Files.write(file.toPath(),wav((short)(100+n)));songs.add(new MediaItem.Builder().setMediaId("batch-"+n).setUri(Uri.fromFile(file)).build());}
-    LibraryStore.write(c,songs);JSONObject access=new JSONObject().put("base","http://127.0.0.1:"+server.getLocalPort()).put("password","secret").put("server_id","batch-server").put("library_id","batch-library");List<String> mappings=new ArrayList<>();String owner=PlaybackService.owner();run(c,access,()->true,(path,id,title)->mappings.add(path));
+    LibraryStore.write(c,LibraryStore.snapshot(c),songs);JSONObject access=new JSONObject().put("base","http://127.0.0.1:"+server.getLocalPort()).put("password","secret").put("server_id","batch-server").put("library_id","batch-library");List<String> mappings=new ArrayList<>();String owner=PlaybackService.owner();run(c,access,()->true,(path,id,title)->mappings.add(path));
     assertEquals("The finite task must not stop at the old eight-file batch boundary",17,mappings.size());assertEquals(17,lookups.get());service.join(3000);assertFalse(service.isAlive());assertNull(failure.get());server.close();
     run(c,access,()->true,(path,id,title)->fail("Unchanged receipts must need neither a new mapping nor a new request"));assertEquals(17,lookups.get());assertEquals(owner,PlaybackService.owner());
    }finally{server.close();service.join(3000);}

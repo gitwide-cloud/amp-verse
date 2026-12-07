@@ -138,6 +138,8 @@ pub struct Controls {
     pub peak: [AtomicU32; 6],
     pub scope: [[AtomicU32; 96]; 6],
     pub looping: [AtomicBool; 6],
+    // UI-only source-second bounds, packed together for one consistent read.
+    loop_region: [AtomicU64; 6],
     pub crossfader: AtomicU32,
     pub master: AtomicU32,
     player_envelope: AtomicU32,
@@ -266,6 +268,7 @@ impl Default for Controls {
             peak: std::array::from_fn(|_| atom(0.)),
             scope: std::array::from_fn(|_| std::array::from_fn(|_| atom(0.))),
             looping: std::array::from_fn(|_| AtomicBool::new(false)),
+            loop_region: std::array::from_fn(|_| AtomicU64::new(0)),
             crossfader: atom(0.),
             master: atom(0.75),
             player_envelope: atom(1.),
@@ -281,6 +284,10 @@ impl Default for Controls {
     }
 }
 struct Source {
+    normalization_gain: Arc<AtomicU32>,
+    normalization: Option<f32>,
+    normalization_controls: Option<(usize, Arc<Controls>)>,
+    _probe_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     key_lock: Option<Box<crate::key_lock::Processor>>,
     ring: Consumer<DeckFrame>,
     duration: Arc<AtomicU64>,
@@ -295,11 +302,35 @@ struct Source {
     stem_knobs: [f32; 3],
 }
 impl Source {
-    fn buffered(&self, rate: u32) -> bool {
+    fn buffered(&mut self, rate: u32) -> bool {
+        if self.gain().is_none() {
+            return false;
+        }
         self.ring.slots() >= rate as usize / 4
             || (self.done.load(std::sync::atomic::Ordering::Acquire) && self.ring.slots() > 1)
     }
+    fn gain(&mut self) -> Option<f32> {
+        let gain = match self.normalization {
+            Some(gain) => gain,
+            None => {
+                let gain = f32::from_bits(
+                    self.normalization_gain
+                        .load(std::sync::atomic::Ordering::Acquire),
+                );
+                if !gain.is_finite() {
+                    return None;
+                }
+                self.normalization = Some(gain);
+                if let Some((deck, controls)) = &self.normalization_controls {
+                    set(&controls.auto_gain_db[*deck], 20. * gain.max(1e-20).log10());
+                }
+                gain
+            }
+        };
+        Some(gain)
+    }
     fn next(&mut self, rate: f32) -> Option<DeckFrame> {
+        let gain = self.gain()?;
         if rate.abs() < 0.0001 {
             return Some([0.; 8]);
         }
@@ -321,7 +352,7 @@ impl Source {
         let frame =
             std::array::from_fn(|channel| a[channel] + (b[channel] - a[channel]) * fraction);
         self.position = (self.position + rate as f64).max(self.history_start as f64);
-        Some(frame)
+        Some(frame.map(|sample| sample * gain))
     }
 }
 struct Loop {
@@ -434,7 +465,8 @@ enum Command {
         hold: f32,
         grid: crate::mix_schedule::Grid,
     },
-    Section(usize, SectionChange),
+    // The decoded section payload is allocated by the loading thread, not render.
+    Section(usize, Box<SectionChange>),
     CancelSection(usize),
     Cancel,
     Loop(usize, Option<Vec<DeckFrame>>),
@@ -711,7 +743,7 @@ impl Mixer {
                     self.controls.section_state[d].store(0, Relaxed);
                 }
                 Command::Section(d, s) => {
-                    self.sections[d] = Some(s);
+                    self.sections[d] = Some(*s);
                     self.controls.section_state[d].store(1, Relaxed);
                 }
                 Command::ScratchFade {
@@ -988,12 +1020,33 @@ impl Mixer {
             }
         }
     }
+    fn publish_loop_regions(&self) {
+        for d in 0..6 {
+            let region = self.voices[d]
+                .looped
+                .as_ref()
+                .filter(|l| !l.capturing && l.length > 0)
+                .map_or(0, |l| {
+                    let start = f64::from_bits(self.controls.source_origin[d].load(Relaxed))
+                        + l.origin / self.rate as f64;
+                    let end = start + l.length as f64 * f64::from(l.rate) / self.rate as f64;
+                    let (start, end) = (start as f32, end as f32);
+                    if start.is_finite() && end.is_finite() && start >= 0. && end > start {
+                        (u64::from(start.to_bits()) << 32) | u64::from(end.to_bits())
+                    } else {
+                        0
+                    }
+                });
+            self.controls.loop_region[d].store(region, Relaxed);
+        }
+    }
     fn render(&mut self, frames: usize, mut output: impl FnMut(usize, Frame)) {
         let gate = self.controls.output_gate.clone();
         let admission = gate.render();
         self.process_commands();
         if admission.is_none() {
             self.controls.pause_for_receiver();
+            self.publish_loop_regions();
             // Discard limiter lookahead tails, without allocation or source advance.
             for _ in 0..self.master_limiter.latency() {
                 self.master_limiter.process([0., 0.]);
@@ -1089,7 +1142,7 @@ impl Mixer {
             })
         });
         let trims = std::array::from_fn::<_, 6, _>(|d| {
-            10f32.powf((get(&c.trim_db[d]).clamp(-12., 12.) + get(&c.auto_gain_db[d])) / 20.)
+            10f32.powf(get(&c.trim_db[d]).clamp(-12., 12.) / 20.)
         });
         let sweeps = std::array::from_fn::<_, 6, _>(|d| get(&c.sweep[d]).clamp(-1., 1.));
         let sweep_alpha = std::array::from_fn::<_, 6, _>(|d| {
@@ -1741,6 +1794,7 @@ impl Mixer {
             }
             output(i, master);
         }
+        self.publish_loop_regions();
         for d in 0..6 {
             set(&c.peak[d], peaks[d]);
             for (i, value) in waves[d].iter().enumerate() {
@@ -1779,6 +1833,10 @@ mod vinyl_tests {
                 .unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: Some(Box::new(crate::key_lock::Processor::new(48000).unwrap())),
             ring: consumer,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -1922,6 +1980,10 @@ mod vinyl_tests {
         }
         let done = Arc::new(AtomicBool::new(false));
         let source = Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: Some(Box::new(crate::key_lock::Processor::new(48000).unwrap())),
             ring: consumer,
             duration: Arc::new(AtomicU64::new(24000)),
@@ -2398,6 +2460,7 @@ impl Engine {
             hold_stem_filters,
         } = options;
         track.preparation.validate()?;
+        let loudness_target = amp_core::loudness::settings::load(root)?.target_lufs;
         let stem_knobs = runtime_stem_knobs(&track.preparation, original)?;
         let stem_mode = !original
             && self.controls.on_demand_stems[deck].load(Relaxed)
@@ -2439,10 +2502,6 @@ impl Engine {
         }
         if section.is_none() {
             self.cancel_section(deck);
-            set(
-                &self.controls.auto_gain_db[deck],
-                amp_core::loudness::auto_gain_db(&track.preparation),
-            );
             self.controls.source_origin[deck].store(track.preparation.cue_in.to_bits(), Relaxed);
             set(
                 &self.controls.bpm[deck],
@@ -2471,6 +2530,18 @@ impl Engine {
             RingBuffer::<DeckFrame>::new(self.sample_rate as usize * if onnx { 16 } else { 4 });
         let rate = self.sample_rate;
         let prep = track.preparation.clone();
+        let prepared_gain = amp_core::loudness::gain_db(&prep, loudness_target)?;
+        let inherited_gain = section
+            .is_some()
+            .then(|| get(&self.controls.auto_gain_db[deck]));
+        let initial_gain = inherited_gain
+            .or(prepared_gain)
+            .or_else(|| network.then_some(0.));
+        let normalization_gain = Arc::new(atom(
+            initial_gain.map_or(f32::NAN, |db| 10f32.powf(db / 20.)),
+        ));
+        let worker_gain = normalization_gain.clone();
+        let (probe_cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
         let duration = Arc::new(AtomicU64::new(
             prep.cue_out
                 .or(prep.analysis.as_ref().map(|a| a.duration))
@@ -2489,6 +2560,34 @@ impl Engine {
         let worker_failed = failed.clone();
         std::thread::spawn(move || {
             let result = (|| {
+                if initial_gain.is_none() {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    let decision = runtime.block_on(async {
+                        tokio::select! {
+                            biased;
+                            _ = cancelled => Err("Song loudness preparation cancelled".to_string()),
+                            result = amp_core::loudness::probe::prepare(&path, &prep, loudness_target) => result,
+                        }
+                    })?;
+                    if stopped.load(Relaxed) {
+                        return Ok(());
+                    }
+                    worker_gain.store(
+                        10f32.powf(decision.gain_db / 20.).to_bits(),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    if duration_worker.load(Relaxed) == 0
+                        && let Some(seconds) = decision.duration
+                    {
+                        duration_worker.store(
+                            ((seconds - prep.cue_in).max(0.) * rate as f64) as u64,
+                            Relaxed,
+                        );
+                    }
+                }
                 if !network
                     && duration_worker.load(Relaxed) == 0
                     && let Ok(probe) = amp_core::command("ffprobe")
@@ -2715,6 +2814,10 @@ impl Engine {
             eof.store(true, std::sync::atomic::Ordering::Release);
         });
         let source = Source {
+            normalization_gain,
+            normalization: None,
+            normalization_controls: Some((deck, self.controls.clone())),
+            _probe_cancel: Some(probe_cancel),
             key_lock: crate::key_lock::Processor::new(self.sample_rate).map(Box::new),
             ring: consumer,
             duration,
@@ -2731,7 +2834,7 @@ impl Engine {
         if let Some((grid, seconds)) = section {
             self.send(Command::Section(
                 deck,
-                SectionChange {
+                Box::new(SectionChange {
                     source: Some(source),
                     origin: track.preparation.cue_in,
                     previous_origin: 0.,
@@ -2741,7 +2844,7 @@ impl Engine {
                     total: (seconds * self.sample_rate as f32).max(1.) as u64,
                     elapsed: 0,
                     old: None,
-                },
+                }),
             ))?;
             self.section_cancel[deck] = Some(cancel);
             return Ok(());
@@ -2889,6 +2992,18 @@ impl Engine {
     #[cfg(test)]
     pub(super) fn simulate_source_origin(&self, deck: usize, seconds: f64) {
         self.controls.source_origin[deck].store(seconds.to_bits(), Relaxed);
+    }
+    pub fn loop_region(&self, deck: usize) -> Option<(f64, f64)> {
+        if !self.loaded(deck) || !self.controls.looping[deck].load(Relaxed) {
+            return None;
+        }
+        let bits = self.controls.loop_region[deck].load(Relaxed);
+        let (start, end) = (
+            f32::from_bits((bits >> 32) as u32),
+            f32::from_bits(bits as u32),
+        );
+        (start.is_finite() && end.is_finite() && start >= 0. && end > start)
+            .then_some((f64::from(start), f64::from(end)))
     }
     pub fn source_position(&self, deck: usize) -> f64 {
         f64::from_bits(self.controls.source_origin[deck].load(Relaxed)) + self.position(deck)
@@ -3610,12 +3725,52 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn pending_loudness_does_not_consume_audio_and_old_workers_cannot_change_replacement_gain() {
+        let mut old = source(0.25, 8);
+        let controls = Arc::new(Controls::default());
+        old.normalization_controls = Some((0, controls.clone()));
+        old.normalization_gain = Arc::new(atom(f32::NAN));
+        let worker = old.normalization_gain.clone();
+        assert!(!old.buffered(48000));
+        assert!(old.next(1.).is_none());
+        assert_eq!(old.position, 0.);
+        worker.store(2.0f32.to_bits(), std::sync::atomic::Ordering::Release);
+        assert!(old.buffered(48000));
+        assert!(
+            (get(&controls.auto_gain_db[0]) - 6.0206).abs() < 0.001,
+            "Ready decks must report their actual gain before their first audible frame"
+        );
+        assert_eq!(old.next(1.).unwrap()[0], 0.5);
+        drop(old);
+        let mut replacement = source(0.25, 8);
+        replacement.normalization_controls = Some((0, controls.clone()));
+        assert!(replacement.buffered(48000));
+        worker.store(4.0f32.to_bits(), std::sync::atomic::Ordering::Release);
+        assert_eq!(get(&controls.auto_gain_db[0]), 0.);
+        assert_eq!(replacement.next(1.).unwrap()[0], 0.25);
+    }
+    #[test]
+    fn clearing_a_source_cancels_its_pending_loudness_measurement() {
+        let mut pending = source(0.25, 8);
+        let (sender, mut receiver) = tokio::sync::oneshot::channel();
+        pending._probe_cancel = Some(sender);
+        drop(pending);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+    }
     fn source(value: f32, frames: usize) -> Source {
         let (mut p, c) = RingBuffer::new(frames + 1);
         for _ in 0..frames {
             p.push([value, value, 0., 0., 0., 0., 0., 0.]).unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: c,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -3641,6 +3796,10 @@ mod tests {
                 .unwrap();
         }
         Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: consumer,
             duration: Arc::new(AtomicU64::new(frames as u64)),
@@ -4152,8 +4311,8 @@ mod tests {
         );
         assert!(rms(&rendered[8100..8200]) > rms(&rendered[7800..7900]) * 2.);
     }
-    fn section(source: Source, expected: u64) -> SectionChange {
-        SectionChange {
+    fn section(source: Source, expected: u64) -> Box<SectionChange> {
+        Box::new(SectionChange {
             source: Some(source),
             origin: 10.,
             previous_origin: 0.,
@@ -4166,7 +4325,7 @@ mod tests {
             total: 100,
             elapsed: 0,
             old: None,
-        }
+        })
     }
     #[test]
     fn section_change_is_buffered_sample_scheduled_and_does_not_touch_other_deck() {
@@ -4290,6 +4449,10 @@ mod tests {
                 .unwrap();
         }
         let mut source = Source {
+            normalization_gain: Arc::new(atom(1.)),
+            normalization: None,
+            normalization_controls: None,
+            _probe_cancel: None,
             key_lock: None,
             ring: consumer,
             duration: Arc::new(AtomicU64::new(64)),
@@ -5008,6 +5171,70 @@ mod tests {
         assert!(c.position[0].load(Relaxed).abs_diff(before) <= 2);
     }
     #[test]
+    fn loop_display_reports_completed_source_bounds_and_clears_on_release() {
+        let c = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut m = Mixer::new(1000, rx, c.clone());
+        tx.send(Command::Load(0, source(0.2, 5000), true, 0))
+            .unwrap();
+        c.play[0].store(true, Relaxed);
+        m.render(100, |_, _| {});
+        c.source_origin[0].store(12f64.to_bits(), Relaxed);
+        set(&c.rate[0], 1.25);
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(400, |_, _| {});
+        assert_eq!(
+            c.loop_region[0].load(Relaxed),
+            0,
+            "An unfinished held loop has no invented endpoint"
+        );
+        tx.send(Command::HeldLoopFinish(0)).unwrap();
+        m.render(1, |_, _| {});
+        let region = c.loop_region[0].load(Relaxed);
+        assert!((f32::from_bits((region >> 32) as u32) - 12.1).abs() < 0.0001);
+        assert!((f32::from_bits(region as u32) - 12.6).abs() < 0.0001);
+        tx.send(Command::LoopHalve(0)).unwrap();
+        m.render(1, |_, _| {});
+        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 12.35).abs() < 0.0001);
+        tx.send(Command::Loop(0, None)).unwrap();
+        m.render(1, |_, _| {});
+        assert_eq!(c.loop_region[0].load(Relaxed), 0);
+        assert!(c.play[0].load(Relaxed));
+    }
+    #[test]
+    fn loop_display_updates_commands_when_receiver_owns_output() {
+        let c = Arc::new(Controls::default());
+        let gate = c.output_gate.clone();
+        gate.register(&c);
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut m = Mixer::new(1000, rx, c.clone());
+        tx.send(Command::Load(0, source(0.2, 5000), true, 0))
+            .unwrap();
+        c.play[0].store(true, Relaxed);
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(400, |_, _| {});
+        tx.send(Command::HeldLoopFinish(0)).unwrap();
+        m.render(1, |_, _| {});
+        assert_ne!(c.loop_region[0].load(Relaxed), 0);
+        let position = c.position[0].load(Relaxed);
+        let lease = gate.acquire(&AtomicBool::new(false)).unwrap();
+        tx.send(Command::LoopHalve(0)).unwrap();
+        m.render(16, |_, frame| assert_eq!(frame, [0., 0.]));
+        assert!((f32::from_bits(c.loop_region[0].load(Relaxed) as u32) - 0.2).abs() < 0.0001);
+        tx.send(Command::HeldLoopStart(0, Vec::with_capacity(1000)))
+            .unwrap();
+        m.render(16, |_, frame| assert_eq!(frame, [0., 0.]));
+        assert_eq!(
+            c.loop_region[0].load(Relaxed),
+            0,
+            "Replacement capture cannot retain the old completed endpoint"
+        );
+        assert_eq!(c.position[0].load(Relaxed), position);
+        drop(lease);
+    }
+    #[test]
     fn held_loop_short_tap_or_cancel_keeps_source_cursor_and_allocations_bounded() {
         let c = Arc::new(Controls::default());
         let (tx, rx) = mpsc::sync_channel(16);
@@ -5065,6 +5292,10 @@ mod tests {
         tx.send(Command::Load(
             1,
             Source {
+                normalization_gain: Arc::new(atom(1.)),
+                normalization: None,
+                normalization_controls: None,
+                _probe_cancel: None,
                 key_lock: crate::key_lock::Processor::new(48000).map(Box::new),
                 ring: r,
                 duration: Arc::new(AtomicU64::new(0)),
@@ -5828,6 +6059,10 @@ mod prepared_playback_tests {
                 producer.push(*frame).unwrap();
             }
             let source = Source {
+                normalization_gain: Arc::new(atom(1.)),
+                normalization: None,
+                normalization_controls: None,
+                _probe_cancel: None,
                 key_lock: None,
                 ring,
                 duration: Arc::new(AtomicU64::new(frames.len() as u64)),

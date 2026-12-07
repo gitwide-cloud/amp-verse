@@ -50,4 +50,12 @@ public class CastLibraryModelTest {
   CastLibraryModel.Snapshot snapshot=CastLibraryModel.savedSnapshot("library-A",envelope,data);assertEquals(1,snapshot.unavailable);assertFalse(snapshot.smart);assertEquals("[\"Album/A.mp3\",\"Album/A.mp3\"]",snapshot.paths.toString());assertEquals(original,envelope.toString());
   for(String field:new String[]{"library_id","playlist_id","selection_mode"}){JSONObject wrong=new JSONObject(data.toString()).put(field,"changed");try{CastLibraryModel.savedSnapshot("library-A",envelope,wrong);fail(field);}catch(JSONException expected){}}
  }
+ @Test public void detailedPreparationFitsBoundedStreamSnapshotWithoutLosingLoudnessOrSections()throws Exception {
+  JSONObject envelope=new JSONObject().put("kind","normal").put("document_id","normal_mix");
+  JSONObject prep=new JSONObject().put("loudness",new JSONObject().put("integrated_lufs",-18)).put("energy_profile",new JSONObject().put("version",2).put("data","x".repeat(5000)));
+  JSONObject data=new JSONObject().put("library_id","library-A").put("playlist_id","normal_mix").put("selection_mode","ordered").put("tracks",new JSONArray().put(new JSONObject().put("path","song.mp3").put("preparation",prep)));
+  assertEquals(-18,CastLibraryModel.savedSnapshot("library-A",envelope,data).preparations.getJSONObject("song.mp3").getJSONObject("loudness").getDouble("integrated_lufs"),0);
+  prep.put("energy_profile",new JSONObject().put("data","x".repeat(65536)));
+  assertThrows(JSONException.class,()->CastLibraryModel.savedSnapshot("library-A",envelope,data));
+ }
 }
