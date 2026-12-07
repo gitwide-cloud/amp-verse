@@ -40,8 +40,8 @@ def verify_source(path):
 
 
 
-def generated_decode_cases(output, frontend, torch, torchaudio, np):
-    """Explicit generated PCM16/MP3 oracle, no resampling or fallback."""
+def generated_decode_cases(output, frontend, torch, torchaudio, np, soxr):
+    """Generated decode/downmix/HQ-resample chain, explicit tools and no fallback."""
     import wave
     fixtures = {}
     t = np.arange(22050 * 8 + 17, dtype=np.float64) / 22050
@@ -75,22 +75,43 @@ def generated_decode_cases(output, frontend, torch, torchaudio, np):
         tensor = torch.from_numpy(mono)
         with torch.inference_mode():
             mel = frontend(tensor).unsqueeze(0)
-        fixtures[name] = (mel, mono, path)
-    name = "generated-mp3-stereo"
-    path = output / f"{name}.mp3"
-    subprocess.run(["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-i", str(output / "generated-pcm16-stereo.wav"), "-map_metadata", "-1",
-        "-c:a", "libmp3lame", "-b:a", "128k", str(path)], check=True, timeout=20)
-    decoded, rate = torchaudio.load(str(path), channels_first=False, backend="ffmpeg")
-    if rate != 22050 or decoded.shape[1] != 2:
-        raise ValueError("Generated MP3 rate/channel identity changed")
-    mean = decoded.numpy().astype(np.float64).mean(axis=1)
-    mono = mean.astype(np.float32)
-    (output / f"{name}.decoded.f32").write_bytes(decoded.numpy().astype("<f4").tobytes())
-    (output / f"{name}.mean.f64").write_bytes(mean.astype("<f8").tobytes())
-    with torch.inference_mode():
-        mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
-    fixtures[name] = (mel, mono, path)
+        fixtures[name] = (mel, mono, path, rate, len(mean))
+    def mp3_oracle(name, source, source_rate, bitrate):
+        path = output / f"{name}.mp3"
+        subprocess.run(["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-i", str(source), "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", bitrate, str(path)], check=True, timeout=20)
+        decoded, rate = torchaudio.load(str(path), channels_first=False, backend="ffmpeg")
+        if rate != source_rate or decoded.shape[1] != 2:
+            raise ValueError("Generated MP3 source rate/channel identity changed")
+        mean = decoded.numpy().astype(np.float64).mean(axis=1)
+        (output / f"{name}.decoded.f32").write_bytes(decoded.numpy().astype("<f4").tobytes())
+        (output / f"{name}.mean.f64").write_bytes(mean.astype("<f8").tobytes())
+        if rate != 22050:
+            resampled = soxr.resample(mean, rate, 22050)
+            (output / f"{name}.resampled.f64").write_bytes(resampled.astype("<f8").tobytes())
+        else:
+            resampled = mean
+        mono = resampled.astype(np.float32)
+        with torch.inference_mode():
+            mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
+        fixtures[name] = (mel, mono, path, rate, len(mean))
+
+    mp3_oracle("generated-mp3-stereo", output / "generated-pcm16-stereo.wav", 22050, "128k")
+    for source_rate in (44100, 48000):
+        name = f"generated-mp3-stereo-{source_rate}"
+        time_axis = np.arange(source_rate * 8 + 17, dtype=np.float64) / source_rate
+        drive = .45 * np.sin(2 * np.pi * 83 * time_axis) * np.exp(-25 * np.remainder(time_axis, .5))
+        drive += .04 * np.sin(2 * np.pi * 7800 * time_axis) * np.exp(-70 * np.remainder(time_axis, .25))
+        pcm = np.stack((drive, np.roll(drive, 37) * .5), axis=1)
+        pcm[10:523] = 0
+        pcm[523:1037, 1] = -pcm[523:1037, 0]
+        source = output / f"{name}.source.wav"
+        with wave.open(str(source), "wb") as target:
+            target.setnchannels(2)
+            target.setsampwidth(2)
+            target.setframerate(source_rate)
+            target.writeframes((pcm * 32767).astype("<i2").tobytes())
+        mp3_oracle(name, source, source_rate, "192k")
     return fixtures
 
 
@@ -202,7 +223,7 @@ def experiment(source, checkpoint, output, resample_abi):
     frontend = LogMelSpect(device="cpu").eval()
     with torch.inference_mode():
         tensors.append(("synthetic-audio-upstream-frontend", frontend(signal).unsqueeze(0)))
-    encoded_cases = generated_decode_cases(output, frontend, torch, torchaudio, np)
+    encoded_cases = generated_decode_cases(output, frontend, torch, torchaudio, np, soxr)
     tensors.extend((name, data[0]) for name, data in encoded_cases.items())
     for name, mel in tensors:
         case_started = time.monotonic()
@@ -246,15 +267,17 @@ def experiment(source, checkpoint, output, resample_abi):
             rust_case["waveform"] = {"file": wave_path.name, "sha256": fingerprint(wave_path),
                                      "samples": len(signal), "sample_rate": 22050}
         if name in encoded_cases:
-            _, mono, encoded_path = encoded_cases[name]
+            _, mono, encoded_path, source_rate, source_samples = encoded_cases[name]
             mono_path = output / f"{name}.mono.f32"
             mono_path.write_bytes(mono.astype("<f4").tobytes())
             rust_case["waveform"] = {"file": mono_path.name, "sha256": fingerprint(mono_path),
                 "samples": len(mono), "sample_rate": 22050,
                 ("mp3" if encoded_path.suffix == ".mp3" else "wav"): {"file": encoded_path.name, "sha256": fingerprint(encoded_path), "bytes": encoded_path.stat().st_size,
-                    "channels": 1 if name.endswith("-mono") else 2,
+                    "channels": 1 if name.endswith("-mono") else 2, "sample_rate": source_rate, "samples": source_samples,
                     "decoded": {"file": f"{name}.decoded.f32", "sha256": fingerprint(output / f"{name}.decoded.f32")},
                     "mean": {"file": f"{name}.mean.f64", "sha256": fingerprint(output / f"{name}.mean.f64")}}}
+            if source_rate != 22050:
+                rust_case["waveform"]["mp3"]["resampled"] = {"file": f"{name}.resampled.f64", "sha256": fingerprint(output / f"{name}.resampled.f64")}
         rust_cases.append(rust_case)
         cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
@@ -362,7 +385,7 @@ def experiment(source, checkpoint, output, resample_abi):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 8, "model_sha256": fingerprint(model_path),
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 9, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases,
         "resample_cases": resample_cases, "resample_abi": resample_abi, "resample_oracle": resample_identity,
