@@ -1,0 +1,31 @@
+# Task6: generated PCM16 WAV decode proof
+
+Developer tool only. Schema6 adds two generated8second mono/stereo PCM16 WAV
+cases at22050Hz. Python explicitly selects TorchAudio's ffmpeg backend and
+requires exact channel decode against the integer source. It promotes decoded
+float32 to float64, averages channels, then casts float32. Rust independently
+parses a bounded RIFF/WAVE PCM16 subset and requires exact equality with that
+mono PCM before the existing frontend/model/event comparisons. Decoded
+interleaved channels and float64 means are also hash-verified and compared
+exactly. Mandatory unique mono/stereo names and channel counts prevent one
+case from silently replacing the other. Three frontend
+cases, including two WAV cases, are mandatory before success can be reported.
+
+The reader deliberately supports only PCM16,1/2channels,22050Hz, at least2frames.
+It rejects inconsistent RIFF/chunk lengths, duplicate format/data chunks,
+unsupported formats/rates, incomplete frames and oversized input. Unknown chunks
+are skipped with checked odd-byte padding. It is not a general audio decoder;
+MP3/FLAC/PCM24/PCM32, resampling and production worker/pack remain open. No new
+dependencies, owner file reads, library/preparation writes or app installation.
+
+Local30tests and Python syntax passed; strictClippy and independent Python/Rust
+qualification results must be recorded before claiming decode parity. Existing
+whole-waveform and chunk proofs remain mandatory and unchanged.
+
+This is the first decode increment, narrower than the full research proposal.
+The composed cases run the single-call frontend/ORT/event path; joining decoded
+WAV to the whole-piece merge remains a follow-up. Local decoder tests cover
+513/514/4410 lengths, signed endpoints, stereo cancellation and odd metadata;
+the Python fixtures additionally include silence, identical/opposite channels
+and left/right impulses. Full-bound/larger format and resample oracles remain
+open. Synthetic tests do not establish musical beat/downbeat accuracy.

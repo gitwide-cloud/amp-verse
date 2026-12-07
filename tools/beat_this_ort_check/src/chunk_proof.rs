@@ -223,6 +223,7 @@ mod tests {
             },
             samples: 22050 * 60 + 293,
             sample_rate: 22050,
+            wav: None,
         });
         assert!(validate_cases(&cases).is_ok());
         cases[9].case.waveform.as_mut().expect("fixture").samples -= 1;

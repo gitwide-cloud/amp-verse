@@ -7,6 +7,7 @@ mod chunk_proof;
 mod chunking;
 mod frontend;
 mod postprocess;
+mod wav_decode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CHECKPOINT: &str = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331";
@@ -31,6 +32,17 @@ struct Waveform {
     file: FixtureFile,
     samples: usize,
     sample_rate: u32,
+    #[serde(default)]
+    wav: Option<WaveFile>,
+}
+#[derive(Deserialize)]
+struct WaveFile {
+    channels: usize,
+    decoded: FixtureFile,
+    mean: FixtureFile,
+    #[serde(flatten)]
+    file: FixtureFile,
+    bytes: usize,
 }
 #[derive(Deserialize)]
 struct Fixtures {
@@ -185,9 +197,9 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 5
+    if fixtures.version != 6
         || fixtures.checkpoint_sha256 != CHECKPOINT
-        || fixtures.cases.len() != 5
+        || fixtures.cases.len() != 7
         || fixtures.event_cases.len() != 8
         || fixtures.chunk_cases.len() != 10
         || fingerprint(model)? != fixtures.model_sha256
@@ -204,7 +216,14 @@ fn run() -> Result<serde_json::Value> {
         .with_execution_providers([CPUExecutionProvider::default().build().error_on_failure()])?
         .commit_from_file(model)?;
     let mut results = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    for case in &fixtures.cases {
+        if !names.insert(&case.name) {
+            return Err("Duplicate model fixture identity".into());
+        }
+    }
     let mut frontend_cases = 0;
+    let mut wav_cases = 0;
     for case in fixtures.cases {
         if !(1..=1500).contains(&case.frames)
             || case.event_counts.iter().any(|&count| count > case.frames)
@@ -222,7 +241,35 @@ fn run() -> Result<serde_json::Value> {
             if waveform.sample_rate != 22050 || waveform.samples > frontend::MAX_SAMPLES {
                 return Err("Generated waveform exceeds frontend bounds".into());
             }
-            let pcm = floats(root, &waveform.file, waveform.samples)?;
+            let reference_pcm = floats(root, &waveform.file, waveform.samples)?;
+            let pcm = if let Some(wav) = &waveform.wav {
+                wav_cases += 1;
+                if wav.bytes > waveform.samples * 4 + 65536 {
+                    return Err("WAV fixture byte bound exceeded".into());
+                }
+                let bytes = fixture_bytes(root, &wav.file, wav.bytes)?;
+                let decoded = wav_decode::decode(&bytes)?;
+                let expected_channels = match case.name.as_str() {
+                    "generated-pcm16-mono" => 1,
+                    "generated-pcm16-stereo" => 2,
+                    _ => return Err("Unexpected WAV oracle identity".into()),
+                };
+                if wav.channels != expected_channels
+                    || decoded.channels != expected_channels
+                    || decoded.interleaved
+                        != floats(root, &wav.decoded, waveform.samples * expected_channels)?
+                    || decoded.mean != event_times(root, &wav.mean, waveform.samples)?
+                {
+                    return Err("WAV channel decode or float64 mean differs from upstream".into());
+                }
+                let decoded: Vec<f32> = decoded.mean.iter().map(|&v| v as f32).collect();
+                if decoded != reference_pcm {
+                    return Err("Decoded/downmixed WAV differs from upstream".into());
+                }
+                decoded
+            } else {
+                reference_pcm
+            };
             let calculated = frontend::log_mel(&pcm)?;
             if calculated.len() != reference_input.len() {
                 return Err("Rust frontend frame layout differs from upstream".into());
@@ -285,8 +332,8 @@ fn run() -> Result<serde_json::Value> {
             "inference_and_comparison_seconds":started.elapsed().as_secs_f64()}),
         );
     }
-    if frontend_cases != 1 {
-        return Err("Exactly one generated-audio frontend fixture is required".into());
+    if frontend_cases != 3 || wav_cases != 2 {
+        return Err("Three frontend fixtures including two decoded WAV cases are required".into());
     }
     let mut event_results = Vec::new();
     for case in fixtures.event_cases {
@@ -311,7 +358,7 @@ fn run() -> Result<serde_json::Value> {
     let chunk_results = chunk_proof::verify(root, &mut session, &fixtures.chunk_cases)?;
     Ok(
         json!({"status":"passed","scope":"Rust frontend, ORT logits, bounded whole-piece chunks and minimal event synthetic parity only",
-        "frontend_cases":frontend_cases,
+        "frontend_cases":frontend_cases,"pcm16_wav_cases":wav_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
         "event_oracles":event_results,"chunk_oracles":chunk_results,"provider":"CPU","open":["production decode/resample and chunk runtime integration","real audio/chunk parity","annotated accuracy","production integration"]}),
     )
