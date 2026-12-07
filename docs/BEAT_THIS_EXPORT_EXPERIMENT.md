@@ -63,10 +63,10 @@ locked Cargo workspace under `tools/`; it is not a player/engine dependency.
 The runtime experiment now pins ONNX Runtime1.22.1 for that Rust API.
 Neither model nor generated tensor fixtures are uploaded by CI.
 
-The Rust proof remains pending. Local Cargo stopped before compilation with
+The initial Rust proof was pending. Local Cargo stopped before compilation with
 Windows filesystem error87 while unpacking rawpointer into its registry cache;
 that is a tool failure, not a compile result. The isolated Linux workflow is
-the next qualification path. ONNX feasibility on the initial synthetic inputs is
+the qualification path; it has since passed, as recorded below. ONNX feasibility on the initial synthetic inputs is
 proven; Rust integration, real-song parity, tempo-drift accuracy and model
 quality are not. Continue from the actual experiment result, then verify real
 audio/chunk/postprocessing parity, Rust ORT, resources and optional signed
