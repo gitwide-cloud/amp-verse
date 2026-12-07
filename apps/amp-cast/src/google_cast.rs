@@ -663,6 +663,17 @@ fn session_with_limits(
     shared: &Shared,
     limits: Limits,
 ) -> Result<(), String> {
+    session_with_clock(wire, url, shared, limits, Instant::now)
+}
+// The transport and timeout state machine are identical in production and fixtures.
+// A monotonic fixture clock tests deadlines independently of OS thread scheduling.
+fn session_with_clock(
+    wire: &mut impl Wire,
+    url: &str,
+    shared: &Shared,
+    limits: Limits,
+    now: impl Fn() -> Instant,
+) -> Result<(), String> {
     wire.send(
         CONNECTION,
         "receiver-0",
@@ -679,9 +690,9 @@ fn session_with_limits(
         "inspecting",
         "Checking Google speaker receiver ownership.",
     );
-    let began = Instant::now();
-    let mut seen = Instant::now();
-    let mut ping = Instant::now();
+    let began = now();
+    let mut seen = now();
+    let mut ping = now();
     let mut app: Option<(String, String)> = None;
     let mut inspected = false;
     let mut launching = false;
@@ -700,7 +711,7 @@ fn session_with_limits(
                     "receiver-0",
                     json!({"type":"STOP","sessionId":id,"requestId":9}),
                 )?;
-                stopping = Some(Instant::now());
+                stopping = Some(now());
                 phase(
                     shared,
                     "stopping",
@@ -715,7 +726,7 @@ fn session_with_limits(
                 return Ok(());
             }
         }
-        if stopping.is_some_and(|t| t.elapsed() > limits.stop) {
+        if stopping.is_some_and(|t| now().saturating_duration_since(t) > limits.stop) {
             phase(
                 shared,
                 "stopped",
@@ -723,37 +734,41 @@ fn session_with_limits(
             );
             return Ok(());
         }
-        if releasing.is_some_and(|t| t.elapsed() > limits.stop) {
+        if releasing.is_some_and(|t| now().saturating_duration_since(t) > limits.stop) {
             return Err("The speaker did not release its previous Cast session. Retry after stopping that controller.".into());
         }
-        if app.is_none() && began.elapsed() > limits.opening {
+        if app.is_none() && now().saturating_duration_since(began) > limits.opening {
             return Err("Speaker did not open its audio receiver in time.".into());
         }
-        if !played && loaded_at.is_some_and(|t| t.elapsed() > limits.buffering) {
+        if !played
+            && loaded_at.is_some_and(|t| now().saturating_duration_since(t) > limits.buffering)
+        {
             return Err(
                 "Speaker did not confirm media playback in time. Check server LAN access.".into(),
             );
         }
-        if seen.elapsed() > limits.silence {
+        if now().saturating_duration_since(seen) > limits.silence {
             return Err("Speaker heartbeat timed out. Check the private LAN connection.".into());
         }
-        if ping.elapsed() > limits.heartbeat_interval {
+        if now().saturating_duration_since(ping) > limits.heartbeat_interval {
             wire.send(HEARTBEAT, "receiver-0", json!({"type":"PING"}))?;
-            ping = Instant::now();
+            ping = now();
         }
-        if stopping.is_none() && buffering.is_some_and(|t| t.elapsed() > limits.buffering) {
+        if stopping.is_none()
+            && buffering.is_some_and(|t| now().saturating_duration_since(t) > limits.buffering)
+        {
             return Err("Google speaker buffered for too long. Check its LAN access and restart this Cast output.".into());
         }
         let Some((namespace, value)) = wire.receive()? else {
             continue;
         };
-        seen = Instant::now();
+        seen = now();
         // The receiver sends state changes unsolicited. Heartbeats maintain the
         // connection lease; they never trigger a media/status request.
         {
             let mut view = shared.view.lock().unwrap();
             if view.player_state.is_some() {
-                view.media_seen = Some(Instant::now());
+                view.media_seen = Some(now());
             }
         }
         match (namespace.as_str(),value["type"].as_str().unwrap_or("")){
@@ -771,7 +786,7 @@ fn session_with_limits(
       if let Some(old)=applications.and_then(|a|a.iter().find(|a|a["appId"]==APP)){
        let id=old["sessionId"].as_str().ok_or("Speaker omitted its previous session identity.")?.to_owned();
        wire.send(RECEIVER,"receiver-0",json!({"type":"STOP","sessionId":id,"requestId":2}))?;
-       prior=Some(id);releasing=Some(Instant::now());phase(shared,"releasing","Releasing the previous sender's Google Cast receiver.");
+       prior=Some(id);releasing=Some(now());phase(shared,"releasing","Releasing the previous sender's Google Cast receiver.");
       }else{
        wire.send(RECEIVER,"receiver-0",json!({"type":"LAUNCH","appId":APP,"requestId":3}))?;launching=true;phase(shared,"launching","Opening a server-owned Google Cast receiver.");
       }
@@ -786,7 +801,7 @@ fn session_with_limits(
       if !shared.cancel.load(Relaxed){
        wire.send(CONNECTION,&transport,json!({"type":"CONNECT","origin":{}}))?;
        wire.send(MEDIA,&transport,json!({"type":"LOAD","requestId":4,"sessionId":id,"autoplay":true,"currentTime":0,"media":{"contentId":url,"contentType":"audio/mpeg","streamType":"LIVE"}}))?;
-       loaded_at=Some(Instant::now());phase(shared,"loading","Speaker accepted the fresh receiver; waiting for playback confirmation.");
+       loaded_at=Some(now());phase(shared,"loading","Speaker accepted the fresh receiver; waiting for playback confirmation.");
       }
      }
     }else if let Some((_,id))=&app && applications.is_some() && !applications.is_some_and(|a|a.iter().any(|a|a["sessionId"]==*id)){return Err("Another controller replaced this speaker session.".into())}
@@ -795,8 +810,8 @@ fn session_with_limits(
     if let Some(content)=entry["media"]["contentId"].as_str()&&content!=url{return Err("Another controller changed this speaker media.".into())}
     let state=match entry["playerState"].as_str(){Some("PLAYING")=>"PLAYING",Some("PAUSED")=>"PAUSED",Some("BUFFERING")=>"BUFFERING",Some("IDLE")=>"IDLE",_=>"UNKNOWN"};
     shared.observe_receiver(state);
-    if state=="BUFFERING"{if buffering.is_none(){buffering=Some(Instant::now());}}else{buffering=None;}
-played|=state=="PLAYING";let mut v=shared.view.lock().unwrap();v.media_seen=Some(Instant::now());v.player_state=Some(state.into());v.confirmed_playing=state=="PLAYING";v.state=state.to_ascii_lowercase();v.message=match state{"PLAYING"=>"Speaker reports PLAYING. Physical audibility has not been verified.","BUFFERING"=>"Google speaker is buffering the server stream.","PAUSED"=>"Google speaker reports paused.",_=>"Google speaker is idle."}.into();
+    if state=="BUFFERING"{if buffering.is_none(){buffering=Some(now());}}else{buffering=None;}
+played|=state=="PLAYING";let mut v=shared.view.lock().unwrap();v.media_seen=Some(now());v.player_state=Some(state.into());v.confirmed_playing=state=="PLAYING";v.state=state.to_ascii_lowercase();v.message=match state{"PLAYING"=>"Speaker reports PLAYING. Physical audibility has not been verified.","BUFFERING"=>"Google speaker is buffering the server stream.","PAUSED"=>"Google speaker reports paused.",_=>"Google speaker is idle."}.into();
     if state=="IDLE"{
      if entry["idleReason"]=="ERROR"{return Err("Google speaker could not decode the server stream.".into())}
      if entry["idleReason"]=="INTERRUPTED"{return Err("Another controller interrupted this speaker stream.".into())}
@@ -1319,7 +1334,7 @@ mod tests {
             snapshots: usize,
             loaded: bool,
             buffered: bool,
-            began: Instant,
+            elapsed_ms: std::rc::Rc<std::cell::Cell<u64>>,
         }
         impl Wire for Push {
             fn send(&mut self, namespace: &str, _: &str, value: Value) -> Result<(), String> {
@@ -1334,8 +1349,8 @@ mod tests {
                 Ok(())
             }
             fn receive(&mut self) -> Result<Option<(String, Value)>, String> {
-                std::thread::sleep(Duration::from_millis(1));
-                if self.began.elapsed() > Duration::from_secs(1) {
+                self.elapsed_ms.set(self.elapsed_ms.get() + 1);
+                if self.elapsed_ms.get() > 1000 {
                     return Err("fixture deadline exceeded".into());
                 }
                 if !self.buffer && self.pings >= 4 && self.events.is_empty() {
@@ -1346,6 +1361,8 @@ mod tests {
         }
         for buffer in [false, true] {
             let state = shared();
+            let elapsed_ms = std::rc::Rc::new(std::cell::Cell::new(0u64));
+            let began = Instant::now();
             let mut wire = Push {
                 events: Default::default(),
                 buffer,
@@ -1353,7 +1370,7 @@ mod tests {
                 snapshots: 0,
                 loaded: false,
                 buffered: false,
-                began: Instant::now(),
+                elapsed_ms: elapsed_ms.clone(),
             };
             let limits = Limits {
                 opening: Duration::from_millis(100),
@@ -1362,8 +1379,14 @@ mod tests {
                 buffering: Duration::from_millis(15),
                 stop: Duration::from_millis(5),
             };
-            let error = session_with_limits(&mut wire, "http://192.168.1.9/stream", &state, limits)
-                .unwrap_err();
+            let error = session_with_clock(
+                &mut wire,
+                "http://192.168.1.9/stream",
+                &state,
+                limits,
+                || began + Duration::from_millis(elapsed_ms.get()),
+            )
+            .unwrap_err();
             assert_eq!(wire.snapshots, 1);
             assert!(wire.pings >= 2);
             assert_eq!(state.view.lock().unwrap().confirmed_playing, !buffer);
@@ -1372,6 +1395,55 @@ mod tests {
                 "{error}"
             );
         }
+    }
+    #[test]
+    fn controlled_clock_still_expires_a_silent_receiver_without_status_polling() {
+        struct Silent {
+            elapsed: std::rc::Rc<std::cell::Cell<u64>>,
+            snapshots: usize,
+        }
+        impl Wire for Silent {
+            fn send(&mut self, namespace: &str, _: &str, value: Value) -> Result<(), String> {
+                if value["type"] == "GET_STATUS" {
+                    assert_eq!(namespace, RECEIVER);
+                    self.snapshots += 1;
+                    assert_eq!(self.snapshots, 1);
+                }
+                Ok(())
+            }
+            fn receive(&mut self) -> Result<Option<(String, Value)>, String> {
+                self.elapsed.set(self.elapsed.get() + 1);
+                assert!(
+                    self.elapsed.get() < 100,
+                    "Session must enforce its deadline"
+                );
+                Ok(None)
+            }
+        }
+        let elapsed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut wire = Silent {
+            elapsed: elapsed.clone(),
+            snapshots: 0,
+        };
+        let began = Instant::now();
+        let limits = Limits {
+            opening: Duration::from_millis(100),
+            silence: Duration::from_millis(10),
+            heartbeat_interval: Duration::from_millis(2),
+            buffering: Duration::from_millis(15),
+            stop: Duration::from_millis(5),
+        };
+        let error = session_with_clock(
+            &mut wire,
+            "http://192.168.1.9/stream",
+            &shared(),
+            limits,
+            || began + Duration::from_millis(elapsed.get()),
+        )
+        .unwrap_err();
+        assert!(error.contains("heartbeat timed out"), "{error}");
+        assert_eq!(elapsed.get(), 11);
+        assert_eq!(wire.snapshots, 1);
     }
     fn read_message(stream: &mut impl Read) -> (String, Value) {
         let mut header = [0; 4];

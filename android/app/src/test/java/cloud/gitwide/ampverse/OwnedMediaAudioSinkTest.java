@@ -9,7 +9,9 @@ import org.junit.Test;
 
 public final class OwnedMediaAudioSinkTest {
   static final class Output implements OwnedPcmOutput {
-    final OwnedPcmMixer bus = new OwnedPcmMixer();
+    final OwnedPcmMixer bus;
+    Output(){this(false);}
+    Output(boolean limited){bus=new OwnedPcmMixer(limited);}
     long presented;
 
     public OwnedPcmMixer mixer() {
@@ -275,5 +277,89 @@ public final class OwnedMediaAudioSinkTest {
     } catch (IllegalStateException expected) {
     }
     sink.release();
+  }
+  @Test
+  public void dspHeadroomReachesMasterBeforeFinalQuantization() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out, OwnedPcmMixer.Source.PLAYER, true);
+    float previous = AudioDsp.playerEnvelope;
+    try {
+      AudioDsp.playerEnvelope = 2f;
+      sink.configure(format(48000, 2), 0, null);
+      sink.setVolume(.25f);
+      sink.play();
+      ByteBuffer data = ByteBuffer.allocate(480 * 4).order(ByteOrder.LITTLE_ENDIAN);
+      while(data.hasRemaining())data.putShort((short)20000);
+      data.flip();
+      assertTrue(sink.handleBuffer(data, 1000000, 1));
+      short[] rendered = out.render(480, true);
+      for(short sample:rendered)assertEquals(10000,sample);
+      assertEquals(0,out.bus.clippedSamples());
+      assertEquals(1010000,sink.getCurrentPositionUs(false));
+    } finally {
+      AudioDsp.playerEnvelope = previous;
+      sink.release();
+    }
+  }
+  @Test
+  public void changingStreamGainWaitsForOldAudioAndUnknownResetsIt() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("old",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    assertTrue(sink.handleBuffer(pcm(480,2),1000000,1));
+    sink.bindStream(new StreamLoudness("new",null));
+    ByteBuffer next = pcm(480,2);
+    assertFalse(sink.handleBuffer(next,2000000,1));
+    assertEquals(0,next.position());
+    short[] old = out.render(480,true);
+    for(short sample:old)assertEquals(1995,sample);
+    assertTrue(sink.handleBuffer(next,2000000,1));
+    for(short sample:out.render(480,true))assertEquals(1000,sample);
+    assertEquals(2010000,sink.getCurrentPositionUs(false));
+    sink.release();
+  }
+
+  @Test
+  public void seekRetainsCurrentStreamGainButDropsUncommittedNextGain() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    sink.bindStream(new StreamLoudness("playing",6.0));
+    sink.configure(format(48000,2),0,null);sink.play();
+    sink.handleBuffer(pcm(480,2),1000000,1);
+    sink.bindStream(new StreamLoudness("not-started",-6.0));sink.flush();
+    sink.handleBuffer(pcm(480,2),5000000,1);
+    for(short sample:out.render(480,true))assertEquals(1995,sample);
+    sink.release();
+  }
+  @Test public void normalizedLimitedSinkKeepsClockTailAndEndOfStream() throws Exception {
+    Output out=new Output(true);
+    OwnedMediaAudioSink sink=new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.PLAYER,false);
+    try {
+      sink.bindStream(new StreamLoudness("boosted",9.0));sink.configure(format(48000,2),0,null);sink.play();
+      ByteBuffer input=ByteBuffer.allocate(720*4).order(ByteOrder.LITTLE_ENDIAN);
+      while(input.hasRemaining())input.putShort((short)20000);input.flip();
+      assertTrue(sink.handleBuffer(input,1000000,1));short[] first=out.render(480,true);
+      for(short sample:first)assertTrue(Math.abs((int)sample)<=27572);
+      assertEquals(1010000,sink.getCurrentPositionUs(false));assertTrue(sink.hasPendingData());
+      sink.playToEndOfStream();short[] tail=out.render(240,true);for(short sample:tail)assertTrue(sample>0);
+      assertEquals(1015000,sink.getCurrentPositionUs(true));assertTrue(sink.isEnded());
+      assertTrue(out.bus.limitedFrames()>0);
+    } finally {sink.release();}
+  }
+  @Test public void pausedScratchCanOnlyCaptureThePreparedSongsOwnSnapshot() throws Exception {
+    Output out=new Output();out.bus.owner(OwnedPcmMixer.Owner.DJ);OwnedMediaAudioSink sink=new OwnedMediaAudioSink(out,OwnedPcmMixer.Source.DECK_A,false);
+    try{
+      sink.bindStream(new StreamLoudness("period-one","song-one",6.0));sink.configure(format(48000,2),0,null);
+      assertEquals(6,out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-one").gainDb,0);
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two"));
+      assertNull(out.bus.sourceLoudness(OwnedPcmMixer.Source.DECK_A));
+      sink.play();sink.handleBuffer(pcm(480,2),1000000,1);
+      sink.bindStream(new StreamLoudness("period-two","song-two",-3.0));
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two"));
+      out.render(480,true);assertTrue(sink.handleBuffer(pcm(480,2),2000000,1));
+      assertNull(out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-one"));
+      assertEquals(-3,out.bus.preparedLoudness(OwnedPcmMixer.Source.DECK_A,"song-two").gainDb,0);
+    }finally{sink.release();}
   }
 }

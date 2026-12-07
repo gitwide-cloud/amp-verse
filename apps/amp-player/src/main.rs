@@ -70,6 +70,7 @@ mod library_commit_publisher;
 mod library_events;
 mod library_remote;
 mod library_remote_player;
+mod loudness_settings;
 mod playback_owner;
 mod player_sequence;
 mod playlist_sync;

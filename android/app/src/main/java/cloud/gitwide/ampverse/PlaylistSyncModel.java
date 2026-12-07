@@ -3,7 +3,7 @@ package cloud.gitwide.ampverse;
 import java.util.*;
 import org.json.*;
 
-/** Playlist-only durable state machine. No Android, media, analysis, or network ownership. */
+/** Durable playlist and library settings state. No Android, playback, analysis, or network ownership. */
 final class PlaylistSyncModel {
     static String trackKey(String path)throws JSONException {try{byte[] d=java.security.MessageDigest.getInstance("SHA-256").digest(path.getBytes(java.nio.charset.StandardCharsets.UTF_8));return String.format(java.util.Locale.ROOT,"song_%064x",new java.math.BigInteger(1,d));}catch(java.security.GeneralSecurityException e){throw new JSONException("SHA256 unavailable");}}
     static JSONObject copy(JSONObject value)throws JSONException{return new JSONObject(value.toString());}
@@ -20,6 +20,7 @@ final class PlaylistSyncModel {
     }
     static void pull(JSONObject state,JSONObject snapshot)throws JSONException {
         authority(state,snapshot);if(snapshot.getInt("protocol")!=1)throw new JSONException("Unsupported playlist sync protocol");
+        double playbackTarget=LoudnessTarget.envelope(snapshot);
         JSONArray docs=snapshot.getJSONArray("documents");if(docs.length()>1000)throw new JSONException("Too many server playlists");
         JSONObject entries=state.getJSONObject("documents");
         int containerVersion=snapshot.optInt("smart_document_version",1);
@@ -49,6 +50,7 @@ final class PlaylistSyncModel {
                 entry.remove("blocked");entry.remove("blocked_message");
             }
         }
+        state.put("playback",new JSONObject().put("version",1).put("target_lufs",playbackTarget));
         state.put("smart_revision",snapshot.opt("smart_revision")).put("snapshot_token",snapshot.optString("snapshot_token"));
     }
     static String deliveryStatus(JSONObject state)throws JSONException {

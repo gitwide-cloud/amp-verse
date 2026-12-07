@@ -81,7 +81,7 @@ public class PlaylistSyncModelTest {
     JSONObject ack(JSONObject op,int revision)throws Exception{return new JSONObject().put("server_id","server").put("library_id","library").put("operation_id",op.getString("operation_id")).put("status","applied").put("canonical",new JSONObject().put("document_id",op.getString("document_id")).put("kind",op.getString("kind")).put("document_version",op.getInt("document_version")).put("revision",new JSONObject().put("revision",revision).put("library_id","library")).put("document",PlaylistSyncModel.copy(op.getJSONObject("document"))));}
     @Test public void pullPreservesDuplicatesAndUnresolvedMappingWithoutTouchingMedia()throws Exception{
         JSONObject s=state(),remote=normal("Server",1);PlaylistSyncModel.pull(s,snapshot(remote));JSONObject view=PlaylistSyncModel.visible(s.getJSONObject("documents").getJSONObject("normal_stable"));
-        assertEquals(3,PlaylistSyncModel.orderedReferences(view).length());JSONObject mappings=new JSONObject().put(PlaylistSyncModel.trackKey("a.mp3"),"local-content-id");assertEquals(Arrays.asList("local-content-id","local-content-id"),PlaylistSyncModel.mappedNormal(view,mappings));assertEquals(3,remote.getJSONObject("document").getJSONArray("tracks").length());assertFalse(s.has("playback"));assertFalse(s.has("preparation"));
+        assertEquals(3,PlaylistSyncModel.orderedReferences(view).length());JSONObject mappings=new JSONObject().put(PlaylistSyncModel.trackKey("a.mp3"),"local-content-id");assertEquals(Arrays.asList("local-content-id","local-content-id"),PlaylistSyncModel.mappedNormal(view,mappings));assertEquals(3,remote.getJSONObject("document").getJSONArray("tracks").length());assertEquals(-14,LoudnessTarget.config(s.getJSONObject("playback")),0);assertFalse(s.has("playing"));assertFalse(s.has("preparation"));
     }
     @Test public void openDraftKeepsCapturedBaselineAndPollingDoesNotOverwriteSavedDesired()throws Exception{
         JSONObject s=state();PlaylistSyncModel.pull(s,snapshot(normal("Old",1)));JSONObject draft=PlaylistSyncModel.visible(s.getJSONObject("documents").getJSONObject("normal_stable"));
@@ -173,5 +173,13 @@ public class PlaylistSyncModelTest {
     @Test public void newNormalAndSmartDocumentsUseExplicitCreateAndContainerBaseline()throws Exception {
         JSONObject s=state();JSONObject normal=normal("New",0).put("document_id","normal_new").put("revision",JSONObject.NULL).put("new_document",true);PlaylistSyncModel.save(s,normal,normal.getJSONObject("document"));JSONObject create=PlaylistSyncModel.next(s);assertEquals("create",create.getString("action"));assertTrue(create.isNull("base_revision"));
         JSONObject smartState=state(),smart=normal("Smart",4).put("document_id","smart_new").put("kind","smart").put("document_version",2).put("new_document",true);PlaylistSyncModel.save(smartState,smart,smart.getJSONObject("document"));JSONObject smartCreate=PlaylistSyncModel.next(smartState);assertEquals("create",smartCreate.getString("action"));assertEquals(4,smartCreate.getJSONObject("base_revision").getInt("revision"));assertEquals(2,smartCreate.getInt("document_version"));
+    }
+    @Test public void libraryTargetSurvivesSyncStateRestartWithoutChangingPlaylistReferences()throws Exception {
+        JSONObject state=state(),doc=normal("Music",1),snapshot=snapshot(doc).put("playback",new JSONObject().put("version",1).put("target_lufs",-16));
+        String original=doc.toString();PlaylistSyncModel.pull(state,snapshot);
+        JSONObject restarted=new JSONObject(state.toString());assertEquals(-16,LoudnessTarget.envelope(restarted),0);
+        assertEquals(original,restarted.getJSONObject("documents").getJSONObject("normal_stable").getJSONObject("baseline").toString());
+        String before=state.toString();snapshot.put("playback",new JSONObject().put("version",1).put("target_lufs",-2));
+        assertThrows(JSONException.class,()->PlaylistSyncModel.pull(state,snapshot));assertEquals(before,state.toString());
     }
 }

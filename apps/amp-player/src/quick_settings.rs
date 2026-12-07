@@ -62,6 +62,8 @@ impl Player {
                     "Remote & passwords" => self.remote_access_controls(ui),
                     "DJ / Auto Mix" => {
                         ui.heading("DJ / Auto Mix");
+                        loudness_settings::show(ui, &self.root);
+                        ui.separator();
                         let mut enabled = self.run.auto;
                         if ui.checkbox(&mut enabled, "Auto Mix").changed()
                             && let Err(error) =
@@ -118,6 +120,8 @@ impl Player {
                     }
                     _ => {
                         ui.heading("Player");
+                        loudness_settings::show(ui, &self.root);
+                        ui.separator();
                         if ui.button("Open Player and audio controls…").clicked() {
                             self.workspace.pane = 0;
                             open_page(ctx);

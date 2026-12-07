@@ -18,9 +18,59 @@ pub(super) fn routes() -> Router<Arc<Cast>> {
     Router::new()
         .route("/api/player/audio", get(audio))
         .route("/api/player/metadata", get(metadata))
+        .route(
+            "/api/library/playback",
+            get(playback_settings).post(save_playback_settings),
+        )
         .route("/api/player/playlist", get(playlist))
         .route("/api/player/play", post(play))
         .route("/api/player/queue", post(queue))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaybackEdit {
+    library_id: String,
+    expected: amp_core::loudness::settings::Settings,
+    next: amp_core::loudness::settings::Settings,
+}
+async fn playback_settings(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
+    if !allowed(&cast, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let id = cast.library_id.clone();
+    match tokio::task::spawn_blocking(move || {
+        super::playlist_sync::verify_library(&cast)?;
+        amp_core::loudness::settings::load(&cast.root)
+    })
+    .await
+    {
+        Ok(Ok(settings)) => Json(json!({"library_id":id,"playback":settings})).into_response(),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+async fn save_playback_settings(
+    State(cast): State<Arc<Cast>>,
+    headers: HeaderMap,
+    Json(edit): Json<PlaybackEdit>,
+) -> Response {
+    if !allowed(&cast, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if cast.library_id.as_deref() != Some(edit.library_id.as_str()) {
+        return error(StatusCode::CONFLICT, "Selected library changed");
+    }
+    let id = cast.library_id.clone();
+    match tokio::task::spawn_blocking(move || {
+        super::playlist_sync::verify_library(&cast)?;
+        amp_core::loudness::settings::save(&cast.root, edit.expected, edit.next)
+    })
+    .await
+    {
+        Ok(Ok(settings)) => Json(json!({"library_id":id,"playback":settings})).into_response(),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 // Library downloads use stable paths and private authorization, never a live station.
 async fn metadata(
@@ -128,6 +178,8 @@ async fn audio(
 struct PlaylistRef {
     library_id: String,
     playlist_id: String,
+    #[serde(default)]
+    preparation: Option<String>,
 }
 async fn playlist(
     State(cast): State<Arc<Cast>>,
@@ -137,6 +189,17 @@ async fn playlist(
     if !allowed(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if reference
+        .preparation
+        .as_deref()
+        .is_some_and(|value| value != "playback_v2")
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Unsupported streamed preparation format",
+        );
+    }
+    let detailed = reference.preparation.is_some();
     let request = Play {
         library_id: reference.library_id,
         playlist_id: Some(reference.playlist_id.clone()),
@@ -148,17 +211,31 @@ async fn playlist(
         Ok(value) => value,
         Err(error) => return error.into_response(),
     };
-    let tracks: Vec<_> = selected["tracks"]
+    let mut response_bytes = 4096usize;
+    let tracks: Result<Vec<_>, String> = selected["tracks"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| cast.tracks.get(v.as_u64()? as usize))
-        .map(|t| json!({"path":portable_path(&t.path),"title":t.title,"preparation":{
-            "cue_in":t.preparation.cue_in,"cue_out":t.preparation.cue_out,"bpm":t.preparation.bpm,
-            "beat_offset":t.preparation.beat_offset,"key":t.preparation.key,"harmonic_key":t.preparation.harmonic_key
-        }}))
+        .map(|t| {
+            let track = stream_track(t, detailed)?;
+            let size = serde_json::to_vec(&track).map_err(|e| e.to_string())?.len();
+            response_bytes = response_bytes
+                .checked_add(size + 1)
+                .ok_or("Playlist metadata size overflow")?;
+            if response_bytes > 16 * 1024 * 1024 {
+                return Err(
+                    "Playlist exceeds streaming metadata limit. Choose a smaller playlist".into(),
+                );
+            }
+            Ok(track)
+        })
         .collect();
-    let value = json!({"library_id":cast.library_id,"playlist_id":reference.playlist_id,"kind":selected["kind"],"selection_mode":if selected["kind"]=="smart" {"eligible_snapshot"} else {"ordered"},"unavailable":selected["unavailable"].as_u64().unwrap_or(0),"tracks":tracks});
+    let tracks = match tracks {
+        Ok(tracks) => tracks,
+        Err(message) => return error(StatusCode::PAYLOAD_TOO_LARGE, &message),
+    };
+    let value = json!({"library_id":cast.library_id,"playlist_id":reference.playlist_id,"kind":selected["kind"],"preparation_format":if detailed {"playback_v2"} else {"basic_v1"},"selection_mode":if selected["kind"]=="smart" {"eligible_snapshot"} else {"ordered"},"unavailable":selected["unavailable"].as_u64().unwrap_or(0),"tracks":tracks});
     if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > 16 * 1024 * 1024) {
         return error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -166,6 +243,60 @@ async fn playlist(
         );
     }
     Json(value).into_response()
+}
+fn stream_track(track: &amp_core::Track, detailed: bool) -> Result<Value, String> {
+    let p = &track.preparation;
+    let mut preparation = json!({"cue_in":p.cue_in,"cue_out":p.cue_out,"bpm":p.bpm,
+        "beat_offset":p.beat_offset,"key":p.key,"harmonic_key":p.harmonic_key});
+    if detailed {
+        preparation["analysis"] = serde_json::to_value(&p.analysis).map_err(|e| e.to_string())?;
+        preparation["cues"] = serde_json::to_value(&p.cues).map_err(|e| e.to_string())?;
+        preparation["manual_cues"] =
+            serde_json::to_value(&p.manual_cues).map_err(|e| e.to_string())?;
+        preparation["manual_override"] = json!(p.manual_override);
+        preparation["source_sha256"] = json!(p.source_sha256);
+        for field in [
+            "loudness",
+            "mix_loudness",
+            "energy",
+            "perceptual_energy",
+            "energy_profile",
+            "energy_profile_method",
+            "rhythm_quality",
+            "section_activity",
+            "auto_mix_sections",
+            "vocal_profile",
+            "beat_grid",
+            "key_timeline",
+            "downbeats",
+            "meter",
+            "media_kind",
+            "media_kind_detected",
+            "content_advisory",
+            "genre",
+            "artist",
+            "album",
+            "regions",
+            "cue_in_source",
+            "cue_out_source",
+            "mix_out",
+            "playback_rate",
+        ] {
+            if let Some(value) = p.extensions.get(field) {
+                preparation[field] = value.clone();
+            }
+        }
+        if serde_json::to_vec(&preparation)
+            .map_err(|e| e.to_string())?
+            .len()
+            > 65536
+        {
+            return Err(
+                "Song preparation exceeds streaming limit. Review the song's preparation".into(),
+            );
+        }
+    }
+    Ok(json!({"path":portable_path(&track.path),"title":track.title,"preparation":preparation}))
 }
 pub(super) fn portable_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -1251,5 +1382,99 @@ mod tests {
         assert_eq!(value["sha256"].as_str().unwrap().len(), 64);
         assert!(!cast.station.lock().await.running);
         assert!(!cast.sharing.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    #[test]
+    fn streamed_v2_carries_loudness_sections_and_manual_cues_without_changing_v1() {
+        let mut track = amp_core::Track {
+            path: "song.mp3".into(),
+            title: "Song".into(),
+            preparation: Default::default(),
+        };
+        track
+            .preparation
+            .manual_cues
+            .push(amp_core::preparation::Cue {
+                id: "hook".into(),
+                label: "Hook".into(),
+                seconds: 32.,
+                kind: "hot".into(),
+                number: Some(1),
+                extensions: Default::default(),
+            });
+        track.preparation.extensions.insert(
+            "loudness".into(),
+            json!({"integrated_lufs":-18.,"true_peak_dbtp":-0.1,"lra_lu":8.}),
+        );
+        track.preparation.extensions.insert(
+            "energy_profile".into(),
+            json!({"version":2,"sections":[{"start":0.,"end":16.,"energy":0.8}]}),
+        );
+        track
+            .preparation
+            .extensions
+            .insert("private_worker_path".into(), json!("/private/worker"));
+        let before = track.preparation.clone();
+        let full = stream_track(&track, true).unwrap();
+        let legacy = stream_track(&track, false).unwrap();
+        assert_eq!(full["preparation"]["loudness"]["integrated_lufs"], -18.);
+        assert_eq!(
+            full["preparation"]["energy_profile"],
+            before.extensions["energy_profile"]
+        );
+        assert_eq!(full["preparation"]["manual_cues"][0]["id"], "hook");
+        assert!(full["preparation"].get("mix_loudness").is_none());
+        assert!(full["preparation"].get("private_worker_path").is_none());
+        assert!(legacy["preparation"].get("loudness").is_none());
+        assert_eq!(legacy["preparation"].as_object().unwrap().len(), 6);
+        assert_eq!(track.preparation, before);
+        track
+            .preparation
+            .extensions
+            .insert("energy_profile".into(), json!({"large":"x".repeat(65536)}));
+        assert!(stream_track(&track, true).is_err());
+    }
+    #[tokio::test]
+    async fn playback_target_requires_authority_and_preserves_concurrent_edits() {
+        use amp_core::loudness::settings::{self, Settings};
+        let root = tempfile::tempdir().unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            Some("secret".into()),
+        );
+        let id = cast.library_id.clone().unwrap();
+        let app = super::routes().with_state(cast.clone());
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/library/playback")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert!(!root.path().join("ampdj/playback.json").exists());
+        let next = Settings {
+            target_lufs: -16.,
+            ..Default::default()
+        };
+        let response = request(
+            &app,
+            "/api/library/playback",
+            json!({"library_id":id,"expected":Settings::default(),"next":next}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(settings::load(root.path()).unwrap(), next);
+        let before = std::fs::read(root.path().join("ampdj/playback.json")).unwrap();
+        let stale=request(&app,"/api/library/playback",json!({"library_id":id,"expected":Settings::default(),"next":Settings{target_lufs:-18.,..next}})).await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            std::fs::read(root.path().join("ampdj/playback.json")).unwrap(),
+            before
+        );
+        assert!(!cast.station.lock().await.running);
     }
 }
