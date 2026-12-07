@@ -42,3 +42,14 @@ with the platter (while keeping readable minimums and width bounds); a new
 800x700 regression requires at least64points of visible fader travel and a
 fully visible cue bank. New qualification/captures are required after this
 visual correction. Small/scaled cards still scroll to full platter/details.
+
+Balanced sourceb8664c7 passed Linux qualification and Android beta;132new
+captures at Build/deck-pad-budget-balanced-ui were verified.1440p exposes
+pitch clipping inside track-info's separate platter-height viewport. Remove
+that viewport: details take their natural height before the remaining fader
+budget is calculated; the enclosing deck scroll preserves short-card access.
+A loaded metadata/energy regression covers800x600/700. Initial regression
+sourceee089dd failed UTF-8 parsing before running, so is not a red-test claim;
+its single invalid tooltip byte and formatting were corrected before rerun.
+Fresh independent Spec/Standards reviews found no blocking geometry/ownership
+issue; their tooltip observation was resolved. New CI/captures still required.
