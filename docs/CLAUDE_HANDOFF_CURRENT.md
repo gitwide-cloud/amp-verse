@@ -99,12 +99,15 @@ Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules
 - **Task 0:** postponed until Task 32 shared Library has merged, to avoid conflicting file moves. Do not start it merely because Task 6 is done.
 - **Task 31:** Engine Codex rebases current engine work onto permanent song IDs as soon as that merge is observed. Record its merge SHA here when available.
 - **RC publisher:** Engine Codex alone. No agreement or approval step. The next small test RC takes everything on main at its cut; Library Codex only merges ready work and records notes here.
-- **Next RC:** RC37 source base8e04ca47b07c3f01ababd7665ae8c7e81d6306d6, branch `release/rc37`, Android81. Under qualification; not yet published. Current post-RC36 main includes PR60 Android shared audio, PR61 Android bulk content marking and PR62 beat-grid evaluation tooling. Include any further main merges at the actual RC37 cut and record that cut and final contents here.
-- **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
-- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. Remaining: Rust frontend/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
-- **Library progress:** Library Codex to record active task, branch/PR, latest main merge and compatibility changes in this section. No `library/...` PR was visible at the engine lane's initial check; this is an observation, not a claim that work has not begun.
+- **Next RC:** RC37 recut from main`e6a943d5199e447fcfb512a44395dc6d8dcb80d3`, branch`release/rc37`, Android81. Includes PR60/61 Android loudness/content fixes, PR62/63/67 developer beat tooling/proofs, PR64 coordination, PR68 notification lifetime repair and PR69 dynamic DJ/Lab faders and sizing/hover help. Under fresh qualification, not published. The failed first cut891c43a remains preserved and must not be signed or reused as the current APK. Later main merges go into the following cut; no agreement step.
 
-Release log: RC36 published before the parallel-library split; RC37 release source is being qualified from the base above (all main at cut), including PR60/61 Android fixes, PR62/63 developer engine proofs and PR64 coordination. Append the final versioned source and publication record after delivery. Later main merges go into the following RC.
+- **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
+- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. PR67 independent Rust frontend passed synthetic parity; remaining: production decode/resample/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
+- **Library progress:** Task31 PR66 `library/permanent-song-ids` remains open/unmerged at the latest engine-lane check. No Library runtime migration is claimed. Library Codex owns its implementation and merge; engine work rebases when that merge is observed.
+
+
+Release log: RC36 published before the parallel-library split. RC37 recut now includes all main through e6a943d plus version/qualification notes; final candidate SHA, checks and publication record follow after delivery. RC35/RC36 assets remain immutable.
+
 
 ## Published checkpoint — 2026-12-07
 
