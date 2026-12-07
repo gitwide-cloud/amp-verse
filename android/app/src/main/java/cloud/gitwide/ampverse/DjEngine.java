@@ -61,7 +61,6 @@ final class DjEngine {
     int fadeSeconds=3;
     private int mixOutgoing;
     private boolean mixing,closed;
-    private static final java.util.concurrent.ExecutorService CONTENT_REVIEWS=new java.util.concurrent.ThreadPoolExecutor(0,1,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>());
     private java.util.concurrent.Future<?> contentWork;
     private boolean contentSaving,contentNeedsCheck;
     private final ContentReviewProtocol.SavedReview[] pendingContent=new ContentReviewProtocol.SavedReview[4];
@@ -83,7 +82,7 @@ final class DjEngine {
     void markContent(ContentMark mark,String next){
         if(closed||contentSaving||mark.owner!=this||!mark.item.equals(decks[mark.deck].getCurrentMediaItem())){message="The selected song changed. Open Mark content again.";return;}
         contentSaving=true;message="Saving content marking "+mark.request.destination()+"…";
-        try{contentWork=CONTENT_REVIEWS.submit(()->{
+        try{contentWork=ContentReviewProtocol.submit(()->{
             try{ContentReviewProtocol.SavedReview saved=mark.request.save(next);handler.post(()->{if(closed)return;contentSaving=false;applyContent(saved);});}
             catch(Exception error){handler.post(()->{if(closed)return;contentSaving=false;message="Content marking not confirmed: "+error.getMessage();PlaybackService.phoneStateChanged();});}
         });}catch(java.util.concurrent.RejectedExecutionException busy){contentSaving=false;message="Another content marking is still waiting for its server. Try again when it finishes.";}
@@ -91,7 +90,7 @@ final class DjEngine {
     private void updateContent(List<MediaItem> items,ContentReviewProtocol.SavedReview saved)throws Exception{
         for(int i=0;i<items.size();i++){MediaItem changed=saved.adopt(items.get(i));if(changed!=null)items.set(i,changed);}
     }
-    private void applyContent(ContentReviewProtocol.SavedReview saved){
+    void applyContent(ContentReviewProtocol.SavedReview saved){
         try{
             for(int deck=0;deck<decks.length;deck++){
                 if(saved.adopt(decks[deck].getCurrentMediaItem())!=null){pendingContent[deck]=saved;adoptPendingContent(deck);}

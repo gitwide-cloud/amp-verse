@@ -118,7 +118,7 @@ public class DjLoadPadsDeviceTest {
                 for(String field:new String[]{"mixing","reportAutomatic"}){java.lang.reflect.Field f=DjEngine.class.getDeclaredField(field);f.setAccessible(true);f.setBoolean(e,true);}
                 java.lang.reflect.Field from=DjEngine.class.getDeclaredField("mixOutgoing");from.setAccessible(true);from.setInt(e,0);e.auto=true;
                 java.lang.reflect.Method apply=DjEngine.class.getDeclaredMethod("applyContent",ContentReviewProtocol.SavedReview.class);apply.setAccessible(true);apply.invoke(e,saved);
-                assertFalse(e.auto);assertFalse("A saved marking plus metadata failure must cancel the automatic crossfade",e.mixing());assertEquals(0,e.fader,0);assertEquals(outgoing,e.decks[0].getCurrentMediaItem());assertFalse(e.active(1));assertTrue(e.message,e.message.startsWith("Saved on the server; phone metadata could not refresh"));
+                assertFalse(e.auto);assertFalse("A saved marking plus metadata failure must cancel the automatic crossfade",e.mixing());assertEquals(0,e.fader,0);assertEquals(outgoing,e.decks[0].getCurrentMediaItem());assertFalse(e.active(1));assertTrue(e.message,e.message.startsWith("Content marking saved; phone metadata could not refresh"));
                 java.lang.reflect.Method allowed=DjEngine.class.getDeclaredMethod("contentAllowed",MediaItem.class);allowed.setAccessible(true);assertFalse("Pending receipt must still reject incoming Explicit",(Boolean)allowed.invoke(e,original));
             }finally{e.pauseAll();e.queue(Collections.emptyList(),new org.json.JSONObject());e.decks[0].stop();e.decks[1].stop();e.decks[0].clearMediaItems();e.decks[1].clearMediaItems();e.setFader(.5f);}
         }catch(Exception error){throw new AssertionError(error);}});
