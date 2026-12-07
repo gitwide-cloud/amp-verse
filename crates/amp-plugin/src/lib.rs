@@ -265,9 +265,20 @@ pub struct Reply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
-    LabOpen { path: String },
-    LibraryAddReference { path: String },
-    LibraryAddReferences { paths: Vec<String> },
+    LabOpen {
+        path: String,
+    },
+    LibraryAddReference {
+        path: String,
+    },
+    LibraryAddReferences {
+        paths: Vec<String>,
+    },
+    /// Opens the host destination chooser; does not write a playlist by itself.
+    LibraryPlaylistImport {
+        paths: Vec<String>,
+        name: String,
+    },
     PlayerPlay,
     PlayerPause,
     PlayerStop,
@@ -277,9 +288,9 @@ impl Call {
     pub fn capability(&self) -> Capability {
         match self {
             Self::LabOpen { .. } => Capability::LabOpen,
-            Self::LibraryAddReference { .. } | Self::LibraryAddReferences { .. } => {
-                Capability::LibraryAddReference
-            }
+            Self::LibraryAddReference { .. }
+            | Self::LibraryAddReferences { .. }
+            | Self::LibraryPlaylistImport { .. } => Capability::LibraryAddReference,
             _ => Capability::PlayerControl,
         }
     }
@@ -299,7 +310,8 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
         return Err("Module requested an ungranted capability".into());
     }
     for call in &reply.calls {
-        if let Call::LibraryAddReferences { paths } = call
+        if let Call::LibraryAddReferences { paths } | Call::LibraryPlaylistImport { paths, .. } =
+            call
             && (paths.is_empty()
                 || paths.len() > 1000
                 || paths.iter().any(|p| p.is_empty() || p.len() > 16384)
@@ -308,11 +320,41 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
             return Err("Invalid batch of audio references".into());
         }
     }
+    if reply
+        .calls
+        .iter()
+        .any(|c| matches!(c, Call::LibraryPlaylistImport { name, .. } if name.len()>1000))
+    {
+        return Err("Playlist name is too long".into());
+    }
     validate_tree(&reply.tree)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playlist_import_requires_reference_grant_and_bounded_paths() {
+        let mut reply = Reply {
+            request_id: 1,
+            tree: serde_json::from_value(
+                serde_json::json!({"kind":"label","id":"test","text":"Ready"}),
+            )
+            .unwrap(),
+            state: serde_json::json!({}),
+            calls: vec![Call::LibraryPlaylistImport {
+                paths: vec!["song.mp3".into()],
+                name: "Downloaded playlist".into(),
+            }],
+        };
+        assert!(validate_reply(&reply, 1, &[]).is_err());
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_ok());
+        reply.calls = vec![Call::LibraryPlaylistImport {
+            paths: vec![],
+            name: "Test".into(),
+        }];
+        assert!(validate_reply(&reply, 1, &[Capability::LibraryAddReference]).is_err());
+    }
+
     fn manifest() -> Value {
         serde_json::json!({"id":"amp-community-tuner","name":"Tuner","version":"0.1.0","publisher":{"name":"Community"},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Tuner","icon":"tuner","order":60},"capabilities":[],"runtime":{"type":"process","exec":"bin/tuner","args":[]},"state_schema":1})
     }

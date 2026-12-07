@@ -776,11 +776,15 @@ impl Manager {
     }
 
     fn context_for(&self, p: &Installed) -> Value {
-        if p.grants.contains(&Capability::LibraryRead) {
+        let mut context = if p.grants.contains(&Capability::LibraryRead) {
             self.context.clone()
         } else {
             json!({})
+        };
+        if p.grants.contains(&Capability::LibraryAddReference) {
+            context["playlist_import"] = json!(true);
         }
+        context
     }
     fn submit(&mut self, message: HostMessage) {
         self.render_pending = matches!(&message, HostMessage::Render { .. });

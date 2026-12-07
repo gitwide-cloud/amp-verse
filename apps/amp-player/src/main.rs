@@ -3769,6 +3769,7 @@ impl Player {
         };
     }
     fn complete_download_import(&mut self, ui: &mut egui::Ui) {
+        if let Some(message)=self.addons.plugins.imports.show_playlist_chooser(ui.ctx()) { self.addons.plugins.status=message; }
         let Some(result) = self.addons.plugins.imports.take() else {
             return;
         };
@@ -3818,8 +3819,13 @@ impl Player {
                 String::new()
             }
         );
+        if let Some(saved)=&prepared.playlist {
+            self.addons.plugins.status=format!("Playlist ‘{}’: {} songs added · {} total. Files kept in place.",saved.name,saved.added,saved.total);
+            self.dj_browser.playlists.retain(|(path,_)|path!=&saved.path);
+            if let Some(list)=&prepared.playlist_record {self.dj_browser.playlists.push((saved.path.clone(),list.clone()));}
+        }
         self.status = self.addons.plugins.status.clone();
-        self.library_page = 0;
+        self.library_page = if prepared.playlist.is_some(){2}else{0};
         if self.addons.plugins.active() {
             self.activate(ui, Some(skin::Module::Library));
         }
@@ -3845,6 +3851,16 @@ impl Player {
                     }
                     amp_plugin::Call::LibraryAddReference { path } => {
                         self.add_download_references(ui, std::slice::from_ref(path));
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistImport { paths, name } => {
+                        self.addons.plugins.status = match self.addons.plugins.imports.offer_playlist(
+                            self.root.clone(), paths.iter().map(PathBuf::from).collect(),
+                            name.clone(), ui.ctx().clone(),
+                        ) {
+                            Ok(()) => "Choose a new or existing playlist.".into(),
+                            Err(error) => error,
+                        };
                         continue;
                     }
                     amp_plugin::Call::LibraryAddReferences { paths } => {
@@ -3873,7 +3889,8 @@ impl Player {
                     amp_plugin::Call::PlayerNext => self.next(),
                     amp_plugin::Call::LabOpen { .. }
                     | amp_plugin::Call::LibraryAddReference { .. }
-                    | amp_plugin::Call::LibraryAddReferences { .. } => {}
+                    | amp_plugin::Call::LibraryAddReferences { .. }
+                    | amp_plugin::Call::LibraryPlaylistImport { .. } => {}
                 }
             }
             self.activate(ui, action);
