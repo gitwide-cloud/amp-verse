@@ -3965,6 +3965,7 @@ impl eframe::App for Player {
         let _ = onnx_stem_worker::shutdown();
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.addons.poll_updates(ctx);
         self.reports.attach(ctx);
         self.apply_advisory_review(ctx);
         if !cfg!(test) {

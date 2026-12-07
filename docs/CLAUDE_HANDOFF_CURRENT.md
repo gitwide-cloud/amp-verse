@@ -2,16 +2,31 @@
 
 ## Resume here
 
-RC35 is frozen. Continue source-only draft PRs; do not release, merge or
-install without owner approval. Do not change household music, tags, cues,
-playlists or settings. The dirty main Source checkout is separate maintenance
-work: leave it untouched. Source/build artifacts belong on the NAS.
+Owner rules changed on December6: merge finished increments and publish
+beta/test prereleases through the updater without another approval stop.
+Run checks and disclose non-critical failures; never claim an unrun check.
+Keep one PR per task and mark finished work ready. RC35's published assets
+stay intact; prepare RC36. Protect original music, tags, cues and playlists
+outside the tested features. Do not take over busy computer/phone screens.
+The dirty main Source checkout remains separate maintenance work: do not
+overwrite it. Source/build artifacts belong on the NAS.
 
 Use docs/AMP_VERSE_IMPROVEMENT_QUEUE.md as the canonical queue. Complete the
-remaining Task24/25 qualification and Task26/28 existing-data UI work before
+Task42 add-on button/update behavior first forRC36, then remaining Task24/25
+qualification and Task26/28 existing-data UI work before
 advancing its order. Skip unavailable physical/listening/model annotation
 checks while doing independent code work; never claim those checks passed.
 
+## Task 42 active checkpoint
+
+Built-in desktop cards now expose separate card/update/details actions and queue shared-core updates once. Optional installs complete before the core restart; failed optional installs pause the restart with explicit retry or core-only continuation. Core installer ownership remains busy after helper launch. Android Update all persists across recreation and repeated clicks without resetting a pending installer. Existing download/checksum/install algorithms remain in use.
+
+Verification: Android main/module/instrumentation sources compile with UTF-8; Rust check passed before the final queue/status refinements. Final Rust manager tests are running; do not claim them passed. New interaction/recreation tests still need emulator execution. Third-party downloader update integration and its API-2 host dependency remain unfinished, so Task 42 is not complete or release-qualified. No release, household install or original music change was made.
+### Task 42 third-party continuation
+
+Added host-owned Windows x64 AMP Downloader release lookup and card update/details/confirmation UI, bounded download progress, exact-tag unique assets, strict SHA-256 receipt and package identity/publisher checks. Existing package validation and permission review remain authoritative; API-2 host integration from PR55 is still needed for current Downloader packages. Changed permissions require review. Registry adoption compares the captured installation under its lock so removal/newer installs/grant changes cannot be overwritten. Completion runs from application logic; verified bytes stay in pending review after installation failure. Original files untouched.
+
+CI f4104af: Windows desktop 625 passed, 1 layout test failed (4px overflow); Android workflows stopped on AppCompatCustomView lint for Task26 fader. Both corrected in the continuation. Android sources compile with UTF-8 after AppCompat fix. Initial third-party Rust check passed; final ownership refinement check pending. Local Rust test execution failed before running tests: Windows error193 launching rustc/cargo-fmt; use CI for execution, do not count compilation as test success. New source tests cover duplicate/cross-tag assets, missing checksums and already-installed versions; emulator and real updater acceptance remain pending. No RC36 published.
 ## Current drafts and evidence
 
 - Task24: PR47, fix/shared-loudness, worktree shared-loudness, source48c367b.
@@ -109,3 +124,5 @@ mix/edit distinctions. Task31 permanent IDs are still a prerequisite.
 Task26 source0b3c12e passed Windows full build and Linux workspace, Clippy, audio, receiver and update checks in run47650583800. Linux loaded capture failed because the runner had no audio device. Source0645803 supplies a test-only clocked Pulse device and96DPI Xvfb;251b58a merges current Task25 docs. This is a test-environment correction, no production fallback or skipped screenshot. Loaded screenshots remain unqualified until the new run completes.
 
 Task25 source8caa4f5 passed68 Android interactions. Local/offline review and durable coordinated owners remain open. Downloader hostPR55 must adapt LibraryImportActivity to the captured snapshot API when integrated; do not restore the blind write overload.
+
+Integration note: PR55 committed1208ab3 now includes its own online add-on catalog and retained-package install path, beyond the earlier API-2 work. A merge exposed overlapping third_party UI and package borrowing plus CatalogStore changes; aborted cleanly. Reconcile into one catalog/update UI before release, retaining Task42 card actions/background completion/atomic expected-owner checks and both CatalogStore CAS + LibraryNames notifications. Do not overwrite the other chat's active worktree. aa20ae0 regression added for removed/replaced/grant-changed installed ownership. Latest CI47717207773 desktop and47717207860 Android running; no claim of pass.
