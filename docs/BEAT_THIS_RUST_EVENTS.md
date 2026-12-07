@@ -2,8 +2,8 @@
 
 This continues the isolated developer proof after PR67’s Rust log-mel frontend.
 It does not install a neural engine/model pack, change the base player, analyze
-owner music, or overwrite reviewed preparation. RC37 is a separate frozen test
-candidate31e0d27; this work targets a later cut.
+owner music, or overwrite reviewed preparation. RC37 remains unpublished; the earlier candidate31e0d27 is held for a compact
+UI correction. The next cut includes all finished work on main.
 
 ## Contract
 
@@ -28,8 +28,13 @@ pass the exact synthetic check. Fixture byte identity is checked on the bytes co
 
 The new module first failed7behavior tests with its stub, then all12unit tests
 (including the existing4frontend tests) passed locally. Strict local Clippy and
-Python syntax checks passed after wiring the oracle protocol. The independent
-Python/Rust oracle workflow still needs to run; do not claim its parity passed.
+Python syntax checks passed after wiring the oracle protocol. Independent Python/Rust oracle workflow47831010486 passed on source
+3e3e19eb79761b761c3cda98be26826723ed717b. All five model cases and eight
+adversarial event cases had matching counts and zero event-time error. Full
+workspace/build47831010457 and Android beta47831010474 also passed. The
+verbatim Rust receipt is `benchmarks/beat-this-events-rust-report.json`. Model
+export hashes can vary between exports; this receipt records the actual model
+used in this run rather than assuming an earlier export hash.
 
 Still required for Task6: production decoding/resampling and whole-song chunk
 parity, optional pack/runtime integration, variable beat/downbeat proposals and
