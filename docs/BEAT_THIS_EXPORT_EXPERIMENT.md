@@ -72,3 +72,7 @@ quality are not. Continue from the actual experiment result, then verify real
 audio/chunk/postprocessing parity, Rust ORT, resources and optional signed
 model packs. Evaluate10–20manual reference tracks with the merged
 `tools/evaluate_beat_grid.py` harness.
+
+## Rust/runtime proof — f29a310
+
+Workflow47806373040 passed the refreshed Python comparison on ORT1.22.1 and all five standalone Rust ORT comparisons against the same PyTorch fixtures. All Python postprocessed event deltas were0ms. The model SHA-256 was `d8ead5140562ac243a090537a27df03564dcfed15293372bba3b276c0065cab2` (82,098,838bytes). Receipts are `docs/benchmarks/beat-this-python-f29a310.json` and `beat-this-rust-f29a310.json`. Export process peakRSS was1,682,194,432bytes; that includes Python/export tools and is not a production RAM requirement. Rust frontend/postprocessor, real-song/chunk parity, accuracy and packaged production integration remain open.

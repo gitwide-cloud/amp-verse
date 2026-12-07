@@ -1,0 +1,100 @@
+{
+  "status": "passed",
+  "scope": "synthetic fixed-batch dynamic-frame export parity only",
+  "source_commit": "b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c",
+  "checkpoint_sha256": "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331",
+  "checkpoint_bytes": 81058141,
+  "onnx_sha256": "d8ead5140562ac243a090537a27df03564dcfed15293372bba3b276c0065cab2",
+  "onnx_bytes": 82098838,
+  "torch": "2.5.1+cpu",
+  "torchaudio": "2.5.1+cpu",
+  "onnx": "1.17.0",
+  "onnxruntime": "1.22.1",
+  "export_rotary_cache_disabled": true,
+  "reference_rotary_cache_unchanged": true,
+  "export_and_comparison_seconds": 6.721183506000003,
+  "process_peak_rss_bytes": 1682194432,
+  "cases": [
+    {
+      "name": "seeded-log-mel-128",
+      "frames": 128,
+      "max_abs_logit_error": [
+        1.5497207641601562e-06,
+        1.5497207641601562e-06
+      ],
+      "beat_events": 2,
+      "downbeat_events": 0,
+      "max_event_time_error_ms": [
+        0.0,
+        0.0
+      ],
+      "seconds": 0.13663228800000127
+    },
+    {
+      "name": "seeded-log-mel-300",
+      "frames": 300,
+      "max_abs_logit_error": [
+        2.0265579223632812e-06,
+        1.9073486328125e-06
+      ],
+      "beat_events": 1,
+      "downbeat_events": 0,
+      "max_event_time_error_ms": [
+        0.0,
+        0.0
+      ],
+      "seconds": 0.3070033699999897
+    },
+    {
+      "name": "seeded-log-mel-511",
+      "frames": 511,
+      "max_abs_logit_error": [
+        2.2649765014648438e-06,
+        2.384185791015625e-06
+      ],
+      "beat_events": 0,
+      "downbeat_events": 0,
+      "max_event_time_error_ms": [
+        0.0,
+        0.0
+      ],
+      "seconds": 0.5504679419999974
+    },
+    {
+      "name": "seeded-log-mel-1500",
+      "frames": 1500,
+      "max_abs_logit_error": [
+        1.9073486328125e-06,
+        2.5033950805664062e-06
+      ],
+      "beat_events": 2,
+      "downbeat_events": 0,
+      "max_event_time_error_ms": [
+        0.0,
+        0.0
+      ],
+      "seconds": 2.369434321
+    },
+    {
+      "name": "synthetic-audio-upstream-frontend",
+      "frames": 401,
+      "max_abs_logit_error": [
+        1.049041748046875e-05,
+        1.33514404296875e-05
+      ],
+      "beat_events": 26,
+      "downbeat_events": 6,
+      "max_event_time_error_ms": [
+        0.0,
+        0.0
+      ],
+      "seconds": 0.4290184370000105
+    }
+  ],
+  "open": [
+    "real-song preprocessing/chunk/postprocessor parity",
+    "Rust ORT integration",
+    "10\u201320 hand-annotated tracks and tempo-drift accuracy",
+    "model-pack licensing and distribution"
+  ]
+}

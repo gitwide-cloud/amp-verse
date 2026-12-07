@@ -60,6 +60,22 @@ every surface.
 
 
 
+## Library Codex status
+
+Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules):
+
+- **Engine Codex:** Part A loose ends and engine Tasks 6 onward, then 7–10 and 27. Do not start Part B.
+- **Library Codex:** Part B Tasks 31–41 and 43, using `library/...` branches. Merge finished PRs to main; no RC publishing by this lane.
+- **Task 0:** postponed until Task 32 shared Library has merged, to avoid conflicting file moves. Do not start it merely because Task 6 is done.
+- **Task 31:** Engine Codex rebases current engine work onto permanent song IDs as soon as that merge is observed. Record its merge SHA here when available.
+- **RC publisher:** Engine Codex alone. No agreement or approval step. The next small test RC takes everything on main at its cut; Library Codex only merges ready work and records notes here.
+- **Next RC:** RC37 planned, not yet published. Current post-RC36 main includes PR60 Android shared audio, PR61 Android bulk content marking and PR62 beat-grid evaluation tooling. Include any further main merges at the actual RC37 cut and record that cut and final contents here.
+- **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
+- **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. Remaining: Rust frontend/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
+- **Library progress:** Library Codex to record active task, branch/PR, latest main merge and compatibility changes in this section. No `library/...` PR was visible at the engine lane's initial check; this is an observation, not a claim that work has not begun.
+
+Release log: RC36 published before the parallel-library split; RC37 has not been cut. Append the RC number, source cut and included changes when published.
+
 ## Published checkpoint — 2026-12-07
 
 
@@ -78,37 +94,15 @@ Qualification: full Windows/Linux workflow47782398924, engines47782398937, Andro
 
 ## Current development checkpoint — 2026-12-07
 
-PR61 merged as main4c0761b3ea3e8cfe70a30889fe3a96321c69e9e2 after exact36ba50f Android beta47802071592SUCCESS,16native47802071768SUCCESS and80card/UI47802071817SUCCESS. Both new wizard/filter/cancel and guarded hash-verified batch-save regressions passed. Seven worker tests and252Java compile passed locally. It is not yet a new signed release; RC36 assets stay unchanged. Spec/Standards reviews are closed.
+- **Task24:** PR60 merged main08c007019a4621da902b65d740ef827fac91f0ee, source98b1ad9. Default Android Player/DJ/pads use shared float master/limiter independently of casting permission. Pad-first startup, explicit hardware error and mono decoder reset are fixed. Private cue stays separate.16native47799998702,78UI47799998725, Android beta47799998570,123local audio tests and249Java compile passed. Physical ten-transition/±1LU acceptance remains open.
+- **Task25:** PR61 merged main4c0761b3ea3e8cfe70a30889fe3a96321c69e9e2, source36ba50f. Android filtered/selected bulk content review uses bounded owner-specific field saves with progress, cancel-after-current and complete failed-song reasons.80UI47802071817,16native47802071768, Android beta47802071592,7worker tests and252Java compile passed. Original audio/cues/playlists stay protected. Managed-offline outbox and optional speech analysis remain open.
+- **Task6 metrics:** PR62 merged6077d3cc23d51532a337645bfacbb74c39f68b70.10tests passed on Windows/Linux47803055796 and locally. Read-only evaluation includes beat/downbeat F1, coverage and late drift; no real-song accuracy result is claimed.
+- **Task6 model proof:** active PR63 feature/beat-this-export, V:/AMPVerse/Worktrees/beat-this-export. Exactf29a310 workflow47806373040 passed all five Python ONNX and standalone Rust ORT comparisons against PyTorch. Generated audio yielded26beats/6downbeats; all event deltas0ms. Python export process peakRSS1682194432bytes is an experiment measurement, not a production RAM requirement. Source/model hashes and receipts are in docs/BEAT_THIS_EXPORT_EXPERIMENT.md and docs/benchmarks/beat-this-*.json. Local Rust check stopped before compilation on registry mtime error87; actual Linux compile/execution passed. Standards and Spec reviews found no issues in this increment.
 
-Task6 evaluation tool PR62 merged as6077d3cc23d51532a337645bfacbb74c39f68b70;10tests passed locally and both Windows/Linux47803055796. It measures beat/downbeat F1 and drift without changing production analysis; no real accuracy result is claimed.
+This is export/runtime feasibility, not an installed neural engine: Rust frontend/postprocessor, real-audio/chunk parity, annotated accuracy, resource qualification and optional model-pack distribution remain open. Base player/neural dependencies and original music are unchanged. No model weights are uploaded as distributable add-ons by the experiment workflow.
 
-Active: feature/beat-this-export, V:/AMPVerse/Worktrees/beat-this-export. Developer-only export parity experiment pins upstream source and measured final0 checkpointSHA2568c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331 (81058141bytes). Python syntax and actual checkpoint verification passed locally; CPU ONNX export/reference parity has not run yet. Next run the dedicated experiment, diagnose its actual result, then continue Rust/frontend and real-song verification. Never call a model shipped or accurate on the strength of synthetic export alone. Base player/music unchanged.
+## Next work and releases
 
+Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC37 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
 
-
-
-Task24 Android shared playback merged as PR60, main08c007019a4621da902b65d740ef827fac91f0ee, tested source98b1ad9d73ca8605e79329c5362334f67a8a203c. Ordinary Player/DJ/pads use the float master and true-peak limiter with casting disabled; live broadcasting stays opt-in. Private cue stays separate. Pad-first initialization and explicit hardware failure have real regressions. Decoder reset restores the48kHz output rate; a mono44.1kHz regression failed before the fix. Probe stages are finite and individually bounded to8seconds (duration plus3excerpts), with no retries or silent playback substitutions. Unchanged paused-source metadata retains its identity.
-
-
-
-Qualification: Android beta47799998570SUCCESS;16 native checks47799998702SUCCESS;78 card/UI checks47799998725SUCCESS;123local audio testsPASS; all249Java sources compile. Initial7/78card failures on older a738 were diagnosed and fixed, not hidden by an unchanged rerun. Standards and Spec follow-up reviews found no remaining actionable issues. Logs V:/AMPVerse/Build/task24-master-migration/{98b-native.log,98b-card.log,unit.log}. Physical10-transition music/strict±1LU acceptance remains open. These changes are on main, not in immutable RC36 assets.
-
-
-
-Task25 continuation: PR61 fix/content-review-bulk, V:/AMPVerse/Worktrees/content-review-bulk. Filtered Library matching songs (including beyond pagination) can be selected or marked together through the existing shared bounded content-review lane. Progress, cancel-after-current-save and a complete failed-song identity/reason report are included.252currentJava sources compile;7worker testsPASS. New wizard/count/cancel and actual hash-verified Catalog batch device regressions passed in the80-test run above. Standards review found no issues; the Spec review's missing per-song-report finding was fixed and independently closed. Pending operations never create a DJ engine merely to adopt metadata. No offline outbox, new advisory authority, MP3-tag writing or polling.
-
-
-
-Next: continue remaining PartA from canonical queue, followed by Task6/0/7–10/27 and later library tasks. At most2–3active branches; no approval pauses for source/release work. Do not substitute compilation for native/UI acceptance.
-
-
-
-## Open acceptance and working constraints
-
-
-
-Physical phone/listening and ten real-music loudness transitions, strict main-section±1LU acceptance, authenticated Genius metadata. Genius desktop local recommendations/metadata proposals/LRCLIB cache/editor shipped in RC36; Android/Remote Genius not done. Optional explicit-speech and structure models, managed-offline content actions, Task6model evaluation, Task0split, Tasks7–10/27, Library31–43, LAN17–21, reliability soak and meeting controls remain queued. Saved cues/manual preparation and original music stay protected. Never present shipped increments as completion of the full queue.
-
-
-
-Source/builds remain on NAS. V:/AMPVerse/Source has independent dirty maintenance work: do not overwrite it. Follow docs/AMP_VERSE_IMPROVEMENT_QUEUE.md. Skip external listening/annotation waits and proceed with independent queue work, recording exact gaps. Local Windows Rust sometimes fails with process error193; that is a tool failure, not a test pass. RC35/RC36published assets remain immutable.
+Remaining acceptance: real-music/phone listening and strict±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.

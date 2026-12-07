@@ -1,5 +1,7 @@
 # AMP Verse — improvement task list
 
+**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
+
 Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
 (grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
 Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
