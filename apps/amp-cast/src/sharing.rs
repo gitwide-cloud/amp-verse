@@ -858,6 +858,7 @@ mod tests {
         let library = amp_core::scan(dir.path()).unwrap();
         std::fs::create_dir_all(dir.path().join("ampdj/playlists")).unwrap();
         amp_core::Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,
@@ -1060,6 +1061,7 @@ mod catalog_station_tests {
             .unwrap();
         let normal = root.path().join("ampdj/playlists/test.json");
         amp_core::Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,

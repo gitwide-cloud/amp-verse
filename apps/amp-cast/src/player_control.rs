@@ -1056,6 +1056,7 @@ mod tests {
             ),
         ] {
             amp_core::Playlist {
+                song_references: Vec::new(),
                 version: 1,
                 companion_available: false,
                 sync: None,

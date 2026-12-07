@@ -1108,6 +1108,7 @@ mod tests {
     fn aliased_playlist_sync_keeps_a_newer_revision_and_song_order() {
         let mut browser = Browser::default();
         let fresh = Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Same name".into(),
             tracks: vec!["b.mp3".into(), "a.mp3".into(), "b.mp3".into()],
@@ -1140,6 +1141,7 @@ mod tests {
     fn saved_sync_updates_the_existing_windows_playlist_card() {
         let mut browser = Browser::default();
         let old = Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Kitty".into(),
             tracks: vec!["old.mp3".into()],
@@ -1472,6 +1474,7 @@ mod tests {
             },
         };
         let playlist = Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,

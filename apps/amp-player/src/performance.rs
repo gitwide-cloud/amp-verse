@@ -3587,6 +3587,7 @@ mod tests {
         let mut player = normal_test_player(root.path());
         let path = root.path().join("ordered.json");
         let list = amp_core::Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Ordered".into(),
             tracks: vec![
@@ -3760,6 +3761,7 @@ mod tests {
         player.run.transitions.enabled = false;
         let path = root.path().join("dislike.json");
         let list = amp_core::Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Dislike integration".into(),
             tracks: (0..3)
@@ -3856,6 +3858,7 @@ mod tests {
         player.run.transitions.enabled = false;
         let path = root.path().join("playlist.json");
         let list = amp_core::Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Ordered normal".into(),
             tracks: vec![

@@ -55,14 +55,30 @@ explicitly retain the registered ID after verifying the audio content.
 - Staged playlist sync protocol 2 validates permanent IDs and their registered
   historical/current paths using one validated lookup index per batch. Protocol 1
   still enforces its original path hash. No route advertises protocol 2 yet.
+- Regular playlist loading/saving now understands additive `_amp_song_refs`
+  entries once a registry has been adopted. Ordered/repeated entries resolve by
+  ID after moves, including when another song reuses the old filename. Legacy
+  path-only lists resolve through their preserved initial-ID aliases. Reads do
+  not rewrite playlists. Missing identities and mismatched hints report errors;
+  they never select another song by filename. Batch readers share one lookup
+  index. This does not enable initial registry adoption in normal app scans.
+- Playlist drafts retain these references and the originating library identity;
+  a name-only save of an already-open list resolves its old IDs again rather
+  than rebinding old filenames to replacement audio. Before editing paths, call
+  `Playlist::refresh_locations`: the Downloader importer does this before
+  deduplication and append. This prevents a newly added file at a reused name
+  from inheriting a retained entry's identity. Consolidation/archive remapping
+  and queue-to-playlist reconstruction still need their Task 31 identity audit.
+  The three edits in `performance.rs` only initialize the additive field in
+  existing test fixtures; they do not change the engine.
 - Read-only background bootstrap planner enumerates complete sources, measures
   file hashes, reports progress, accepts cancellation and rejects changed source
-  evidence. Its tests are pending exact-source CI after the local compiler launch
-  failed. It neither publishes nor enables runtime adoption.
+  evidence. Its original exact-source qualification passed 261 core tests (two
+  ignored) and strict Clippy. It neither publishes nor enables runtime adoption.
 
 Normal application scans do not yet invoke migration. Still open: worker/UI
 wiring and incremental hash evidence; atomic adoption/preparation
-location lookup; normal/smart/runtime reference consumers; consolidation;
+location lookup; remaining smart/runtime reference consumers; consolidation;
 server/Android/offline synchronization; full application acceptance. The existing
 analysis `audio_sha256` is decoded-audio evidence; `source_sha256` is whole-file
 evidence. They must not be compared as the same hash scheme.

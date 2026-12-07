@@ -1398,6 +1398,7 @@ mod tests {
         incoming.playlists[0].name = "Delayed snapshot".into();
         let path = PathBuf::from("fixture-playlist.json");
         let saved = amp_core::Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: Some(newer),
             version: 1,

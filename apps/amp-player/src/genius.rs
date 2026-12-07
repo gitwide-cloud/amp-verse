@@ -234,6 +234,7 @@ if ui.button("− Reject").clicked(){feedback_action=Some((amp_core::genius::ide
                     .as_nanos();
                 let path = directory.join(format!("genius-{}-{stamp}.json", std::process::id()));
                 let list = Playlist {
+                    song_references: Vec::new(),
                     version: 1,
                     name: "Genius".into(),
                     tracks: paths.clone(),
@@ -267,6 +268,7 @@ if ui.button("− Reject").clicked(){feedback_action=Some((amp_core::genius::ide
                 return;
             }
             let list = Playlist {
+                song_references: Vec::new(),
                 version: 1,
                 name: "Genius".into(),
                 tracks: paths,

@@ -352,6 +352,12 @@ pub fn resolve(root: &Path, relative: &Path) -> io::Result<PathBuf> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Playlist {
+    #[serde(
+        default,
+        rename = "_amp_song_refs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub song_references: Vec<song_registry::Reference>,
     #[serde(default)]
     pub companion_available: bool,
     #[serde(default, rename = "_amp_sync", skip_serializing_if = "Option::is_none")]
@@ -361,6 +367,18 @@ pub struct Playlist {
     pub tracks: Vec<PathBuf>,
 }
 impl Playlist {
+    /// Refresh retained entry identities before path-based editing. In particular,
+    /// a newly added file at a reused path must not inherit a retained entry's ID.
+    /// This reads only; the next explicit save retains the existing revision guard.
+    pub fn refresh_locations(&mut self, root: &Path) -> io::Result<()> {
+        if self.tracks.is_empty() && self.song_references.is_empty() {
+            return Ok(());
+        }
+        let mut value = serde_json::to_value(&*self).map_err(io::Error::other)?;
+        song_registry::resolve_playlist_document(root, &mut value).map_err(io::Error::other)?;
+        *self = serde_json::from_value(value).map_err(io::Error::other)?;
+        Ok(())
+    }
     pub fn load(path: &Path, root: &Path) -> io::Result<Self> {
         let bytes = if let Some(bytes) = catalog_db::read(path).map_err(io::Error::other)? {
             bytes
@@ -370,6 +388,7 @@ impl Playlist {
         let mut value: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         coordination::adopt_legacy(&mut value).map_err(io::Error::other)?;
+        song_registry::resolve_playlist_document(root, &mut value).map_err(io::Error::other)?;
         let mut list: Self = serde_json::from_value(value).map_err(io::Error::other)?;
         for path in &mut list.tracks {
             *path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
@@ -397,9 +416,12 @@ impl Playlist {
         if portable.version != 1 {
             return Err(io::Error::other("Expected version 1 playlist"));
         }
-        let proposed = serde_json::to_value(&portable).map_err(io::Error::other)?;
+        let mut proposed = serde_json::to_value(&portable).map_err(io::Error::other)?;
+        song_registry::attach_playlist_document(root, &mut proposed).map_err(io::Error::other)?;
         let result = (|| {
-            for track in &portable.tracks {
+            let tracks: Vec<PathBuf> =
+                serde_json::from_value(proposed["tracks"].clone()).map_err(|e| e.to_string())?;
+            for track in &tracks {
                 resolve(root, track).map_err(|e| e.to_string())?;
             }
             let library_id = coordination::library_id(root)?;
@@ -602,6 +624,7 @@ mod tests {
         assert_eq!(library.tree.folders[0].tracks, [0]);
         assert_eq!(library.tracks[0].preparation, prep);
         let list = Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,

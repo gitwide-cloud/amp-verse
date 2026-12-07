@@ -9,7 +9,11 @@ use std::{
 };
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
+mod playlist;
 mod scan_plan;
+pub(crate) use playlist::{
+    attach_document as attach_playlist_document, resolve_document as resolve_playlist_document,
+};
 pub use scan_plan::{ScanPlan, ScanProgress, prepare_scan};
 pub const ID_FIELD: &str = "amp_song_id";
 
@@ -57,6 +61,22 @@ impl<'a> Index<'a> {
     pub fn canonical_id(&self, reference: &str) -> Option<&'a str> {
         self.ids.get(reference).map(|(id, _)| *id)
     }
+    pub fn resolve(&self, reference: &Reference) -> Result<Option<&'a str>, String> {
+        if !id(&reference.song_id) || !path(&reference.relative_path) {
+            return Err("Invalid permanent song reference".into());
+        }
+        let song = self
+            .song(&reference.song_id)
+            .ok_or("Unknown permanent song ID")?;
+        if !song.paths.contains(&reference.relative_path) {
+            return Err("Song reference path does not belong to its identity".into());
+        }
+        Ok(song
+            .present
+            .get(&reference.relative_path)
+            .or_else(|| song.present.first())
+            .map(String::as_str))
+    }
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -93,17 +113,7 @@ impl Reference {
 
     /// None means known but offline; an unknown ID is an error. Neither starts playback.
     pub fn resolve<'a>(&self, registry: &'a Registry) -> Result<Option<&'a str>, String> {
-        if !id(&self.song_id) || !path(&self.relative_path) {
-            return Err("Invalid permanent song reference".into());
-        }
-        let locations = registry
-            .locations(&self.song_id)
-            .ok_or("Unknown permanent song ID")?;
-        // Prefer the requested copy when still present; all locations are verified bytes.
-        Ok(locations
-            .get(&self.relative_path)
-            .or_else(|| locations.first())
-            .map(String::as_str))
+        registry.index()?.resolve(self)
     }
 }
 
