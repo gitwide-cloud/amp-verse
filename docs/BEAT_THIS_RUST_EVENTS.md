@@ -21,7 +21,8 @@ existing float32 logits. The Python producer uses pinned upstream PyTorch code;
 Rust compares its actual ONNX outputs’ ordered events/counts against those
 oracles within10ms. Eight additional exact synthetic head cases exercise ties,
 plateaus, boundaries, missing beats, duplicates and distant snapping independently
-of the neural model. Fixture byte identity is checked on the bytes consumed.
+of the neural model, with a1e-12second tolerance so half-frame timing loss cannot
+pass the exact synthetic check. Fixture byte identity is checked on the bytes consumed.
 
 ## Current evidence and limits
 

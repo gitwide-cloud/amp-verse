@@ -126,6 +126,7 @@ fn verify_events(
     case: &Case,
     beat: &[f32],
     downbeat: &[f32],
+    max_error_seconds: f64,
 ) -> Result<EventComparison> {
     if case.event_counts.iter().any(|&count| count > case.frames) {
         return Err("Event count exceeds frame bound".into());
@@ -153,9 +154,9 @@ fn verify_events(
             .zip(&expected)
             .map(|(a, b)| (a - b).abs())
             .fold(0f64, f64::max);
-        if error > 0.01 {
+        if error > max_error_seconds {
             return Err(format!(
-                "{} {head}: event timing differs by more than10ms",
+                "{} {head}: event timing error {error}s exceeds {max_error_seconds}s",
                 case.name
             )
             .into());
@@ -268,7 +269,7 @@ fn run() -> Result<serde_json::Value> {
             .get("downbeat")
             .ok_or("Downbeat head missing")?
             .try_extract_tensor::<f32>()?;
-        let events = verify_events(root, &case, beat, downbeat)?;
+        let events = verify_events(root, &case, beat, downbeat, 0.01)?;
         results.push(
             json!({"name":case.name,"frames":case.frames,"max_abs_logit_error":errors,
             "rust_frontend_max_abs_error":frontend_error,
@@ -296,7 +297,7 @@ fn run() -> Result<serde_json::Value> {
                 .ok_or("Downbeat fixture missing")?,
             case.frames,
         )?;
-        let events = verify_events(root, &case, &beat, &downbeat)?;
+        let events = verify_events(root, &case, &beat, &downbeat, 1e-12)?;
         event_results.push(json!({"name":case.name,"event_counts":events.counts,"max_event_time_error_ms":events.errors_ms}));
     }
     Ok(
