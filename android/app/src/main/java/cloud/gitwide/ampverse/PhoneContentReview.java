@@ -84,7 +84,7 @@ final class PhoneContentReview {
       if(!alive())return;
       bar.setProgress(update.processed);
       status.setText(update.processed+" / "+update.total+" checked · "+update.saved+" saved · "+update.failed+" not marked");
-      if(update.finished)finish(update);
+      if(update.finished)finish(update,snapshot);
     }));
     dialog=progress;
     progress.setOnShowListener(d->progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
@@ -95,7 +95,7 @@ final class PhoneContentReview {
       Activity current=activity;close();Toast.makeText(current,"Another content marking is still saving. Try again when it finishes.",Toast.LENGTH_LONG).show();
     }
   }
-  private void finish(ContentReviewBatch.Progress result) {
+  private void finish(ContentReviewBatch.Progress result,List<MediaItem> selected) {
     if(!alive()){close();return;}
     Activity current=activity;Runnable reload=refresh;AlertDialog previous=dialog;dialog=null;
     if(previous!=null)previous.dismiss();job=null;
@@ -103,8 +103,20 @@ final class PhoneContentReview {
     String report=result.saved+" content markings saved. "+result.failed+" could not be marked.";
     if(result.cancelled)report+=" Stopped with "+(result.total-result.processed)+" songs untouched.";
     if(result.firstError!=null)report+="\n\nFirst problem: "+result.firstError;
-    dialog=new AlertDialog.Builder(current).setTitle("Content review complete").setMessage(report)
-        .setPositiveButton("Close",(d,n)->close()).setOnCancelListener(d->close()).create();dialog.show();
+    AlertDialog.Builder summary=new AlertDialog.Builder(current).setTitle("Content review complete").setMessage(report)
+        .setPositiveButton("Close",(d,n)->close()).setOnCancelListener(d->close());
+    if(!result.failures.isEmpty())summary.setNeutralButton("Failed songs ("+result.failed+")",(d,n)->{
+      if(!alive())return;
+      String[] problems=new String[result.failures.size()];
+      for(int i=0;i<problems.length;i++){
+        ContentReviewBatch.Failure failure=result.failures.get(i);MediaItem song=selected.get(failure.index);
+        String artist=song.mediaMetadata.artist==null?"":song.mediaMetadata.artist+" · ";
+        problems[i]=artist+song.mediaMetadata.title+"\n"+song.mediaId+"\n"+failure.reason;
+      }
+      dialog=new AlertDialog.Builder(current).setTitle("Songs not marked").setItems(problems,null)
+          .setPositiveButton("Close",(ignored,which)->close()).setOnCancelListener(ignored->close()).create();dialog.show();
+    });
+    dialog=summary.create();dialog.show();
   }
   void close() {
     if(job!=null)job.cancel();job=null;

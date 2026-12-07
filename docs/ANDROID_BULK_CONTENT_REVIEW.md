@@ -20,9 +20,9 @@ offline outbox, alternate save authority, automatic tag rewrite or polling.
 ## Evidence
 
 - All 252 current application/instrumentation sources compile locally.
-- Six worker tests pass: isolated failure, cancellation before/during work,
-  interruption, duplicate execution and contention with the shared lane.
-- A new Catalog device regression runs the real hash-verified local save on
+- Seven worker tests pass: isolated failure, cancellation before/during work,
+  interruption, duplicate execution, contention with the shared lane and complete per-song failure reports.
+- A new Catalog wizard regression checks filtered matches beyond pagination and cancellation before saving. A second device regression runs the real hash-verified local save on
   three isolated songs. It expects two saves and one changed-audio refusal,
   while asserting exact audio, cue, metadata and playlist preservation.
   Emulator execution is pending; compilation alone is not acceptance.

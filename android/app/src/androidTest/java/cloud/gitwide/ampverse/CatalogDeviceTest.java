@@ -8,6 +8,26 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void bulkContentWizardCountsFilteredSongsBeyondTheVisiblePageAndCancels()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(androidx.test.core.app.ActivityScenario<MainActivity> screen=androidx.test.core.app.ActivityScenario.launch(new Intent(target,MainActivity.class))){
+            screen.onActivity(activity->{try{
+                java.lang.reflect.Field limit=MainActivity.class.getDeclaredField("queueLimit");limit.setAccessible(true);limit.setInt(activity,1);
+                java.lang.reflect.Field tab=MainActivity.class.getDeclaredField("libraryTab");tab.setAccessible(true);tab.set(activity,"Songs");
+                List<MediaItem> songs=new ArrayList<>();
+                for(String title:new String[]{"Bulk match one","Bulk match two","Other song"})songs.add(new MediaItem.Builder().setMediaId(title).setUri("file:///bulk-fixture/"+title).setMediaMetadata(new MediaMetadata.Builder().setTitle(title).build()).build());
+                android.widget.LinearLayout rows=new android.widget.LinearLayout(activity);rows.setOrientation(android.widget.LinearLayout.VERTICAL);activity.setContentView(rows);
+                java.lang.reflect.Method draw=MainActivity.class.getDeclaredMethod("drawMusicRows",android.widget.LinearLayout.class,List.class,boolean.class,boolean.class,String.class);draw.setAccessible(true);draw.invoke(activity,rows,songs,false,true,"bulk match");
+                android.widget.Button mark=rows.findViewWithTag("library-mark-content");assertNotNull(mark);assertTrue(mark.getText().toString().contains("2 matching songs"));mark.performClick();
+            }catch(Exception error){throw new AssertionError(error);}});
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("All 2 matching songs")),3000));device.findObject(androidx.test.uiautomator.By.text("All 2 matching songs")).click();
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Explicit")),3000));device.findObject(androidx.test.uiautomator.By.text("Explicit")).click();
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Mark 2 songs Explicit?")),3000));
+            device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("(?i)Cancel"))).click();InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertFalse(device.hasObject(androidx.test.uiautomator.By.text("Mark 2 songs Explicit?")));
+        }
+    }
     @Test public void bulkContentReviewUsesVerifiedFieldEditsAndReportsChangedAudio()throws Exception{
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File sandbox=new File(target.getCacheDir(),"bulk-content-"+UUID.randomUUID());assertTrue(sandbox.mkdir());

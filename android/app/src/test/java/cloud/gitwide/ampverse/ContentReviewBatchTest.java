@@ -25,6 +25,14 @@ public final class ContentReviewBatchTest {
     assertTrue(done.finished);assertFalse(done.cancelled);
     assertEquals(3,done.processed);assertEquals(2,done.saved);assertEquals(1,done.failed);
     assertEquals("Source changed",done.firstError);
+    assertEquals(1,done.failures.size());assertEquals(1,done.failures.get(0).index);assertEquals("Source changed",done.failures.get(0).reason);
+    assertThrows(UnsupportedOperationException.class,()->done.failures.clear());
+  }
+  @Test public void finalReportRetainsEveryFailedSongAndReason(){
+    List<ContentReviewBatch.Progress> events=new ArrayList<>();
+    new ContentReviewBatch(3,index->{throw new IOException("Problem "+index);},events::add).run();
+    ContentReviewBatch.Progress result=events.get(events.size()-1);assertEquals(3,result.failures.size());
+    for(int i=0;i<3;i++){assertEquals(i,result.failures.get(i).index);assertEquals("Problem "+i,result.failures.get(i).reason);}
   }
   @Test public void cancelFinishesTheCurrentSaveAndNeverStartsAnother() throws Exception {
     CountDownLatch saving=new CountDownLatch(1),finish=new CountDownLatch(1);
