@@ -368,13 +368,13 @@ impl Player {
                 });
             }
         });
+        self.card_narrow_crossfader(ui, width);
         if self.rack.six {
             ui.horizontal_top(|ui| {
                 self.card_auxiliary_row(ui, main, 0);
                 self.card_auxiliary_row(ui, main, 1);
             });
         }
-        self.card_narrow_crossfader(ui, width);
     }
     fn card_auxiliary_row(&mut self, ui: &mut egui::Ui, width: f32, side: usize) {
         let slot_width = (width - 12.) / 3.;
@@ -517,7 +517,7 @@ impl Player {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 8.;
-                let slot_height = ((height - 16.) / 3.).max(126.);
+                let slot_height = ((height - 22.) / 3.).max(126.);
                 for deck in (side..6).step_by(2) {
                     ui.push_id(("quick-slot", deck), |ui| {
                         self.card_quick_track(ui, deck, width, slot_height)
@@ -1166,7 +1166,7 @@ impl Player {
                             - (ui.cursor().top() - ui.min_rect().top())
                             - if focused_controls { 12. } else { 24. })
                         .max(80.);
-                        if available < 280. || focused_controls {
+                        if available < 280. || focused_controls || mixer_first {
                             let page_key = egui::Id::unique(("card-inline-controls", d));
                             let mut page = ui
                                 .ctx()

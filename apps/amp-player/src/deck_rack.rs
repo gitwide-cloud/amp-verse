@@ -447,7 +447,9 @@ impl Player {
         let workspace_height = ui.available_height().min(ui.clip_rect().height());
         let footer_height = if self.rack.six { 64. } else { 52. };
         let minimum_library = 48.;
-        let max_library = (workspace_height - footer_height - 80.).max(minimum_library);
+        let mixer_minimum = (ui.spacing().interact_size.y * 3. + 112.)
+            .min((workspace_height - footer_height - minimum_library).max(80.));
+        let max_library = (workspace_height - footer_height - mixer_minimum).max(minimum_library);
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
@@ -497,7 +499,7 @@ impl Player {
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
         let viewport_height = height;
-        if rack_width >= 640. || self.rack.six || height > viewport_height {
+        if rack_width >= 640. || self.rack.six {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
             let rack = egui::ScrollArea::vertical()
@@ -1703,11 +1705,11 @@ mod tests {
                 .unwrap_or(false);
             if cards {
                 assert!(
-                    rect("rack-knobs", 0).top() >= a.bottom() - 1.,
-                    "EQ/filter controls belong below the vinyl on the card"
+                    rect("rack-knobs", 0).top() >= a.bottom() - 1. || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
+                    "Mixer controls and vinyl must not overlap in either responsive order"
                 );
                 assert!(
-                    rect("rack-knobs", 1).top() >= b.bottom() - 1.,
+                    rect("rack-knobs", 1).top() >= b.bottom() - 1. || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
                     "Both cards keep the same control hierarchy"
                 );
                 assert!(
