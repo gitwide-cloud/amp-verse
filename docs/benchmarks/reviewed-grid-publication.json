@@ -1,0 +1,15 @@
+{
+  "base_main": "5eeb63313a23d8e8b875caa08c0853d8a2c2276b",
+  "red_test_exit": 101,
+  "red_log_sha256": "84e55cf1d91e4cc070deda8ab84d664a3a527027d86ce2aa9db89a43178565f5",
+  "green": {
+    "passed": 356,
+    "failed": 0,
+    "ignored": 5,
+    "log_sha256": "076bb23cf6b9692ccde7e396c90c2d7a3ace0b5d2ac9be9aebf2cdf1e2fa4422"
+  },
+  "strict_clippy": "passed",
+  "clippy_log_sha256": "7623c7eff21a5f280ffc3bb79757b810f797f061bb61169d91109ee065f31c8c",
+  "owner_audio_touched": false,
+  "household_installed": false
+}

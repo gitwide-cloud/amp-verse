@@ -334,7 +334,12 @@ fn save_record(
     if let Some(lease) = lease
         && (current.manual_override
             || !current.manual_cues.is_empty()
-            || current.analysis.as_ref().is_some_and(|a| a.reviewed))
+            || current.analysis.as_ref().is_some_and(|a| a.reviewed)
+            || current
+                .extensions
+                .get("grid_reviewed")
+                .and_then(|v| v.as_bool())
+                == Some(true))
         && changes_protected
     {
         let original = proposed.clone();
