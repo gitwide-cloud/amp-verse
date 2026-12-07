@@ -14,10 +14,10 @@ pub struct PreparedSong {
     preparation: Preparation,
     revision: Vec<u8>,
 }
-#[derive(Clone)]
-struct Binding {
-    library_id: String,
-    catalog: bool,
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Binding {
+    pub(super) library_id: String,
+    pub(super) catalog: bool,
 }
 impl PreparedSong {
     pub fn preparation(&self) -> &Preparation {
@@ -161,7 +161,7 @@ fn verified_source(root: &Path, reference: &Reference) -> Result<Source, String>
     source.verify_stat()?;
     Ok(source)
 }
-fn library_binding(root: &Path) -> Result<Binding, String> {
+pub(super) fn library_binding(root: &Path) -> Result<Binding, String> {
     let marker = root.join("ampdj/library.json");
     let stat = std::fs::symlink_metadata(&marker).map_err(|e| e.to_string())?;
     if !stat.is_file() || stat.file_type().is_symlink() {
@@ -230,15 +230,8 @@ fn read_record(root: &Path, target: &Path, catalog: bool) -> Result<Vec<u8>, Str
 }
 fn decode(bytes: &[u8], id: &str, library: &str, sha256: &str) -> Result<Preparation, String> {
     let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    let revision: coordination::Revision = serde_json::from_value(value["_amp_sync"].clone())
+    coordination::checked_revision(&value)
         .map_err(|e| format!("Invalid ID preparation revision: {e}"))?;
-    if revision
-        .fields
-        .values()
-        .any(|field| *field > revision.revision)
-    {
-        return Err("ID preparation field revision exceeds its record revision".into());
-    }
     let mut prepared: Preparation = serde_json::from_value(value).map_err(|e| e.to_string())?;
     prepared.validate()?;
     if registered_id(&prepared) != Some(id) {

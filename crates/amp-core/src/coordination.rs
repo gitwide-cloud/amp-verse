@@ -289,7 +289,7 @@ pub fn adopt_legacy(value: &mut Value) -> Result<(), String> {
     }
     Ok(())
 }
-fn checked_revision(value: &Value) -> Result<Revision, String> {
+pub(crate) fn checked_revision(value: &Value) -> Result<Revision, String> {
     let r = if let Some(sync) = value.get("_amp_sync") {
         serde_json::from_value::<Revision>(sync.clone())
             .map_err(|e| format!("Invalid revision record: {e}"))?
