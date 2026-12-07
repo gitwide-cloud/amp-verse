@@ -1728,7 +1728,10 @@ impl Player {
                 .ctx()
                 .data_mut(|d| d.get_persisted::<f32>(egui::Id::unique("dj-wave-height")))
                 .unwrap_or(72.)
-                .max(56.);
+                .clamp(
+                    56.,
+                    (ui.available_height().min(ui.clip_rect().height()) / 3.).max(56.),
+                );
             let preferred = |p| {
                 if p == 0 {
                     135.

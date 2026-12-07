@@ -9,7 +9,9 @@ sizes follow available space, converts Lab processing to the same faders, and
 adds explanatory hover text including C/E/? content badges. Broader desktop
 sizing caps found in Lab, Player EQ/spectrum, controller review and add-on notes
 are replaced by finite viewport budgets. This is pending tests/screenshots;
-not a published or installed update.
+not a published or installed update. CI d4cac46 had642pass/3fail;
+latest follow-up preserves the platter, budgets all auxiliary rows and bounds
+pane overflow. It is still being qualified.
 
 PR68 playback lifetime fix merged331498ce after source2a462e3 passed18native,
 80Android UI and beta build. RC37’s old891c43a artifacts remain held; recut from

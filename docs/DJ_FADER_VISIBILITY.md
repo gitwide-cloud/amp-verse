@@ -16,10 +16,10 @@ qualification and screenshots pending. No audio behavior, music files or saved
 preparation changes are intended.
 
 
-Follow-up: removed the two-deck short-window270px ceiling too. Default Deck
-uses compact identity/transport below360px instead of hiding faders behind the
-platter. Fader regression now clears observations each frame and checks complete
-slider containment against the actual nominal card clip. Pointer divider checks
+Follow-up: removed the two-deck short-window270px ceiling too. Default Deck retains a usable130px platter in short cards; finite pane/rack
+overflow keeps its lower controls reachable without displacing the Library. Fader regression now clears observations each frame and checks complete
+slider containment against the actual nominal card clip from369px upward. Smaller workspaces use
+scrollable overflow rather than shrinking controls to unusable sizes. Pointer divider checks
 cover six-deck tall and two-deck short workspaces. Lab stem/filter/EQ controls use
 the same vertical faders, wrapping rows on narrow panels. Hover text explains
 content badges, transports, page choices, stem settings, pad toggle and resets.
@@ -29,3 +29,11 @@ the available viewport, reflow or scroll at small sizes, preserve usable targets
 This patch covers DJ and Lab mixer controls, not a claim of an application-wide
 responsive-layout audit. Cue/sampler interaction and screenshots still need
 qualification. RC37 must be recut after accepted changes merge.
+
+
+CI d4cac46:642passed/3failed. Default fader containment and Lab finite-scroll
+checks passed; failures caught a hidden platter, a bottom auxiliary extending
+past its viewport, and9px pane overflow. New candidate restores the platter,
+reserves each quick row’s actual minimum height, and provides pane overflow.
+The bank divider also respects the opposite bank’s space instead of resetting
+both banks to equal widths. Qualification remains pending.

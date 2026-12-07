@@ -1302,7 +1302,12 @@ impl Player {
                                 (fade.rect, ui.layer_id()),
                             )
                         });
-                        if fade.clicked() {
+                        if fade
+                            .on_hover_text(
+                                "Crossfade to the other live deck using the duration below",
+                            )
+                            .clicked()
+                        {
                             self.auto_crossfade();
                         }
                         ui.spacing_mut().slider_width = width - 26.;
