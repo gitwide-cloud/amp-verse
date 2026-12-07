@@ -1588,13 +1588,19 @@ mod tests {
     }
     #[test]
     fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
-        for (physical, scale) in [
-            (egui::vec2(1280., 720.), 1.5),
-            (egui::vec2(1920., 1080.), 1.),
+        for (physical, scale, maximum_library) in [
+            (egui::vec2(1280., 720.), 1.5, false),
+            (egui::vec2(1280., 720.), 1.5, true),
+            (egui::vec2(1920., 1080.), 1., false),
+            (egui::vec2(1920., 1080.), 1., true),
         ] {
             let ctx = egui::Context::default();
             crate::skin::configure(&ctx);
             ctx.set_zoom_factor(scale);
+            if maximum_library {
+                ctx.data_mut(|data| data.insert_persisted(egui::Id::unique("dj-library-height"), 10000f32));
+            }
+
             let logical = physical / scale;
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, logical);
             let root = tempfile::tempdir().unwrap();
