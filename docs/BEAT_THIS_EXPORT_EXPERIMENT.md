@@ -47,10 +47,18 @@ still needs complete dependency/license review and a model manifest.
 
 ## Qualification and open work
 
-Python syntax compilation and actual checkpoint verification are local checks.
-Export execution has not yet run. Do not claim ONNX feasibility, Rust
-integration, real-song parity, tempo-drift accuracy or model quality without
-their evidence. Continue from the actual experiment result, then verify real
+Initial exact-source experiment81df7af passed in workflow47805253615. All five
+dynamic-frame/synthetic-audio cases passed reference-logit and event parity;
+the audio case produced26beat and6downbeat events, so that event comparison
+was not vacuous. Maximum absolute logit error was0.00002193450927734375.
+The exported model was82,098,838bytes with SHA-256
+`18eb3d1fbdd9c2732ff984d51c273d120f7642af9455bd991bbb6f6233f369ac`.
+Receipt: `V:/AMPVerse/Build/beat-this-export/report-81df7af.json`.
+
+A follow-up records measured event deltas and process peakRSS explicitly;
+its execution remains pending. ONNX feasibility on these synthetic inputs is
+proven; Rust integration, real-song parity, tempo-drift accuracy and model
+quality are not. Continue from the actual experiment result, then verify real
 audio/chunk/postprocessing parity, Rust ORT, resources and optional signed
 model packs. Evaluate10–20manual reference tracks with the merged
 `tools/evaluate_beat_grid.py` harness.

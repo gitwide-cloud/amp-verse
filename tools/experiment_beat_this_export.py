@@ -42,6 +42,9 @@ def verify_source(path):
 def experiment(source, checkpoint, output):
     verify_source(source)
     verify_checkpoint(checkpoint)
+    if sys.platform != "linux":
+        raise ValueError("This developer experiment currently requires Linux CPU tools")
+    import resource
     sys.path.insert(0, str(source))
     import copy
     import numpy as np
@@ -124,13 +127,16 @@ def experiment(source, checkpoint, output):
         reference_events = post(*expected)
         exported_events = post(*(torch.from_numpy(value) for value in actual))
         event_counts = []
+        event_errors_ms = []
         for old, new in zip(reference_events, exported_events):
             old, new = old[0], new[0]
             if len(old) != len(new) or len(old) and float(np.max(np.abs(old - new))) > .01:
                 raise ValueError(f"{name}: postprocessed event timing differs by more than 10 ms")
             event_counts.append(len(old))
+            event_errors_ms.append(float(np.max(np.abs(old - new))) * 1000 if len(old) else 0.0)
         cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
+                      "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
@@ -138,7 +144,9 @@ def experiment(source, checkpoint, output):
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
             "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
-            "total_seconds": time.monotonic() - started, "cases": cases,
+            "export_and_comparison_seconds": time.monotonic() - started,
+            "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+            "cases": cases,
             "open": ["real-song preprocessing/chunk/postprocessor parity", "Rust ORT integration",
                      "10–20 hand-annotated tracks and tempo-drift accuracy", "model-pack licensing and distribution"]}
 
