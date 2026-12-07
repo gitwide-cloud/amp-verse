@@ -966,6 +966,146 @@ impl Player {
         #[cfg(not(test))]
         let _ = bank;
     }
+    fn card_identity_platter(
+        &mut self,
+        ui: &mut egui::Ui,
+        d: usize,
+        dimensions: (f32, f32, f32),
+        modes: (bool, bool),
+    ) {
+        let (info, wheel, width) = dimensions;
+        let (compact_card, short_controls) = modes;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(info, wheel),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(info);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("deck-track-info", d))
+                        .max_height(wheel)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(NAMES[d])
+                                        .size(22.)
+                                        .strong()
+                                        .color(spectrum_color(d, self.rack.spectrum_palette)),
+                                );
+                                ui.colored_label(
+                                    spectrum_color(d, self.rack.spectrum_palette),
+                                    if d.is_multiple_of(2) {
+                                        "DECK A"
+                                    } else {
+                                        "DECK B"
+                                    },
+                                );
+                                if info >= 160.
+                                    && ui
+                                        .small_button("···")
+                                        .on_hover_text("Keep deck controls open")
+                                        .clicked()
+                                {
+                                    self.card_open_tools(ui.ctx(), d, 0);
+                                }
+                            });
+                            ui.horizontal(|ui| self.card_dislike_button(ui, d));
+                            ui.horizontal(|ui| {
+                                self.card_clear_button(ui, d);
+                                crate::scrolling_text::show(
+                                    ui,
+                                    ("main-title", d),
+                                    self.title(d),
+                                    ui.available_width(),
+                                    egui::FontId::proportional(18.),
+                                    spectrum_color(d, self.rack.spectrum_palette),
+                                );
+                            });
+                            let track = self.loaded_track(d);
+                            let artist = track
+                                .and_then(|t| t.preparation.extensions.get("artist"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Artist unavailable");
+                            if width >= 400. {
+                                crate::scrolling_text::show(
+                                    ui,
+                                    ("main-artist", d),
+                                    artist,
+                                    ui.available_width(),
+                                    egui::FontId::proportional(16.),
+                                    ui.visuals().text_color(),
+                                );
+                            }
+                            self.manual_mix_key_tempo(ui, d);
+                            let position = self.audio.as_ref().map_or(0., |a| {
+                                if self.loaded_track(d).is_some() {
+                                    a.source_position(d)
+                                } else {
+                                    0.
+                                }
+                            });
+                            let duration = self
+                                .audio
+                                .as_ref()
+                                .and_then(|a| a.remaining(d))
+                                .map(|r| position + r as f64 * self.deck_rate(d))
+                                .or_else(|| {
+                                    track.and_then(|t| {
+                                        t.preparation.analysis.as_ref().map(|a| a.duration)
+                                    })
+                                });
+                            let time = |s: f64| {
+                                format!(
+                                    "{:02}:{:02}",
+                                    (s.max(0.) / 60.) as u64,
+                                    (s.max(0.) as u64) % 60
+                                )
+                            };
+                            let timing = format!(
+                                "{} / {}",
+                                time(position),
+                                duration.map_or("—:—".into(), time)
+                            );
+                            self.manual_mix_clock(ui, d, position, duration);
+                            if short_controls {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.;
+                                    ui.small(timing);
+                                    self.card_tempo_value(ui, d);
+                                });
+                            } else {
+                                ui.small(timing);
+                                if compact_card {
+                                    self.card_tempo(ui, d);
+                                }
+                            }
+                            let mut seek = position as f32;
+                            ui.spacing_mut().slider_width = info;
+                            let response = ui.add_enabled(
+                                duration.is_some(),
+                                egui::Slider::new(
+                                    &mut seek,
+                                    0. ..=duration.unwrap_or(1.).max(0.01) as f32,
+                                )
+                                .show_value(false),
+                            );
+                            if response.drag_stopped() || response.changed() && !response.dragged()
+                            {
+                                self.mix_to_waveform_section(ui.ctx(), d, seek as f64);
+                            }
+                            if !compact_card {
+                                self.card_transport(ui, d, info, false);
+                            }
+                        });
+                },
+            );
+            self.rack_platter(ui, d, wheel);
+            if !compact_card {
+                self.rack_pitch(ui, d, wheel);
+            }
+        });
+    }
     fn card_main_deck(&mut self, ui: &mut egui::Ui, d: usize, width: f32, height: f32) {
         let area = ui.allocate_ui_with_layout(
             egui::vec2(width, height),
@@ -989,7 +1129,9 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let focused_controls = height < 480. && inline_page != 4;
+                        let visible_height = height.min(ui.clip_rect().height());
+                        let mixer_first = visible_height < 480. && inline_page == 4;
+                        let focused_controls = visible_height < 480. && inline_page != 4;
                         let minimum_wheel = if height < 420. { 130. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .max(minimum_wheel)
@@ -1000,162 +1142,8 @@ impl Player {
                             - if compact_card { 0. } else { 34. }
                             - ui.spacing().item_spacing.x * if compact_card { 1. } else { 2. })
                         .max(96.);
-                        if !focused_controls {
-                            ui.horizontal_top(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(info, wheel),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_width(info);
-                                        egui::ScrollArea::vertical()
-                                            .id_salt(("deck-track-info", d))
-                                            .max_height(wheel)
-                                            .auto_shrink([false, false])
-                                            .show(ui, |ui| {
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(NAMES[d])
-                                                            .size(22.)
-                                                            .strong()
-                                                            .color(spectrum_color(
-                                                                d,
-                                                                self.rack.spectrum_palette,
-                                                            )),
-                                                    );
-                                                    ui.colored_label(
-                                                        spectrum_color(
-                                                            d,
-                                                            self.rack.spectrum_palette,
-                                                        ),
-                                                        if d.is_multiple_of(2) {
-                                                            "DECK A"
-                                                        } else {
-                                                            "DECK B"
-                                                        },
-                                                    );
-                                                    if info >= 160.
-                                                        && ui
-                                                            .small_button("···")
-                                                            .on_hover_text(
-                                                                "Keep deck controls open",
-                                                            )
-                                                            .clicked()
-                                                    {
-                                                        self.card_open_tools(ui.ctx(), d, 0);
-                                                    }
-                                                });
-                                                ui.horizontal(|ui| self.card_dislike_button(ui, d));
-                                                ui.horizontal(|ui| {
-                                                    self.card_clear_button(ui, d);
-                                                    crate::scrolling_text::show(
-                                                        ui,
-                                                        ("main-title", d),
-                                                        self.title(d),
-                                                        ui.available_width(),
-                                                        egui::FontId::proportional(18.),
-                                                        spectrum_color(
-                                                            d,
-                                                            self.rack.spectrum_palette,
-                                                        ),
-                                                    );
-                                                });
-                                                let track = self.loaded_track(d);
-                                                let artist = track
-                                                    .and_then(|t| {
-                                                        t.preparation.extensions.get("artist")
-                                                    })
-                                                    .and_then(|v| v.as_str())
-                                                    .unwrap_or("Artist unavailable");
-                                                if width >= 400. {
-                                                    crate::scrolling_text::show(
-                                                        ui,
-                                                        ("main-artist", d),
-                                                        artist,
-                                                        ui.available_width(),
-                                                        egui::FontId::proportional(16.),
-                                                        ui.visuals().text_color(),
-                                                    );
-                                                }
-                                                self.manual_mix_key_tempo(ui, d);
-                                                let position =
-                                                    self.audio.as_ref().map_or(0., |a| {
-                                                        if self.loaded_track(d).is_some() {
-                                                            a.source_position(d)
-                                                        } else {
-                                                            0.
-                                                        }
-                                                    });
-                                                let duration = self
-                                                    .audio
-                                                    .as_ref()
-                                                    .and_then(|a| a.remaining(d))
-                                                    .map(|r| {
-                                                        position + r as f64 * self.deck_rate(d)
-                                                    })
-                                                    .or_else(|| {
-                                                        track.and_then(|t| {
-                                                            t.preparation
-                                                                .analysis
-                                                                .as_ref()
-                                                                .map(|a| a.duration)
-                                                        })
-                                                    });
-                                                let time = |s: f64| {
-                                                    format!(
-                                                        "{:02}:{:02}",
-                                                        (s.max(0.) / 60.) as u64,
-                                                        (s.max(0.) as u64) % 60
-                                                    )
-                                                };
-                                                let timing = format!(
-                                                    "{} / {}",
-                                                    time(position),
-                                                    duration.map_or("—:—".into(), time)
-                                                );
-                                                self.manual_mix_clock(ui, d, position, duration);
-                                                if short_controls {
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 4.;
-                                                        ui.small(timing);
-                                                        self.card_tempo_value(ui, d);
-                                                    });
-                                                } else {
-                                                    ui.small(timing);
-                                                    if compact_card {
-                                                        self.card_tempo(ui, d);
-                                                    }
-                                                }
-                                                let mut seek = position as f32;
-                                                ui.spacing_mut().slider_width = info;
-                                                let response = ui.add_enabled(
-                                                    duration.is_some(),
-                                                    egui::Slider::new(
-                                                        &mut seek,
-                                                        0. ..=duration.unwrap_or(1.).max(0.01)
-                                                            as f32,
-                                                    )
-                                                    .show_value(false),
-                                                );
-                                                if response.drag_stopped()
-                                                    || response.changed() && !response.dragged()
-                                                {
-                                                    self.mix_to_waveform_section(
-                                                        ui.ctx(),
-                                                        d,
-                                                        seek as f64,
-                                                    );
-                                                }
-                                                if !compact_card {
-                                                    self.card_transport(ui, d, info, false);
-                                                }
-                                            });
-                                    },
-                                );
-                                self.rack_platter(ui, d, wheel);
-                                if !compact_card {
-                                    self.rack_pitch(ui, d, wheel);
-                                }
-                            });
+                        if !focused_controls && !mixer_first {
+                            self.card_identity_platter(ui, d, (info, wheel, width), (compact_card, short_controls));
                         } else {
                             ui.horizontal(|ui| {
                                 ui.colored_label(accent(d), NAMES[d]);
@@ -1165,13 +1153,13 @@ impl Player {
                                 ui.add(egui::Label::new(self.title(d)).truncate());
                             });
                         }
-                        if compact_card || focused_controls {
+                        if compact_card || focused_controls || mixer_first {
                             self.card_transport(ui, d, width - 24., true);
                         }
                         ui.separator();
                         // Sampling readiness is independent of the responsive presentation.
                         self.card_restore_samples(d);
-                        let controls_budget_height = if inline_page == 4 { height.max(360.) } else { height };
+                        let controls_budget_height = visible_height;
                         let available = (controls_budget_height
                             - (ui.cursor().top() - ui.min_rect().top())
                             - if focused_controls { 12. } else { 24. })
@@ -1259,7 +1247,7 @@ impl Player {
                                     .show(ui, |ui| {
                                         let controls_height = (available - tools_height - 8.).max(80.);
                                         if rendered_page == 4 {
-                                            self.card_fader_strip(ui, d, true, controls_height - 116.);
+                                            self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7));
                                             self.card_pad_bank(ui, d, false);
                                         } else if rendered_page == 0 || rendered_page == 1 {
                                             self.card_fader_strip(ui, d, true, controls_height);
@@ -1277,6 +1265,9 @@ impl Player {
                                 .max_height(available - 140.)
                                 .show(ui, |ui| self.card_fader_strip(ui, d, false, available - 140.));
                             self.card_pad_bank(ui, d, false);
+                        }
+                        if mixer_first {
+                            self.card_identity_platter(ui, d, (info, wheel, width), (compact_card, short_controls));
                         }
                     });
             },

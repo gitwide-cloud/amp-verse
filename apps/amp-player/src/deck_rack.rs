@@ -442,33 +442,24 @@ impl Player {
             300.
         };
         let library_id = egui::Id::unique("dj-library-height");
-        let minimum_library = if self.rack.six {
-            220.
-        } else if compact {
-            112.
-        } else {
-            160.
-        };
-        let rack_reserve = if self.rack.six {
-            minimum_rack + 64.
-        } else if narrow_cards {
-            minimum_rack + 52.
-        } else {
-            370.
-        };
-        let max_library = (ui.available_height() - rack_reserve).max(minimum_library);
+        // Allocate the current viewport, not a fixed desktop-sized rack. Keep
+        // the saved divider preference intact when a smaller window constrains it.
+        let workspace_height = ui.available_height().min(ui.clip_rect().height());
+        let footer_height = ui.spacing().interact_size.y + 12. + ui.spacing().item_spacing.y * 3.;
+        let minimum_library = (workspace_height * 0.18).max(48.);
+        let max_library = (workspace_height - footer_height - 80.).max(minimum_library);
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
-            .unwrap_or(if compact { 200. } else { 330. })
+            .unwrap_or(workspace_height * 0.23)
             .clamp(minimum_library, max_library);
-        let height = (ui.available_height()
+        let height = (workspace_height
             - if self.dj_library_hidden {
-                40.
+                footer_height
             } else {
-                library_height + if self.rack.six { 64. } else { 52. }
+                library_height + footer_height
             })
-        .max(minimum_rack);
+        .max(80.);
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::unique("dj-requested-rack-height"), height)
@@ -501,13 +492,7 @@ impl Player {
             .ctx()
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
-        let viewport_height = (ui.available_height()
-            - if self.dj_library_hidden {
-                40.
-            } else {
-                minimum_library + if self.rack.six { 64. } else { 52. }
-            })
-        .max(80.);
+        let viewport_height = height;
         if rack_width >= 640. || self.rack.six || height > viewport_height {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
@@ -515,7 +500,7 @@ impl Player {
                 .id_salt("two-jogs-six-quick-tracks")
                 .max_height(height.min(viewport_height))
                 .auto_shrink([false, true])
-                .show(ui, |ui| self.card_rack(ui, height));
+                .show(ui, |ui| self.card_rack(ui, height.max(minimum_rack)));
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
                 data.insert_temp(
