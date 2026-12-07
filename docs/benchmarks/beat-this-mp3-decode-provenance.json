@@ -1,0 +1,8 @@
+{
+  "run": 47914621334,
+  "source": "d9724aa",
+  "tested_merge": "87fbea1ca312d1acbbdac49678b251b385b756bd",
+  "artifact": 16101567839,
+  "archive_sha256": "86004bb5ac2f2c40efce9fe614e964f85c861877d8fe33d79d2580de84e6bb6c",
+  "scope": "One generated stereo22050MP3, same observed default codec build; no resampling or musical accuracy claim"
+}

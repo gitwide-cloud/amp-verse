@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, time::Instant};
 mod chunk_proof;
 mod chunking;
+mod ffmpeg_decode;
 mod frontend;
 mod postprocess;
 mod wav_decode;
@@ -33,10 +34,12 @@ struct Waveform {
     samples: usize,
     sample_rate: u32,
     #[serde(default)]
-    wav: Option<WaveFile>,
+    wav: Option<EncodedFile>,
+    #[serde(default)]
+    mp3: Option<EncodedFile>,
 }
 #[derive(Deserialize)]
-struct WaveFile {
+struct EncodedFile {
     channels: usize,
     decoded: FixtureFile,
     mean: FixtureFile,
@@ -187,9 +190,10 @@ fn verify_events(
 
 fn run() -> Result<serde_json::Value> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 3 {
-        return Err("Usage: amp-beat-ort-check MODEL FIXTURES RUNTIME_LIBRARY".into());
+    if args.len() != 4 {
+        return Err("Usage: amp-beat-ort-check MODEL FIXTURES RUNTIME_LIBRARY FFMPEG".into());
     }
+    let ffmpeg = Path::new(&args[3]).canonicalize()?;
     let model = Path::new(&args[0]);
     let fixture_path = Path::new(&args[1]);
     let runtime = Path::new(&args[2]).canonicalize()?;
@@ -197,9 +201,9 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 6
+    if fixtures.version != 7
         || fixtures.checkpoint_sha256 != CHECKPOINT
-        || fixtures.cases.len() != 7
+        || fixtures.cases.len() != 8
         || fixtures.event_cases.len() != 8
         || fixtures.chunk_cases.len() != 10
         || fingerprint(model)? != fixtures.model_sha256
@@ -224,6 +228,7 @@ fn run() -> Result<serde_json::Value> {
     }
     let mut frontend_cases = 0;
     let mut wav_cases = 0;
+    let mut mp3_cases = 0;
     for case in fixtures.cases {
         if !(1..=1500).contains(&case.frames)
             || case.event_counts.iter().any(|&count| count > case.frames)
@@ -242,29 +247,52 @@ fn run() -> Result<serde_json::Value> {
                 return Err("Generated waveform exceeds frontend bounds".into());
             }
             let reference_pcm = floats(root, &waveform.file, waveform.samples)?;
-            let pcm = if let Some(wav) = &waveform.wav {
-                wav_cases += 1;
-                if wav.bytes > waveform.samples * 4 + 65536 {
-                    return Err("WAV fixture byte bound exceeded".into());
+            if waveform.wav.is_some() && waveform.mp3.is_some() {
+                return Err("Ambiguous encoded fixture".into());
+            }
+            let pcm = if let Some(encoded) = waveform.wav.as_ref().or(waveform.mp3.as_ref()) {
+                let is_mp3 = waveform.mp3.is_some();
+                if is_mp3 {
+                    mp3_cases += 1;
+                } else {
+                    wav_cases += 1;
                 }
-                let bytes = fixture_bytes(root, &wav.file, wav.bytes)?;
-                let decoded = wav_decode::decode(&bytes)?;
-                let expected_channels = match case.name.as_str() {
-                    "generated-pcm16-mono" => 1,
-                    "generated-pcm16-stereo" => 2,
-                    _ => return Err("Unexpected WAV oracle identity".into()),
+                if encoded.bytes > waveform.samples * 4 + 65536 {
+                    return Err("Encoded fixture byte bound exceeded".into());
+                }
+                let bytes = fixture_bytes(root, &encoded.file, encoded.bytes)?;
+                let decoded = if is_mp3 {
+                    ffmpeg_decode::decode(
+                        &ffmpeg,
+                        &root.join(&encoded.file.file),
+                        waveform.samples,
+                        encoded.channels,
+                    )?
+                } else {
+                    wav_decode::decode(&bytes)?
                 };
-                if wav.channels != expected_channels
+                let expected_channels = match case.name.as_str() {
+                    "generated-pcm16-mono" if !is_mp3 => 1,
+                    "generated-pcm16-stereo" if !is_mp3 => 2,
+                    "generated-mp3-stereo" if is_mp3 => 2,
+                    _ => return Err("Unexpected encoded oracle identity".into()),
+                };
+                if is_mp3 && fingerprint(&root.join(&encoded.file.file))? != encoded.file.sha256 {
+                    return Err("Compressed fixture changed during decode".into());
+                }
+                if encoded.channels != expected_channels
                     || decoded.channels != expected_channels
                     || decoded.interleaved
-                        != floats(root, &wav.decoded, waveform.samples * expected_channels)?
-                    || decoded.mean != event_times(root, &wav.mean, waveform.samples)?
+                        != floats(root, &encoded.decoded, waveform.samples * expected_channels)?
+                    || decoded.mean != event_times(root, &encoded.mean, waveform.samples)?
                 {
-                    return Err("WAV channel decode or float64 mean differs from upstream".into());
+                    return Err(
+                        "Encoded channel decode or float64 mean differs from upstream".into(),
+                    );
                 }
                 let decoded: Vec<f32> = decoded.mean.iter().map(|&v| v as f32).collect();
                 if decoded != reference_pcm {
-                    return Err("Decoded/downmixed WAV differs from upstream".into());
+                    return Err("Decoded/downmixed audio differs from upstream".into());
                 }
                 decoded
             } else {
@@ -332,8 +360,10 @@ fn run() -> Result<serde_json::Value> {
             "inference_and_comparison_seconds":started.elapsed().as_secs_f64()}),
         );
     }
-    if frontend_cases != 3 || wav_cases != 2 {
-        return Err("Three frontend fixtures including two decoded WAV cases are required".into());
+    if frontend_cases != 4 || wav_cases != 2 || mp3_cases != 1 {
+        return Err(
+            "Four frontend fixtures including two WAV and one MP3 case are required".into(),
+        );
     }
     let mut event_results = Vec::new();
     for case in fixtures.event_cases {
@@ -358,7 +388,7 @@ fn run() -> Result<serde_json::Value> {
     let chunk_results = chunk_proof::verify(root, &mut session, &fixtures.chunk_cases)?;
     Ok(
         json!({"status":"passed","scope":"Rust frontend, ORT logits, bounded whole-piece chunks and minimal event synthetic parity only",
-        "frontend_cases":frontend_cases,"pcm16_wav_cases":wav_cases,
+        "frontend_cases":frontend_cases,"pcm16_wav_cases":wav_cases,"mp3_cases":mp3_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
         "event_oracles":event_results,"chunk_oracles":chunk_results,"provider":"CPU","open":["production decode/resample and chunk runtime integration","real audio/chunk parity","annotated accuracy","production integration"]}),
     )
