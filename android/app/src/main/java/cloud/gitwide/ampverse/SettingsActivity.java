@@ -31,33 +31,32 @@ public final class SettingsActivity extends Activity {
         label("Appearance",20,colors.text);
         RadioGroup themes=new RadioGroup(this);String[] names={"Classic","Modern Light","Modern Dark"},ids={"classic","modern-light","modern-dark"};
         for(int i=0;i<names.length;i++){final String id=ids[i];RadioButton radio=new RadioButton(this);radio.setId(android.view.View.generateViewId());radio.setText(names[i]);radio.setTag(id);radio.setTextColor(colors.text);radio.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));themes.addView(radio);radio.setChecked(prefs.getString("theme","classic").equals(id));radio.setOnClickListener(v->{prefs.edit().putString("theme",id).apply();draw();});}page.addView(themes);
+        label("Audio",20,colors.text);
         if("full".equals(BuildConfig.EDITION)&&android.os.Build.VERSION.SDK_INT>=30){
-            label("Audio",20,colors.text);
             mixerToggle=new CheckBox(this);mixerToggle.setText("Live casting audio (beta)");mixerToggle.setTag("new-mixer-beta");mixerToggle.setContentDescription("Live casting audio beta");mixerToggle.setTextColor(colors.text);mixerToggle.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));
             mixerToggle.setChecked(prefs.getBoolean("owned-pcm-master-candidate",false));
             mixerToggle.setOnCheckedChangeListener((view,checked)->{
-                if(PlaybackService.mixerSettingsBusy()){Toast.makeText(this,"Stop playback and phone broadcasting before changing the mixer.",Toast.LENGTH_LONG).show();draw();return;}
-                if(!prefs.edit().putBoolean("owned-pcm-master-candidate",checked).commit()){Toast.makeText(this,"Could not save the mixer setting.",Toast.LENGTH_LONG).show();draw();return;}
-                Toast.makeText(this,"Saved. Close AMP Verse from Recents, then reopen it to apply the mixer change.",Toast.LENGTH_LONG).show();refreshMixerOption();
+                if(PlaybackService.mixerSettingsBusy()){Toast.makeText(this,"Stop playback and phone broadcasting before changing live casting.",Toast.LENGTH_LONG).show();draw();return;}
+                if(!prefs.edit().putBoolean("owned-pcm-master-candidate",checked).commit()){Toast.makeText(this,"Could not save the live-casting setting.",Toast.LENGTH_LONG).show();draw();return;}
+                Toast.makeText(this,"Saved. Close AMP Verse from Recents, then reopen it to apply live casting.",Toast.LENGTH_LONG).show();refreshMixerOption();
             });page.addView(mixerToggle);
             mixerHint=new TextView(this);mixerHint.setTextSize(14);mixerHint.setTextColor(colors.muted);page.addView(mixerHint);
             samplerStop=new Button(this);samplerStop.setText("Stop sampler pads");samplerStop.setAllCaps(false);samplerStop.setTag("mixer-stop-pads");samplerStop.setTextColor(colors.text);samplerStop.setBackgroundTintList(android.content.res.ColorStateList.valueOf(colors.surface));
             samplerStop.setOnClickListener(view->{PlaybackService.stopSamplerPads();Toast.makeText(this,"Sampler pads stopped.",Toast.LENGTH_SHORT).show();refreshMixerOption();});
             page.addView(samplerStop);refreshMixerOption();
-            label("Playback loudness",18,colors.text);
-            TextView targetLabel=new TextView(this);targetLabel.setTextColor(colors.text);page.addView(targetLabel);
-            SeekBar target=new SeekBar(this);target.setMax(15);
-            try{target.setProgress((int)Math.round(PlaybackLoudness.local(this)+24));}
-            catch(RuntimeException invalid){label("The saved playback level is invalid. Choose a level and save it to repair the setting.",14,colors.muted);target.setProgress(10);}
-            target.setEnabled(prefs.getBoolean("owned-pcm-master-candidate",false));target.setTag("playback-loudness-target");page.addView(target);
-            targetLabel.setText((target.getProgress()-24)+" LUFS (default -14)");
-            target.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar value){}public void onStopTrackingTouch(SeekBar value){}public void onProgressChanged(SeekBar value,int progress,boolean user){targetLabel.setText((progress-24)+" LUFS (default -14)");}});
-            button("Save playback level",()->{if(!prefs.getBoolean("owned-pcm-master-candidate",false)){Toast.makeText(this,"Enable Live casting audio to use volume leveling.",Toast.LENGTH_LONG).show();return;}
-                if(prefs.edit().putFloat(PlaybackLoudness.KEY,target.getProgress()-24).commit())Toast.makeText(this,"Saved for newly opened phone music. Current songs keep their gain.",Toast.LENGTH_LONG).show();
-                else Toast.makeText(this,"Playback level was not saved.",Toast.LENGTH_LONG).show();});
-            label("Applies to newly opened phone music. Server and offline playlists keep their library's playback level. Volume leveling requires the shared audio option above.",14,colors.muted);
-
         }
+        label("Playback loudness",18,colors.text);
+        TextView targetLabel=new TextView(this);targetLabel.setTextColor(colors.text);page.addView(targetLabel);
+        SeekBar target=new SeekBar(this);target.setMax(15);
+        try{target.setProgress((int)Math.round(PlaybackLoudness.local(this)+24));}
+        catch(RuntimeException invalid){label("The saved playback level is invalid. Choose a level and save it to repair the setting.",14,colors.muted);target.setProgress(10);}
+        target.setTag("playback-loudness-target");page.addView(target);
+        targetLabel.setText((target.getProgress()-24)+" LUFS (default -14)");
+        target.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar value){}public void onStopTrackingTouch(SeekBar value){}public void onProgressChanged(SeekBar value,int progress,boolean user){targetLabel.setText((progress-24)+" LUFS (default -14)");}});
+        button("Save playback level",()->{
+            if(prefs.edit().putFloat(PlaybackLoudness.KEY,target.getProgress()-24).commit())Toast.makeText(this,"Saved for newly opened phone music. Current songs keep their gain.",Toast.LENGTH_LONG).show();
+            else Toast.makeText(this,"Playback level was not saved.",Toast.LENGTH_LONG).show();});
+        label("Applies to newly opened phone music. Server and offline playlists keep their library's playback level. Audio leveling is independent of live casting.",14,colors.muted);
         label("Playback",20,colors.text);
         CheckBox repeat=new CheckBox(this);repeat.setText("Repeat queue");repeat.setTag("repeat");repeat.setTextColor(colors.text);repeat.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));repeat.setChecked(prefs.getBoolean("repeat",false));repeat.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("repeat",checked).apply());page.addView(repeat);
         label("Sequential playback uses locally saved songs. Changes apply when you return to the player.",14,colors.muted);
@@ -68,7 +67,7 @@ public final class SettingsActivity extends Activity {
     private void refreshMixerOption(){
         if(mixerToggle==null)return;boolean busy=PlaybackService.mixerSettingsBusy();mixerToggle.setEnabled(!busy);mixerToggle.setAlpha(busy?.5f:1f);
         if(samplerStop!=null){boolean pads=PlaybackService.samplerPadsBusy();samplerStop.setEnabled(pads);samplerStop.setAlpha(pads?1f:.5f);}
-        mixerHint.setText(busy?"Stop all playback, pads and phone broadcasting to change the mixer.":"Enables phone Player/DJ broadcasting on compatible outputs. Applies next time AMP Verse starts: close it from Recents while stopped, then reopen. Your saved music and playlists stay in place.");
+        mixerHint.setText(busy?"Stop all playback, pads and phone broadcasting to change live casting.":"Enables phone Player/DJ broadcasting on compatible outputs. Applies next time AMP Verse starts: close it from Recents while stopped, then reopen. Your saved music and playlists stay in place.");
     }
     private final android.os.Handler updateHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private String displayed="";

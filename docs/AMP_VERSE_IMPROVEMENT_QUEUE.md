@@ -5,6 +5,8 @@ Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
 Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
 review) is in Codex's own queue and is folded into Task 37 below.
 
+Delivery checkpoint (2026-12-07): RC36 is published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. Continue Task24's legacy Android shared-output/leveling gap first. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence in docs/CLAUDE_HANDOFF_CURRENT.md.
+
 This file is the single work queue. Work top to bottom.
 
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**

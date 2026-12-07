@@ -44,6 +44,18 @@ public class ExternalAudioDeviceTest {
     private void awaitPlaying()throws Exception{
         long deadline=System.currentTimeMillis()+12000;boolean[] ready={false};
         do{instrumentation.runOnMainSync(()->{Player p=PlaybackService.player();ready[0]=p!=null&&p.isPlaying()&&p.getCurrentMediaItem()!=null&&"external-audio".equals(p.getCurrentMediaItem().mediaId);});if(ready[0])return;Thread.sleep(100);}while(System.currentTimeMillis()<deadline);
-        fail("Open-with did not produce active external-audio playback");
+        String[] observed={"service unavailable"};
+        instrumentation.runOnMainSync(()->{
+            Player p=PlaybackService.player();
+            OwnedAudioOutput output=PlaybackService.ownedOutput();
+            observed[0]="owner="+PlaybackService.owner()+" player="+(p==null?"none":
+                "state="+p.getPlaybackState()+" requested="+p.getPlayWhenReady()+
+                " suppression="+p.getPlaybackSuppressionReason()+" item="+
+                (p.getCurrentMediaItem()==null?"none":p.getCurrentMediaItem().mediaId)+
+                " error="+p.getPlayerError())+
+                " master="+(output==null?"none":"ready="+output.ready()+" frames="+output.presentedFrames()+
+                " failure="+output.failure());
+        });
+        fail("Open-with did not produce active external-audio playback: "+observed[0]);
     }
 }
