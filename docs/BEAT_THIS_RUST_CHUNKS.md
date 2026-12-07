@@ -16,7 +16,9 @@ Schema4 adds eight exact helper oracles at lengths1,1487,1488,1489,1500,2976,
 2977 and6001, plus one seeded3001-frame actual-model case. Python calls the
 unmodified pinned `split_piece` and `aggregate_prediction` helpers; Rust checks
 descriptors, padded input bytes, per-chunk model logits, merged heads and global
-events. The decoder runs once after merging, preserving pooling/deduplication
+events. Helper cases explicitly exercise adjacent equal seam peaks, a seam
+plateau, four-frame peaks, many-to-one downbeat snapping and a no-beat whole
+piece; context-dependent negative baselines retain overlap-precedence checks. The decoder runs once after merging, preserving pooling/deduplication
 and nearest-beat selection across seams. The legacy1500-frame decoder bound
 remains; the explicit whole-piece entry point has the separate proof limit.
 

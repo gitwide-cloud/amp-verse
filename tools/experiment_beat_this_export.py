@@ -209,6 +209,21 @@ def experiment(source, checkpoint, output):
                     local = torch.arange(length, dtype=torch.float32)
                     beat = 10000 * (index + 1) + local
                     downbeat = -20000 * (index + 1) - 2 * local
+                    # Context-dependent negative baselines still prove overlap
+                    # precedence while seam peaks exercise global event decoding.
+                    seam_patterns = {
+                        1489: ([(1487, 1.), (1488, 1.)], [(1486, 3.), (1488, 3.)]),
+                        2976: ([(n, 1.) for n in range(1486, 1490)], [(1485, 2.), (1490, 2.)]),
+                        2977: ([(1487, 1.), (1491, 2.)], [(1489, 1.)]),
+                        6001: ([], [(1488, 2.), (2976, 3.)]),
+                    }
+                    if frames in seam_patterns:
+                        beat.fill_(-100. * (index + 1))
+                        downbeat.fill_(-200. * (index + 1))
+                        global_frames = local + start
+                        for head, peaks in zip((beat, downbeat), seam_patterns[frames]):
+                            for position, value in peaks:
+                                head[global_frames == position] = value
                     beat[:6] = beat[-6:] = 900000
                     downbeat[:6] = downbeat[-6:] = 800000
                     prediction = {"beat": beat, "downbeat": downbeat}
