@@ -291,6 +291,8 @@ impl Manager {
     fn core_update_ready(&self) -> bool {
         self.download.is_none()
             && self.podcast_download.is_none()
+            && !self.plugins.updates_working()
+            && (!self.plugins.updates_attention() || self.allow_failed_core)
             && (self.failed_updates.is_empty() || self.allow_failed_core)
     }
     fn queue_update(&mut self, i: usize, ctx: &egui::Context) {
@@ -394,18 +396,11 @@ impl Manager {
             {
                 self.plugins.close();
             }
-            for (id, title) in self.plugins.entries() {
-                if ui.button(title).clicked() {
-                    self.plugins.open(&id);
-                }
-            }
         });
         if self.plugins.active() {
             self.plugins.show(ui);
             return None;
         }
-        egui::CollapsingHeader::new("Third-party plug-ins")
-            .show(ui, |ui| self.plugins.install_ui(ui));
         if !self.initialized {
             self.initialized = true;
             self.refresh();
@@ -452,6 +447,7 @@ impl Manager {
         let mut action = None;
         let counts = self.counts();
         if counts[2] > 1 && ui.button("Update all").clicked() {
+            self.plugins.queue_all_updates(ui.ctx());
             for i in 0..ENTRIES.len() {
                 if self.is_update(i) {
                     self.queue_update(i, ui.ctx());
@@ -459,7 +455,7 @@ impl Manager {
             }
         }
         if self.pending_updates.contains(&0)
-            && !self.failed_updates.is_empty()
+            && (!self.failed_updates.is_empty() || self.plugins.updates_attention())
             && self.download.is_none()
             && self.podcast_download.is_none()
         {
@@ -652,7 +648,7 @@ impl Manager {
         !self.local[i].installed && !self.seen.contains(ENTRIES[i].id)
     }
     fn counts(&self) -> [usize; 6] {
-        let mut result = [0; 6];
+        let mut result = self.plugins.counts();
         for (i, l) in self.local.iter().enumerate() {
             for (n, f) in catalog::Filter::ALL.iter().enumerate() {
                 if f.matches(ENTRIES[i].kind, l, self.is_update(i), self.is_new(i)) {
@@ -729,6 +725,11 @@ impl Manager {
             .id_salt("addon-list")
             .max_height((height - 65.).max(120.))
             .show(ui, |ui| {
+                visible += ui
+                    .add_enabled_ui(!self.updater.running(), |ui| {
+                        self.plugins.install_ui(ui, self.filter.label(), &search)
+                    })
+                    .inner;
                 for (i, entry) in ENTRIES.iter().enumerate() {
                     if !self.filter.matches(
                         ENTRIES[i].kind,
@@ -1039,10 +1040,10 @@ impl Manager {
                     .strong()
                     .color(status_color(1, ui)),
             );
-            if update_owner(self.selected) == UpdateOwner::Core {
-                if ui.button("Queue update").clicked() {
-                    self.queue_update(self.selected, ui.ctx());
-                }
+            if update_owner(self.selected) == UpdateOwner::Core
+                && ui.button("Queue update").clicked()
+            {
+                self.queue_update(self.selected, ui.ctx());
             }
         } else if self.local[self.selected].installed {
             ui.weak(if self.local[self.selected].version.is_none() {

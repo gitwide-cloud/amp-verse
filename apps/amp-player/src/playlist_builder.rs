@@ -353,6 +353,12 @@ impl Player {
             {
                 edit = self.selected;
             }
+            if ui.button("Analyze music…")
+                .on_hover_text("Open analysis, progress, and Start / resume controls for your library. Saved cues and reviewed preparation stay protected.")
+                .clicked()
+            {
+                self.library_page = 6;
+            }
         });
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(folders_width, height-100.), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -378,7 +384,17 @@ impl Player {
                     let row_width = ui.available_width().max(780.);
                     let title_width = (row_width*0.29).max(190.);
                     ui.horizontal(|ui| {
-                        ui.add_sized([28.,20.],egui::Label::new("✓"));
+                        let marked = self.library.as_ref().map_or(0, |lib| filtered.iter().filter(|i| self.library_builder.checked.contains(&lib.tracks[**i].path)).count());
+                        let mut all = !filtered.is_empty() && marked == filtered.len();
+                        let selection = ui.add_enabled(!filtered.is_empty(), egui::Checkbox::without_text(&mut all).indeterminate(marked > 0 && marked < filtered.len()))
+                            .on_hover_text("Select or clear all songs in these folder/search results");
+                        if selection.changed() && let Some(lib) = &self.library {
+                            for &i in &filtered {
+                                let path = &lib.tracks[i].path;
+                                if all { self.library_builder.checked.insert(path.clone()); }
+                                else { self.library_builder.checked.remove(path); }
+                            }
+                        }
                         for (key,label,w) in [("title","Title",title_width),("artist","Artist",155.),("album","Album / Genre",180.),("length","Length / BPM / Key / Grid",155.)] { crate::track_sort::button(ui,"library-picker",key,label,w); }
                     });
                     if let Some(lib)=&self.library {

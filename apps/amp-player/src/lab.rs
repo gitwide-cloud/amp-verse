@@ -25,6 +25,14 @@ impl Drop for Arrangement {
     }
 }
 impl Arrangement {
+    pub(super) fn open_download(&mut self, path: PathBuf) -> bool {
+        if self.editor.load_path(path) {
+            self.tab = 0;
+            true
+        } else {
+            false
+        }
+    }
     pub(super) fn shutdown(&mut self) {
         self.recorder.shutdown();
     }

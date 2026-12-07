@@ -46,7 +46,7 @@ final class CatalogStore {
             try{return query.simpleQueryForString();}catch(SQLiteDoneException absent){return null;}
         }
     }
-    static void put(Context context,String key,String document){put(file(context),key,document);}
+    static void put(Context context,String key,String document){put(file(context),key,document);if("library".equals(key))LibraryNamesProvider.changed(context);}
     /** A staged owner edit must not replace a newer document published meanwhile. */
     static boolean putIfUnchanged(File file,String key,String expected,String document){
         if(!file.getParentFile().isDirectory()&&!file.getParentFile().mkdirs())throw new IllegalStateException("Cannot create catalog folder");

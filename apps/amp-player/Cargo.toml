@@ -19,7 +19,7 @@ process-wrap = { version = "10.0.1", default-features = false, features = ["std"
 amp-core = { workspace = true, features = ["playback"] }
 cpal = "=0.18.2"
 rtrb = "0.3"
-eframe = { version = "=0.37.0", default-features = false, features = ["glow", "links", "default_fonts", "x11", "wayland"] }
+eframe = { version = "=0.37.0", default-features = false, features = ["glow", "links", "clipboard", "default_fonts", "x11", "wayland"] }
 rfd = "0.15"
 serde.workspace = true
 serde_json.workspace = true
