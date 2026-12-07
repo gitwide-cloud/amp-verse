@@ -43,6 +43,26 @@ mod tests {
             before,
             serde_json::to_vec(player.library.as_ref().unwrap()).unwrap()
         );
+        let ctx = egui::Context::default();
+        let mut collapse = egui::collapsing_header::CollapsingState::load_with_default_open(
+            &ctx,
+            egui::Id::unique("genius-window").with("collapsing"),
+            false,
+        );
+        collapse.set_open(false);
+        collapse.store(&ctx);
+        player.genius.results = vec![amp_core::genius::Match {
+            index: 99,
+            cost: 0.,
+            reasons: vec![],
+        }];
+        player.genius.generation = 1;
+        player.library_generation = 2;
+        let _ = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        assert!(
+            player.genius.results.is_empty(),
+            "A collapsed window must invalidate indices after library replacement"
+        );
     }
 }
 impl Default for Panel {
@@ -79,10 +99,15 @@ impl Player {
             return;
         };
         let panel = &mut self.genius;
+        // Window bodies do not run while collapsed. Invalidate before rendering.
+        if panel.generation != self.library_generation {
+            panel.results.clear();
+            panel.generation = self.library_generation;
+        }
         let mut open = panel.open;
         let mut preview = None;
         let mut save = false;
-        egui::Window::new("Genius · songs that fit together").open(&mut open).default_size([620.,520.]).show(ctx,|ui|{
+        egui::Window::new("Genius · songs that fit together").id(egui::Id::unique("genius-window")).open(&mut open).default_size([620.,520.]).show(ctx,|ui|{
             ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
             let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
             let Some(seed)=seed else {ui.label("The selected song is no longer in this library. Select another song.");panel.results.clear();return;};
@@ -109,7 +134,7 @@ impl Player {
         let paths: Vec<_> = panel
             .results
             .iter()
-            .map(|m| library.tracks[m.index].path.clone())
+            .filter_map(|m| library.tracks.get(m.index).map(|track| track.path.clone()))
             .collect();
         if let Some(index) = preview {
             self.preview_library_song(index);
