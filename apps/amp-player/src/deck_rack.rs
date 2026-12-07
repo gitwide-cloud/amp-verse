@@ -442,33 +442,39 @@ impl Player {
             300.
         };
         let library_id = egui::Id::unique("dj-library-height");
-        let minimum_library = if self.rack.six {
-            220.
-        } else if compact {
-            112.
-        } else {
-            160.
-        };
-        let rack_reserve = if self.rack.six {
-            minimum_rack + 64.
-        } else if narrow_cards {
-            minimum_rack + 52.
-        } else {
-            370.
-        };
-        let max_library = (ui.available_height() - rack_reserve).max(minimum_library);
+        // Allocate the current viewport, not a fixed desktop-sized rack. Keep
+        // the saved divider preference intact when a smaller window constrains it.
+        let workspace_height = ui.available_height().min(ui.clip_rect().height());
+        let footer_height = if self.rack.six { 64. } else { 52. };
+        let measured_mixer = self
+            .rack
+            .live
+            .into_iter()
+            .filter_map(|deck| {
+                ui.ctx().data(|data| {
+                    data.get_temp::<f32>(egui::Id::unique(("compact-mixer-required-height", deck)))
+                })
+            })
+            .fold(0f32, f32::max);
+        let mixer_minimum = measured_mixer.max(ui.spacing().interact_size.y * 3. + 112.);
+        let max_library = (workspace_height - footer_height - mixer_minimum).max(0.);
+        let minimum_library = max_library.min(48.);
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
-            .unwrap_or(if compact { 200. } else { 330. })
-            .clamp(minimum_library, max_library);
-        let height = (ui.available_height()
-            - if self.dj_library_hidden {
-                40.
+            .unwrap_or(if workspace_height < 400. {
+                workspace_height * 0.23
             } else {
-                library_height + if self.rack.six { 64. } else { 52. }
+                (workspace_height * 0.35).max(220.)
             })
-        .max(minimum_rack);
+            .clamp(minimum_library, max_library);
+        let height = (workspace_height
+            - if self.dj_library_hidden {
+                footer_height
+            } else {
+                library_height + footer_height
+            })
+        .max(80.);
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::unique("dj-requested-rack-height"), height)
@@ -501,21 +507,15 @@ impl Player {
             .ctx()
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
-        let viewport_height = (ui.available_height()
-            - if self.dj_library_hidden {
-                40.
-            } else {
-                minimum_library + if self.rack.six { 64. } else { 52. }
-            })
-        .max(80.);
-        if rack_width >= 640. || self.rack.six || height > viewport_height {
+        let viewport_height = height;
+        if rack_width >= 600. || self.rack.six {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
             let rack = egui::ScrollArea::vertical()
                 .id_salt("two-jogs-six-quick-tracks")
                 .max_height(height.min(viewport_height))
                 .auto_shrink([false, true])
-                .show(ui, |ui| self.card_rack(ui, height));
+                .show(ui, |ui| self.card_rack(ui, height.max(minimum_rack)));
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
                 data.insert_temp(
@@ -1714,11 +1714,13 @@ mod tests {
                 .unwrap_or(false);
             if cards {
                 assert!(
-                    rect("rack-knobs", 0).top() >= a.bottom() - 1.,
-                    "EQ/filter controls belong below the vinyl on the card"
+                    rect("rack-knobs", 0).top() >= a.bottom() - 1.
+                        || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
+                    "Mixer controls and vinyl must not overlap in either responsive order"
                 );
                 assert!(
-                    rect("rack-knobs", 1).top() >= b.bottom() - 1.,
+                    rect("rack-knobs", 1).top() >= b.bottom() - 1.
+                        || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
                     "Both cards keep the same control hierarchy"
                 );
                 assert!(

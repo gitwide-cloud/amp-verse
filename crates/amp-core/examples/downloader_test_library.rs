@@ -96,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     std::fs::create_dir_all(destination.parent().ok_or("Playlist has no parent")?)?;
     let playlist = Playlist {
+        song_references: Vec::new(),
         version: 1,
         name: "Downloaded playlist test".into(),
         tracks,

@@ -233,6 +233,7 @@ mod dislike_tests {
             .collect();
         let path = dir.path().join("normal.json");
         let list = Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Normal".into(),
             tracks: vec![

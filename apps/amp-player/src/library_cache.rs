@@ -262,6 +262,7 @@ mod tests {
             playlists: vec![(
                 root.join("ampdj/playlists/normal.json"),
                 Playlist {
+                    song_references: Vec::new(),
                     version: 1,
                     name: "Duplicates retained".into(),
                     tracks: vec![

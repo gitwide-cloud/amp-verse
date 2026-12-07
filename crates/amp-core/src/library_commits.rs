@@ -121,7 +121,7 @@ pub fn kind(document: &Path) -> Option<(PathBuf, Kind)> {
         Kind::Playlists
     } else if text.starts_with("tracks/") && text.ends_with(".json") {
         Kind::Preparation
-    } else if text == "music-sources.json" {
+    } else if text == "music-sources.json" || text == "song-registry.json" {
         Kind::Catalog
     } else if text == "library.json" || text == "playback.json" {
         Kind::Library

@@ -120,6 +120,15 @@ pub fn atomic_write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let _migration = crate::catalog_db::location(path)
         .map(|(root, _)| Lock::acquire(&root.join("ampdj/catalog-migration")))
         .transpose()?;
+    atomic_write_under_migration_lock(path, value)
+}
+/// Internal publication. For catalog-addressed documents the caller must hold
+/// the owning library's metadata migration lock. Other identity/config records
+/// retain their existing document-lock rules. Order: migration, document, catalog.
+pub(crate) fn atomic_write_under_migration_lock(
+    path: &Path,
+    value: &impl Serialize,
+) -> Result<(), String> {
     if crate::catalog_db::write(path, &serde_json::to_vec(value).map_err(|e| e.to_string())?)? {
         return Ok(());
     }
@@ -280,7 +289,7 @@ pub fn adopt_legacy(value: &mut Value) -> Result<(), String> {
     }
     Ok(())
 }
-fn checked_revision(value: &Value) -> Result<Revision, String> {
+pub(crate) fn checked_revision(value: &Value) -> Result<Revision, String> {
     let r = if let Some(sync) = value.get("_amp_sync") {
         serde_json::from_value::<Revision>(sync.clone())
             .map_err(|e| format!("Invalid revision record: {e}"))?

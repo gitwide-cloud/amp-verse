@@ -599,6 +599,7 @@ mod tests {
         assert!(crate::show::eligible(&rules, b));
         assert!(!crate::show::eligible(&rules, &refreshed.tracks[0]));
         let playlist = crate::Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Combined".into(),
             tracks: refreshed.tracks.iter().map(|t| t.path.clone()).collect(),
