@@ -50,6 +50,7 @@ mod onnx_stem_stream;
 mod onnx_stem_worker;
 mod output_admission;
 mod playlist_stem_prep;
+mod plugin_import;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
@@ -487,7 +488,7 @@ impl Player {
     }
     fn activate(&mut self, ui: &mut egui::Ui, module: Option<skin::Module>) {
         if module.is_some() && !matches!(&module, Some(skin::Module::Addons)) {
-            self.addons.plugins.close();
+            self.addons.plugins.hide();
         }
         if matches!(module, Some(skin::Module::Podcasts)) {
             self.workspace.enabled = true;
@@ -3790,18 +3791,132 @@ impl Player {
             }
         }
     }
+    fn add_download_references(&mut self, ui: &mut egui::Ui, paths: &[String]) {
+        self.addons.plugins.status = match self.addons.plugins.imports.start(
+            self.root.clone(),
+            paths.iter().map(PathBuf::from).collect(),
+            ui.ctx().clone(),
+        ) {
+            Ok(()) => "Adding original-file references to Library…".into(),
+            Err(error) => error,
+        };
+    }
+    fn complete_download_import(&mut self, ui: &mut egui::Ui) {
+        if let Some(message) = self.addons.plugins.imports.show_playlist_chooser(ui.ctx()) {
+            self.addons.plugins.status = message;
+        }
+        let Some(result) = self.addons.plugins.imports.take() else {
+            return;
+        };
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.addons.plugins.status = error;
+                ui.ctx().request_repaint();
+                return;
+            }
+        };
+        if prepared.root != self.root {
+            self.addons.plugins.status="Source references were added to the Library selected when you clicked Library. Current Library was kept.".into();
+            return;
+        }
+        self.source_roots = prepared.sources;
+        self.scan = None;
+        self.scan();
+        if !prepared.tracks.is_empty() {
+            let sample = amp_core::Library {
+                tree: amp_core::Folder {
+                    name: "Downloaded audio".into(),
+                    tracks: (0..prepared.tracks.len()).collect(),
+                    folders: vec![],
+                },
+                tracks: prepared.tracks.clone(),
+            };
+            self.lookup.start_batch(&self.root, &sample);
+            if crate::engine::path().is_some() {
+                self.preparer
+                    .resume_cached(self.root.clone(), &prepared.tracks);
+            }
+        }
+        self.addons.plugins.status = format!(
+            "Added {} source references; metadata suggestions requested. {}{}",
+            prepared.count,
+            if crate::engine::path().is_some() {
+                "Analysis queued."
+            } else {
+                "Install the analysis engine to prepare these songs."
+            },
+            if prepared.unreadable > 0 {
+                format!(
+                    " {} files need preparation/path review.",
+                    prepared.unreadable
+                )
+            } else {
+                String::new()
+            }
+        );
+        if let Some(saved) = &prepared.playlist {
+            self.addons.plugins.status = format!(
+                "Playlist ‘{}’: {} songs added · {} total. Files kept in place.",
+                saved.name, saved.added, saved.total
+            );
+            self.dj_browser
+                .playlists
+                .retain(|(path, _)| path != &saved.path);
+            if let Some(list) = &prepared.playlist_record {
+                self.dj_browser
+                    .playlists
+                    .push((saved.path.clone(), list.clone()));
+            }
+        }
+        self.status = self.addons.plugins.status.clone();
+        self.library_page = if prepared.playlist.is_some() { 2 } else { 0 };
+        if self.addons.plugins.active() {
+            self.activate(ui, Some(skin::Module::Library));
+        }
+    }
     fn addons_ui(&mut self, ui: &mut egui::Ui) {
         skin::panel(ui, false, |ui| {
             ui.set_min_size(ui.available_size());
             self.header(ui, "Plugin Manager", false);
             if self.addons.plugins.needs_context(self.library_generation) {
-                let context = serde_json::json!({"tracks":self.library.as_ref().map(|l|l.tracks.iter().take(500).map(|t|serde_json::json!({"title":t.title.chars().take(512).collect::<String>(),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or("").chars().take(256).collect::<String>()})).collect::<Vec<_>>()).unwrap_or_default()});
+                let context = serde_json::json!({"schema":1,"revision":format!("{}:{}",self.root.display(),self.library_generation),"available":self.library.is_some(),"tracks":self.library.as_ref().map(|l|l.tracks.iter().map(|t|serde_json::json!({"title":t.preparation.extensions.get("title").and_then(|v|v.as_str()).unwrap_or(&t.title),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or(""),"version":t.preparation.extensions.get("version").and_then(|v|v.as_str()).unwrap_or(""),"filename":t.path.file_name().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default()});
                 self.addons
                     .plugins
-                    .set_context(self.library_generation, context);
+                    .set_context(self.library_generation, context, ui.ctx());
             }
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {
+                match &call {
+                    amp_plugin::Call::LabOpen { path } => {
+                        if self.lab.open_download(path.into()) {
+                            self.activate(ui, Some(skin::Module::LabSetup));
+                        }
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryAddReference { path } => {
+                        self.add_download_references(ui, std::slice::from_ref(path));
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistImport { paths, name } => {
+                        self.addons.plugins.status =
+                            match self.addons.plugins.imports.offer_playlist(
+                                self.root.clone(),
+                                paths.iter().map(PathBuf::from).collect(),
+                                name.clone(),
+                                ui.ctx().clone(),
+                            ) {
+                                Ok(()) => "Choose a new or existing playlist.".into(),
+                                Err(error) => error,
+                            };
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryAddReferences { paths } => {
+                        self.add_download_references(ui, paths);
+                        continue;
+                    }
+                    _ => {}
+                }
                 if self.playback_owner != playback_owner::Owner::Player {
                     self.addons.plugins.status =
                         "Switch to Player before using this plug-in's Player controls.".into();
@@ -3820,6 +3935,10 @@ impl Player {
                     }
                     amp_plugin::Call::PlayerStop => self.stop_player(),
                     amp_plugin::Call::PlayerNext => self.next(),
+                    amp_plugin::Call::LabOpen { .. }
+                    | amp_plugin::Call::LibraryAddReference { .. }
+                    | amp_plugin::Call::LibraryAddReferences { .. }
+                    | amp_plugin::Call::LibraryPlaylistImport { .. } => {}
                 }
             }
             self.activate(ui, action);
@@ -3866,6 +3985,7 @@ impl eframe::App for Player {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.complete_download_import(ui);
         let _output_scope = output_admission::scope(self.output_admission.clone());
         self.minimized_controls(ui.ctx());
         if self.output_admission.leased() {
@@ -4273,7 +4393,7 @@ impl eframe::App for Player {
                             4 => self.cast_open = false,
                             _ => {
                                 self.addons_open = false;
-                                self.addons.plugins.close();
+                                self.addons.plugins.hide();
                             }
                         }
                     }

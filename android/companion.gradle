@@ -18,7 +18,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     sourceSets.main {
         java.srcDirs += ['../../companion/java','../../app/src/main/java',"../../features/${ampModule}/java"]
-        java.includes = ['**/AppUpdate.java','**/CachedApk.java','**/UpdateProgress.java','**/ReleaseCheck.java','**/CompanionActivity.java','**/ModuleRpc.java','**/ServerRegistryClient.java','**/SavedServersView.java','**/CastIdentity.java','**/FeatureScreen.java','**/Appearance.java','**/Chrome.java','**/CardIcon.java','**/UiSections.java']
+        java.includes = ['**/AppUpdate.java','**/CachedApk.java','**/UpdateProgress.java','**/ReleaseCheck.java','**/CompanionActivity.java','**/ModuleRpc.java','**/ServerRegistryClient.java','**/SavedServersView.java','**/CastIdentity.java','**/FeatureScreen.java','**/DownloadAddons.java','**/Appearance.java','**/Chrome.java','**/CardIcon.java','**/UiSections.java']
         if(ampModule == 'lab') java.includes += ['**/lab/*.java']
         if(ampModule == 'remote') java.includes += ['**/RemotePanel.java','**/RemoteEventProtocol.java','**/ControlDiscovery.java','**/CastDiscovery.java','**/CastClient.java','**/StationAudioStatus.java','**/ProtectedCastSource.java']
         if(ampModule == 'cast') java.includes += ['**/StatusEventStream.java','**/CastPanel.java','**/CastIdentity.java','**/CastBadgeView.java','**/DevicesIcon.java','**/CastHostSession.java','**/CastHostSelection.java','**/CastHostReconnect.java','**/CastLibraryView.java','**/CastLibraryModel.java','**/RadioDirectory.java','**/CastClient.java','**/StationAudioStatus.java','**/CastDiscovery.java','**/ProtectedCastSource.java','**/GoogleCastActivity.java','**/GoogleCastOptions.java']
