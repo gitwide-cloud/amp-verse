@@ -181,6 +181,15 @@ impl Player {
             }
         }
 
+        if ui
+            .add_enabled(
+                self.selected.is_some(),
+                egui::Button::new("Genius · songs that fit together"),
+            )
+            .clicked()
+        {
+            self.open_genius();
+        }
         let height = (ui.available_height() - 64.).max(260.);
         egui::ScrollArea::vertical().id_salt("library-workflow-body").max_height((ui.available_height()-62.).max(80.)).auto_shrink([false,false]).show(ui,|ui| {
         let body_width = ui.available_width().max(0.);

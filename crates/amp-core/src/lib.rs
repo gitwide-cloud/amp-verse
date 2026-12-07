@@ -19,6 +19,7 @@ pub mod cue_policy;
 pub mod discovery;
 pub mod energy_profile;
 pub mod engine_api;
+pub mod genius;
 pub mod grid_review;
 pub mod knowledge;
 pub mod library_commits;

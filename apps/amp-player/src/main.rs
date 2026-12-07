@@ -60,6 +60,7 @@ mod third_party;
 use dj_engine as mixer;
 #[path = "performance.rs"]
 mod dj_logic;
+mod genius;
 mod mini_player;
 mod module_runtime;
 mod monitor;
@@ -212,6 +213,7 @@ struct Player {
     folder: PathBuf,
     search: String,
     library_builder: organized_library::LibraryBuilder,
+    genius: genius::Panel,
     audio: Option<mixer::Engine>,
     sampler: sampler::Sampler,
     sample_library: sample_library::Browser,
@@ -339,6 +341,7 @@ impl Default for Player {
             folder: PathBuf::new(),
             search: String::new(),
             library_builder: Default::default(),
+            genius: Default::default(),
             audio: None,
             sampler: Default::default(),
             sample_library: Default::default(),
@@ -3847,6 +3850,7 @@ impl eframe::App for Player {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.addons.poll_updates(ctx);
+        self.genius_ui(ctx);
         self.reports.attach(ctx);
         self.apply_advisory_review(ctx);
         if !cfg!(test) {

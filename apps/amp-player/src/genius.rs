@@ -1,0 +1,145 @@
+//! The local Genius list is a preview until the owner explicitly saves a new playlist.
+use super::*;
+pub(super) struct Panel {
+    pub open: bool,
+    seed: Option<PathBuf>,
+    policy: amp_core::content_advisory::Policy,
+    length: u8,
+    generation: u64,
+    results: Vec<amp_core::genius::Match>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opening_genius_preserves_playback_queue_and_preparation() {
+        let track = amp_core::Track {
+            path: "seed.mp3".into(),
+            title: "Seed".into(),
+            preparation: Default::default(),
+        };
+        let library = Library {
+            tracks: vec![track],
+            tree: amp_core::Folder {
+                name: "Fixture".into(),
+                folders: vec![],
+                tracks: vec![0],
+            },
+        };
+        let before = serde_json::to_vec(&library).unwrap();
+        let mut player = Player {
+            library: Some(library),
+            selected: Some(0),
+            queue: vec![0],
+            ..Default::default()
+        };
+        player.open_genius();
+        assert!(player.genius.open);
+        assert_eq!(player.genius.seed, Some(PathBuf::from("seed.mp3")));
+        assert_eq!(player.queue, vec![0]);
+        assert!(player.audio.is_none());
+        assert_eq!(
+            before,
+            serde_json::to_vec(player.library.as_ref().unwrap()).unwrap()
+        );
+    }
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            seed: None,
+            policy: amp_core::content_advisory::Policy::AvoidExplicit,
+            length: 0,
+            generation: 0,
+            results: Vec::new(),
+        }
+    }
+}
+impl Player {
+    pub(super) fn open_genius(&mut self) {
+        if let Some(track) = self
+            .selected
+            .and_then(|i| self.library.as_ref()?.tracks.get(i))
+        {
+            self.genius.seed = Some(track.path.clone());
+            self.genius.results.clear();
+            self.genius.open = true;
+        } else {
+            self.status = "Select a library song, then choose Genius.".into();
+        }
+    }
+    pub(super) fn genius_ui(&mut self, ctx: &egui::Context) {
+        if !self.genius.open {
+            return;
+        }
+        let Some(library) = &self.library else {
+            self.genius.open = false;
+            return;
+        };
+        let panel = &mut self.genius;
+        let mut open = panel.open;
+        let mut preview = None;
+        let mut save = false;
+        egui::Window::new("Genius · songs that fit together").open(&mut open).default_size([620.,520.]).show(ctx,|ui|{
+            ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
+            let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
+            let Some(seed)=seed else {ui.label("The selected song is no longer in this library. Select another song.");panel.results.clear();return;};
+            ui.strong(format!("Based on: {}",seed.title));
+            let mut changed=false;
+            ui.horizontal_wrapped(|ui|{for (i,label) in [(0,"25 songs"),(1,"50 songs"),(2,"1 hour")]{changed|=ui.selectable_value(&mut panel.length,i,label).changed();}});
+            ui.horizontal_wrapped(|ui|{for policy in amp_core::content_advisory::Policy::ALL{changed|=ui.selectable_value(&mut panel.policy,policy,policy.label()).changed();}});
+            if changed||panel.generation!=self.library_generation{panel.results.clear();}
+            if ui.button("Generate Genius list").clicked(){
+                panel.results=amp_core::genius::recommend(seed,&library.tracks,panel.policy,if panel.length==0{25}else{50});
+                if panel.length==2 {
+                    let mut seconds=0.;panel.results.retain(|m|{let duration=library.tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.);if let Some(duration)=duration&&seconds+duration<=3600.{seconds+=duration;true}else{false}});
+                }
+                panel.generation=self.library_generation;
+            }
+            ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
+            if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
+            egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
+                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}});}
+            });
+            save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
+        });
+        panel.open = open;
+        let paths: Vec<_> = panel
+            .results
+            .iter()
+            .map(|m| library.tracks[m.index].path.clone())
+            .collect();
+        if let Some(index) = preview {
+            self.preview_library_song(index);
+        }
+        if save
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("AMP playlist", &["json"])
+                .set_file_name("Genius.json")
+                .save_file()
+        {
+            if path.exists() {
+                self.status =
+                    "Choose a new playlist filename; the existing playlist was kept.".into();
+                return;
+            }
+            let list = Playlist {
+                version: 1,
+                name: "Genius".into(),
+                tracks: paths,
+                companion_available: false,
+                sync: None,
+            };
+            match list.save_in_library(&path, &self.root) {
+                Ok(()) => {
+                    self.dj_browser.upsert_playlist(path, list);
+                    self.status =
+                        "Genius playlist saved. Audio, cues and preparation were unchanged.".into();
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+        }
+    }
+}
