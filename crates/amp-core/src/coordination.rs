@@ -1041,6 +1041,82 @@ mod tests {
         );
     }
     #[test]
+    fn reviewed_grid_flag_alone_stages_automatic_grid_changes() {
+        for review_during_work in [false, true] {
+            let root = fixture();
+            let rel = Path::new("song.wav");
+            let audio = root.path().join(rel);
+            let original_audio = fs::read(&audio).unwrap();
+            let mut saved = crate::Preparation {
+                bpm: Some(120.),
+                beat_offset: Some(0.1),
+                cue_in: 2.,
+                ..Default::default()
+            };
+            saved.extensions.insert(
+                "regions".into(),
+                serde_json::json!([{"name":"Owner region","start":2.,"end":5.}]),
+            );
+            if !review_during_work {
+                saved
+                    .extensions
+                    .insert("grid_reviewed".into(), serde_json::json!(true));
+            }
+            crate::preparation::save(root.path(), rel, &saved).unwrap();
+            let lease = claim(root.path(), "grid-worker");
+            let (base, bytes) = crate::preparation::load_with_revision(&audio).unwrap();
+            if review_during_work {
+                let mut reviewed = base.clone();
+                reviewed
+                    .extensions
+                    .insert("grid_reviewed".into(), serde_json::json!(true));
+                crate::preparation::save_if_unchanged(
+                    root.path(),
+                    rel,
+                    &reviewed,
+                    bytes.as_deref(),
+                )
+                .unwrap();
+            }
+            let mut automatic = base;
+            automatic.bpm = Some(128.);
+            automatic.beat_offset = Some(0.2);
+            automatic.cue_in = 1.;
+            crate::preparation::publish_claimed(
+                root.path(),
+                rel,
+                &automatic,
+                bytes.as_deref(),
+                &lease,
+            )
+            .unwrap();
+            let current = crate::preparation::load(&audio).unwrap();
+            assert_eq!(
+                current.bpm,
+                Some(120.),
+                "Reviewed flag must protect the active grid"
+            );
+            assert_eq!(current.beat_offset, Some(0.1));
+            assert_eq!(current.cue_in, 2.);
+            assert_eq!(current.extensions["regions"], saved.extensions["regions"]);
+            assert_eq!(current.extensions["grid_reviewed"], true);
+            assert!(
+                !current.manual_override
+                    && current.manual_cues.is_empty()
+                    && current.analysis.is_none()
+            );
+            assert_eq!(current.extensions["analysis_recommendation"]["bpm"], 128.);
+            assert_eq!(
+                current.extensions["analysis_proposals"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(fs::read(&audio).unwrap(), original_audio);
+        }
+    }
+    #[test]
     fn approval_during_analysis_retains_current_and_stages_suggestion() {
         let root = fixture();
         let rel = Path::new("song.wav");
