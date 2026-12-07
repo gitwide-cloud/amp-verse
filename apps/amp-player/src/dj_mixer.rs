@@ -124,11 +124,18 @@ pub(super) fn fader(
     let neutral_fraction = (neutral - range.start()) / (range.end() - range.start());
     let mut response = ui
         .scope(|ui| {
-            ui.spacing_mut().slider_width = 72.;
+            ui.spacing_mut().slider_width = ui.spacing().slider_width.max(24.);
             ui.visuals_mut().selection.bg_fill = accent;
             ui.add(egui::Slider::new(value, range).vertical().show_value(false))
         })
         .inner;
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique(("visible-mixer-fader", label)),
+            (response.rect, ui.clip_rect()),
+        );
+    });
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, response.enabled(), label));
     let marker = egui::lerp(

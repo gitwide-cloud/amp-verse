@@ -179,7 +179,11 @@ fn transport_button(
             )
         });
     }
-    response
+    response.on_hover_text(if playing {
+        "Pause this deck"
+    } else {
+        "Play this deck"
+    })
 }
 impl Player {
     pub(super) fn deck_workspace_ui(&mut self, ui: &mut egui::Ui) {
@@ -462,23 +466,7 @@ impl Player {
             } else {
                 library_height + if self.rack.six { 64. } else { 52. }
             })
-        .max(minimum_rack)
-        .min(if self.rack.six {
-            if narrow_cards { 600. } else { 470. }
-        } else if narrow_cards {
-            if self.rack.expanded { 470. } else { 430. }
-        } else if self.rack.expanded {
-            430.
-        } else {
-            380.
-        });
-        // Magnetic fitting expands logical space; budget the short native window
-        // as well so its browser remains reachable without changing saved sizes.
-        let height = if !self.rack.six && !narrow_cards && native_height < 760. {
-            height.min(270.)
-        } else {
-            height
-        };
+        .max(minimum_rack);
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::unique("dj-requested-rack-height"), height)
