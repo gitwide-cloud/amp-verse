@@ -8,6 +8,41 @@ import java.io.*;
 import java.util.*;
 import static org.junit.Assert.*;
 public class CatalogDeviceTest {
+    @Test public void bulkContentReviewUsesVerifiedFieldEditsAndReportsChangedAudio()throws Exception{
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File sandbox=new File(target.getCacheDir(),"bulk-content-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
+        Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};
+        List<File> files=new ArrayList<>();
+        try{
+            JSONArray rows=new JSONArray();
+            for(int i=0;i<3;i++){
+                File audio=new File(target.getFilesDir(),"updates/bulk-content-"+UUID.randomUUID()+".mp3");files.add(audio);
+                assertTrue(audio.getParentFile().isDirectory()||audio.getParentFile().mkdirs());
+                byte[] bytes={(byte)i,3,5,7};java.nio.file.Files.write(audio.toPath(),bytes);
+                StringBuilder hash=new StringBuilder();for(byte value:java.security.MessageDigest.getInstance("SHA-256").digest(bytes))hash.append(String.format(Locale.ROOT,"%02x",value&255));
+                JSONObject prep=new JSONObject().put("source_sha256",hash.toString()).put("cue_in",4+i).put("bpm",128).put("content_advisory","Unknown");
+                android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(target,target.getPackageName()+".updates",audio);
+                rows.put(new JSONObject().put("uri",uri.toString()).put("id","batch-song-"+i).put("preparation",prep.toString()).put("future-field","keep"));
+            }
+            CatalogStore.put(isolated,"library",rows.toString());CatalogStore.put(isolated,"playlists","untouched-playlist-fixture");
+            List<MediaItem> selected=LibraryStore.read(isolated);
+            java.nio.file.Files.write(files.get(1).toPath(),new byte[]{9,9});
+            java.util.concurrent.atomic.AtomicReference<ContentReviewBatch.Progress> finished=new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+            ContentReviewBatch batch=new ContentReviewBatch(selected.size(),index->ContentReviewProtocol.capture(isolated,selected.get(index)).save("Explicit"),progress->{if(progress.finished){finished.set(progress);done.countDown();}});
+            batch.start();assertTrue("Batch completion",done.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(2,finished.get().saved);assertEquals(1,finished.get().failed);assertTrue(finished.get().firstError.contains("audio changed"));
+            JSONArray saved=new JSONArray(CatalogStore.get(isolated,"library"));
+            for(int i=0;i<3;i++){
+                JSONObject before=new JSONObject(rows.getJSONObject(i).getString("preparation"));
+                if(i!=1)before.put("content_advisory","Explicit");
+                assertEquals(before.toString(),saved.getJSONObject(i).getString("preparation"));
+                assertEquals("keep",saved.getJSONObject(i).getString("future-field"));
+                assertArrayEquals(i==1?new byte[]{9,9}:new byte[]{(byte)i,3,5,7},java.nio.file.Files.readAllBytes(files.get(i).toPath()));
+            }
+            assertEquals("untouched-playlist-fixture",CatalogStore.get(isolated,"playlists"));
+        }finally{for(File file:files)file.delete();try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
+    }
     @Test public void localContentReviewVerifiesBytesAndNeverWritesAudio()throws Exception{
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();File sandbox=new File(target.getCacheDir(),"local-content-bytes-"+UUID.randomUUID());assertTrue(sandbox.mkdir());
         Context isolated=new ContextWrapper(target){@Override public File getFilesDir(){return sandbox;}};

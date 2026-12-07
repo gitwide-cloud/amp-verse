@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private int queueLimit=100;
     private String musicQuery="";
     private String libraryTab="Songs";
+    private PhoneContentReview contentReview;
     private int bg, panel, text, muted, accent;
     private String message = "";
     private final Runnable tick = new Runnable() { public void run() { AppUpdate.installPending(MainActivity.this);refresh(); handler.postDelayed(this, 500); } };
@@ -98,6 +99,7 @@ public final class MainActivity extends Activity {
         }, getMainExecutor());
         handler.post(tick);
     }
+    @Override public void onDestroy(){if(contentReview!=null)contentReview.close();super.onDestroy();}
     @Override public void onStop() {
         if(djPanel!=null)djPanel.engine.checkpoint();
         if(podcastsPanel!=null){podcastsPanel.close();podcastsPanel=null;}
@@ -284,6 +286,7 @@ public final class MainActivity extends Activity {
             Button song=button("▶  "+item.mediaMetadata.title+(artist.isEmpty()?"":"\n"+artist),()->playLibrarySong(playbackItems,index,radio||editable));song.setTag("library-play-"+item.mediaId);song.setContentDescription("Play "+item.mediaMetadata.title);row.setOnClickListener(v->playLibrarySong(playbackItems,index,radio||editable));cover.setOnClickListener(v->row.performClick());song.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);song.setOnLongClickListener(v->{PhoneLibraryPanel.trackDetails(this,item);return true;});song.setTextSize(14);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(song,new LinearLayout.LayoutParams(0,-2,1));
             if(editable){Button menu=button("⋮",()->librarySongMenu(item,playbackItems,index));menu.setContentDescription("Song options for "+item.mediaMetadata.title);menu.setTag("library-song-menu-"+item.mediaId);row.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(50)));}LinearLayout.LayoutParams songCard=new LinearLayout.LayoutParams(-1,-2);songCard.setMargins(0,dp(5),0,0);rows.addView(row,songCard);
         }
+        if(editable&&!playbackItems.isEmpty()){Button mark=button("Mark content · "+playbackItems.size()+" matching songs…",()->markLibraryContents(playbackItems));mark.setTag("library-mark-content");rows.addView(mark,0,new LinearLayout.LayoutParams(-1,dp(48)));}
         if(matches>queueLimit)rows.addView(button("Show 100 more songs",()->{queueLimit+=100;draw();}));
         if(matches==0)rows.addView(label(localItems.isEmpty()?"No songs yet. Scan a music folder to begin.":"No songs match your search.",14,muted));
     }
@@ -301,6 +304,12 @@ public final class MainActivity extends Activity {
             if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
         }).setNegativeButton("Close",null).show();
     }
+    private void markLibraryContents(List<MediaItem> items){
+        if(contentReview!=null&&contentReview.busy()){Toast.makeText(this,"Content markings are still saving.",Toast.LENGTH_LONG).show();return;}
+        if(contentReview!=null)contentReview.close();
+        contentReview=new PhoneContentReview(this,items,this::draw);
+        contentReview.show();
+    }
     private void markLibraryContent(MediaItem item){
         try{
             ContentReviewProtocol.Review review=ContentReviewProtocol.capture(getApplicationContext(),item);
@@ -309,7 +318,7 @@ public final class MainActivity extends Activity {
                 try{
                     ContentReviewProtocol.submit(()->{
                         try{ContentReviewProtocol.SavedReview saved=review.save(labels[which]);handler.post(()->{
-                            DjEngine dj=PlaybackService.dj();if(dj!=null)dj.applyContent(saved);
+                            DjEngine dj=PlaybackService.existingDj();if(dj!=null)dj.applyContent(saved);
                             if(isFinishing()||isDestroyed())return;message="Marked "+saved.label+" "+saved.destination()+".";draw();Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
                         });}catch(Exception error){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Content marking not confirmed: "+error.getMessage(),Toast.LENGTH_LONG).show();});}
                     });
