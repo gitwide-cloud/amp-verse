@@ -1238,6 +1238,9 @@ impl Player {
                                         } else {
                                             self.card_pad_bank(ui, d, true);
                                         }
+                                        // Leave a scrollable tail so the final pad can clear
+                                        // the surrounding card's clipped bottom edge.
+                                        ui.add_space(ui.spacing().interact_size.y);
                                     });
                             }
                         } else {
@@ -1736,6 +1739,8 @@ mod tests {
         let mut cues = [false; 2];
         let mut toggle = false;
         let mut initially_clipped = false;
+        let mut inner_point = egui::pos2(340., 210.);
+        let mut last_cue = None;
         for frame in 0..36 {
             ctx.data_mut(|data| {
                 for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
@@ -1758,7 +1763,7 @@ mod tests {
                 let point = if frame < 7 {
                     egui::pos2(180., 100.)
                 } else {
-                    egui::pos2(180., 210.)
+                    inner_point
                 };
                 events.push(egui::Event::PointerMoved(point));
                 events.push(egui::Event::MouseWheel {
@@ -1789,6 +1794,16 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            if frame == 9 {
+                if let Some((_, clip)) = ctx.data(|data| {
+                    data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                        "visible-mixer-fader",
+                        "VOC",
+                    )))
+                }) {
+                    inner_point = egui::pos2(clip.right() - 2., clip.center().y);
+                }
+            }
             for (index, label) in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
                 .into_iter()
                 .enumerate()
@@ -1813,6 +1828,9 @@ mod tests {
                 });
                 if let (Some(rect), Some(clip)) = (rect, clip) {
                     cues[index] |= clip.contains_rect(rect);
+                    if number == 8 {
+                        last_cue = Some((rect, clip));
+                    }
                     if frame == 0 && number == 8 {
                         initially_clipped = !clip.contains_rect(rect);
                     }
@@ -1841,7 +1859,7 @@ mod tests {
         );
         assert!(
             cues.into_iter().all(|visible| visible) && toggle,
-            "Both cue rows and sampler toggle must be reachable: {cues:?}, toggle{toggle}"
+            "Both cue rows and sampler toggle must be reachable: {cues:?}, toggle{toggle}, last{last_cue:?}"
         );
         assert!(player.audio.is_none());
     }
