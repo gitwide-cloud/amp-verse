@@ -57,6 +57,15 @@ class BeatGridEvaluationTest(unittest.TestCase):
         self.assertEqual(1, result["quarters"][0]["f1"])
         self.assertLess(result["quarters"][3]["f1"], .5)
 
+    def test_small_constant_offset_does_not_invent_quarter_boundary_drift(self):
+        for offset in (-.02, .02):
+            data = dataset();track = data["tracks"][0]
+            track["reference"]["beats"] = [.1, .6, 1.1, 1.6, 2.1]
+            track["candidates"]["exact"]["beats"] = [t + offset for t in track["reference"]["beats"]]
+            result = grid.evaluate(data)["tracks"][0]["candidates"]["exact"]
+            self.assertEqual(1, result["beats"]["f1"])
+            self.assertTrue(all(q is None or q["f1"] == 1 for q in result["quarters"]))
+
     def test_missing_candidate_is_not_dropped_from_average(self):
         data = dataset()
         other = copy.deepcopy(data["tracks"][0]);other["id"] = "second"

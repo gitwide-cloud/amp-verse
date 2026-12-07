@@ -28,32 +28,40 @@ def events(value, field):
     return value
 
 
-def matched_errors(reference, predicted, tolerance):
+def matched_pairs(reference, predicted, tolerance):
     """Maximum-cardinality ordered matching for equal-width time intervals."""
     i = j = 0
-    errors = []
+    pairs = []
     while i < len(reference) and j < len(predicted):
         error = predicted[j] - reference[i]
         if abs(error) <= tolerance + 1e-12:
-            errors.append(error)
+            pairs.append((i, j))
             i += 1
             j += 1
         elif error < 0:
             j += 1
         else:
             i += 1
-    return errors
+    return pairs
+
+
+def matched_errors(reference, predicted, tolerance):
+    return [predicted[j] - reference[i] for i, j in matched_pairs(reference, predicted, tolerance)]
 
 
 def score(reference, predicted, tolerance):
     errors = matched_errors(reference, predicted, tolerance)
+    return metrics(len(reference), len(predicted), errors)
+
+
+def metrics(reference_count, predicted_count, errors):
     matched = len(errors)
-    precision = matched / len(predicted) if predicted else 0.0
-    recall = matched / len(reference) if reference else 0.0
+    precision = matched / predicted_count if predicted_count else 0.0
+    recall = matched / reference_count if reference_count else 0.0
     return {
-        "reference_events": len(reference), "predicted_events": len(predicted),
+        "reference_events": reference_count, "predicted_events": predicted_count,
         "matched_events": matched, "precision": precision, "recall": recall,
-        "f1": 2 * matched / (len(reference) + len(predicted)) if reference or predicted else 0.0,
+        "f1": 2 * matched / (reference_count + predicted_count) if reference_count or predicted_count else 0.0,
         "median_abs_error_ms": statistics.median(abs(e) for e in errors) * 1000 if errors else None,
         "max_abs_error_ms": max(abs(e) for e in errors) * 1000 if errors else None,
     }
@@ -122,13 +130,21 @@ def evaluate(document, tolerance=0.07, min_time=0.0):
                                                if reference_bpm and predicted_bpm else None)
             # Show late drift explicitly; a good early section cannot hide it.
             span = beats[-1] - min_time
+            def bucket(time):
+                return min(3, int(4 * (time - min_time) / span)) if span else 0
+            reference_buckets = [bucket(t) for t in beats]
+            pairs = matched_pairs(beats, predicted, tolerance)
+            matched_predictions = {j: reference_buckets[i] for i, j in pairs}
+            # A matched estimate belongs with its reference, even across a
+            # quarter boundary. Unmatched estimates use their time bucket;
+            # estimates beyond the last reference remain in the final bucket.
+            predicted_buckets = [matched_predictions.get(j, bucket(t)) for j, t in enumerate(predicted)]
             result["quarters"] = []
             for quarter in range(4):
-                start, end = min_time + span * quarter / 4, min_time + span * (quarter + 1) / 4
-                inside = lambda t: start <= t and (t <= end if quarter == 3 else t < end)
-                expected = [t for t in beats if inside(t)]
-                actual = [t for t in predicted if inside(t)]
-                result["quarters"].append(score(expected, actual, tolerance) if expected else None)
+                expected = reference_buckets.count(quarter)
+                actual = predicted_buckets.count(quarter)
+                errors = [predicted[j] - beats[i] for i, j in pairs if reference_buckets[i] == quarter]
+                result["quarters"].append(metrics(expected, actual, errors) if expected else None)
             row["candidates"][name] = result
         rows.append(row)
     summary = {}

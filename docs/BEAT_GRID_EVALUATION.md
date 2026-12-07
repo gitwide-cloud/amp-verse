@@ -60,15 +60,17 @@ timestamps are bounded to six hours and 200,000 events per sequence.
 
 Reports include beat and downbeat precision/recall/F1 separately, one-to-one
 matched timing errors, median tempo error, candidate coverage and per-track
-quarter scores to expose late drift. Macro F1 gives each annotated song equal
+quarter scores to expose late drift. Matched estimates stay in their reference
+quarter; unmatched predictions use their own time, with predictions beyond the
+last reference counted in the final quarter. Macro F1 gives each annotated song equal
 weight. Tempo error alone is not a beat/downbeat correctness result. Matched
 timing error is not evidence that unmatched events were correct.
 
 ## Qualification
 
-Nine local tests pass: exact timing/provenance, duplicate prediction penalty,
+Ten local tests pass: exact timing/provenance, duplicate prediction penalty,
 exhaustive small-set matching against a separate optimum, wrong bar phase,
-late drift, missing-candidate coverage, unknown downbeats, invalid records and
+late drift, constant-offset quarter boundaries, missing-candidate coverage, unknown downbeats, invalid records and
 read-only CLI behavior. Windows/Linux CI is configured separately. This is an
 evaluation-tool increment, not completion of Task 6 or a production engine
 change. No manually reviewed data or source music is modified.
