@@ -1728,7 +1728,7 @@ impl Player {
                 .ctx()
                 .data_mut(|d| d.get_persisted::<f32>(egui::Id::unique("dj-wave-height")))
                 .unwrap_or(72.)
-                .clamp(56., 140.);
+                .max(56.);
             let preferred = |p| {
                 if p == 0 {
                     135.
@@ -1988,8 +1988,7 @@ impl Player {
                         |ui| {
                             ui.spacing_mut().item_spacing.y = 0.;
                             ui.spacing_mut().interact_size.y = 14.;
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() - 38.).clamp(45., 115.);
+                            ui.spacing_mut().slider_width = (ui.available_width() - 38.).max(45.);
                             for (band, label) in ["Low", "Mid", "High"].iter().enumerate() {
                                 if ui
                                     .add(

@@ -268,14 +268,15 @@ impl Player {
         let total = available;
         let gap = 8.;
         let center = if total < 1250. { 94. } else { 108. };
+        let budget = (total - center - 2. * 300. - gap * 6. - 20.).max(296.);
+        let maximum_bank = (budget - 148.).max(148.);
         let mut banks = if self.rack.six {
             self.rack
                 .strip_ratios
-                .map(|r| (total * r).clamp(148., 280.))
+                .map(|r| (total * r).clamp(148., maximum_bank))
         } else {
             [0.; 2]
         };
-        let budget = (total - center - 2. * 300. - gap * 6. - 20.).max(296.);
         if banks.iter().sum::<f32>() > budget {
             banks = [budget / 2.; 2];
         }
@@ -301,7 +302,7 @@ impl Player {
                     ui,
                     "dj-deck-left-divider",
                     &mut banks[0],
-                    148. ..=280.,
+                    148. ..=maximum_bank,
                     true,
                     1.,
                     height,
@@ -321,7 +322,7 @@ impl Player {
                     ui,
                     "dj-deck-right-divider",
                     &mut banks[1],
-                    148. ..=280.,
+                    148. ..=maximum_bank,
                     true,
                     -1.,
                     height,
@@ -950,7 +951,7 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let focused_controls = height < 360. || height < 480. && inline_page != 4;
+                        let focused_controls = height < 420. || height < 480. && inline_page != 4;
                         let minimum_wheel = if short_controls { 140. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .max(minimum_wheel)
@@ -1274,7 +1275,7 @@ impl Player {
                                 skin::meter(
                                     ui,
                                     self.audio.as_ref().map_or(0., |a| a.peak(d)),
-                                    egui::vec2(20., (height - 190.).clamp(100., 280.)),
+                                    egui::vec2(20., (height - 190.).max(100.)),
                                 );
                             });
                         }

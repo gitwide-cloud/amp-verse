@@ -26,13 +26,13 @@ pub(super) fn controls(ui: &mut egui::Ui, p: &mut Processing) {
                     column.vertical_centered(|ui| {
                         ui.spacing_mut().slider_width = track_height;
                         let (label, value, range, unit) = match index {
-                            0 => ("VOCALS", &mut p.stems[0], -1. ..=1., "%"),
-                            1 => ("INSTRUMENTS", &mut p.stems[1], -1. ..=1., "%"),
-                            2 => ("BEAT", &mut p.stems[2], -1. ..=1., "%"),
-                            3 => ("FILTER", &mut p.filter, -1. ..=1., ""),
-                            4 => ("LOW", &mut p.eq_db[0], -24. ..=12., "dB"),
-                            5 => ("MID", &mut p.eq_db[1], -24. ..=12., "dB"),
-                            _ => ("HIGH", &mut p.eq_db[2], -24. ..=12., "dB"),
+                            0 => ("Vocals", &mut p.stems[0], -1. ..=1., "%"),
+                            1 => ("Instruments", &mut p.stems[1], -1. ..=1., "%"),
+                            2 => ("Beat", &mut p.stems[2], -1. ..=1., "%"),
+                            3 => ("Filter", &mut p.filter, -1. ..=1., ""),
+                            4 => ("Low", &mut p.eq_db[0], -24. ..=12., "dB"),
+                            5 => ("Mid", &mut p.eq_db[1], -24. ..=12., "dB"),
+                            _ => ("High", &mut p.eq_db[2], -24. ..=12., "dB"),
                         };
                         ui.add_enabled_ui(index >= 3 || installed, |ui| {
                             crate::dj_mixer::fader(
@@ -746,5 +746,57 @@ mod render_tests {
         let output = d.path().join("timeline.mp3");
         timeline(d.path(), &[clip], &output).unwrap();
         assert!((crate::lab_editor::duration(&output).unwrap() - 1.5).abs() < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod responsive_fader_tests {
+    use super::*;
+    #[test]
+    fn lab_faders_are_finite_inside_scroll_content_and_preserve_processing() {
+        for size in [egui::vec2(480., 480.), egui::vec2(1000., 800.)] {
+            let ctx = egui::Context::default();
+            let mut processing = Processing {
+                stems: [0.1, -0.2, 0.3],
+                eq_db: [-3., 2., 0.],
+                filter: 0.2,
+            };
+            let before = processing;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| controls(ui, &mut processing));
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            for label in [
+                "Vocals",
+                "Instruments",
+                "Beat",
+                "Filter",
+                "Low",
+                "Mid",
+                "High",
+            ] {
+                let (rect, clip) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "visible-mixer-fader",
+                            label,
+                        )))
+                    })
+                    .expect("Every Lab fader must be rendered");
+                assert!(
+                    rect.is_finite() && clip.contains_rect(rect),
+                    "{label} at {size:?}: {rect:?} outside {clip:?}"
+                );
+            }
+            assert_eq!(processing, before);
+        }
     }
 }
