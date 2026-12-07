@@ -26,7 +26,7 @@ retired platform token. Current PCM must keep advancing. Sending Stop through
 the current token must still stop playback. Existing notification assertions
 and the traced provider use the active lifetime's ID.
 
-Compilation and the17-case native qualification are pending. The failing
+All251current Java sources compile locally. The17-case native qualification is pending. The failing
 RC37 source is not cleared by an unchanged retry. After this increment is
 verified and merged, refresh RC37's source/packages and qualify that new
 candidate before signing/publishing. Original music and household installs
