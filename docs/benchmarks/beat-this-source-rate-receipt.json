@@ -1,0 +1,12 @@
+{
+  "source_head": "ac6ddef3ca8b47166344db56161103c312163f81",
+  "tested_merge": "ba0dd9507805fde03e5aeea0937f9389bda946bd",
+  "run_id": 47933039353,
+  "artifact_id": 16110494298,
+  "archive_sha256": "7bb8e8860835e169862cc8652d094ee9c07ee9ebfcbb8199916a974b98f3d25f",
+  "local_tests_passed": 38,
+  "strict_clippy": "passed",
+  "python_syntax": "passed",
+  "accuracy_on_owner_songs": "not measured",
+  "production_worker": "not shipped"
+}
