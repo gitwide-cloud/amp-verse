@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'tools/experiment_beat_this_export.py'
+      - 'tools/beat_this_resample_oracles.py'
+      - 'tools/beat_this_native_probe.py'
       - 'tools/beat_this_ort_check/**'
       - '.github/workflows/beat-this-export.yml'
 permissions:
@@ -35,19 +37,29 @@ jobs:
       - name: Provision isolated developer CPU tools
         run: |
           python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy==2.1.3 soxr==0.5.0.post1 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1
+          python -m pip install numpy==2.1.3 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1
+      - name: Provision exact independent resampling oracle wheel
+        run: |
+          oracle_wheel="$RUNNER_TEMP/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+          curl --fail --location --max-time 60 --output "$oracle_wheel" https://files.pythonhosted.org/packages/e1/1a/569ea0420a0c4801c2c8dd40d8d544989522f6014d51def689125f3f2935/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+          python -c "import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()=='a3f16810dd649ab1f433991d2a9661e9e6a116c2b4101039b53b3c3e90a094fc'" "$oracle_wheel"
+          python -m pip install --no-deps "$oracle_wheel"
+          printf '%s\n' "AMP_SOXR_WHEEL=$oracle_wheel" >> "$GITHUB_ENV"
       - name: Provision explicit developer-only audio decoder
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+          sudo apt-get install --yes --no-install-recommends ffmpeg libsoxr-dev
           python -c "import torchaudio; from torchaudio.utils import ffmpeg_utils; print(ffmpeg_utils.get_versions()); assert 'ffmpeg' in torchaudio.list_audio_backends()"
       - name: Fetch the explicitly pinned upstream checkpoint
         run: |
           mkdir -p test-output/beat-this
           curl --fail --location --max-time 120 --output test-output/beat-this/final0.ckpt https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt
           python -m pip freeze > test-output/beat-this/environment.txt
+      - name: Check native resampler C header ABI
+        run: |
+          python tools/beat_this_native_probe.py tools/beat_this_ort_check/soxr_abi_probe.c "$RUNNER_TEMP/soxr-abi" test-output/beat-this/soxr-abi.json
       - name: Export and compare reference CPU outputs
-        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity
+        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -58,7 +70,8 @@ jobs:
       - name: Verify Rust ORT reads and runs the same exported model
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
-          cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg > test-output/beat-this/rust-report.json
+          resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['system_path'])")
+          cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg "$resampler" > test-output/beat-this/rust-report.json
       - name: Save evidence only, never a distributable model
         if: always()
         uses: actions/upload-artifact@v4

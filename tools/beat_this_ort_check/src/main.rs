@@ -8,6 +8,7 @@ mod chunking;
 mod ffmpeg_decode;
 mod frontend;
 mod postprocess;
+mod resample;
 mod wav_decode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -55,6 +56,10 @@ struct Fixtures {
     cases: Vec<Case>,
     event_cases: Vec<Case>,
     chunk_cases: Vec<chunk_proof::ChunkCase>,
+    resample_cases: Vec<resample::Case>,
+    resample_library_sha256: String,
+    resample_abi: serde_json::Value,
+    resample_oracle: serde_json::Value,
 }
 
 fn fingerprint(path: &Path) -> Result<String> {
@@ -117,7 +122,7 @@ fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
     Ok(values)
 }
 
-fn event_times(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f64>> {
+fn doubles(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f64>> {
     let bytes = fixture_bytes(
         root,
         file,
@@ -130,7 +135,7 @@ fn event_times(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f64>
         .map(|b| f64::from_le_bytes(*b))
         .collect();
     if values.iter().any(|value| !value.is_finite()) {
-        return Err("Event fixture contains non-finite times".into());
+        return Err("Float64 fixture contains non-finite values".into());
     }
     Ok(values)
 }
@@ -163,7 +168,7 @@ fn verify_events(
     .into_iter()
     .enumerate()
     {
-        let expected = event_times(
+        let expected = doubles(
             root,
             case.files.get(head).ok_or("Event fixture missing")?,
             case.event_counts[index],
@@ -190,8 +195,10 @@ fn verify_events(
 
 fn run() -> Result<serde_json::Value> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 4 {
-        return Err("Usage: amp-beat-ort-check MODEL FIXTURES RUNTIME_LIBRARY FFMPEG".into());
+    if args.len() != 5 {
+        return Err(
+            "Usage: amp-beat-ort-check MODEL FIXTURES RUNTIME_LIBRARY FFMPEG SOXR_LIBRARY".into(),
+        );
     }
     let ffmpeg = Path::new(&args[3]).canonicalize()?;
     let model = Path::new(&args[0]);
@@ -201,16 +208,25 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 7
+    if fixtures.version != 8
         || fixtures.checkpoint_sha256 != CHECKPOINT
         || fixtures.cases.len() != 8
         || fixtures.event_cases.len() != 8
         || fixtures.chunk_cases.len() != 10
+        || fixtures.resample_oracle["wheel_sha256"]
+            != "a3f16810dd649ab1f433991d2a9661e9e6a116c2b4101039b53b3c3e90a094fc"
+        || fixtures.resample_oracle["python_soxr_version"] != "0.5.0.post1"
         || fingerprint(model)? != fixtures.model_sha256
     {
         return Err("Wrong model or experiment fixture identity".into());
     }
     let root = fixture_path.parent().ok_or("Fixture directory missing")?;
+    let resampler = resample::Native::load(
+        &Path::new(&args[4]).canonicalize()?,
+        &fixtures.resample_library_sha256,
+        &fixtures.resample_abi,
+    )?;
+    let resample_results = resample::verify(root, &resampler, &fixtures.resample_cases)?;
     ort::init_from(runtime.to_str().ok_or("Runtime path is not Unicode")?)
         .with_name("AMP isolated beat model proof")
         .commit()?;
@@ -284,7 +300,7 @@ fn run() -> Result<serde_json::Value> {
                     || decoded.channels != expected_channels
                     || decoded.interleaved
                         != floats(root, &encoded.decoded, waveform.samples * expected_channels)?
-                    || decoded.mean != event_times(root, &encoded.mean, waveform.samples)?
+                    || decoded.mean != doubles(root, &encoded.mean, waveform.samples)?
                 {
                     return Err(
                         "Encoded channel decode or float64 mean differs from upstream".into(),
@@ -390,7 +406,7 @@ fn run() -> Result<serde_json::Value> {
         json!({"status":"passed","scope":"Rust frontend, ORT logits, bounded whole-piece chunks and minimal event synthetic parity only",
         "frontend_cases":frontend_cases,"pcm16_wav_cases":wav_cases,"mp3_cases":mp3_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
-        "event_oracles":event_results,"chunk_oracles":chunk_results,"provider":"CPU","open":["production decode/resample and chunk runtime integration","real audio/chunk parity","annotated accuracy","production integration"]}),
+        "resample_oracles":resample_results,"resample_abi":fixtures.resample_abi,"resample_oracle":fixtures.resample_oracle,"event_oracles":event_results,"chunk_oracles":chunk_results,"provider":"CPU","open":["production decode/resample and chunk runtime integration","real audio/chunk parity","annotated accuracy","production integration"]}),
     )
 }
 
