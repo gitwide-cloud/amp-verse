@@ -4,6 +4,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const PROTOCOL: u32 = 1;
+/// Explicitly negotiated permanent-ID contract. Legacy clients keep protocol 1.
+pub const REGISTERED_PROTOCOL: u32 = 2;
 pub const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,6 +49,40 @@ pub struct TrackRef {
 impl TrackRef {
     /// Validates identity, not availability. Missing audio is intentionally representable.
     pub fn validate(&self, library: &str) -> Result<(), String> {
+        self.validate_path(library)?;
+        let expected = format!("song_{:x}", Sha256::digest(self.relative_path.as_bytes()));
+        if expected != self.track_key {
+            return Err("Track key does not match relative path".into());
+        }
+        Ok(())
+    }
+
+    /// Protocol 2 keeps server/library authority and verifies the ID-to-location
+    /// association in the shared ledger. Availability is deliberately separate.
+    pub fn validate_registered(
+        &self,
+        library: &str,
+        registry: &crate::song_registry::Registry,
+    ) -> Result<(), String> {
+        self.validate_indexed(library, &registry.index()?)
+    }
+
+    fn validate_indexed(
+        &self,
+        library: &str,
+        index: &crate::song_registry::Index<'_>,
+    ) -> Result<(), String> {
+        self.validate_path(library)?;
+        let song = index
+            .song(&self.track_key)
+            .ok_or("Unknown registered track key")?;
+        if !song.paths.contains(&self.relative_path) {
+            return Err("Track path does not belong to registered song".into());
+        }
+        Ok(())
+    }
+
+    fn validate_path(&self, library: &str) -> Result<(), String> {
         if self.library_id != library {
             return Err("Track belongs to another library".into());
         }
@@ -59,10 +95,6 @@ impl TrackRef {
                 .any(|p| p.is_empty() || p == "." || p == "..")
         {
             return Err("Expected portable root-relative track path".into());
-        }
-        let expected = format!("song_{:x}", Sha256::digest(self.relative_path.as_bytes()));
-        if expected != self.track_key {
-            return Err("Track key does not match relative path".into());
         }
         Ok(())
     }
@@ -87,7 +119,29 @@ pub fn safe_existing_id(value: &str) -> bool {
 impl Operation {
     /// Pure validation only. Delete remains unsupported until transactional tombstones exist.
     pub fn validate(&self, server: &str, library: &str) -> Result<(), String> {
-        if self.protocol != PROTOCOL {
+        self.validate_using(server, library, PROTOCOL, |track| track.validate(library))
+    }
+
+    pub fn validate_registered(
+        &self,
+        server: &str,
+        library: &str,
+        registry: &crate::song_registry::Registry,
+    ) -> Result<(), String> {
+        let index = registry.index()?;
+        self.validate_using(server, library, REGISTERED_PROTOCOL, |track| {
+            track.validate_indexed(library, &index)
+        })
+    }
+
+    fn validate_using(
+        &self,
+        server: &str,
+        library: &str,
+        protocol: u32,
+        validate_track: impl Fn(&TrackRef) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.protocol != protocol {
             return Err("Unsupported playlist sync protocol".into());
         }
         if self.server_id != server
@@ -172,9 +226,10 @@ impl Operation {
                     return Err("Too many playlist tracks".into());
                 }
                 for track in tracks {
-                    serde_json::from_value::<TrackRef>(track.clone())
-                        .map_err(|e| e.to_string())?
-                        .validate(library)?;
+                    validate_track(
+                        &serde_json::from_value::<TrackRef>(track.clone())
+                            .map_err(|e| e.to_string())?,
+                    )?;
                 }
             }
             Kind::Smart => {
@@ -294,6 +349,58 @@ mod tests {
             round.document.unwrap()["tracks"].as_array().unwrap().len(),
             3
         );
+    }
+
+    #[test]
+    fn registered_protocol_preserves_moved_ids_without_weakening_legacy_or_authority_checks() {
+        use crate::song_registry::{Observation, Registry, legacy_id};
+        let digest = format!("{:x}", Sha256::digest(b"audio"));
+        let before = Registry::default()
+            .reconcile(&[Observation {
+                path: "old/song.mp3".into(),
+                sha256: digest.clone(),
+            }])
+            .unwrap();
+        let after = before
+            .reconcile(&[Observation {
+                path: "renamed.mp3".into(),
+                sha256: digest,
+            }])
+            .unwrap();
+        let reference = TrackRef {
+            library_id: "library".into(),
+            track_key: legacy_id("old/song.mp3"),
+            relative_path: "renamed.mp3".into(),
+        };
+        assert!(reference.validate("library").is_err());
+        reference.validate_registered("library", &after).unwrap();
+        assert!(
+            reference
+                .validate_registered("other-library", &after)
+                .is_err()
+        );
+        let mut forged = reference.clone();
+        forged.relative_path = "somebody-elses.mp3".into();
+        assert!(forged.validate_registered("library", &after).is_err());
+        forged = reference.clone();
+        forged.track_key = legacy_id("unknown.mp3");
+        assert!(forged.validate_registered("library", &after).is_err());
+        let offline = after.reconcile(&[]).unwrap();
+        reference.validate_registered("library", &offline).unwrap();
+
+        let mut op = operation();
+        op.protocol = REGISTERED_PROTOCOL;
+        op.document.as_mut().unwrap()["tracks"] = json!([reference, reference]);
+        let document = op.document.clone();
+        op.validate_registered("server", "library", &after).unwrap();
+        assert_eq!(op.document, document);
+        assert!(op.validate("server", "library").is_err());
+        assert!(
+            op.validate_registered("wrong-server", "library", &after)
+                .is_err()
+        );
+        op.protocol = PROTOCOL;
+        assert!(op.validate_registered("server", "library", &after).is_err());
     }
     #[test]
     fn rejects_wrong_authority_and_nonportable_or_forged_refs() {

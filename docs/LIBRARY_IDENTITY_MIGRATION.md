@@ -52,6 +52,9 @@ explicitly retain the registered ID after verifying the audio content.
 - The only playback-facing engine edit is the ID accessor in `show.rs`: it reads
   validated `amp_song_id` when supplied by the shared Library, otherwise retains
   the existing unmigrated path ID. Preparation validation rejects malformed IDs.
+- Staged playlist sync protocol 2 validates permanent IDs and their registered
+  historical/current paths using one validated lookup index per batch. Protocol 1
+  still enforces its original path hash. No route advertises protocol 2 yet.
 
 Normal application scans do not yet invoke migration. Still open: background
 bootstrap/progress and incremental hash evidence; atomic adoption/preparation

@@ -42,6 +42,20 @@ pub struct Registry {
     pub version: u32,
     pub songs: BTreeMap<String, Song>,
 }
+
+/// One validated lookup view per snapshot, shared by batch consumers rather than
+/// searching the whole catalog again for every playlist row.
+pub struct Index<'a> {
+    ids: BTreeMap<&'a str, (&'a str, &'a Song)>,
+}
+impl<'a> Index<'a> {
+    pub fn song(&self, reference: &str) -> Option<&'a Song> {
+        self.ids.get(reference).map(|(_, song)| *song)
+    }
+    pub fn canonical_id(&self, reference: &str) -> Option<&'a str> {
+        self.ids.get(reference).map(|(id, _)| *id)
+    }
+}
 impl Default for Registry {
     fn default() -> Self {
         Self {
@@ -122,6 +136,21 @@ fn path(value: &str) -> bool {
 }
 
 impl Registry {
+    pub fn index(&self) -> Result<Index<'_>, String> {
+        self.validate()?;
+        let ids = self
+            .songs
+            .iter()
+            .flat_map(|(key, song)| {
+                song.aliases
+                    .iter()
+                    .chain(std::iter::once(key))
+                    .map(move |alias| (alias.as_str(), (key.as_str(), song)))
+            })
+            .collect();
+        Ok(Index { ids })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
             return Err("Unsupported song registry version".into());
@@ -372,6 +401,7 @@ pub fn publish(root: &Path, base: &Snapshot, next: &Registry) -> Result<(), Stri
     if bytes(&file)? != base.revision {
         return Err("Song registry changed; rescan before saving".into());
     }
+    crate::storage::register(root);
     crate::coordination::atomic_write(&file, next)
 }
 
@@ -489,6 +519,10 @@ mod tests {
             .reconcile(&[observation("a.wav", b"audio")])
             .unwrap();
         publish(root, &first, &next).unwrap();
+        assert_eq!(
+            crate::library_commits::kind(&document(root)),
+            Some((root.into(), crate::library_commits::Kind::Catalog))
+        );
         let saved = fs::read(document(root)).unwrap();
         assert!(publish(root, &stale, &Registry::default()).is_err());
         assert!(publish(root, &load(root).unwrap(), &Registry::default()).is_err());
