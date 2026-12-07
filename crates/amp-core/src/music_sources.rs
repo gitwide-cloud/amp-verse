@@ -51,6 +51,9 @@ pub struct Source {
     pub id: String,
     pub root: PathBuf,
     pub library_id: String,
+    /// None includes the folder; Some includes only explicitly selected files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_files: Option<std::collections::BTreeSet<PathBuf>>,
     #[serde(default)]
     pub locations: std::collections::BTreeMap<String, PathBuf>,
 }
@@ -140,6 +143,8 @@ fn save(root: &Path, list: &Sources) -> Result<(), String> {
     Ok(())
 }
 fn identity_matches(root: &Path, id: &str) -> bool {
+    // Older clients must skip selected-file sources rather than scan the entire parent.
+    let id = id.strip_prefix("selected:").unwrap_or(id);
     fs::read(root.join("ampdj/library.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -163,11 +168,19 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
     }
     let mut sources = read(&root)?;
     let device = coordination::device_id()?;
-    if sources
-        .sources
-        .iter()
-        .any(|s| crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root)))
-    {
+    if let Some(source) = sources.sources.iter_mut().find(|source| {
+        source.selected_files.is_some()
+            && source.locations.get(&device).unwrap_or(&source.root) == &folder
+    }) {
+        source.selected_files = None;
+        source.library_id = source.library_id.trim_start_matches("selected:").to_owned();
+        save(&root, &sources)?;
+        return list(&root);
+    }
+    if sources.sources.iter().any(|s| {
+        s.selected_files.is_none()
+            && crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root))
+    }) {
         return Err("That folder is already included in a music source.".into());
     }
     let library_id = coordination::library_id(&folder)?;
@@ -200,7 +213,64 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
             id,
             root: folder.clone(),
             library_id,
+            selected_files: None,
             locations: std::collections::BTreeMap::from([(device, folder)]),
+        });
+    }
+    save(&root, &sources)?;
+    list(&root)
+}
+/// Add one existing audio file as a reference, never copy its audio or scan siblings.
+pub fn add_file(root: &Path, file: &Path) -> Result<Vec<Source>, String> {
+    add_files(root, &[file.to_owned()])
+}
+/// Validate the entire explicit selection, then persist source references once.
+pub fn add_files(root: &Path, files: &[PathBuf]) -> Result<Vec<Source>, String> {
+    if files.is_empty() || files.len() > 1000 {
+        return Err("Choose 1–1000 audio files".into());
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let files = files
+        .iter()
+        .map(|file| {
+            let file = file.canonicalize().map_err(|e| e.to_string())?;
+            if !file.is_file() || !crate::supported(&file) {
+                return Err("Choose supported audio files".into());
+            }
+            Ok(file)
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, String>>()?;
+    let device = coordination::device_id()?;
+    let mut sources = read(&root)?;
+    for file in files {
+        if file.starts_with(&root) {
+            continue;
+        }
+        if let Some(source) = sources
+            .sources
+            .iter_mut()
+            .find(|source| file.starts_with(source.locations.get(&device).unwrap_or(&source.root)))
+        {
+            let base = source.locations.get(&device).unwrap_or(&source.root);
+            if let Some(selected) = &mut source.selected_files {
+                selected.insert(file.strip_prefix(base).map_err(|e| e.to_string())?.into());
+            }
+            continue;
+        }
+        if sources.sources.len() >= 128 {
+            return Err("Music source limit reached".into());
+        }
+        let folder = file.parent().ok_or("Audio file has no parent folder")?;
+        let library_id = format!("selected:{}", coordination::library_id(folder)?);
+        sources.sources.push(Source {
+            id: format!("Selected-{}", library_id.trim_start_matches("selected:")),
+            root: folder.into(),
+            library_id,
+            selected_files: Some(std::collections::BTreeSet::from([file
+                .file_name()
+                .ok_or("Missing file name")?
+                .into()])),
+            locations: std::collections::BTreeMap::from([(device.clone(), folder.into())]),
         });
     }
     save(&root, &sources)?;
@@ -289,7 +359,10 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
             }
             continue;
         }
-        let mut extra = match crate::scan_single(&source.root, metadata) {
+        let mut extra = match source.selected_files.as_ref().map_or_else(
+            || crate::scan_single(&source.root, metadata),
+            |selected| crate::scan_selected(&source.root, selected, metadata),
+        ) {
             Ok(extra) => extra,
             Err(error) if !metadata => {
                 return Err(io::Error::other(format!(
@@ -334,6 +407,101 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
 mod tests {
     use super::*;
     #[test]
+    fn library_does_not_expose_in_progress_download_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join(".amp-work-123-0");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("converted.mp3"), b"unfinished").unwrap();
+        fs::write(root.path().join("finished.mp3"), b"published").unwrap();
+        let library = crate::scan(root.path()).unwrap();
+        assert_eq!(library.tracks.len(), 1);
+        assert_eq!(library.tracks[0].path, Path::new("finished.mp3"));
+    }
+    #[test]
+    fn batch_references_validate_before_commit_and_preserve_audio_and_preparation() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let one = source.path().join("one.wav");
+        let two = source.path().join("two.wav");
+        let other = source.path().join("other.wav");
+        for path in [&one, &two, &other] {
+            fs::write(path, b"source audio").unwrap();
+        }
+        let prep = crate::Preparation {
+            manual_override: true,
+            cue_in: 4.,
+            ..Default::default()
+        };
+        let sidecar = crate::sidecar(&one);
+        fs::write(&sidecar, serde_json::to_vec(&prep).unwrap()).unwrap();
+        let before = fs::read(&sidecar).unwrap();
+        add_file(main.path(), &one).unwrap();
+        let original_id = list(main.path()).unwrap()[0].id.clone();
+        assert!(
+            add_files(
+                main.path(),
+                &[two.clone(), source.path().join("missing.wav")]
+            )
+            .is_err()
+        );
+        assert_eq!(crate::scan(main.path()).unwrap().tracks.len(), 1);
+        add_files(main.path(), &[one.clone(), two.clone()]).unwrap();
+        let library = crate::scan(main.path()).unwrap();
+        assert_eq!(library.tracks.len(), 2);
+        assert_eq!(list(main.path()).unwrap()[0].id, original_id);
+        assert_eq!(fs::read(sidecar).unwrap(), before);
+        assert_eq!(fs::read(one).unwrap(), b"source audio");
+        assert_eq!(fs::read(two).unwrap(), b"source audio");
+        assert_eq!(fs::read(other).unwrap(), b"source audio");
+    }
+    #[test]
+    fn selected_file_stays_in_place_survives_reload_and_does_not_import_siblings() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let song = source.path().join("chosen.wav");
+        fs::write(&song, b"original audio bytes").unwrap();
+        fs::write(source.path().join("other.wav"), b"sibling stays private").unwrap();
+        let preparation = crate::Preparation {
+            manual_override: true,
+            cue_in: 1.5,
+            ..Default::default()
+        };
+        fs::write(
+            crate::sidecar(&song),
+            serde_json::to_vec(&preparation).unwrap(),
+        )
+        .unwrap();
+        add_file(main.path(), &song).unwrap();
+        add_file(main.path(), &song).unwrap();
+        cache().write().unwrap().clear();
+        let library = crate::scan(main.path()).unwrap();
+        assert_eq!(library.tracks.len(), 1);
+        assert_eq!(library.tracks[0].preparation.cue_in, 1.5);
+        assert!(library.tracks[0].preparation.manual_override);
+        assert_ne!(
+            list(main.path()).unwrap()[0].library_id,
+            coordination::library_id(source.path()).unwrap()
+        );
+        assert_eq!(
+            crate::resolve(main.path(), &library.tracks[0].path).unwrap(),
+            song.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(&song).unwrap(), b"original audio bytes");
+        assert_eq!(list(main.path()).unwrap().len(), 1);
+        assert!(
+            main.path()
+                .read_dir()
+                .unwrap()
+                .all(|e| e.unwrap().file_name() != "chosen.wav")
+        );
+        let source_id = list(main.path()).unwrap()[0].id.clone();
+        add(main.path(), source.path()).unwrap();
+        let expanded = crate::scan(main.path()).unwrap();
+        assert_eq!(expanded.tracks.len(), 2);
+        assert_eq!(list(main.path()).unwrap()[0].id, source_id);
+        assert!(list(main.path()).unwrap()[0].selected_files.is_none());
+    }
+    #[test]
     fn server_mounts_preserve_portable_sources_and_check_identity() {
         let mount = tempfile::tempdir().unwrap();
         let id = coordination::library_id(mount.path()).unwrap();
@@ -341,6 +509,7 @@ mod tests {
             id: "portable-source".into(),
             root: PathBuf::from("Windows-path"),
             library_id: id.clone(),
+            selected_files: None,
             locations: Default::default(),
         };
         let mut sources = vec![original.clone()];

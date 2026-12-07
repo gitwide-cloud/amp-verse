@@ -143,7 +143,7 @@ pub(super) fn inspect_bytes(bytes: Vec<u8>) -> Result<Pending, String> {
         trusted: false,
     })
 }
-pub(super) fn install(p: Pending, _records: &[Installed]) -> Result<Vec<Installed>, String> {
+pub(super) fn install(p: &Pending, _records: &[Installed]) -> Result<Vec<Installed>, String> {
     let _lock = registry_lock()?;
     install_at(p, &load_registry()?, &root()?)
 }
@@ -167,9 +167,9 @@ fn install_update_at(
     {
         return Err("Installed add-on or permissions changed while updating. Check updates again; current installation kept.".into());
     }
-    install_at(p, records, base)
+    install_at(&p, records, base)
 }
-fn install_at(p: Pending, records: &[Installed], base: &Path) -> Result<Vec<Installed>, String> {
+fn install_at(p: &Pending, records: &[Installed], base: &Path) -> Result<Vec<Installed>, String> {
     if !p.trusted
         || p.grants
             .iter()
@@ -181,11 +181,11 @@ fn install_at(p: Pending, records: &[Installed], base: &Path) -> Result<Vec<Inst
         return Err("Module installation limit reached".into());
     }
     let record = Installed {
-        manifest: p.manifest,
-        grants: p.grants,
+        manifest: p.manifest.clone(),
+        grants: p.grants.clone(),
         trusted: true,
         digest: format!("{:x}", Sha256::digest(&p.bytes)),
-        files: p.files,
+        files: p.files.clone(),
     };
     let destination = directory_at(base, &record)?;
     let parent = destination.parent().ok_or("Missing module directory")?;
@@ -384,14 +384,14 @@ mod tests {
     fn delayed_update_cannot_restore_removed_or_replace_changed_installation() {
         let directory = tempfile::tempdir().unwrap();
         let base = directory.path();
-        let first = install_at(pending("0.1.0"), &[], base).unwrap();
+        let first = install_at(&pending("0.1.0"), &[], base).unwrap();
         let before = std::fs::read(base.join("registry.json")).unwrap();
         assert!(install_update_at(pending("0.2.0"), &first[0], &[], base).is_err());
         let mut changed = first.clone();
         changed[0].trusted = false;
         assert!(install_update_at(pending("0.2.0"), &first[0], &changed, base).is_err());
         assert_eq!(std::fs::read(base.join("registry.json")).unwrap(), before);
-        let newer = install_at(pending("0.3.0"), &first, base).unwrap();
+        let newer = install_at(&pending("0.3.0"), &first, base).unwrap();
         assert!(install_update_at(pending("0.2.0"), &first[0], &newer, base).is_err());
         verified_at(base, &newer[0]).unwrap();
     }
@@ -399,17 +399,17 @@ mod tests {
     fn install_update_and_failed_verification_preserve_registered_package() {
         let directory = tempfile::tempdir().unwrap();
         let base = directory.path();
-        let first = install_at(pending("0.1.0"), &[], base).unwrap();
+        let first = install_at(&pending("0.1.0"), &[], base).unwrap();
         let original =
             crate::addon_root::bounded_read(&base.join("registry.json"), 1024 * 1024).unwrap();
         let mut rejected = pending("0.2.0");
         rejected
             .files
             .insert("bin/tuner".into(), "invalid hash".into());
-        assert!(install_at(rejected, &first, base).is_err());
+        assert!(install_at(&rejected, &first, base).is_err());
         assert_eq!(std::fs::read(base.join("registry.json")).unwrap(), original);
         verified_at(base, &first[0]).unwrap();
-        let second = install_at(pending("0.3.0"), &first, base).unwrap();
+        let second = install_at(&pending("0.3.0"), &first, base).unwrap();
         assert_eq!(second[0].manifest.version, "0.3.0");
         assert_ne!(
             directory_at(base, &first[0]).unwrap(),
@@ -422,5 +422,18 @@ mod tests {
         .unwrap();
         assert!(verified_at(base, &second[0]).is_err());
         verified_at(base, &first[0]).unwrap();
+    }
+    #[test]
+    fn failed_install_can_retry_the_same_reviewed_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        let package = pending("0.1.0");
+        let blocker = base.join(&package.manifest.id);
+        std::fs::write(&blocker, b"temporary fixture blocker").unwrap();
+        assert!(install_at(&package, &[], base).is_err());
+        assert!(!package.bytes.is_empty() && package.trusted);
+        std::fs::remove_file(blocker).unwrap();
+        let installed = install_at(&package, &[], base).unwrap();
+        verified_at(base, &installed[0]).unwrap();
     }
 }

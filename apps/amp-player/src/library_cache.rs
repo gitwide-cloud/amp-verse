@@ -252,6 +252,7 @@ mod tests {
                 },
             },
             sources: vec![amp_core::music_sources::Source {
+                selected_files: None,
                 id: "extra-source".into(),
                 root: "other-nas/music".into(),
                 library_id: "source-library".into(),
@@ -322,6 +323,7 @@ mod tests {
     #[test]
     fn offline_additional_source_cannot_replace_completed_catalog_but_empty_source_can() {
         let source = amp_core::music_sources::Source {
+            selected_files: None,
             id: "plex-music".into(),
             root: "nas/plex/music".into(),
             library_id: "plex".into(),

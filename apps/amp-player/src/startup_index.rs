@@ -114,6 +114,7 @@ mod tests {
         .unwrap();
         let library = Path::new(r"\\nas\music");
         let sources = vec![Source {
+            selected_files: None,
             id: "extra".into(),
             root: "another-folder".into(),
             library_id: "lib-id".into(),
@@ -139,6 +140,7 @@ mod tests {
         let file = dir.path().join("library-index.ampdb");
         let root = Path::new(r"\\sleeping-nas\music");
         let sources = vec![Source {
+            selected_files: None,
             id: "extra".into(),
             root: "another-folder".into(),
             library_id: "lib-id".into(),
