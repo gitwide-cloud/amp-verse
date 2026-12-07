@@ -179,7 +179,9 @@ impl Player {
             ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
             if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
             egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
-                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}if ui.button("+ Prefer").clicked(){feedback_action=Some((amp_core::genius::identity(track),true));}if ui.button("− Reject").clicked(){feedback_action=Some((amp_core::genius::identity(track),false));}});}
+                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}
+if ui.button("+ Prefer").clicked(){feedback_action=Some((amp_core::genius::identity(track),true));}
+if ui.button("− Reject").clicked(){feedback_action=Some((amp_core::genius::identity(track),false));}});}
             });
             save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
             start_mix=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Start Auto DJ")).clicked();

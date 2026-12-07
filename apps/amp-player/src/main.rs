@@ -2196,23 +2196,35 @@ impl Player {
                         .filter(|duration| *duration > 0.)
                 })
         });
-        ui.label(
-            RichText::new(format!(
-                "{:02}:{:02} / {}",
-                position as u64 / 60,
-                position as u64 % 60,
-                duration
-                    .map(|duration| format!(
-                        "{:02}:{:02}",
-                        duration as u64 / 60,
-                        duration as u64 % 60
-                    ))
-                    .unwrap_or_else(|| "--:--".into())
-            ))
-            .monospace()
-            .size(23.)
-            .color(skin::accent(ui)),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{:02}:{:02} / {}",
+                    position as u64 / 60,
+                    position as u64 % 60,
+                    duration
+                        .map(|duration| format!(
+                            "{:02}:{:02}",
+                            duration as u64 / 60,
+                            duration as u64 % 60
+                        ))
+                        .unwrap_or_else(|| "--:--".into())
+                ))
+                .monospace()
+                .size(23.)
+                .color(skin::accent(ui)),
+            );
+            if ui
+                .add_enabled(
+                    self.loaded_track(0).is_some(),
+                    egui::Button::new("Genius / lyrics"),
+                )
+                .clicked()
+                && let Some(path) = self.loaded_track(0).map(|t| t.path.clone())
+            {
+                self.genius.open_for(&path);
+            }
+        });
         crate::scrolling_text::show(
             ui,
             "player-title",
@@ -2242,16 +2254,6 @@ impl Player {
             })
             .unwrap_or_else(|| "Local / network library".into());
         ui.add(egui::Label::new(RichText::new(metadata).weak()).truncate());
-        if ui
-            .add_enabled(
-                self.loaded_track(0).is_some(),
-                egui::Button::new("Genius / lyrics"),
-            )
-            .clicked()
-            && let Some(path) = self.loaded_track(0).map(|t| t.path.clone())
-        {
-            self.genius.open_for(&path);
-        }
     }
     fn workspace_player_scope(&self, ui: &mut egui::Ui, width: f32) {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.), egui::Sense::hover());

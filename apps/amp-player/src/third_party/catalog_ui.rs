@@ -157,7 +157,7 @@ impl Manager {
         }
         visible
     }
-    fn package_rows(&self) -> Vec<(&str, &str, bool, bool)> {
+    pub(super) fn package_rows(&self) -> Vec<(&str, &str, bool, bool)> {
         let mut rows = Vec::new();
         if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
             for entry in &self.online {

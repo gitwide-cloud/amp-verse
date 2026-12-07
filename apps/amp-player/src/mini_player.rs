@@ -122,6 +122,7 @@ impl Player {
                 });
                 ui.separator();
                 ui.spacing_mut().slider_width = 100.;
+                ui.spacing_mut().item_spacing.y = 4.;
                 if dj {
                     self.mini_dj_ui(ui);
                 } else {
