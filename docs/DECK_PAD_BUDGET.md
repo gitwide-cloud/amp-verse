@@ -33,3 +33,12 @@ bank height182.5 plus the minimum fader rows exceeds the229pixel viewport.
 Linux47917302678 recorded648pass/1newfail/76ignored. The shortest-card sampler
 case now verifies actual in-place wheel scrolling to reveal the complete bank;
 440/700height cases must still fit initially. No pad is shrunk or removed.
+
+Source d6371f0 passed workspace tests on Windows/Linux and Linux strictClippy/
+fullbuild;132actual captures were verified.1080p now shows both cue rows.
+Visual inspection found1440p still gave too much height to the platter,
+leaving faders at minimum travel. Follow-up shares card height proportionally
+with the platter (while keeping readable minimums and width bounds); a new
+800x700 regression requires at least64points of visible fader travel and a
+fully visible cue bank. New qualification/captures are required after this
+visual correction. Small/scaled cards still scroll to full platter/details.

@@ -1203,7 +1203,9 @@ impl Player {
                         let mixer_first = visible_height < 480. && inline_page == 4;
                         let focused_controls = visible_height < 480. && inline_page != 4;
                         let minimum_wheel = if self.rack.six && height < 420. { 130. } else { 160. };
-                        let wheel = (height - if compact_card { 222. } else { 180. })
+                        // Share a taller card with the mixer instead of giving
+                        // every extra pixel to the platter before sizing faders.
+                        let wheel = (height * 0.36)
                             .max(minimum_wheel)
                             .min((width * 0.43).max(minimum_wheel));
                         let info = (width
@@ -3039,6 +3041,43 @@ mod inline_pad_bank_tests {
         );
         assert_eq!(player.channel_gain, gains);
         assert_eq!(player.fader, 0.37);
+        assert!(player.audio.is_none());
+    }
+
+    #[test]
+    fn wide_tall_deck_preserves_useful_fader_travel_beside_the_platter() {
+        let ctx = egui::Context::default();
+        crate::skin::configure(&ctx);
+        let root = tempfile::tempdir().unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        for _ in 0..6 {
+            render_budget_deck(&ctx, &mut player, 800., 700., Vec::new());
+        }
+        let (fader, clip) = ctx
+            .data(|data| {
+                data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                    "visible-mixer-fader",
+                    "VOLUME",
+                )))
+            })
+            .unwrap();
+        assert!(clip.expand(1.).contains_rect(fader));
+        assert!(
+            fader.height() >= 64.,
+            "A large deck must not starve fader travel: {fader:?}"
+        );
+        let (bank, clip) = ctx
+            .data(|data| {
+                data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                    "card-pad-bank-visible",
+                    0usize,
+                )))
+            })
+            .unwrap();
+        assert!(clip.expand(1.).contains_rect(bank));
         assert!(player.audio.is_none());
     }
 
