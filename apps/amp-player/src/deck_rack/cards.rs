@@ -13,6 +13,65 @@ fn panel(ui: &egui::Ui, color: Option<egui::Color32>) -> egui::Frame {
 fn tool_key(deck: usize) -> egui::Id {
     egui::Id::unique(("card-deck-tools-open", deck))
 }
+
+struct ControlsBudget {
+    key: egui::Id,
+    deck: usize,
+    samples: bool,
+    width: f32,
+    fader_height: f32,
+    fader_viewport: f32,
+}
+impl ControlsBudget {
+    fn for_deck(ui: &egui::Ui, deck: usize, height: f32, compact: bool) -> Self {
+        let samples = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(egui::Id::unique(("card-pad-bank-sampler", deck))))
+            .unwrap_or(false);
+        let key = egui::Id::unique(("deck-control-measurements", deck, samples, compact));
+        let estimated_pads = if samples {
+            3. * 30. + 2. * ui.spacing().interact_size.y
+        } else {
+            2. * 40. + ui.spacing().interact_size.y
+        } + 4. * ui.spacing().item_spacing.y;
+        let (pad_height, overhead) = ui
+            .ctx()
+            .data(|data| data.get_temp::<(f32, f32, f32)>(key))
+            .filter(|(width, _, _)| *width == ui.available_width())
+            .map(|(_, pads, overhead)| (pads, overhead))
+            .unwrap_or((estimated_pads, 0.));
+        let fader_viewport =
+            (height - pad_height - ui.spacing().item_spacing.y).max(ui.spacing().interact_size.y);
+        // Existing readable labels and minimum thumb travel remain intact.
+        // Short cards scroll; larger cards give all remaining height to faders.
+        let minimum = if compact { 48. } else { 78. } + 24.;
+        Self {
+            key,
+            deck,
+            samples,
+            width: ui.available_width(),
+            fader_height: (fader_viewport - overhead).max(minimum),
+            fader_viewport,
+        }
+    }
+    fn record(&self, ui: &egui::Ui, fader_height: f32, pad_height: f32) {
+        let samples = ui
+            .ctx()
+            .data(|data| {
+                data.get_temp::<bool>(egui::Id::unique(("card-pad-bank-sampler", self.deck)))
+            })
+            .unwrap_or(false);
+        if samples == self.samples {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    self.key,
+                    (self.width, pad_height, fader_height - self.fader_height),
+                )
+            });
+        }
+    }
+}
+
 fn card_stem_control(
     ui: &mut egui::Ui,
     controls: Option<&mixer::Controls>,
@@ -967,6 +1026,10 @@ impl Player {
                 egui::Id::unique(("dj-cue-pads", d)).with("screen"),
                 (bank.response.rect, ui.layer_id()),
             );
+            data.insert_temp(
+                egui::Id::unique(("card-pad-bank-visible", d)),
+                (bank.response.rect, ui.clip_rect()),
+            );
         });
         #[cfg(not(test))]
         let _ = bank;
@@ -1255,7 +1318,8 @@ impl Player {
                                     .show(ui, |ui| {
                                         let controls_height = (available - tools_height - 8.).max(80.);
                                         if rendered_page == 4 {
-                                            let strip_height = (controls_height - 116.).max(controls_height * 0.7).min(controls_height);
+                                            let budget = ControlsBudget::for_deck(ui, d, controls_height, true);
+                                            let strip_height = budget.fader_height;
                                             let strip = ui.scope(|ui| {
                                                 self.card_fader_strip(ui, d, true, strip_height);
                                             });
@@ -1270,7 +1334,8 @@ impl Player {
                                                     egui::Id::unique(("compact-mixer-required-height", d)), required,
                                                 ));
                                             }
-                                            self.card_pad_bank(ui, d, false);
+                                            let pads = ui.scope(|ui| self.card_pad_bank(ui, d, false));
+                                            budget.record(ui, strip.response.rect.height(), pads.response.rect.height());
                                         } else if rendered_page == 0 || rendered_page == 1 {
                                             self.card_fader_strip(ui, d, true, controls_height);
                                         } else {
@@ -1282,11 +1347,13 @@ impl Player {
                                     });
                             }
                         } else {
-                            egui::ScrollArea::vertical()
+                            let budget = ControlsBudget::for_deck(ui, d, available, false);
+                            let strip = egui::ScrollArea::vertical()
                                 .id_salt(("deck-faders", d))
-                                .max_height(available - 140.)
-                                .show(ui, |ui| self.card_fader_strip(ui, d, false, available - 140.));
-                            self.card_pad_bank(ui, d, false);
+                                .max_height(budget.fader_viewport)
+                                .show(ui, |ui| ui.scope(|ui| self.card_fader_strip(ui, d, false, budget.fader_height)));
+                            let pads = ui.scope(|ui| self.card_pad_bank(ui, d, false));
+                            budget.record(ui, strip.inner.response.rect.height(), pads.response.rect.height());
                         }
                         if mixer_first {
                             self.card_identity_platter(ui, d, (info, wheel, width), (compact_card, short_controls));
@@ -2820,49 +2887,132 @@ mod inline_pad_bank_tests {
         for (width, height) in [(365., 400.), (560., 440.), (560., 700.)] {
             let ctx = egui::Context::default();
             crate::skin::configure(&ctx);
-            let mut player = Player::default();
+            let root = tempfile::tempdir().unwrap();
+            let mut player = Player {
+                root: root.path().into(),
+                ..Default::default()
+            };
             player.loaded_snapshot[0] = Some(amp_core::Track {
                 path: "missing-fixture.wav".into(),
                 title: "Fixture".into(),
                 preparation: Default::default(),
             });
+            for samples in [false, true] {
+                ctx.data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("card-pad-bank-sampler", 0usize)), samples)
+                });
+                for _ in 0..6 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width + 40., height + 40.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.set_clip_rect(egui::Rect::from_min_size(
+                                ui.next_widget_position(),
+                                egui::vec2(width, height),
+                            ));
+                            player.card_main_deck(ui, 0, width, height);
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+                let (bank, clip) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "card-pad-bank-visible",
+                            0usize,
+                        )))
+                    })
+                    .expect("pad bank rendered");
+                assert!(
+                    clip.expand(1.).contains_rect(bank),
+                    "Bank clipped samples{samples} at{width}x{height}: {bank:?} /{clip:?}"
+                );
+                if !samples {
+                    for number in [1u16, 8] {
+                        let (rect, clip) = ctx.data(|data| {
+                            (
+                                data.get_temp::<egui::Rect>(egui::Id::unique((
+                                    "hot-cue-pad",
+                                    number,
+                                )))
+                                .expect("cue rendered"),
+                                data.get_temp::<egui::Rect>(
+                                    egui::Id::unique(("hot-cue-pad", number)).with("clip"),
+                                )
+                                .expect("cue clip"),
+                            )
+                        });
+                        assert!(
+                            clip.expand(1.).contains_rect(rect),
+                            "Cue{number} clipped with faders at{width}x{height}: {rect:?} /{clip:?}"
+                        );
+                    }
+                }
+            }
+            assert!(player.audio.is_none());
+        }
+    }
+
+    #[test]
+    fn default_faders_follow_resizing_and_preserve_mixer_values() {
+        let ctx = egui::Context::default();
+        crate::skin::configure(&ctx);
+        let root = tempfile::tempdir().unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        player.fader = 0.37;
+        player.channel_gain[0] = 0.62;
+        let gains = player.channel_gain;
+        let mut measured = Vec::new();
+        for height in [400., 440., 400.] {
             for _ in 0..6 {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2(width + 40., height + 40.),
+                            egui::vec2(405., height + 40.),
                         )),
                         ..Default::default()
                     },
                     |ui| {
                         ui.set_clip_rect(egui::Rect::from_min_size(
                             ui.next_widget_position(),
-                            egui::vec2(width, height),
+                            egui::vec2(365., height),
                         ));
-                        player.card_main_deck(ui, 0, width, height);
+                        player.card_main_deck(ui, 0, 365., height);
                     },
                 );
                 output.textures_delta.clear();
             }
-            for number in [1u16, 8] {
-                let (rect, clip) = ctx.data(|data| {
-                    (
-                        data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", number)))
-                            .expect("cue rendered"),
-                        data.get_temp::<egui::Rect>(
-                            egui::Id::unique(("hot-cue-pad", number)).with("clip"),
-                        )
-                        .expect("cue clip"),
-                    )
-                });
-                assert!(
-                    clip.expand(1.).contains_rect(rect),
-                    "Cue{number} clipped with faders at{width}x{height}: {rect:?} /{clip:?}"
-                );
-            }
-            assert!(player.audio.is_none());
+            let (fader, clip) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                        "visible-mixer-fader",
+                        "VOLUME",
+                    )))
+                })
+                .expect("volume fader rendered");
+            assert!(clip.expand(1.).contains_rect(fader));
+            measured.push(fader.height());
         }
+        assert!(
+            measured[1] > measured[0] + 20.,
+            "More space must grow the fader: {measured:?}"
+        );
+        assert!(
+            (measured[2] - measured[0]).abs() < 2.,
+            "Shrinking must restore its usable size: {measured:?}"
+        );
+        assert_eq!(player.channel_gain, gains);
+        assert_eq!(player.fader, 0.37);
+        assert!(player.audio.is_none());
     }
 
     #[test]

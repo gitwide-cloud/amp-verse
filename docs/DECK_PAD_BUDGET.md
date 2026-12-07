@@ -1,0 +1,28 @@
+# Default deck control space
+
+Owner follow-up: faders must scale with available space and cue/sampler pads
+stay on the same deck. RC37 captures show the default faders consuming enough
+height to clip cues5–8 even at1920x1080. This patch reserves measured bank
+height before growing faders, in compact and full card layouts. It replaces
+fixed116/140pixel and70percent reservations with actual pad/fader measurements.
+
+Each deck/cue-or-sampler/layout mode owns one transient geometry record
+for its last measured width.
+Minimum readable fader travel is retained; insufficient height remains
+scrollable. Resizing grows/shrinks the faders. A bank switch never records the
+new bank's size under the old mode. No audio or saved preferences/data change.
+
+Qualification: new regression covers365x400,560x440 and560x700 allocations,
+initial cue rows and the full sampler bank. Existing tiny-card scroll, actual
+bank toggle, default/scaled workspace, divider, fader action and all other
+layout checks must pass. Inspect real loaded720/1080/1440 captures after CI.
+Local root-app test launch failsWindows193; do not call that a passing or
+reproducing test. Initial73b9b07CI failed formatting before tests; formatted
+redsource871b28b is the actual pending reproduction run.
+
+Formatted redsource871b28b reproduced on Linux run47916272990:647passed,
+1failed (the new test),76ignored. Cue1 at365x400 extended to391.8 while the
+visible card clip ended376.0. Receipt: Build/deck-pad-budget-formatted-red-
+linux.log. The implementation now awaits green qualification. A separate actual
+resize400→440→400 test requires fader travel to grow then shrink while gains,
+crossfader and stopped audio ownership stay unchanged.
