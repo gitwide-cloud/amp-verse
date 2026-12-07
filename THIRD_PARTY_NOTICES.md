@@ -68,3 +68,11 @@ or model weights are embedded in the base player or distributed by the
 experiment workflow. Its isolated Python/ONNX dependency environment is
 recorded separately; this is not a license qualification for a future packaged
 worker/model pack. See `docs/BEAT_THIS_EXPORT_EXPERIMENT.md`.
+
+
+The independent Rust minimal event decoder in the isolated developer checker
+adapts Beat This postprocessor behavior from that same pinned MIT source.
+Copyright (c)2024 Institute of Computational Perception, JKU Linz, Austria.
+The full upstream copyright/permission notice is retained in
+`licenses/beat-this/LICENSE`. This does not qualify distribution rights for
+checkpoint weights or any future production model pack.
