@@ -13,7 +13,6 @@ impl Manager {
         let (tx, rx) = mpsc::channel();
         self.update_job = Some(rx);
         self.update_progress = Some(0.);
-        self.update_was_requested = true;
         self.update_failed = false;
         self.status = format!("Downloading {}…", installed.manifest.name);
         let ctx = ctx.clone();
@@ -38,9 +37,7 @@ impl Manager {
         ctx.request_repaint();
     }
     pub fn updates_working(&self) -> bool {
-        (self.update_job.is_some() && self.update_was_requested)
-            || self.download_job.is_some()
-            || !self.queued_updates.is_empty()
+        self.update_job.is_some() || self.download_job.is_some() || !self.queued_updates.is_empty()
     }
     pub fn updates_attention(&self) -> bool {
         self.update_failed || self.pending.is_some()
@@ -51,7 +48,25 @@ impl Manager {
                 Ok(result) => {
                     self.catalog_job = None;
                     match result {
-                        Ok(entries) => self.online = entries,
+                        Ok(entries) => {
+                            self.updates.clear();
+                            for entry in &entries {
+                                if let Some(installed) =
+                                    self.installed.iter().find(|p| p.manifest.id == entry.id)
+                                    && amp_updater::release::version(&entry.version).ok()
+                                        > amp_updater::release::version(&installed.manifest.version)
+                                            .ok()
+                                {
+                                    match updates::Update::from_catalog(entry) {
+                                        Ok(update) => {
+                                            self.updates.insert(entry.id.clone(), update);
+                                        }
+                                        Err(error) => self.status = error,
+                                    }
+                                }
+                            }
+                            self.online = entries;
+                        }
                         Err(error) => self.status = error,
                     }
                 }
