@@ -950,7 +950,7 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let focused_controls = height < 480. && inline_page != 4;
+                        let focused_controls = height < 360. || height < 480. && inline_page != 4;
                         let minimum_wheel = if short_controls { 140. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
                             .max(minimum_wheel)
@@ -1547,72 +1547,77 @@ mod tests {
     }
     #[test]
     fn library_divider_drag_gives_the_decks_more_height() {
-        let ctx = egui::Context::default();
-        crate::skin::configure(&ctx);
-        let root = tempfile::tempdir().unwrap();
-        let mut player = Player {
-            root: root.path().into(),
-            ..Default::default()
-        };
-        player.rack.six = true;
-        let mut point = egui::Pos2::ZERO;
-        let mut before = 0.;
-        for frame in 0..7 {
-            let events = match frame {
-                2 => vec![
-                    egui::Event::PointerMoved(point),
-                    egui::Event::PointerButton {
+        for (six, size) in [
+            (true, egui::vec2(1440., 1300.)),
+            (false, egui::vec2(1440., 740.)),
+        ] {
+            let ctx = egui::Context::default();
+            crate::skin::configure(&ctx);
+            let root = tempfile::tempdir().unwrap();
+            let mut player = Player {
+                root: root.path().into(),
+                ..Default::default()
+            };
+            player.rack.six = six;
+            let mut point = egui::Pos2::ZERO;
+            let mut before = 0.;
+            for frame in 0..7 {
+                let events = match frame {
+                    2 => vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    3 | 4 => {
+                        point.y += 40.;
+                        vec![egui::Event::PointerMoved(point)]
+                    }
+                    5 => vec![egui::Event::PointerButton {
                         pos: point,
                         button: egui::PointerButton::Primary,
-                        pressed: true,
+                        pressed: false,
                         modifiers: Default::default(),
+                    }],
+                    _ => vec![],
+                };
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        events,
+                        ..Default::default()
                     },
-                ],
-                3 | 4 => {
-                    point.y += 40.;
-                    vec![egui::Event::PointerMoved(point)]
+                    |ui| player.deck_workspace_ui(ui),
+                );
+                if frame == 1 {
+                    let (rect, layer) = ctx
+                        .data(|data| {
+                            data.get_temp::<(egui::Rect, egui::LayerId)>(
+                                egui::Id::unique("dj-library-divider").with("bounds"),
+                            )
+                        })
+                        .unwrap();
+                    point =
+                        (ctx.layer_transform_to_global(layer).unwrap_or_default() * rect).center();
+                    before = ctx
+                        .data(|data| {
+                            data.get_temp::<f32>(egui::Id::unique("dj-requested-rack-height"))
+                        })
+                        .unwrap();
                 }
-                5 => vec![egui::Event::PointerButton {
-                    pos: point,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: Default::default(),
-                }],
-                _ => vec![],
-            };
-            let _ = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1440., 1300.),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| player.deck_workspace_ui(ui),
-            );
-            if frame == 1 {
-                let (rect, layer) = ctx
-                    .data(|data| {
-                        data.get_temp::<(egui::Rect, egui::LayerId)>(
-                            egui::Id::unique("dj-library-divider").with("bounds"),
-                        )
-                    })
-                    .unwrap();
-                point = (ctx.layer_transform_to_global(layer).unwrap_or_default() * rect).center();
-                before = ctx
-                    .data(|data| data.get_temp::<f32>(egui::Id::unique("dj-requested-rack-height")))
-                    .unwrap();
             }
+            let after = ctx
+                .data(|data| data.get_temp::<f32>(egui::Id::unique("dj-requested-rack-height")))
+                .unwrap();
+            assert!(
+                after > before + 30.,
+                "Dragging Library down must grow decks: {before} -> {after}"
+            );
+            assert!(player.audio.is_none());
         }
-        let after = ctx
-            .data(|data| data.get_temp::<f32>(egui::Id::unique("dj-requested-rack-height")))
-            .unwrap();
-        assert!(
-            after > before + 30.,
-            "Dragging Library down must grow decks: {before} -> {after}"
-        );
-        assert!(player.audio.is_none());
     }
     #[test]
     fn default_deck_view_shows_faders_without_opening_a_tool_tab() {
@@ -1641,7 +1646,13 @@ mod tests {
                         )),
                         ..Default::default()
                     },
-                    |ui| player.card_main_deck(ui, 0, 365., height),
+                    |ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_min_size(
+                            ui.next_widget_position(),
+                            egui::vec2(365., height),
+                        )));
+                        player.card_main_deck(ui, 0, 365., height);
+                    },
                 );
             }
             for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
