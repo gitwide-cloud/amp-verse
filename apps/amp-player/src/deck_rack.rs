@@ -445,17 +445,17 @@ impl Player {
         // Allocate the current viewport, not a fixed desktop-sized rack. Keep
         // the saved divider preference intact when a smaller window constrains it.
         let workspace_height = ui.available_height().min(ui.clip_rect().height());
-        let footer_height = ui.spacing().interact_size.y + 12. + ui.spacing().item_spacing.y * 3.;
-        let minimum_library = (workspace_height * 0.18).max(48.);
+        let footer_height = if self.rack.six { 64. } else { 52. };
+        let minimum_library = 48.;
         let max_library = (workspace_height - footer_height - 80.).max(minimum_library);
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
-            .unwrap_or(
-                (workspace_height * 0.35)
-                    .max(220.)
-                    .min(workspace_height * 0.45),
-            )
+            .unwrap_or(if workspace_height < 400. {
+                workspace_height * 0.23
+            } else {
+                (workspace_height * 0.35).max(220.)
+            })
             .clamp(minimum_library, max_library);
         let height = (workspace_height
             - if self.dj_library_hidden {
