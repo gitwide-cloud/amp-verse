@@ -185,6 +185,8 @@ Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
 
 ## Task 25 — Explicit songs get into Auto Mix
 
+Implementation checkpoint (2026-12-07): Android bulk marking merged in PR61 after80UI and16native tests passed;7worker tests/all252Java compile passed. Managed-offline outbox and optional speech detection remain open. Task6 evaluation harness PR62 also merged after10tests passed on Windows/Linux; no neural inference or real-song accuracy result is claimed.
+
 **Reference (open-source):** Use **whisper.cpp** (MIT, native C/C++, no Python) for speech-to-text with word timestamps on the vocal stem; reuse it for the Transcribe page. Skip WhisperX unless speaker labels are needed later.
 
 Heard on RC34: a very explicit track ("The Goodfellas Haven't You Heard
