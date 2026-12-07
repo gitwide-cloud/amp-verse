@@ -66,7 +66,7 @@ public final class OwnedMixerSettingsDeviceTest {
       // A normal notification refresh can replace its foreground bit while the
       // OS still runs the service in foreground. Assert that actual lifecycle
       // state, rather than inferring it from mutable notification decoration.
-      return notices.length==1&&notices[0].getId()==1001
+      return notices.length==1&&notices[0].getId()==PlaybackService.notificationId()
           &&service!=null&&service.foreground
           &&expected.get().equals(notices[0].getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION));
     });}catch(AssertionError failure){
@@ -124,7 +124,7 @@ public final class OwnedMixerSettingsDeviceTest {
 
   private static void traceNotificationProvider(PlaybackService service){
     androidx.media3.session.MediaNotification.Provider delegate=
-        new androidx.media3.session.DefaultMediaNotificationProvider.Builder(service).setNotificationId(1001).build();
+        new androidx.media3.session.DefaultMediaNotificationProvider.Builder(service).setNotificationId(PlaybackService.notificationId()).build();
     androidx.media3.session.MediaNotification.Provider trace=new androidx.media3.session.MediaNotification.Provider(){
       @Override public androidx.media3.session.MediaNotification createNotification(
           androidx.media3.session.MediaSession source,
@@ -182,6 +182,44 @@ public final class OwnedMixerSettingsDeviceTest {
       out.write(pcm);
     }
     return file;
+  }
+
+  @Test(timeout = 45000)
+  public void retiredNotificationCannotControlAReplacementService() throws Exception {
+    String endpoint=InstrumentationRegistry.getArguments().getString("amp_server","");
+    org.junit.Assume.assumeTrue("Disposable native fixture required",!endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987",endpoint);
+    Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+    android.app.NotificationManager manager=(android.app.NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+    File source=input(context);AtomicBoolean ready=new AtomicBoolean();
+    int retiredId=0;android.media.session.MediaSession.Token retiredToken=null;
+    for(int cycle=0;cycle<2;cycle++){
+      context.stopService(new Intent(context,PlaybackService.class));
+      await(()->{main(()->ready.set(PlaybackService.player()==null));return ready.get();});
+      try(ActivityScenario<MainActivity> home=ActivityScenario.launch(MainActivity.class)){
+        await(()->{main(()->ready.set(PlaybackService.player()!=null));return ready.get();});
+        MediaItem item=new MediaItem.Builder().setMediaId("qa-notification-lifetime-"+cycle).setUri(Uri.fromFile(source)).build();
+        main(()->{Player p=PlaybackService.player();p.setMediaItem(item);p.setRepeatMode(Player.REPEAT_MODE_ONE);p.prepare();p.play();});
+        await(()->{main(()->ready.set(PlaybackService.player().isPlaying()));return ready.get();});
+        assertNotificationTransport(context,"");
+        android.service.notification.StatusBarNotification notice=manager.getActiveNotifications()[0];
+        android.media.session.MediaSession.Token currentToken=notice.getNotification().extras.getParcelable(android.app.Notification.EXTRA_MEDIA_SESSION);
+        if(cycle==0){retiredId=notice.getId();retiredToken=currentToken;}
+        else{
+          assertNotEquals("A new service must not reuse the retired SystemUI key",retiredId,notice.getId());
+          manager.cancel(retiredId);
+          new android.media.session.MediaController(context,retiredToken).getTransportControls().stop();
+          long before=PlaybackService.ownedOutput().presentedFrames();
+          await(()->{main(()->ready.set(PlaybackService.player().isPlaying()&&PlaybackService.ownedOutput().presentedFrames()>before+4800));return ready.get();});
+          assertNotificationTransport(context,"");
+          new android.media.session.MediaController(context,currentToken).getTransportControls().stop();
+          await(()->{main(()->ready.set(PlaybackService.player().getPlaybackState()==Player.STATE_IDLE));return ready.get();});
+        }
+      }finally{
+        context.stopService(new Intent(context,PlaybackService.class));
+        await(()->{main(()->ready.set(PlaybackService.player()==null));return ready.get();});
+      }
+    }
   }
 
   @Test(timeout = 30000)

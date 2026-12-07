@@ -22,6 +22,30 @@ public class ExternalAudioDeviceTest {
         assertFalse(ExternalAudio.accepts(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://media/a"),"text/plain")));
     }
     @Test public void openWithPlaysAcrossBackgroundAndKeepsLibrary()throws Exception{
+        verifyOpenWithAcrossBackground();
+    }
+    @Test public void repeatedColdOpenWithKeepsPlayingAfterInvalidRequests()throws Exception{
+        String endpoint=InstrumentationRegistry.getArguments().getString("amp_server","");
+        org.junit.Assume.assumeTrue("Disposable native fixture required",!endpoint.isEmpty());
+        assertEquals("http://127.0.0.1:28987",endpoint);
+        for(int cycle=0;cycle<3;cycle++){
+            finishReceiverAndStopService();
+            try{verifyOpenWithAcrossBackground();}finally{finishReceiverAndStopService();}
+        }
+    }
+    private void finishReceiverAndStopService()throws Exception{
+        instrumentation.runOnMainSync(()->{
+            java.util.Set<android.app.Activity> activities=new java.util.HashSet<>();
+            for(androidx.test.runner.lifecycle.Stage stage:new androidx.test.runner.lifecycle.Stage[]{androidx.test.runner.lifecycle.Stage.RESUMED,androidx.test.runner.lifecycle.Stage.STARTED,androidx.test.runner.lifecycle.Stage.PAUSED,androidx.test.runner.lifecycle.Stage.STOPPED})
+                activities.addAll(androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage));
+            for(android.app.Activity activity:activities)if(activity instanceof MainActivity)activity.finish();
+        });
+        instrumentation.waitForIdleSync();context.stopService(new Intent(context,PlaybackService.class));
+        long deadline=android.os.SystemClock.elapsedRealtime()+8000;boolean[] stopped={false};
+        do{instrumentation.runOnMainSync(()->stopped[0]=PlaybackService.player()==null);if(stopped[0])return;Thread.sleep(30);}while(android.os.SystemClock.elapsedRealtime()<deadline);
+        fail("Playback service did not retire between cold-open cases");
+    }
+    private void verifyOpenWithAcrossBackground()throws Exception{
         Uri uri=Uri.parse("content://cloud.gitwide.ampverse.test.external/song");
         int saved=LibraryStore.read(context).size();
         Intent sender=new Intent().setComponent(new ComponentName(instrumentation.getContext().getPackageName(),ExternalAudioSenderActivity.class.getName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
