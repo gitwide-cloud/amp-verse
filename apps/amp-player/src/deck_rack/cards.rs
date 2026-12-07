@@ -1763,6 +1763,8 @@ mod tests {
                 events.push(egui::Event::PointerMoved(point));
                 events.push(egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                     delta: egui::vec2(0., if frame < 7 { -160. } else { -14. }),
                     modifiers: Default::default(),
                 });
