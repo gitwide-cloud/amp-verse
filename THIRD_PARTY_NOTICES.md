@@ -96,3 +96,11 @@ optional release workers by this experiment. MP3 oracle generation/decoding
 invokes the explicitly provisioned external FFmpeg6; its version/build flags
 are recorded, no FFmpeg implementation or binary is copied into the crate
 or release assets by this proof. Generated signals contain no owner music.
+
+The isolated resampling proof directly uses the existing libloading0.8.9
+(ISC, https://github.com/nagisa/rust_libloading/tree/0.8.9) dependency to load
+an explicitly provisioned developer libsoxr. No libloading implementation is
+copied into AMP source. The adapter calls the public libsoxr C API; native
+libsoxr remains LGPL2.1-or-later and is not copied into base-player/workers or
+release assets by this experiment. C header ABI inspection and developer-only
+system linkage do not qualify any future optional runtime redistribution.

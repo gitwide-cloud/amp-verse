@@ -127,7 +127,7 @@ def native_decoder_identity():
             "libraries": libraries}
 
 
-def experiment(source, checkpoint, output):
+def experiment(source, checkpoint, output, resample_abi):
     verify_source(source)
     verify_checkpoint(checkpoint)
     if sys.platform != "linux":
@@ -140,6 +140,8 @@ def experiment(source, checkpoint, output):
     import onnxruntime as ort
     import torch
     import torchaudio
+    import soxr
+    from beat_this_resample_oracles import generate as generate_resample_oracles
     from torchaudio.utils import ffmpeg_utils
     from beat_this.model.beat_tracker import BeatThis
     from beat_this.model.postprocessor import Postprocessor
@@ -258,6 +260,7 @@ def experiment(source, checkpoint, output):
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
                       "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
+    resample_cases, resample_identity = generate_resample_oracles(output, np, soxr)
     event_cases = []
     specifications = [
         ("strict-zero", 8, [], []),
@@ -359,14 +362,17 @@ def experiment(source, checkpoint, output):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 7, "model_sha256": fingerprint(model_path),
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 8, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
-        "event_cases": event_cases, "chunk_cases": chunk_cases}, indent=2) + "\n", encoding="utf-8")
+        "event_cases": event_cases, "chunk_cases": chunk_cases,
+        "resample_cases": resample_cases, "resample_abi": resample_abi, "resample_oracle": resample_identity,
+        "resample_library_sha256": resample_identity["system_sha256"]}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
+            "resample_identity": resample_identity, "resample_abi": resample_abi,
             "native_decoder_identity": native_decoder_identity(),
             "ffmpeg_cli_version": subprocess.check_output(["/usr/bin/ffmpeg", "-version"], text=True, timeout=10),
             "ffmpeg_cli_buildconf": subprocess.check_output(["/usr/bin/ffmpeg", "-buildconf"], text=True, stderr=subprocess.STDOUT, timeout=10),
@@ -386,11 +392,15 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="Must be a new directory")
+    parser.add_argument("--resample-abi", type=Path, required=True, help="Native C header ABI probe JSON")
     args = parser.parse_args(argv)
     # Never replace an existing experiment, source checkout or checkpoint.
     args.output.mkdir(parents=True, exist_ok=False)
     try:
-        report = experiment(args.source.resolve(), args.checkpoint.resolve(), args.output)
+        if args.resample_abi.stat().st_size > 16384:
+            raise ValueError("Native ABI probe exceeds bounds")
+        resample_abi = json.loads(args.resample_abi.read_text(encoding="utf-8"))
+        report = experiment(args.source.resolve(), args.checkpoint.resolve(), args.output, resample_abi)
     except Exception as error:
         report = {"status": "failed", "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
                   "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc()}

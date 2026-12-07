@@ -18,19 +18,20 @@ put platters/full deck details and lower cue rows behind card scrolling; some
 Linux reset glyphs need font polish. Keep improving these after this release.
 Never claim every control fits simultaneously or physical listening passed.
 
-**Continue now:** PartA deck pad-space polish (fix/deck-pad-budget) while Task6
-continues into resampling/whole-decoded-song integration, then optional worker/
-protected proposals. PR75/77/78 mergedde8e4d3/6581f03/25db5d0: chunk, waveform
-and PCM16 proofs passed. PR79 sourced9724aa adds generated22050stereoMP3 via
-explicit bounded FFmpeg, exact intermediate PCM checks and recorded same-build
-codec identity. Oracle47914621334 passed; local33tests/strictClippy/Python syntax
-passed. Reports: BEAT_THIS_MP3_DECODE.md and benchmarks/beat-this-mp3-decode-*.json.
-Broad Windows/Linux run47907895087 also passed; duplicate app jobs on byte-
-identical application inputs were canceled, not claimed passed. No production
-neural pack, resampler or real-song accuracy claim. Existing evaluator has10
-passing checks; do not rebuild it. UI cue-row regression cannot run locally
-because root app compiler launch hits Windows193; qualify in CI. PartB stays
-with Library Codex; Task0 waits forTask32. No owner media/install/screen changes.
+**Continue now:** qualify PartA PR80fix/deck-pad-budget b8664c7 after the
+visual platter/fader rebalance, then publish the next qualified maincut asRC38.
+Earlierd6371f0 passed Windows/Linux gates and132captures showed cue rows fixed;
+1440p still starved fader travel, so currentb866 adds proportional platter
+space and an800x700 minimum-travel regression. New gates/captures pending.
+Task6 foundations PR75/77/78/79 are merged (chunk/waveform/PCM16/MP3 parity).
+PR81 sourced611884 adds nativeHQresampling:35localtests/strictClippy and
+oracle47925412605 passed all13cases with exact lengths and0f64/f32error.
+Pinnedwheel and nativeABI/header/compiler/library provenance are recorded.
+Next engine step joins source-rate decode/resample/model whole-song output,
+then optional worker/modelpack and protected grid proposals. No production
+neural pack or annotated musical accuracy claim. Do not recreate the existing
+evaluator (10checks passed). PartB remains Library Codex's lane; Task0 waits
+forTask32. RC37 remains published/immutable; owner media/installs untouched.
 
 Evidence: `V:/AMPVerse/Build/rc37-delivery-r3/` contains source-cut.json,
 PUBLIC-VERIFICATION.json, FULL-RELEASE-VERIFICATION.json, UI-VISUAL-REVIEW.json,
