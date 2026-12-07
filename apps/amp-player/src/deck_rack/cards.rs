@@ -146,6 +146,7 @@ impl Player {
             .on_hover_text("Remove this deck’s song from the playback playlist, keep the music file, and mix next immediately. Load a playback playlist first.").clicked() {
             self.dislike_deck(deck);
         }
+        self.deck_advisory_button(ui, deck);
     }
     fn card_clear_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let loaded = self.loaded[deck].is_some()

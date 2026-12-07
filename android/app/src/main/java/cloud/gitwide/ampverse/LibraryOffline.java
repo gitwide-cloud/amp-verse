@@ -34,7 +34,8 @@ final class LibraryOffline {
                     String id=ids.next();JSONObject entry=documents.getJSONObject(id),confirmed=entry.optJSONObject("baseline");
                     if(confirmed==null)continue;String key=PlaylistSync.hash(binding+"\n"+id);JSONObject record=read(index(c,key));if(record==null)continue;
                     File dir=folder(c,record);if(!dir.isDirectory())continue;
-                    JSONObject album=RadioOffline.album(dir),source=album.getJSONObject("source");
+                    File catalog=new File(dir,"ampdj/catalog.ampdb");String previousDocument=CatalogStore.get(catalog,"offline-playlist");
+                    JSONObject album=previousDocument==null?RadioOffline.album(dir):new JSONObject(previousDocument),source=album.getJSONObject("source");
                     if(!state.getString("server_id").equals(source.optString("server_id"))||!state.getString("library_id").equals(source.optString("library_id"))||!id.equals(album.getJSONObject("playlist").optString("id")))throw new IOException("Offline playlist identity changed; files retained");
                     JSONObject next=OfflinePlaylistPrune.plan(album,confirmed);JSONArray pending=next.getJSONArray("pending_removals");if(pending.length()==0)continue;
                     Map<String,File> files=new LinkedHashMap<>();Set<String> uris=new HashSet<>();
@@ -44,7 +45,8 @@ final class LibraryOffline {
                         File audio=new File(dir,name);if(Files.isSymbolicLink(audio.toPath())||!audio.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()))throw new IOException("Downloaded song left app storage; files retained");
                         files.put(name,audio);uris.add(android.net.Uri.fromFile(audio).toString());
                     }
-                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());}
+                    String plannedDocument=next.toString();
+                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;if(!CatalogStore.putIfUnchanged(catalog,"offline-playlist",previousDocument,plannedDocument))throw new IOException("Offline markings or cues changed during cleanup; newer edits and audio were kept");}
                     Set<String> busy=onMain(()->{
                         Set<String> retained=new HashSet<>();Player player=PlaybackService.player();
                         if(player!=null)for(int n=player.getMediaItemCount()-1;n>=0;n--){MediaItem item=player.getMediaItemAt(n);String uri=item.localConfiguration==null?"":item.localConfiguration.uri.toString();if(!uris.contains(uri))continue;if(n==player.getCurrentMediaItemIndex()&&player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_ENDED)retained.add(uri);else player.removeMediaItem(n);}
@@ -55,7 +57,7 @@ final class LibraryOffline {
                     next.put("pending_removals",remaining);JSONArray kept=next.getJSONArray("items");long bytes=0;int analyzed=0;Set<String> counted=new HashSet<>();
                     for(int n=0;n<kept.length();n++){JSONObject item=kept.getJSONObject(n);if(counted.add(item.getString("file")))bytes+=item.getLong("bytes");if(item.optBoolean("analysis_available"))analyzed++;}
                     record.put("count",kept.length()).put("bytes",bytes).put("analysis_count",analyzed).put("revision",confirmed.opt("revision"));
-                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;write(index(c,key),record);/* Keep the durable pending list until the summary is committed. */CatalogStore.put(new File(dir,"ampdj/catalog.ampdb"),"offline-playlist",next.toString());}
+                    synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;write(index(c,key),record);/* Keep the durable pending list until the summary is committed. */if(!CatalogStore.putIfUnchanged(catalog,"offline-playlist",plannedDocument,next.toString()))throw new IOException("Offline markings or cues changed during cleanup; newer edits and pending cleanup were kept");}
                     REVISION.incrementAndGet();changed(key);
                 }
             }catch(Exception error){android.util.Log.w("AMPOffline","Downloaded song cleanup retained its pending work",error);}

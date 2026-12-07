@@ -16,6 +16,44 @@ struct Decoded {
     candidates: Vec<amp_core::transition_report::Candidate>,
     normalization: amp_core::loudness::probe::Decision,
 }
+/// Decoding may finish minutes before a handoff. Review once at that boundary,
+/// off the streaming task, rather than trusting the preloaded catalog/PCM.
+async fn admit_preloaded(
+    cast: Arc<Cast>,
+    index: usize,
+    decoded_hash: &Option<String>,
+    profile: Option<&SmartPlaylist>,
+) -> Result<(), String> {
+    let Some(rules) = profile.filter(|rules| rules.requires_advisory()) else {
+        return Ok(());
+    };
+    // Timed-out filesystem work cannot be cancelled. Keep its permit inside
+    // the worker so repeated station starts cannot queue unlimited NAS reads.
+    static ADMISSION: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let permit = ADMISSION
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1)))
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| "A previous content check is still waiting for storage".to_string())?;
+    let worker = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let track = cast.tracks.get(index).ok_or("Track unavailable")?;
+        let path = amp_core::resolve(&cast.root, &track.path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(amp_core::Track {
+            path: track.path.clone(),
+            title: track.title.clone(),
+            preparation: amp_core::preparation::load(&path)?,
+        })
+    });
+    let fresh = tokio::time::timeout(std::time::Duration::from_secs(1), worker)
+        .await
+        .map_err(|_| "Preloaded content check timed out; incoming audio was not aired".to_string())?
+        .map_err(|_| "Content review worker stopped".to_string())??;
+    if *decoded_hash != fresh.preparation.source_sha256 || !rules.allows_content(&fresh) {
+        return Err("Preloaded song changed or no longer meets this mix's content settings".into());
+    }
+    Ok(())
+}
 struct AbortTask<T>(tokio::task::JoinHandle<T>);
 impl<T> Drop for AbortTask<T> {
     fn drop(&mut self) {
@@ -71,7 +109,18 @@ async fn decode(
 ) -> Result<Decoded, String> {
     let track = cast.tracks.get(index).ok_or("Track unavailable")?;
     let path = amp_core::resolve(&cast.root, &track.path).map_err(|e| e.to_string())?;
-    let mut preparation = amp_core::preparation::load(&path)?;
+    let fresh = amp_core::Track {
+        path: track.path.clone(),
+        title: track.title.clone(),
+        preparation: amp_core::preparation::load(&path)?,
+    };
+    if profile
+        .as_ref()
+        .is_some_and(|rules| !rules.allows_content(&fresh))
+    {
+        return Err("Song no longer meets this mix's content settings".into());
+    }
+    let mut preparation = fresh.preparation;
     preparation.cue_in = entry(&preparation, profile.as_ref(), target);
     let rate = out_bpm
         .filter(|_| amp_core::mix_schedule::timing_reliable(&preparation))
@@ -848,10 +897,36 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                 before = frame - consumed;
             }
         }
-        emit(&mut current, before, &mut input, &mut clock).await?;
-        let mut next = match (&mut prefetch.0).await.map_err(|e| e.to_string())? {
+        // Run the bounded check alongside the last two seconds of outgoing PCM.
+        let review_lead = if profile
+            .as_ref()
+            .is_some_and(SmartPlaylist::requires_advisory)
+        {
+            before.min(2 * RATE)
+        } else {
+            0
+        };
+        emit(&mut current, before - review_lead, &mut input, &mut clock).await?;
+        let source = cast.clone();
+        let rules = profile.clone();
+        let mut admission = AbortTask(tokio::spawn(async move {
+            // Keep prefetch ownership here: cancellation also aborts its decode.
+            // Waiting for that decode must not hold back available outgoing PCM.
+            let next = (&mut prefetch.0).await.map_err(|e| e.to_string())??;
+            admit_preloaded(
+                source,
+                next.index,
+                &next.preparation.source_sha256,
+                rules.as_ref(),
+            )
+            .await?;
+            Ok::<_, String>(next)
+        }));
+        emit(&mut current, review_lead, &mut input, &mut clock).await?;
+        let mut next = match (&mut admission.0).await.map_err(|e| e.to_string())? {
             Ok(next) => next,
             Err(error) => {
+                // Never air a stale candidate or silently substitute a request.
                 emit(&mut current, tail, &mut input, &mut clock).await?;
                 return Err(error);
             }
@@ -967,6 +1042,133 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
 
 #[cfg(test)]
 mod automatic_entry_tests {
+    #[test]
+    fn preloaded_handoff_rechecks_marking_without_adopting_new_cues_or_gain() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use amp_core::content_advisory::{Classification, Policy, set_manual};
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("song.mp3");
+            std::fs::write(&path, b"preloaded audio").unwrap();
+            let mut decoded = Preparation {
+                source_sha256: Some(amp_core::preparation::fingerprint(&path).unwrap()),
+                cue_in: 4.,
+                manual_override: true,
+                ..Default::default()
+            };
+            set_manual(&mut decoded, Classification::Clean);
+            let cast = Cast::new(
+                root.path().into(),
+                amp_core::scan(root.path()).unwrap(),
+                None,
+            );
+            let mark = |value| {
+                let (mut fresh, revision) =
+                    amp_core::preparation::load_with_revision(&path).unwrap();
+                fresh.source_sha256 = decoded.source_sha256.clone();
+                fresh.cue_in = 12.;
+                fresh.manual_override = true;
+                set_manual(&mut fresh, value);
+                amp_core::preparation::save_if_unchanged(
+                    root.path(),
+                    std::path::Path::new("song.mp3"),
+                    &fresh,
+                    revision.as_deref(),
+                )
+                .unwrap();
+            };
+            mark(Classification::Clean);
+            for policy in [Policy::AvoidExplicit, Policy::CleanOnly] {
+                let mut rules = show::Settings::default().playlists.remove(0);
+                policy.apply(&mut rules.filters);
+                assert!(
+                    admit_preloaded(cast.clone(), 0, &decoded.source_sha256, Some(&rules))
+                        .await
+                        .is_ok()
+                );
+                mark(Classification::Explicit);
+                let saved = amp_core::preparation::load(&path).unwrap();
+                assert!(
+                    admit_preloaded(cast.clone(), 0, &decoded.source_sha256, Some(&rules))
+                        .await
+                        .is_err()
+                );
+                assert_eq!(amp_core::preparation::load(&path).unwrap(), saved);
+                mark(Classification::Clean);
+            }
+            assert_eq!(decoded.cue_in, 4.);
+            assert_eq!(std::fs::read(path).unwrap(), b"preloaded audio");
+            // An unrestricted station has no new metadata I/O or content refusal.
+            assert!(
+                admit_preloaded(cast.clone(), usize::MAX, &decoded.source_sha256, None)
+                    .await
+                    .is_ok()
+            );
+            // Hold the only blocking thread: the queued read must expire once, and
+            // retain its permit until it really exits instead of queuing more reads.
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = wait.recv();
+            });
+            ready.await.unwrap();
+            let mut rules = show::Settings::default().playlists.remove(0);
+            Policy::CleanOnly.apply(&mut rules.filters);
+            let result =
+                admit_preloaded(cast.clone(), 0, &decoded.source_sha256, Some(&rules)).await;
+            assert!(result.unwrap_err().contains("timed out"));
+            let result = admit_preloaded(cast, 0, &decoded.source_sha256, Some(&rules)).await;
+            assert!(result.unwrap_err().contains("previous content check"));
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            // A sentinel queued after the read proves cleanup completed, without polling.
+            tokio::task::spawn_blocking(|| {}).await.unwrap();
+        });
+    }
+
+    #[tokio::test]
+    async fn fresh_explicit_mark_rejects_a_candidate_from_an_old_station_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        std::fs::write(&path, b"fixture audio").unwrap();
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            None,
+        );
+        let mut fresh = Preparation {
+            source_sha256: Some(amp_core::preparation::fingerprint(&path).unwrap()),
+            ..Default::default()
+        };
+        amp_core::content_advisory::set_manual(
+            &mut fresh,
+            amp_core::content_advisory::Classification::Explicit,
+        );
+        amp_core::preparation::save(root.path(), std::path::Path::new("song.mp3"), &fresh).unwrap();
+        let saved = amp_core::preparation::load(&path).unwrap();
+        for field in [
+            amp_core::smart_filters::Field::AvoidExplicit,
+            amp_core::smart_filters::Field::Clean,
+        ] {
+            let mut rules = show::Settings::default().playlists.remove(0);
+            rules
+                .filters
+                .push(amp_core::smart_filters::Filter::new(field));
+            if field == amp_core::smart_filters::Field::AvoidExplicit {
+                assert!(rules.allows_content(&cast.tracks[0]));
+            }
+            let result = decode(cast.clone(), 0, Some(rules), None, None).await;
+            assert!(matches!(result, Err(ref error) if error.contains("content settings")));
+        }
+        assert_eq!(amp_core::preparation::load(&path).unwrap(), saved);
+        assert_eq!(std::fs::read(&path).unwrap(), b"fixture audio");
+    }
+
     use super::*;
     fn prepared() -> Preparation {
         let mut p = Preparation {
@@ -1098,6 +1300,8 @@ mod reliability_tests {
         );
         let mut profile = show::Settings::default().playlists.remove(0);
         profile.recent_repeat = 1;
+        // Exercise actual encoded handoffs through the content-admission branch.
+        amp_core::content_advisory::Policy::AvoidExplicit.apply(&mut profile.filters);
         let ids: Vec<_> = (0..cast.tracks.len()).collect();
         *cast.selection.lock().unwrap() =
             Some(serde_json::json!({"kind":"smart","rules":profile,"tracks":ids}));

@@ -1,6 +1,6 @@
 //! Ephemeral Library tracks retain stable session indices; local roots and saved sources stay unchanged.
 use super::*;
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub(super) struct RemoteIntent {
     app: u64,
     engine: Option<(u64, u64)>,
@@ -33,7 +33,7 @@ impl Player {
             self.note_remote_intent(deck);
         }
     }
-    fn remote_intent_token(&self, deck: usize) -> RemoteIntent {
+    pub(super) fn remote_intent_token(&self, deck: usize) -> RemoteIntent {
         RemoteIntent {
             app: self.remote_intent[deck],
             engine: self

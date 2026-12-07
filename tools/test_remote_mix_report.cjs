@@ -8,7 +8,7 @@ const path = require('node:path');
 test('Remote flags the heard mix using the existing authenticated command path', async () => {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, {value:'',disabled:false,setAttribute(){}});
+    if (!elements.has(id)) elements.set(id, {value:'',disabled:false,setAttribute(){},close(){}});
     return elements.get(id);
   };
   const commands = [];

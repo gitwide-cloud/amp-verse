@@ -53,16 +53,5 @@ final class TrackCategories {
         }
         return false;
     }
-    static int requiredVersion(JSONObject document) {
-        int version = 1;
-        JSONArray filters = document.optJSONArray("filters");
-        if (filters == null) return version;
-        for (int i=0;i<filters.length();i++) {
-            JSONObject filter=filters.optJSONObject(i);
-            if(filter==null)continue;
-            String field=filter.optString("field");
-            version=Math.max(version,!key(field).isEmpty()?4:field.equals("Clean")?3:2);
-        }
-        return version;
-    }
+
 }

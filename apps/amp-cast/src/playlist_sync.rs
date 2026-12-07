@@ -301,7 +301,7 @@ fn collect(c: &Cast) -> Result<Value, String> {
     token_hash.update(budget.finish().as_bytes());
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"smart_revision":smart_revision,"deletes_supported":false,"automatic_client_sync":false,"max_smart_document_version":4,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"smart_revision":smart_revision,"deletes_supported":false,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
