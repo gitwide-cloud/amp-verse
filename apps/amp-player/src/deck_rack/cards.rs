@@ -1839,9 +1839,9 @@ mod tests {
         let mut cues = [false; 2];
         let mut toggle = false;
         let mut initially_clipped = false;
-        let mut inner_point = egui::pos2(340., 210.);
+        
         let mut last_cue = None;
-        for frame in 0..36 {
+        for frame in 0..120 {
             ctx.data_mut(|data| {
                 for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
                     data.remove::<(egui::Rect, egui::Rect)>(egui::Id::unique((
@@ -1859,18 +1859,16 @@ mod tests {
                 data.remove::<egui::Rect>(key.with("clip"));
             });
             let mut events = Vec::new();
-            if (4..7).contains(&frame) || frame >= 10 {
-                let point = if frame < 7 {
-                    egui::pos2(180., 100.)
-                } else {
-                    inner_point
-                };
+            if frame >= 4 {
+                // Sweep in small increments: a large jump can skip the toggle
+                // completely when responsive controls move above the platter.
+                let point = egui::pos2(180., 100.);
                 events.push(egui::Event::PointerMoved(point));
                 events.push(egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     phase: egui::TouchPhase::Move,
                     source: egui::MouseWheelSource::Unknown,
-                    delta: egui::vec2(0., if frame < 7 { -160. } else { -14. }),
+                    delta: egui::vec2(0., -14.),
                     modifiers: Default::default(),
                 });
             }
@@ -1894,16 +1892,6 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            if frame == 9
-                && let Some((_, clip)) = ctx.data(|data| {
-                    data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
-                        "visible-mixer-fader",
-                        "VOC",
-                    )))
-                })
-            {
-                inner_point = clip.center();
-            }
             for (index, label) in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
                 .into_iter()
                 .enumerate()
