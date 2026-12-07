@@ -1255,14 +1255,17 @@ impl Player {
                                     .show(ui, |ui| {
                                         let controls_height = (available - tools_height - 8.).max(80.);
                                         if rendered_page == 4 {
+                                            let strip_height = (controls_height - 116.).max(controls_height * 0.7).min(controls_height);
                                             let strip = ui.scope(|ui| {
-                                                self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7).min(controls_height));
+                                                self.card_fader_strip(ui, d, true, strip_height);
                                             });
                                             if mixer_first {
                                                 // Measure real rows, including labels and reset, rather
                                                 // than estimating from requested slider dimensions.
                                                 let rack_top = ui.ctx().data(|data| data.get_temp::<f32>(egui::Id::unique("rack-content-top"))).unwrap_or(card_top);
-                                                let required = controls_top - rack_top + strip.response.rect.height() + 12.;
+                                                let slider_travel = (strip_height - 48.).max(24.);
+                                                let minimum_strip = strip.response.rect.height() - slider_travel + 24.;
+                                                let required = controls_top - rack_top + minimum_strip + 12.;
                                                 ui.ctx().data_mut(|data| data.insert_temp(
                                                     egui::Id::unique(("compact-mixer-required-height", d)), required,
                                                 ));
