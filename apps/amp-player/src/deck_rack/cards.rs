@@ -2816,6 +2816,36 @@ mod inline_pad_bank_tests {
         }
     }
     #[test]
+    fn default_deck_reserves_both_cue_rows_before_growing_faders() {
+        for (width, height) in [(365., 400.), (560., 440.), (560., 700.)] {
+            let ctx = egui::Context::default();
+            crate::skin::configure(&ctx);
+            let mut player = Player::default();
+            player.loaded_snapshot[0] = Some(amp_core::Track {
+                path: "missing-fixture.wav".into(), title: "Fixture".into(), preparation: Default::default(),
+            });
+            for _ in 0..6 {
+                let mut output = ctx.run_ui(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width + 40., height + 40.))),
+                    ..Default::default()
+                }, |ui| {
+                    ui.set_clip_rect(egui::Rect::from_min_size(ui.next_widget_position(),egui::vec2(width,height)));
+                    player.card_main_deck(ui, 0, width, height);
+                });
+                output.textures_delta.clear();
+            }
+            for number in [1u16, 8] {
+                let (rect, clip) = ctx.data(|data| {
+                    (data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", number))).expect("cue rendered"),
+                     data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", number)).with("clip")).expect("cue clip"))
+                });
+                assert!(clip.expand(1.).contains_rect(rect), "Cue{number} clipped with faders at{width}x{height}: {rect:?} /{clip:?}");
+            }
+            assert!(player.audio.is_none());
+        }
+    }
+
+    #[test]
     fn cue_sampler_toggle_keeps_both_banks_in_place_without_starting_audio() {
         let ctx = egui::Context::default();
         let mut player = Player::default();
