@@ -41,3 +41,18 @@ qualification remains pending.
 Decoder provisioning follows the version-specific primary installation contract:
 https://docs.pytorch.org/audio/2.5.0/installation.html#optional-dependencies .
 The selector is TORIO_USE_FFMPEG_VERSION for this pinned release.
+
+## Qualified first decode increment
+
+Source6e78a3b passed independent workflow47911538214 after explicit backend
+provisioning. Both mono/stereo fixtures matched exact interleaved decode,
+float64 means and float32 mono. Each had17beats/16downbeats and0ms event
+differences; these are synthetic parity counts, not accuracy labels. Maximum
+melerror0.0000703894 and maximum modelerror0.0000333787 remained within the
+existing bounds. Local30tests/strictClippy/Python syntax passed. Fresh reviews
+found no parser bug; missing intermediate and identity checks were fixed.
+Verbatim Python/Rust reports and archive provenance are in docs/benchmarks/
+beat-this-wav-decode-*.json. Broader app inputs are unchanged from240b204;
+redundant app runs were canceled, not reported as passes. Broadrun47907895087
+was retained. MP3, resampling, whole-WAV chunk joining, full-bound qualification,
+optional packaging and annotated musical accuracy remain open.

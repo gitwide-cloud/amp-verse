@@ -159,3 +159,159 @@ source and bundled FFT notices before packaging; upstream MIT does not extend
 to every dependency. No license assessment here authorizes a new production
 runtime dependency or distribution. Synthetic generated fixtures need no
 third-party music grant. Numerical parity still establishes no musical accuracy.
+
+## Follow-up: use the existing FFmpeg process boundary for MP3
+
+Reviewed the active `feature/beat-this-wav-decode` worktree on2026-12-07.
+The earlier WAV recommendation is now being implemented separately; its CI
+result is not established by this research. The frontend's earlier30second cap
+in the table above describes the previous milestone; the current worktree has
+separate whole-waveform work. Neither change proves MP3 decode/resampling.
+
+**Yes: the next smallest MP3 path can be an external FFmpeg subprocess followed
+by explicit Rust float64 averaging.** It needs no new codec implementation and
+no base-app dependency. `crates/amp-core/src/lib.rs:441` already resolves audio
+tools beside the running executable, then PATH, and hides Windows process
+windows. Existing analysis/sampler code demonstrates pipe reading and child
+cleanup. For the isolated checker, prefer an explicit provisioned executable
+argument and a small bounded adapter; importing the entire base crate solely
+for command resolution would enlarge this proof unnecessarily.
+
+Repository packaging/install scripts recognize `ffmpeg`, `ffprobe`, `ffplay`
+next to the app. `tools/setup_ci_ffmpeg.py` presently pins Windows9.1 tooling;
+the isolated Linux Beat This job provisions distro FFmpeg and selects TORIO6.
+These are distinct environments. `THIRD_PARTY_NOTICES.md` still says desktop
+audio tools are external; do not treat that sentence as evidence of every
+current installer payload. Inspect actual package receipts for a shipped claim.
+
+The proposed command shape for a fixture with exactly one audio stream is:
+
+```text
+<explicit-ffmpeg> -nostdin -hide_banner -loglevel error -i <fixture.mp3>
+  -map 0:a:0 -vn -sn -dn -c:a pcm_f32le -f f32le pipe:1
+```
+
+Do not add `-ac`, `-ar`, gain/filter processing, seek, duration trimming, or an
+async timestamp compensator. Probe metadata independently with bounded
+`ffprobe` JSON (`sample_rate`, `channels`, stream index); raw PCM contains no
+rate/channel header. Require declared supported rate/channels and exact byte
+alignment. Reject too much output before allocation growth; on error, timeout
+or cancellation kill and reap the child. Drain or cap stderr so it cannot block
+stdout. Resolve executables explicitly and pass arguments directly, without a
+shell. These are adapter requirements, not implemented changes.
+
+[FFmpeg's command documentation](https://ffmpeg.org/ffmpeg.html#Audio-Options)
+describes output audio rate/channel options and explicit stream mapping.
+The [TorchAudio2.5.1 backend source](https://github.com/pytorch/audio/blob/v2.5.1/src/torchaudio/_backend/ffmpeg.py#L33-L86)
+uses its default audio stream, processes all packets, and for a full normalized
+load adds `aformat=sample_fmts=fltp`. It does not request a new rate/channel
+count. Therefore source-rate/source-channel CLI float output is a plausible
+matching adapter. This is shared FFmpeg decoding through different callers,
+not independent MP3 decoder mathematics; actual equality still needs measuring.
+
+Use `torchaudio.load(path, channels_first=False, backend="ffmpeg")` as the
+explicit oracle. Export its decoded float32 channels first, then promote each
+to float64 and compute the ordinary channel mean. Require exactly matching
+rate, channel count and sample count before assessing errors. Start with exact
+float32 equality on the same installed libraries; if it fails, diagnose decoder,
+SIMD/build, conversion and gapless policy before selecting a numerical bound.
+Do not compare lossy decoded samples with the original generated PCM as a
+parity test. That tests codec distortion instead of caller parity.
+
+[FFmpeg6.1.1's MP3 float decoder](https://github.com/FFmpeg/FFmpeg/blob/n6.1.1/libavcodec/mpegaudiodec_float.c#L103-L122)
+is named `mp3float` and exposes float sample formats; fixed-point or external
+MP3 decoders are not automatically interchangeable. Do not force this decoder
+only on the CLI side while leaving the reference unspecified. Record/verify
+both selected decoders, or explicitly restrict qualification to the observed
+same-default build. The
+[generic decoding code](https://github.com/FFmpeg/FFmpeg/blob/n6.1.1/libavcodec/decode.c#L285-L367)
+consumes skip/discard side data. The
+[MP3 demuxer](https://github.com/FFmpeg/FFmpeg/blob/n6.1.1/libavformat/mp3dec.c)
+parses encoder padding information. Preserve metadata and test beginning/end
+samples: MP3 duration estimates are not a substitute for decoded length, and
+manually shifting samples would conceal an encoder-delay mismatch.
+
+### Legal generated fixtures and receipts
+
+Generate a deterministic mono and unequal-stereo signal locally, encode once
+with the provisioned FFmpeg `libmp3lame` encoder, and hash those resulting MP3
+bytes. Record encoder arguments, build and generated-source hash; perform both
+decodes on the same resulting file. Include a no-resample22050Hz case first,
+then44100/48000Hz with explicit resampling as a separate comparison stage.
+An8second rhythmic fixture plus a short non-frame-aligned fixture with endpoint
+impulses exercises actual codec padding. One CBR and one VBR/Xing fixture would
+cover more than a single encoder mode. This requires no owner music, recording
+rights or externally downloaded song. Do not claim all MP3 variants from two
+fixtures. Keep malformed-file failure and resource-limit checks in the adapter.
+
+The [TORIO loader](https://github.com/pytorch/audio/blob/v2.5.1/src/torio/_extension/utils.py#L90-L133)
+uses `TORIO_USE_FFMPEG_VERSION=6` to choose the FFmpeg6 extension/library ABI;
+it does not choose the CLI executable. The
+[utility API](https://github.com/pytorch/audio/blob/v2.5.1/src/torio/utils/ffmpeg_utils.py)
+provides library versions and decoder availability. A useful receipt includes:
+
+- CLI resolved path/hash, `ffmpeg -version`, `-buildconf`, `-decoders`, and encoder
+  identity; ffprobe path/version and probed metadata.
+- Torch/TorchAudio versions, explicit backend, `get_versions()`, actual shared
+  libavcodec/libavformat/libavutil/libswresample paths and distro package versions.
+- CPU architecture/SIMD environment and thread policy; input/decoded/mono hashes,
+  exact sample counts, per-channel peak/RMS errors, and endpoint comparisons.
+- MP3/Xing metadata presence and complete command arguments. If CLI and TORIO
+  use different library builds, record that difference and qualify that pair
+  only. Major version6 alone is insufficient; package upgrades can alter results.
+
+### Direct dynamic SoXR boundary with the least additional code
+
+Keep decoding and resampling separate. A narrowly scoped developer-only dynamic
+libsoxr adapter avoids the extra behavior of FFmpeg's resampler wrapper. Load an
+explicit library path, fail if missing, and retain the handle for the entire
+session. Use the C ABI from the reviewed header, with correct `repr(C)` structs,
+`size_t`, C enum and `unsigned long` sizes; do not assume Windows/Linux struct
+layouts match. Bound allocation arithmetic before entering native code.
+
+Matching settings are one mono channel, float64 interleaved I/O in and out,
+`soxr_quality_spec(SOXR_HQ, 0)`, and NULL runtime spec. Use the constructor
+functions rather than hand-filling quality defaults. Query native version and
+engine. Process all input, account for actual consumed/produced counts, flush
+with NULL input, and delete the handle on every exit. Explicitly bypass the
+resampler for22050Hz input as upstream does.
+[API and type reference](https://github.com/chirlu/soxr/blob/master/src/soxr.h).
+
+For comparison with python-soxr's full-buffer function, match its internal input
+partition size `floor(max(1000, 48000 * in_rate/out_rate))`, output capacity
+`floor(N*out_rate/in_rate)+1`, and final flush. This minimizes differences
+introduced by calling strategy; the returned produced count is authoritative.
+[Exact wrapper native routine](https://github.com/dofuuz/python-soxr/blob/v0.5.0.post1/src/soxr_ext.cpp#L163-L223).
+Do not use the C oneshot default quality or FLOAT32 I/O. There is no need to
+copy the Python extension or its C++ implementation into Rust.
+
+A significant version boundary: python-soxr's
+[build configuration](https://github.com/dofuuz/python-soxr/blob/v0.5.0.post1/CMakeLists.txt#L25-L104)
+defaults `USE_SYSTEM_LIBSOXR` OFF, links bundled static libsoxr, and disables
+OpenMP for that build. A distro `libsoxr.so.0` may have another source revision,
+FFT backend and build options despite reporting the same release number.
+Record wheel hash, Python extension hash, `__libsoxr_version__`, loaded native
+library path/hash/package, `soxr_version()` and `soxr_engine()`. First measure
+wheel-versus-system parity; do not silently rebuild the Python oracle against
+the system library and claim it represents the original wheel environment.
+A separate explicitly labelled same-library experiment can isolate ABI plumbing.
+
+Using FFmpeg `aresample=resampler=soxr` is a possible later reduced-code
+candidate, but is not automatically identical. The
+[FFmpeg6.1.1 adapter](https://github.com/FFmpeg/FFmpeg/blob/n6.1.1/libswresample/soxr_resample.c#L28-L54)
+constructs quality from precision, may override passband cutoff, and uses its
+own buffering/flush integration. Its
+[resampler documentation](https://ffmpeg.org/ffmpeg-resampler.html)
+specifies swr as the default engine, with SoXR selectable only where built in.
+Direct C API matching gives a narrower parity target than guessing filter
+options. Existing FFT/mel/model/event limits remain unchanged by this proposal.
+
+The [FFmpeg licensing statement](https://ffmpeg.org/legal.html)
+explains LGPL2.1-or-later as the base and GPL implications of enabled optional
+parts. The exact provisioned executable's configuration governs its license;
+invoking that external tool does not copy its implementation into our crate.
+This research proposes no new codec redistribution. Dynamically loading a
+provisioned developer libsoxr also does not establish permission to bundle it
+in a released runtime: keep the existing LGPL/PFFFT review and corresponding
+source/replacement obligations separate. A future optional worker needs its own
+complete dependency/license manifest; no base player linkage is proposed.
