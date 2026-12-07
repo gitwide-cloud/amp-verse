@@ -61,11 +61,14 @@ mod third_party;
 use dj_engine as mixer;
 #[path = "performance.rs"]
 mod dj_logic;
+mod genius;
 mod mini_player;
 mod module_runtime;
 mod monitor;
 mod music_scenes;
 mod organized_library;
+mod song_lookup;
+mod song_lookup_ui;
 use dj_logic as performance;
 pub mod library_assets;
 mod library_cache_admission;
@@ -213,6 +216,7 @@ struct Player {
     folder: PathBuf,
     search: String,
     library_builder: organized_library::LibraryBuilder,
+    genius: genius::Panel,
     audio: Option<mixer::Engine>,
     sampler: sampler::Sampler,
     sample_library: sample_library::Browser,
@@ -340,6 +344,7 @@ impl Default for Player {
             folder: PathBuf::new(),
             search: String::new(),
             library_builder: Default::default(),
+            genius: Default::default(),
             audio: None,
             sampler: Default::default(),
             sample_library: Default::default(),
@@ -2171,7 +2176,7 @@ impl Player {
             }
         }
     }
-    fn workspace_player_track_display(&self, ui: &mut egui::Ui) {
+    fn workspace_player_track_display(&mut self, ui: &mut egui::Ui) {
         let position = self
             .audio
             .as_ref()
@@ -2237,6 +2242,16 @@ impl Player {
             })
             .unwrap_or_else(|| "Local / network library".into());
         ui.add(egui::Label::new(RichText::new(metadata).weak()).truncate());
+        if ui
+            .add_enabled(
+                self.loaded_track(0).is_some(),
+                egui::Button::new("Genius / lyrics"),
+            )
+            .clicked()
+            && let Some(path) = self.loaded_track(0).map(|t| t.path.clone())
+        {
+            self.genius.open_for(&path);
+        }
     }
     fn workspace_player_scope(&self, ui: &mut egui::Ui, width: f32) {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.), egui::Sense::hover());
@@ -3966,6 +3981,7 @@ impl eframe::App for Player {
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.addons.poll_updates(ctx);
+        self.genius_ui(ctx);
         self.reports.attach(ctx);
         self.apply_advisory_review(ctx);
         if !cfg!(test) {

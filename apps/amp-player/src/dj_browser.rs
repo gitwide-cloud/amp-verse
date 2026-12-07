@@ -907,6 +907,7 @@ impl Player {
                                                 ));
                                             }
                                             response.context_menu(|ui| {
+                                                if ui.button("Genius / lyrics…").clicked(){self.genius.open_for(&t.path);ui.close();}
                                                 if ui
                                                     .button("Track details / all metadata…")
                                                     .clicked()
@@ -1707,6 +1708,10 @@ impl Player {
                                         play_one = Some(index);
                                     }
                                     response.context_menu(|ui| {
+                                        if ui.button("Genius / lyrics…").clicked() {
+                                            self.genius.open_for(&track.path);
+                                            ui.close();
+                                        }
                                         if ui.button("Play").clicked() {
                                             play_one = Some(index);
                                             ui.close();

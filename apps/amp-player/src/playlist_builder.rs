@@ -6,17 +6,39 @@ impl Player {
             ui.weak("Saves AMP markings; music files stay unchanged.");
             ui.weak("Songs need analysis first to verify their audio identity.");
             for folder in [false, true] {
-                ui.menu_button(if folder { "Whole folder" } else { "Checked songs" }, |ui| {
-                    for value in [Classification::Clean, Classification::Explicit, Classification::Unknown] {
-                        if ui.button(format!("Mark {}", value.label())).clicked() {
-                            let indices = self.library.as_ref().map_or_else(Vec::new, |lib| lib.tracks.iter().enumerate().filter(|(_, t)|
-                                if folder { t.path.starts_with(&self.folder) } else { self.library_builder.checked.contains(&t.path) })
-                                .map(|(i, _)| i).collect());
-                            self.mark_library_content(ui.ctx(), indices, value);
-                            ui.close();
+                ui.menu_button(
+                    if folder {
+                        "Whole folder"
+                    } else {
+                        "Checked songs"
+                    },
+                    |ui| {
+                        for value in [
+                            Classification::Clean,
+                            Classification::Explicit,
+                            Classification::Unknown,
+                        ] {
+                            if ui.button(format!("Mark {}", value.label())).clicked() {
+                                let indices = self.library.as_ref().map_or_else(Vec::new, |lib| {
+                                    lib.tracks
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, t)| {
+                                            if folder {
+                                                t.path.starts_with(&self.folder)
+                                            } else {
+                                                self.library_builder.checked.contains(&t.path)
+                                            }
+                                        })
+                                        .map(|(i, _)| i)
+                                        .collect()
+                                });
+                                self.mark_library_content(ui.ctx(), indices, value);
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
         });
     }
@@ -43,7 +65,8 @@ impl Player {
                             (!self.search.trim().is_empty() || t.path.starts_with(&self.folder))
                                 && matches_track(t, &self.search)
                                 && matches_track(t, &self.library_builder.tracks)
-                                && (!self.library_builder.needs_grid_review || amp_core::grid_review::status(&t.preparation).needs_review())
+                                && (!self.library_builder.needs_grid_review
+                                    || amp_core::grid_review::status(&t.preparation).needs_review())
                         })
                         .map(|(i, _)| i)
                         .collect()
@@ -186,18 +209,37 @@ impl Player {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.library_builder.needs_grid_review, "Needs grid review");
+            ui.checkbox(
+                &mut self.library_builder.needs_grid_review,
+                "Needs grid review",
+            );
             if ui.button("Review grids in these results…").clicked() {
                 let indices = self.library_browser_results();
-                if let Some(lib) = &self.library && let Some(track) = indices.first().and_then(|i| lib.tracks.get(*i)) {
-                    self.preparer.grid.select(&self.root, track, indices.iter().map(|i| lib.tracks[*i].path.clone()).collect());
+                if let Some(lib) = &self.library
+                    && let Some(track) = indices.first().and_then(|i| lib.tracks.get(*i))
+                {
+                    self.preparer.grid.select(
+                        &self.root,
+                        track,
+                        indices
+                            .iter()
+                            .map(|i| lib.tracks[*i].path.clone())
+                            .collect(),
+                    );
                 }
             }
             ui.menu_button("Review playlist grids…", |ui| {
                 for (_, playlist) in &self.dj_browser.playlists {
                     if ui.button(&playlist.name).clicked() {
-                        if let Some(lib) = &self.library && let Some(track) = playlist.tracks.iter().find_map(|p| lib.tracks.iter().find(|t| &t.path == p)) {
-                            self.preparer.grid.select(&self.root, track, playlist.tracks.clone());
+                        if let Some(lib) = &self.library
+                            && let Some(track) = playlist
+                                .tracks
+                                .iter()
+                                .find_map(|p| lib.tracks.iter().find(|t| &t.path == p))
+                        {
+                            self.preparer
+                                .grid
+                                .select(&self.root, track, playlist.tracks.clone());
                         }
                         ui.close();
                     }
@@ -206,8 +248,18 @@ impl Player {
                 for playlist in &self.run.settings.playlists {
                     if ui.button(format!("{} · Smart", playlist.name)).clicked() {
                         if let Some(lib) = &self.library {
-                            let batch: Vec<_> = lib.tracks.iter().filter(|t| amp_core::show::eligible(playlist, t)).collect();
-                            if let Some(track) = batch.first() { self.preparer.grid.select(&self.root, track, batch.iter().map(|t| t.path.clone()).collect()); }
+                            let batch: Vec<_> = lib
+                                .tracks
+                                .iter()
+                                .filter(|t| amp_core::show::eligible(playlist, t))
+                                .collect();
+                            if let Some(track) = batch.first() {
+                                self.preparer.grid.select(
+                                    &self.root,
+                                    track,
+                                    batch.iter().map(|t| t.path.clone()).collect(),
+                                );
+                            }
                         }
                         ui.close();
                     }
@@ -394,7 +446,7 @@ impl Player {
             ui.label(&self.status);
         });
     }
-    fn preview_library_song(&mut self, index: usize) {
+    pub(super) fn preview_library_song(&mut self, index: usize) {
         if self.library_preview_blocked() {
             self.status =
                 "Pause deck playback before previewing; your live mix was not changed.".into();
