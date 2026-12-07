@@ -57,3 +57,14 @@ The complete license is included at `licenses/Barlow/OFL.txt` in desktop
 packages and `apps/amp-player/assets/fonts/OFL.txt` in the source tree.
 
 Portable catalog free-space checks use fs2 0.4.3 (MIT OR Apache-2.0); original notices are in licenses/fs2. Creating RAR volumes requires a separately installed WinRAR/RAR. No proprietary RAR binary is bundled.
+
+## Beat This developer experiment
+
+The optional developer export experiment imports CPJKU Beat This source at
+`b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c` and its published final0 weights,
+under MIT. Source/license: https://github.com/CPJKU/beat_this . Its rotary
+transformer credits Phil Wang's MIT BS-RoFormer. No upstream implementation
+or model weights are embedded in the base player or distributed by the
+experiment workflow. Its isolated Python/ONNX dependency environment is
+recorded separately; this is not a license qualification for a future packaged
+worker/model pack. See `docs/BEAT_THIS_EXPORT_EXPERIMENT.md`.

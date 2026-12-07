@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Explicit developer-only Beat This -> ONNX feasibility experiment.
+
+No network access, model installation, audio-file reads or production changes.
+The caller provisions the pinned upstream source, checkpoint and Python tools.
+"""
+import argparse
+import hashlib
+import inspect
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import traceback
+
+SOURCE = "b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c"
+CHECKPOINT_SHA256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
+CHECKPOINT_BYTES = 81058141
+
+
+def fingerprint(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_checkpoint(path):
+    if path.stat().st_size != CHECKPOINT_BYTES or fingerprint(path) != CHECKPOINT_SHA256:
+        raise ValueError("Checkpoint is not the verified upstream final0 artifact")
+
+
+def verify_source(path):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(path), *args], text=True, timeout=10).strip()
+    if git("rev-parse", "HEAD") != SOURCE or git("status", "--porcelain"):
+        raise ValueError("Experiment requires a clean checkout of the pinned Beat This source")
+
+
+def experiment(source, checkpoint, output):
+    verify_source(source)
+    verify_checkpoint(checkpoint)
+    sys.path.insert(0, str(source))
+    import copy
+    import numpy as np
+    import onnx
+    import onnxruntime as ort
+    import torch
+    import torchaudio
+    from beat_this.model.beat_tracker import BeatThis
+    from beat_this.model.postprocessor import Postprocessor
+    from beat_this.preprocessing import LogMelSpect
+
+    torch.set_num_threads(2)
+    torch.set_num_interop_threads(1)
+    torch.manual_seed(20261207)
+    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    parameters = inspect.signature(BeatThis).parameters
+    arguments = {key: value for key, value in saved["hyper_parameters"].items() if key in parameters}
+    reference = BeatThis(**arguments).cpu().eval()
+    reference.load_state_dict({key.removeprefix("model."): value for key, value in saved["state_dict"].items()}, strict=True)
+    exported = copy.deepcopy(reference)
+    caches = 0
+    for module in exported.modules():
+        if hasattr(module, "cache_if_possible"):
+            module.cache_if_possible = False
+            caches += 1
+    if not caches:
+        raise ValueError("Pinned rotary cache control is missing; do not guess an exporter workaround")
+
+    class Heads(torch.nn.Module):
+        def __init__(self, model):
+            super().__init__()
+            self.model = model
+
+        def forward(self, mel):
+            result = self.model(mel)
+            return result["beat"], result["downbeat"]
+
+    wrapper = Heads(exported).eval()
+    model_path = output / "beat-this-final0-experiment.onnx"
+    sample = torch.rand(1, 300, 128) * 8
+    started = time.monotonic()
+    with torch.inference_mode():
+        torch.onnx.export(wrapper, (sample,), str(model_path), opset_version=17,
+                          dynamo=False, input_names=["log_mel"], output_names=["beat", "downbeat"],
+                          dynamic_axes={"log_mel": {1: "frames"}, "beat": {1: "frames"}, "downbeat": {1: "frames"}})
+    onnx.checker.check_model(str(model_path), full_check=True)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    session = ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+    if session.get_providers() != ["CPUExecutionProvider"]:
+        raise ValueError("Unexpected inference provider")
+    post = Postprocessor(type="minimal", fps=50)
+    cases = []
+    tensors = [(f"seeded-log-mel-{frames}", torch.rand(1, frames, 128) * 8)
+               for frames in (128, 300, 511, 1500)]
+    # A generated rhythmic signal checks the upstream frontend contract too.
+    # It is not an annotated real-song or musical-accuracy fixture.
+    t = torch.arange(22050 * 8, dtype=torch.float32) / 22050
+    signal = .3 * torch.sin(2 * torch.pi * 80 * t) * torch.exp(-30 * torch.remainder(t, .5))
+    signal += .05 * torch.sin(2 * torch.pi * 8000 * t) * torch.exp(-80 * torch.remainder(t, .25))
+    frontend = LogMelSpect(device="cpu").eval()
+    with torch.inference_mode():
+        tensors.append(("synthetic-audio-upstream-frontend", frontend(signal).unsqueeze(0)))
+    for name, mel in tensors:
+        case_started = time.monotonic()
+        with torch.inference_mode():
+            result = reference(mel)
+            expected = [result["beat"], result["downbeat"]]
+        actual = session.run(["beat", "downbeat"], {"log_mel": mel.numpy()})
+        differences = []
+        for old, new in zip(expected, actual):
+            old = old.numpy()
+            if old.shape != new.shape or not np.isfinite(new).all():
+                raise ValueError(f"{name}: output shape or finite-value parity failed")
+            error = float(np.max(np.abs(old - new)))
+            differences.append(error)
+            if not np.allclose(old, new, atol=.001, rtol=.0001):
+                raise ValueError(f"{name}: logits differ beyond tolerance; maximum absolute error {error}")
+        reference_events = post(*expected)
+        exported_events = post(*(torch.from_numpy(value) for value in actual))
+        event_counts = []
+        for old, new in zip(reference_events, exported_events):
+            old, new = old[0], new[0]
+            if len(old) != len(new) or len(old) and float(np.max(np.abs(old - new))) > .01:
+                raise ValueError(f"{name}: postprocessed event timing differs by more than 10 ms")
+            event_counts.append(len(old))
+        cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
+                      "beat_events": event_counts[0], "downbeat_events": event_counts[1],
+                      "seconds": time.monotonic() - case_started})
+    return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
+            "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
+            "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
+            "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
+            "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
+            "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
+            "total_seconds": time.monotonic() - started, "cases": cases,
+            "open": ["real-song preprocessing/chunk/postprocessor parity", "Rust ORT integration",
+                     "10–20 hand-annotated tracks and tempo-drift accuracy", "model-pack licensing and distribution"]}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True, help="Must be a new directory")
+    args = parser.parse_args(argv)
+    # Never replace an existing experiment, source checkout or checkpoint.
+    args.output.mkdir(parents=True, exist_ok=False)
+    try:
+        report = experiment(args.source.resolve(), args.checkpoint.resolve(), args.output)
+    except Exception as error:
+        report = {"status": "failed", "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
+                  "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc()}
+        code = 1
+    else:
+        code = 0
+    (args.output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
