@@ -39,3 +39,23 @@ The current whole-file preparation SHA256 is useful for move detection but is no
 an audio-only identity: tag writes can change it. Do not label it an acoustic
 fingerprint or merge different mixes by artist/title. Tag-changing actions must
 explicitly retain the registered ID after verifying the audio content.
+
+## Implemented on the Task 31 branch
+
+- Persistent ledger, immutable load revisions and guarded publication. Existing
+  identities/content/path aliases cannot be discarded by publication.
+- Read-only migration of ordered/repeated legacy playlist references and ID
+  decisions; unknown offline exclusions are retained.
+- Read-only scan projection relinks original preparation records and retains exact
+  revision bytes. Conflicting duplicate preparation requires review. Original
+  audio and preparation records stay untouched.
+- The only playback-facing engine edit is the ID accessor in `show.rs`: it reads
+  validated `amp_song_id` when supplied by the shared Library, otherwise retains
+  the existing unmigrated path ID. Preparation validation rejects malformed IDs.
+
+Normal application scans do not yet invoke migration. Still open: background
+bootstrap/progress and incremental hash evidence; atomic adoption/preparation
+location lookup; normal/smart/runtime reference consumers; consolidation;
+server/Android/offline synchronization; full application acceptance. The existing
+analysis `audio_sha256` is decoded-audio evidence; `source_sha256` is whole-file
+evidence. They must not be compared as the same hash scheme.

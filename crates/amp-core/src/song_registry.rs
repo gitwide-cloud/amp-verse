@@ -7,6 +7,24 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
+mod projection;
+pub use projection::{PreparationLink, Projection, project};
+pub const ID_FIELD: &str = "amp_song_id";
+
+pub fn registered_id(preparation: &crate::Preparation) -> Option<&str> {
+    preparation
+        .extensions
+        .get(ID_FIELD)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| id(value))
+}
+
+pub(crate) fn validate_preparation(preparation: &crate::Preparation) -> Result<(), String> {
+    if preparation.extensions.contains_key(ID_FIELD) && registered_id(preparation).is_none() {
+        return Err("Invalid registered song ID".into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Song {
@@ -39,7 +57,7 @@ pub struct Observation {
     pub sha256: String,
 }
 
-/// Portable reference for playlist entries, sync and logs. The path is a hint;
+/// Reference within a library-scoped playlist, sync envelope or log. The path is a hint;
 /// the registered ID owns the reference even when that path is later reused.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reference {
@@ -301,8 +319,13 @@ impl Registry {
 
 /// Revision is exact persisted bytes; stale writers fail without replacing the ledger.
 pub struct Snapshot {
-    pub registry: Registry,
+    registry: Registry,
     revision: Option<Vec<u8>>,
+}
+impl Snapshot {
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
 }
 fn document(root: &Path) -> PathBuf {
     root.join("ampdj/song-registry.json")
@@ -331,6 +354,18 @@ pub fn load(root: &Path) -> Result<Snapshot, String> {
 }
 pub fn publish(root: &Path, base: &Snapshot, next: &Registry) -> Result<(), String> {
     next.validate()?;
+    for (id, previous) in &base.registry.songs {
+        let retained = next
+            .songs
+            .get(id)
+            .ok_or("Song registry cannot discard existing identities")?;
+        if previous.sha256 != retained.sha256
+            || !previous.paths.is_subset(&retained.paths)
+            || !previous.aliases.is_subset(&retained.aliases)
+        {
+            return Err("Song registry cannot discard existing content or aliases".into());
+        }
+    }
     let file = document(root);
     crate::coordination::directory(&root.join("ampdj"))?;
     let _lock = crate::coordination::Lock::acquire(&file)?;
@@ -456,6 +491,7 @@ mod tests {
         publish(root, &first, &next).unwrap();
         let saved = fs::read(document(root)).unwrap();
         assert!(publish(root, &stale, &Registry::default()).is_err());
+        assert!(publish(root, &load(root).unwrap(), &Registry::default()).is_err());
         assert_eq!(fs::read(document(root)).unwrap(), saved);
         fs::write(document(root), b"not JSON").unwrap();
         assert!(load(root).is_err());

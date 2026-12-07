@@ -95,6 +95,7 @@ impl Preparation {
             return Err("Beat offset must be nonnegative".into());
         }
         preparation::validate(self)?;
+        song_registry::validate_preparation(self)?;
         music_annotations::validate(self)?;
         stem_mix::knobs(self)?;
         energy_profile::validate(self)?;
