@@ -268,3 +268,19 @@ fn uncached_nested_audio_discovers_identity_loss_at_its_real_library_root() {
     assert!(!root.join("subdir/ampdj/library.json").exists());
     assert_eq!(fs::read(legacy).unwrap(), bytes);
 }
+
+#[test]
+fn unadopted_export_remains_readable_when_identity_write_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("ampdj")).unwrap();
+    let marker = root.join("ampdj/library.json");
+    let bytes = b"unrelated file must be kept";
+    fs::write(&marker, bytes).unwrap();
+    let audio = root.join("clip.wav");
+    fs::write(&audio, b"local export").unwrap();
+    assert!(!uses_registered_preparation(&root).unwrap());
+    assert!(preparation::load_with_revision(&audio).unwrap().1.is_none());
+    assert!(preparation::save(&root, Path::new("clip.wav"), &Preparation::default()).is_err());
+    assert_eq!(fs::read(marker).unwrap(), bytes);
+}

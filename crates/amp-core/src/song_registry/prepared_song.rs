@@ -139,7 +139,19 @@ pub(crate) fn uses_registered_preparation(root: &Path) -> Result<bool, String> {
             }
         }
         Err(error) => Err(error.to_string()),
-        Ok(_) => library_binding(root).map(|binding| binding.by_id),
+        Ok(_) => {
+            let bytes =
+                std::fs::read(root.join("ampdj/library.json")).map_err(|e| e.to_string())?;
+            let declares_id =
+                serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| value["version"] == 3);
+            if !declares_id && !has_registered_data(root)? {
+                // Unadopted audio exports keep their existing read-only behavior
+                // even when a metadata write failed. Saves still validate the
+                // library marker. An ID declaration/evidence always fails closed.
+                return Ok(false);
+            }
+            library_binding(root).map(|binding| binding.by_id)
+        }
     }
 }
 pub(crate) struct ActiveTarget {

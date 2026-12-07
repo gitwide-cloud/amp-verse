@@ -136,3 +136,18 @@ marker-loss gaps were fixed and re-reviewed. Exact rebased-head platform CI is
 pending. No full-app activation, old-binary test or real-library migration is
 claimed. Evidence: `registered-routing-qualified2-tests.log` and
 `registered-routing-final-clippy.log` in the NAS identity build directory.
+
+CI330a369 passed Android/engine checks but exposed a Windows Lab compatibility
+regression: a successfully written MP3 must still scan as a clip when portable
+metadata cannot be saved into an unadopted output folder with an invalid identity
+marker. ID routing now selects strict marker validation only for a format3
+declaration or surviving registered data. Unadopted read behavior remains intact;
+saving still rejects the invalid marker without altering it. The focused core
+regression checks that seam; the original real-codec Lab fixture remains required
+in platform CI. Linux's first attempt timed out downloading system packages,
+before source checks. Neither failed run is counted as a passing build.
+
+The export compatibility correction passed all7routing tests and strict all-target
+Clippy; independent re-review found no concrete findings. Original real-codec Lab
+export and fresh platform qualification remain required. Evidence:
+`registered-routing-export-tests.log` and `registered-routing-export-clippy.log`.
