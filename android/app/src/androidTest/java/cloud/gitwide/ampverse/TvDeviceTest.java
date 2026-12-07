@@ -37,9 +37,9 @@ public final class TvDeviceTest {
         UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         try(ActivityScenario<TvActivity> scenario=ActivityScenario.launch(TvActivity.class)) {
             assertTrue(device.wait(Until.hasObject(By.textContains("TV ·")),10000));
-            String[] pages={"Library","Playlists","Podcasts","Devices","Settings","Player"};
+            String[] pages={"Library","Playlists","Podcasts","Devices","Add-ons & Updates","Settings","Player"};
             for(String page:pages){
-                scenario.onActivity(activity->{View tab=activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-"+page);assertNotNull(tab);tab.requestFocus();assertTrue(tab.hasFocus());});
+                scenario.onActivity(activity->{View tab=activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-"+page);assertNotNull(tab);assertTrue("Cannot request focus for "+page,tab.requestFocus());assertTrue("Navigation lost focus for "+page,tab.hasFocus());});
                 device.pressDPadCenter();device.waitForIdle();
                 scenario.onActivity(activity->{TextView title=activity.findViewById(android.R.id.content).findViewWithTag("tv-heading");assertEquals(page,title.getText().toString());});
                 device.pressDPadRight();device.waitForIdle();
@@ -51,6 +51,20 @@ public final class TvDeviceTest {
             scenario.onActivity(activity->assertEquals(owner[0],PlaybackService.owner()));
             File folder=new File(context.getExternalFilesDir(null),"tv-tests");folder.mkdirs();assertTrue(device.takeScreenshot(new File(folder,"tv-player.png")));
             scenario.onActivity(activity->activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-Library").requestFocus());device.pressDPadCenter();device.waitForIdle();assertTrue(device.takeScreenshot(new File(folder,"tv-library.png")));
+        }
+    }
+    @Test public void playlistsExposeLibrarySyncWithoutRemoteOrPlaybackTakeover()throws Exception {
+        UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(ActivityScenario<TvActivity> scenario=ActivityScenario.launch(TvActivity.class)) {
+            final String[] owner={""};
+            scenario.onActivity(activity->{
+                owner[0]=PlaybackService.owner();
+                activity.findViewById(android.R.id.content).findViewWithTag("tv-nav-Playlists").performClick();
+            });
+            assertTrue(device.wait(Until.hasObject(By.text("Sync now")),10000));
+            assertTrue(device.hasObject(By.text("Sync settings")));
+            assertTrue(device.hasObject(By.text("Previously saved station albums")));
+            scenario.onActivity(activity->assertEquals(owner[0],PlaybackService.owner()));
         }
     }
 }

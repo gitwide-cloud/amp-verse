@@ -2,19 +2,21 @@
 
 The existing Full Android APK now includes a dedicated TV shell. SHIELD / Google TV launches it through LEANBACK_LAUNCHER, and the normal app entry automatically routes television devices to it. Phones keep their existing interface. All Full modules remain embedded; this is one application and playback service, not a separately maintained TV audio engine.
 
+Current source candidate: shared Library playlists and Add-ons & Updates parity (draft PR56). Java source and TV instrumentation source compile locally; current device execution is pending. The verification section below records the older 0.3.1 test run, not proof for this candidate. Live receiver work remains separate in ANDROID_TV_RECEIVER.md.
+
 ## TV workflows
 
 - Wide desktop-like workspace: persistent left navigation, large content area, grey/amber AMP identity, overscan margins and readable text.
 - D-pad/OK/Back navigation, bright focus outlines, standard TV text input and media keys. The navigation rail and long panels scroll when the available screen is shorter.
 - Player: title/artist, spectrum, seek, previous/play/pause/next. Opening another view does not seize playback ownership.
 - Library: saved local music plus synced offline tracks, name/artist substring search, folder/subfolder import via Android's document picker, manual Refresh. Music stays in its selected location; saved preparation travels through the existing library facilities.
-- Playlists: existing normal/Smart Playlists, with sources resolved only after selecting a list. Offline lists are available through Playlists > Offline / synced playlists. Use Remote to save desktop playlists onto the TV; desktop/NAS music is not copied merely by opening the app.
-- Simple DJ: Auto Mix toggle, Next Mix and remembered crossfade duration. Reuses prepared BPM/cues and the shared lightweight DJ logic. Enabling it during Player playback carries over the current song position. No analysis or stem separation runs on the TV. Full desktop jog/scratch/mashup controls are intentionally absent from this TV workspace.
+- Playlists: existing normal/Smart Playlists, with sources resolved only after selecting a list. The shared Library panel provides sync, server/local playlists, Download offline, Player and DJ destinations. Previously saved station albums remain accessible; desktop/NAS music is not copied merely by opening the app.
+- Simple DJ: Auto Mix toggle, Next Mix, Chill/Steady/Hype styles and remembered crossfade duration. Reuses prepared BPM/cues and the shared lightweight DJ logic. Enabling it during Player playback carries over the current song position. No analysis or stem separation runs on the TV. Full desktop jog/scratch/mashup controls are intentionally absent from this TV workspace.
 - Podcasts: existing browse/categories/search, preview/play, subscriptions and downloads panel with larger D-pad-focusable controls.
-- Devices: separate Cast/station listening and desktop Remote/sync workflows. Modules are opened on demand and closed when leaving the view.
-- Settings: appearance, existing updater, Add-ons and access to AMP Lab / the standard layout. Lab's advanced editor keeps its existing interface; it has not been redesigned as a couch/remote editor.
+- Devices: separate Cast/station listening and desktop Remote control. Library sync stays in Playlists. Modules are opened on demand and closed when leaving the view.
+- Add-ons & Updates: direct navigation to the existing shared module manager. Settings links there and keeps appearance and access to AMP Lab / the standard layout. Lab's advanced editor keeps its existing interface; it has not been redesigned as a couch/remote editor.
 
-A TV without a document picker gets a recovery message; local music can be added using a compatible TV document picker or playlists can be saved through Remote. The APK currently targets arm64-v8a, Android 9+. The connected SHIELD reports arm64 support. 32-bit-only TV models are not covered by this package.
+A TV without a document picker gets a recovery message; local music can be added using a compatible TV document picker or playlists can be downloaded through the shared Library panel. The APK currently targets arm64-v8a, Android 9+. The connected SHIELD reports arm64 support. 32-bit-only TV models are not covered by this package.
 
 ## Verification and delivery
 
