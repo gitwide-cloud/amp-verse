@@ -37,3 +37,11 @@ past its viewport, and9px pane overflow. New candidate restores the platter,
 reserves each quick row’s actual minimum height, and provides pane overflow.
 The bank divider also respects the opposite bank’s space instead of resetting
 both banks to equal widths. Qualification remains pending.
+
+
+Source3a3568f Linux:644passed/1failed. Faders, platter readability, Lab finite
+scroll, integrated cue/sampler toggle, Library divider and short-pane containment
+passed. Remaining failure: bottom auxiliary row clipped in a wide1000px-high
+workspace. Follow-up omits the optional drag hint on short auxiliary cards,
+retaining title, state and transport within their actual height; the full hint
+remains on taller cards. Added actual wheel-driven tiny-deck reachability test.

@@ -616,7 +616,9 @@ impl Player {
                             }
                         });
                     });
-                    ui.small("Drop a song here to load");
+                    if height >= 146. {
+                        ui.small("Drop a song here to load");
+                    }
                 });
             });
         #[cfg(test)]
@@ -891,7 +893,11 @@ impl Player {
                     );
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
-                        data.insert_temp(egui::Id::unique(("card-pad-toggle", d)), toggle.rect)
+                        data.insert_temp(egui::Id::unique(("card-pad-toggle", d)), toggle.rect);
+                        data.insert_temp(
+                            egui::Id::unique(("card-pad-toggle", d)).with("clip"),
+                            ui.clip_rect(),
+                        );
                     });
                     if toggle.clicked() {
                         samples = !samples;
@@ -1716,6 +1722,126 @@ mod tests {
                 "Showing controls must not open audio"
             );
         }
+    }
+    #[test]
+    fn tiny_deck_overflow_keeps_faders_and_both_cue_rows_reachable() {
+        let ctx = egui::Context::default();
+        crate::skin::configure(&ctx);
+        let root = tempfile::tempdir().unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        let mut reached = [false; 6];
+        let mut cues = [false; 2];
+        let mut toggle = false;
+        let mut initially_clipped = false;
+        for frame in 0..36 {
+            ctx.data_mut(|data| {
+                for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
+                    data.remove::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                        "visible-mixer-fader",
+                        label,
+                    )));
+                }
+                for number in [1u16, 8] {
+                    let key = egui::Id::unique(("hot-cue-pad", number));
+                    data.remove::<egui::Rect>(key);
+                    data.remove::<egui::Rect>(key.with("clip"));
+                }
+                let key = egui::Id::unique(("card-pad-toggle", 0usize));
+                data.remove::<egui::Rect>(key);
+                data.remove::<egui::Rect>(key.with("clip"));
+            });
+            let mut events = Vec::new();
+            if (4..7).contains(&frame) || frame >= 10 {
+                let point = if frame < 7 {
+                    egui::pos2(180., 100.)
+                } else {
+                    egui::pos2(180., 210.)
+                };
+                events.push(egui::Event::PointerMoved(point));
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., if frame < 7 { -160. } else { -14. }),
+                    modifiers: Default::default(),
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(380., 280.),
+                    )),
+                    time: Some(frame as f64 / 30.),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("tiny-deck-viewport")
+                        .max_height(270.)
+                        .auto_shrink([false, false])
+                        .animated(false)
+                        .show(ui, |ui| player.card_main_deck(ui, 0, 365., 369.));
+                },
+            );
+            output.textures_delta.clear();
+            for (index, label) in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some((rect, clip)) = ctx.data(|data| {
+                    data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                        "visible-mixer-fader",
+                        label,
+                    )))
+                }) {
+                    reached[index] |= clip.contains_rect(rect) && rect.height() >= 24.;
+                }
+            }
+            for (index, number) in [1u16, 8].into_iter().enumerate() {
+                let rect = ctx.data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", number)))
+                });
+                let clip = ctx.data(|data| {
+                    data.get_temp::<egui::Rect>(
+                        egui::Id::unique(("hot-cue-pad", number)).with("clip"),
+                    )
+                });
+                if let (Some(rect), Some(clip)) = (rect, clip) {
+                    cues[index] |= clip.contains_rect(rect);
+                    if frame == 0 && number == 8 {
+                        initially_clipped = !clip.contains_rect(rect);
+                    }
+                }
+                if let (Some(rect), Some(clip)) = (
+                    ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(egui::Id::unique(("card-pad-toggle", 0usize)))
+                    }),
+                    ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(
+                            egui::Id::unique(("card-pad-toggle", 0usize)).with("clip"),
+                        )
+                    }),
+                ) {
+                    toggle |= clip.contains_rect(rect);
+                }
+            }
+        }
+        assert!(
+            initially_clipped,
+            "This fixture must need scrolling to expose the lower cue row"
+        );
+        assert!(
+            reached.into_iter().all(|visible| visible),
+            "Every fader must be reachable by scrolling: {reached:?}"
+        );
+        assert!(
+            cues.into_iter().all(|visible| visible) && toggle,
+            "Both cue rows and sampler toggle must be reachable: {cues:?}, toggle{toggle}"
+        );
+        assert!(player.audio.is_none());
     }
     #[test]
     fn intermediate_cards_show_complete_actionable_tools_in_both_themes() {

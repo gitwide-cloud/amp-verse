@@ -429,7 +429,7 @@ impl Player {
         let card_breakpoint = if self.rack.six { 1100. } else { 950. };
         let narrow_cards = (640. ..card_breakpoint).contains(&rack_width);
         let minimum_rack = if self.rack.six {
-            if narrow_cards { 568. } else { 454. }
+            if narrow_cards { 568. } else { 400. }
         } else if narrow_cards {
             if self.rack.six {
                 if native_height < 760. { 314. } else { 380. }
