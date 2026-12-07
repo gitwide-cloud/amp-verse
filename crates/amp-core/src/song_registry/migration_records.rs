@@ -50,6 +50,9 @@ impl ScanPlan {
         }
         self.verify_for_adoption()?;
         let binding = prepared_song::library_binding(&self.root)?;
+        if binding.by_id {
+            return Err("Library already uses ID preparation".into());
+        }
         let mut groups: BTreeMap<String, Group> = self
             .registry
             .songs

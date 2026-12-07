@@ -153,7 +153,11 @@ fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
     let root = root.canonicalize()?;
     storage::register(&root);
     let mut tracks = Vec::new();
-    let mut catalog = if metadata {
+    // The legacy path-keyed cache cannot be an authority after ID adoption.
+    // Registered reads must use the same validated route as editors and leases.
+    let mut catalog = if metadata
+        && !song_registry::uses_registered_preparation(&root).map_err(io::Error::other)?
+    {
         catalog_db::preparations(&root).map_err(io::Error::other)?
     } else {
         Default::default()

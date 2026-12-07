@@ -32,6 +32,7 @@ pub fn root_for(audio: &Path) -> PathBuf {
         }
         if parent.join("ampdj/library.json").is_file()
             || parent.join(".ampverse/library.json").is_file()
+            || crate::song_registry::has_registered_data(parent).unwrap_or(true)
         {
             register(parent);
             return parent.into();
@@ -47,6 +48,9 @@ pub fn enroll(root: &Path) -> Result<(), String> {
     ensure_parent(&new)?;
     if new.exists() {
         return Ok(());
+    }
+    if crate::song_registry::has_registered_data(&root)? {
+        return Err("Registered library identity is missing; enrollment paused".into());
     }
     let old = root.join(".ampverse/library.json");
     if old.is_file() {

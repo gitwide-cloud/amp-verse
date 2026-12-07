@@ -1,6 +1,7 @@
 # Preparation addressed by permanent song ID
 
-Task 31 source foundation; normal readers and analysis writers are not switched.
+Task31 source foundation. Formats1/2 keep their existing preparation route;
+format3 routing is qualified in fixtures below, without production activation.
 
 `song_registry::load_preparation(root, reference)` returns a `PreparedSong`
 snapshot. Its `reference()` supplies the current location and permanent ID;
@@ -92,7 +93,71 @@ fixtures exercise interruption and reconstruction at every record, corrupted
 candidates, valid cue edits during final rehash, same-length timestamp-preserving
 audio replacement, bounded oversized reads and cancellation within audio hashing.
 Independent standards/spec reviews completed; three spec findings were fixed and
-re-reviewed. Exact-source platform CI remains required before merging this step.
+re-reviewed. Staging ee2c2ff passed Android47888641289, engine47888641196 and full Windows/Linux
+47888641341, then merged in PR73 at7367819.
 Evidence: `V:/AMPVerse/Build/library-identity/migration-staging-final2-tests.log`
 and `migration-staging-final2-clippy.log`; initial full suite in
 `migration-staging-qualified-tests.log`.
+
+## Gated normal preparation routing (follow-up)
+
+Format3 declares `preparation: "song-id"` and an explicit `store` of `json` or
+`catalog.ampdb`. Normal preparation reads, guarded editor/analysis writes and
+analysis leases then address the same registered ID document. Formats1/2 retain
+their existing route. Catalog conversion must preserve format3 rather than
+resetting the library to format2. No production API publishes this marker yet;
+only isolated fixtures activate it in this increment.
+
+The existing writer still performs three-way merges, grid guards, lease checks
+and protected automatic-analysis proposals. Identity/source/library validation
+runs on the merged result before publication. Missing/corrupt ID records and
+missing declared catalogs are errors; old filename records are not substituted.
+
+Registered reads currently hash the whole audio file for content verification.
+They must run on a worker. This increment makes no paint-thread latency or large
+library acceptance claim; scan/adoption scheduling and resource qualification are
+still required before activation. Moving songs is tested after verified registry
+reconciliation, not claimed as a completed normal-app rescan workflow.
+
+Missing identity markers with surviving registry/ID-record evidence reject reads,
+saves, claims and re-enrollment, including after cold root discovery for nested
+audio. Initial registry publication establishes the library identity first; later
+marker loss cannot silently create a different identity. Retained filename
+records are left untouched for review/recovery.
+
+Routing qualification:353core tests passed with analysis enabled (5existing
+ignored), followed by strict all-target Clippy after an equivalent range-pattern
+style correction. Six integrated fixtures cover20registered moves with normal
+reads/guarded saves; identity/hash rebinding and missing records; protected
+analysis publication on the shared ID lease; format-preserving catalog conversion
+and loss; missing marker guards; and uncached nested-folder root discovery.
+Independent Standards review found no actionable violations; Spec review's two
+marker-loss gaps were fixed and re-reviewed. Exact rebased-head platform CI is
+pending. No full-app activation, old-binary test or real-library migration is
+claimed. Evidence: `registered-routing-qualified2-tests.log` and
+`registered-routing-final-clippy.log` in the NAS identity build directory.
+
+CI330a369 passed Android/engine checks but exposed a Windows Lab compatibility
+regression: a successfully written MP3 must still scan as a clip when portable
+metadata cannot be saved into an unadopted output folder with an invalid identity
+marker. ID routing now selects strict marker validation only for a format3
+declaration or surviving registered data. Unadopted read behavior remains intact;
+saving still rejects the invalid marker without altering it. The focused core
+regression checks that seam; the original real-codec Lab fixture remains required
+in platform CI. Linux's first attempt timed out downloading system packages,
+before source checks. Neither failed run is counted as a passing build.
+
+The export compatibility correction passed all7routing tests and strict all-target
+Clippy; independent re-review found no concrete findings. Original real-codec Lab
+export and fresh platform qualification remain required. Evidence:
+`registered-routing-export-tests.log` and `registered-routing-export-clippy.log`.
+
+Normal registered-library scans must bypass the old path-keyed catalog cache and use the same ID reader as direct loads and edits. The scan regression deliberately keeps legacy cue0 and registered cue13 in the catalog, then requires cue13 plus the registered ID from the scan. Independent standards/spec reviews found no concrete findings; all8routing tests and strict all-target Clippy passed after the isolated original Lab export check. This corrects authority, not scan-performance qualification. Whole-file hashing and normal rescan/adoption scheduling still need qualification before enabling format3.
+
+The original FFmpeg fixture
+`lab_audio::render_tests::exported_mp3_remains_a_clip_when_portable_metadata_cannot_be_written`
+passed locally at5d66636 (one test,727filtered). Receipt:
+`registered-routing-real-lab-export.log`. The isolated cache correction f9649c3
+passed all8routing tests; strict all-target Clippy passed. Receipt:
+`registered-scan-cache-tests.log`. Source-equivalent cache changes are folded into
+the PR74 branch; a fresh combined platform run is still required before merging.

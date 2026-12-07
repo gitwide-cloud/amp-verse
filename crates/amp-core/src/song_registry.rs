@@ -14,7 +14,10 @@ mod migration_stage;
 pub use migration_stage::{StagedMigration, StagingProgress};
 mod playlist;
 mod prepared_song;
+#[cfg(test)]
+mod routing_tests;
 pub use migration_records::{PreparationMigration, PreparationRecord};
+pub(crate) use prepared_song::{active_target, has_registered_data, uses_registered_preparation};
 mod scan_plan;
 pub(crate) use playlist::{
     attach_document as attach_playlist_document, resolve_document as resolve_playlist_document,
@@ -413,6 +416,9 @@ pub fn publish(root: &Path, base: &Snapshot, next: &Registry) -> Result<(), Stri
             return Err("Song registry cannot discard existing content or aliases".into());
         }
     }
+    // Establish the library identity before the first durable registry. Once a
+    // registry exists, losing that marker must fail rather than enroll a new ID.
+    crate::coordination::library_id(root)?;
     let file = document(root);
     crate::coordination::directory(&root.join("ampdj"))?;
     let _lock = crate::coordination::Lock::acquire(&file)?;

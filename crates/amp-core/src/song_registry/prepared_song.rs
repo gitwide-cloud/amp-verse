@@ -1,5 +1,5 @@
-//! ID-addressed preparation for the staged identity migration. Normal readers
-//! are not switched here. Adoption must seed these records before activation.
+//! ID-addressed preparation and gated format-3 routing. Production adoption
+//! must seed records and fence old clients before selecting this route.
 use super::{Reference, load, registered_id};
 use crate::{Preparation, coordination, preparation};
 use serde_json::Value;
@@ -18,6 +18,7 @@ pub struct PreparedSong {
 pub(super) struct Binding {
     pub(super) library_id: String,
     pub(super) catalog: bool,
+    pub(super) by_id: bool,
 }
 impl PreparedSong {
     pub fn preparation(&self) -> &Preparation {
@@ -43,7 +44,7 @@ impl PreparedSong {
         if binding.library_id != self.binding.library_id {
             return Err("Library identity changed; reload the song before saving".into());
         }
-        if binding.catalog != self.binding.catalog {
+        if binding.catalog != self.binding.catalog || binding.by_id != self.binding.by_id {
             return Err("Preparation storage changed; reload before saving".into());
         }
         source.verify_stat()?;
@@ -114,6 +115,101 @@ pub fn load_preparation(root: &Path, reference: &Reference) -> Result<PreparedSo
     })
 }
 
+/// Surviving permanent-identity metadata must never be silently enrolled as a
+/// fresh filename-based library if its identity marker is missing.
+pub(crate) fn has_registered_data(root: &Path) -> Result<bool, String> {
+    for relative in ["ampdj/song-registry.json", "ampdj/tracks/song-id"] {
+        match std::fs::symlink_metadata(root.join(relative)) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(false)
+}
+/// Only the future format-3 activation can select this route. No fallback to
+/// filename records is allowed once the shared identity marker declares it.
+pub(crate) fn uses_registered_preparation(root: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(root.join("ampdj/library.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if has_registered_data(root)? {
+                Err("Registered library identity is missing; restore its marker before use".into())
+            } else {
+                Ok(false)
+            }
+        }
+        Err(error) => Err(error.to_string()),
+        Ok(_) => {
+            let bytes =
+                std::fs::read(root.join("ampdj/library.json")).map_err(|e| e.to_string())?;
+            let declares_id =
+                serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| value["version"] == 3);
+            if !declares_id && !has_registered_data(root)? {
+                // Unadopted audio exports keep their existing read-only behavior
+                // even when a metadata write failed. Saves still validate the
+                // library marker. An ID declaration/evidence always fails closed.
+                return Ok(false);
+            }
+            library_binding(root).map(|binding| binding.by_id)
+        }
+    }
+}
+pub(crate) struct ActiveTarget {
+    audio: PathBuf,
+    pub(crate) document: PathBuf,
+    root: PathBuf,
+    binding: Binding,
+    id: String,
+    sha256: String,
+}
+impl ActiveTarget {
+    pub(crate) fn read(&self) -> Result<Vec<u8>, String> {
+        if preparation::fingerprint(&self.audio)? != self.sha256 {
+            return Err("Audio no longer matches registered preparation; rescan before use".into());
+        }
+        validate_directories(&self.root)?;
+        let bytes = read_record(&self.root, &self.document, self.binding.catalog)?;
+        decode(&bytes, &self.id, &self.binding.library_id, &self.sha256)?;
+        Ok(bytes)
+    }
+    pub(crate) fn validate(&self, preparation: &Preparation) -> Result<(), String> {
+        decode(
+            &serde_json::to_vec(preparation).map_err(|e| e.to_string())?,
+            &self.id,
+            &self.binding.library_id,
+            &self.sha256,
+        )
+        .map(|_| ())
+    }
+}
+pub(crate) fn active_target(audio: &Path) -> Result<Option<ActiveTarget>, String> {
+    let root = crate::storage::root_for(audio);
+    if !uses_registered_preparation(&root)? {
+        return Ok(None);
+    }
+    let relative = audio
+        .strip_prefix(&root)
+        .map_err(|e| e.to_string())?
+        .to_str()
+        .ok_or("Non-UTF8 song location needs review")?
+        .replace('\\', "/");
+    let registry = load(&root)?;
+    let id = registry
+        .registry()
+        .id_at(&relative)
+        .ok_or("Song location is not registered; rescan before use")?;
+    let index = registry.registry().index()?;
+    let song = index.song(id).ok_or("Unknown registered song")?;
+    Ok(Some(ActiveTarget {
+        audio: audio.to_path_buf(),
+        document: document(&root, id)?,
+        binding: library_binding(&root)?,
+        id: id.into(),
+        sha256: song.sha256.clone(),
+        root,
+    }))
+}
+
 struct Source {
     audio: PathBuf,
     length: u64,
@@ -169,7 +265,7 @@ pub(super) fn library_binding(root: &Path) -> Result<Binding, String> {
     }
     let value: Value = serde_json::from_slice(&std::fs::read(marker).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    if !matches!(value["version"].as_u64(), Some(1 | 2)) {
+    if !matches!(value["version"].as_u64(), Some(1..=3)) {
         return Err("Unsupported library format for ID preparation".into());
     }
     let catalog = match std::fs::symlink_metadata(crate::catalog_db::path(root)) {
@@ -183,6 +279,17 @@ pub(super) fn library_binding(root: &Path) -> Result<Binding, String> {
     if value["version"] == 2 && (value["store"] != "catalog.ampdb" || !catalog) {
         return Err("Declared preparation catalog is unavailable".into());
     }
+    let by_id = value["version"] == 3;
+    if by_id
+        && (value["preparation"] != "song-id"
+            || match value["store"].as_str() {
+                Some("json") => catalog,
+                Some("catalog.ampdb") => !catalog,
+                _ => true,
+            })
+    {
+        return Err("Declared ID preparation storage is unavailable or incompatible".into());
+    }
     let library_id = value["id"]
         .as_str()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
@@ -191,6 +298,7 @@ pub(super) fn library_binding(root: &Path) -> Result<Binding, String> {
     Ok(Binding {
         library_id,
         catalog,
+        by_id,
     })
 }
 pub(super) fn document(root: &Path, id: &str) -> Result<PathBuf, String> {
