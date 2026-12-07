@@ -97,7 +97,7 @@ public final class PlaybackService extends MediaSessionService {
     static void stopSamplerPads(){DjEngine current=existingDj();if(current!=null)current.stopSamplerPads();}
     static boolean phoneSending(){return instance!=null&&instance.phoneBroadcast!=null&&instance.phoneBroadcast.active();}
     static String phoneBroadcastStatus(){if(android.os.Build.VERSION.SDK_INT<30)return "Phone master sending requires Android 11 or newer; station listening stays available.";return instance==null||instance.phoneBroadcast==null?"Phone master sending is not enabled in this build":instance.phoneBroadcast.status();}
-    static boolean phoneSenderAvailable(){return instance!=null&&instance.phoneBroadcast!=null&&instance.ownedOutput.ready()&&phoneEncoderAvailable();}
+    static boolean phoneSenderAvailable(){return instance!=null&&instance.phoneBroadcast!=null&&instance.ownedOutput!=null&&phoneEncoderAvailable();}
     private static boolean phoneEncoderAvailable(){if(android.os.Build.VERSION.SDK_INT<30)return false;try{Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder",false,PlaybackService.class.getClassLoader());return true;}catch(ClassNotFoundException unavailable){return false;}}
     static void stopPhoneBroadcast(){if(instance!=null){instance.receiverReady=null;if(instance.phoneBroadcast!=null)instance.phoneBroadcast.stop();if(instance.phoneAudioStream!=null){instance.phoneAudioStream.close();instance.phoneAudioStream=null;}}}
     static String castToAmpSpeakers(CastClient selected,java.util.function.Consumer<String> feedback){
@@ -209,9 +209,9 @@ public final class PlaybackService extends MediaSessionService {
         setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
             .setNotificationId(PLAYBACK_NOTIFICATION_ID).build());
         instance=this;
-        // Candidate cutover stays off until sampler, scratch and handset acceptance pass.
-        if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))ownedOutput=new OwnedAudioOutput();
-        if(ownedOutput!=null)loudnessProbes=new LoudnessProbeQueue(this);
+        // Every audible master uses the same gain, limiter and presentation clock.
+        ownedOutput=new OwnedAudioOutput();
+        loudnessProbes=new LoudnessProbeQueue(this);
         settings=getSharedPreferences("settings",MODE_PRIVATE);AudioDsp.load(settings);settings.registerOnSharedPreferenceChangeListener(changed);
         ExoPlayer player = new ExoPlayer.Builder(this,renderers(this,true))
             .setMediaSourceFactory(playbackSources())
@@ -249,7 +249,7 @@ public final class PlaybackService extends MediaSessionService {
             }
         });
         session = new MediaSession.Builder(this, player).setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build();
-        if(ownedOutput!=null)phoneBroadcast=new PhoneMasterBroadcast(ownedOutput.mixer,()->{
+        if(getSharedPreferences("settings",MODE_PRIVATE).getBoolean("owned-pcm-master-candidate",false))phoneBroadcast=new PhoneMasterBroadcast(ownedOutput.mixer,()->{
             try{return (PhoneMasterBroadcast.Encoder)Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder").getDeclaredConstructor(android.content.Context.class).newInstance(this);}
             catch(ReflectiveOperationException|LinkageError unavailable){throw new java.io.IOException("Full phone encoder unavailable",unavailable);}
         },text->{},onAir->{if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())phoneBroadcastAvailability(onAir);else handler.post(()->phoneBroadcastAvailability(onAir));});
@@ -319,9 +319,11 @@ public final class PlaybackService extends MediaSessionService {
             }
             @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context context,boolean floating,boolean playbackParameters){
                 OwnedAudioOutput owned=ownedOutput();
-                if(owned!=null&&source!=OwnedPcmMixer.Source.PRIVATE_CUE){
-                    try{owned.prepare();return new OwnedMediaAudioSink(owned,source,playerFade);}
-                    catch(java.io.IOException unavailable){owned.disqualify();android.util.Log.w("AMPVerse","Owned output unavailable; preserving normal playback");}
+                if(source!=OwnedPcmMixer.Source.PRIVATE_CUE){
+                    if(owned==null)throw new IllegalStateException("Phone playback service is not ready. Reopen Player and retry.");
+                    // The sink initializes hardware on its PCM callback, where Media3 can report
+                    // and retry a failure without switching output or dropping normalization.
+                    return new OwnedMediaAudioSink(owned,source,playerFade);
                 }
                 return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{new AudioDsp(playerFade,source)}).build();
             }

@@ -7,7 +7,7 @@ import com.google.common.collect.ImmutableList;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** Candidate owned PCM sink. Enabled only after whole-master/device acceptance. */
+/** Shared PCM sink; source gain stays before master limiting and PCM16 quantization. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class OwnedMediaAudioSink implements AudioSink {
   private final OwnedPcmOutput output;
@@ -112,7 +112,7 @@ final class OwnedMediaAudioSink implements AudioSink {
     try {
       output.prepare();
     } catch (java.io.IOException error) {
-      throw new InitializationException("Owned master output unavailable", 0, format, false, error);
+      throw new InitializationException("Phone audio output could not start", 0, format, false, error);
     }
     if (pendingFormat != null
         || pendingLoudness != null

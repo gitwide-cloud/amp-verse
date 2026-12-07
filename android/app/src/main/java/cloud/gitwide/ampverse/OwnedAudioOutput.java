@@ -9,14 +9,10 @@ final class OwnedAudioOutput implements AutoCloseable, OwnedPcmOutput {
   final OwnedPcmMixer mixer = new OwnedPcmMixer(true);
   private volatile long presentedFrames;
   private volatile IOException failure;
-  private volatile boolean closed, suppressed, unsupported;
-
-  void disqualify() {
-    unsupported = true;
-  }
+  private volatile boolean closed, suppressed;
 
   boolean ready() {
-    return track != null && !closed && !unsupported && failure == null;
+    return track != null && !closed && failure == null;
   }
 
   boolean hasOwnedPcm() {
@@ -87,7 +83,7 @@ final class OwnedAudioOutput implements AutoCloseable, OwnedPcmOutput {
     } catch (RuntimeException | IOException error) {
       if (candidate != null) candidate.release();
       throw new IOException(
-          "Owned PCM output is unavailable; existing playback was not replaced", error);
+          "Phone audio output could not start. Check the selected output and retry.", error);
     }
   }
 
