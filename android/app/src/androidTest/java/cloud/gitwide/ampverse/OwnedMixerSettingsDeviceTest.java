@@ -175,12 +175,176 @@ public final class OwnedMixerSettingsDeviceTest {
       little(out, 16, 2);
       out.writeBytes("data");
       little(out, 192000, 4);
-      byte[] silence = new byte[1920];
-      for (int i = 0; i < 100; i++) out.write(silence);
+      // The normal playback path measures loudness: use real generated PCM, not an unmeasurable silent file.
+      byte[] pcm = new byte[192000];
+      java.nio.ByteBuffer samples = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      for (int i = 0; i < 96000; i++) samples.putShort((short)Math.round(6000 * Math.sin(2 * Math.PI * 220 * i / 48000)));
+      out.write(pcm);
     }
     return file;
   }
 
+  @Test(timeout = 30000)
+  public void aPadCanStartTheSharedMasterBeforeAnyPlayerOrDeckAudio() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", false).commit());
+    File source = input(context);
+    ActivityScenario<MainActivity> home = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      main(() -> {
+        assertNotNull(PlaybackService.ownedOutput());
+        assertFalse("No source has initialized hardware yet", PlaybackService.ownedOutput().ready());
+        DjEngine dj = PlaybackService.dj();
+        assertEquals(0, PlaybackService.player().getMediaItemCount());
+        for (Player deck : dj.decks) assertEquals(0, deck.getMediaItemCount());
+        dj.assign(0, 0, source.getAbsolutePath(), "Generated pad-first tone", true);
+      });
+      await(() -> {main(() -> {
+        DjEngine dj = PlaybackService.existingDj();
+        if (dj.streams[0][0] == 0) dj.trigger(0, 0);
+        ready.set(dj.streams[0][0] != 0);
+      });return ready.get();});
+      await(() -> PlaybackService.ownedOutput().hasOwnedPcm()
+          && PlaybackService.ownedOutput().presentedFrames() > 4800);
+      main(() -> {
+        assertFalse(PlaybackService.player().getPlayWhenReady());
+        for (Player deck : PlaybackService.existingDj().decks) assertFalse(deck.getPlayWhenReady());
+        assertFalse("A local pad must not enable phone broadcasting", PlaybackService.phoneSenderAvailable());
+        PlaybackService.stopSamplerPads();
+        assertFalse(PlaybackService.samplerPadsBusy());
+      });
+    } finally {
+      if (home != null) home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+      assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit());
+      if (source.exists()) assertTrue(source.delete());
+    }
+  }
+  @Test(timeout = 30000)
+  public void failedMasterOutputIsReportedWithoutSwitchingToIndependentAudio() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", true).commit());
+    ActivityScenario<MainActivity> home = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      main(() -> {
+        OwnedAudioOutput original = PlaybackService.ownedOutput();
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        OwnedAudioOutput failed = new OwnedAudioOutput(() -> {
+          attempts.incrementAndGet();throw new java.io.IOException("Fixture output unavailable");
+        }, () -> {});
+        androidx.media3.exoplayer.audio.AudioSink sink = null, cue = null;
+        try {
+          java.lang.reflect.Field instance = PlaybackService.class.getDeclaredField("instance");
+          instance.setAccessible(true);
+          PlaybackService service = (PlaybackService)instance.get(null);
+          java.lang.reflect.Field output = PlaybackService.class.getDeclaredField("ownedOutput");
+          output.setAccessible(true);output.set(service, failed);
+          try {
+            androidx.media3.exoplayer.DefaultRenderersFactory factory = PlaybackService.renderers(
+                context, false, OwnedPcmMixer.Source.DECK_A);
+            java.lang.reflect.Method build = factory.getClass().getDeclaredMethod(
+                "buildAudioSink", Context.class, boolean.class, boolean.class);
+            build.setAccessible(true);
+            sink = (androidx.media3.exoplayer.audio.AudioSink)build.invoke(factory, context, false, false);
+            assertTrue("A failed master must never become an independent AudioTrack",
+                sink instanceof OwnedMediaAudioSink);
+            assertEquals("Hardware must initialize through the recoverable PCM callback", 0, attempts.get());
+            Format format = new Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
+                .setSampleRate(48000).setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT).build();
+            sink.configure(format, 0, null);
+            java.nio.ByteBuffer pcm = java.nio.ByteBuffer.allocateDirect(1920)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            try {sink.handleBuffer(pcm, 0, 1);fail("Output failure must reach the player");}
+            catch (androidx.media3.exoplayer.audio.AudioSink.InitializationException expected) {
+              assertNotNull(expected.getCause());
+              assertEquals(0, pcm.position());
+              assertEquals(1, attempts.get());
+            }
+            androidx.media3.exoplayer.DefaultRenderersFactory privateFactory = PlaybackService.renderers(
+                context, false, OwnedPcmMixer.Source.PRIVATE_CUE);
+            java.lang.reflect.Method privateBuild = privateFactory.getClass().getDeclaredMethod(
+                "buildAudioSink", Context.class, boolean.class, boolean.class);
+            privateBuild.setAccessible(true);
+            cue = (androidx.media3.exoplayer.audio.AudioSink)privateBuild.invoke(privateFactory, context, false, false);
+            assertFalse("Headphone cue output remains separate", cue instanceof OwnedMediaAudioSink);
+            cue.configure(format, 0, null);
+            assertEquals("Private cue must not retry or take over the failed master", 1, attempts.get());
+          } finally {output.set(service, original);}
+        } catch (Exception error) {throw new AssertionError(error);}
+        finally {
+          if (sink != null) sink.release();
+          if (cue != null) cue.release();
+          failed.close();
+        }
+      });
+    } finally {
+      if (home != null) home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+      assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit());
+    }
+  }
+  @Test(timeout = 30000)
+  public void normalPlaybackHasSharedMasterWithoutEnablingBroadcast() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", false).commit());
+    ActivityScenario<MainActivity> home = null;
+    ActivityScenario<SettingsActivity> settings = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      main(() -> {
+        assertNotNull("Ordinary playback needs the shared limiter even with casting disabled",
+            PlaybackService.ownedOutput());
+        assertFalse("Connecting the shared output must not start playback",
+            PlaybackService.player().getPlayWhenReady());
+        assertFalse("Audio leveling must not opt into phone broadcasting",
+            PlaybackService.phoneSenderAvailable());
+      });
+      settings = ActivityScenario.launch(SettingsActivity.class);
+      settings.onActivity(activity -> {
+        android.view.View target = activity.findViewById(android.R.id.content)
+            .findViewWithTag("playback-loudness-target");
+        assertNotNull(target);
+        assertTrue("Loudness adjustment must not require live casting", target.isEnabled());
+      });
+    } finally {
+      if (settings != null) settings.close();
+      if (home != null) home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+      assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit());
+    }
+  }
   @Test(timeout = 30000)
   public void betaMixerOptInWaitsForStoppedPlaybackAndNeverCutsOverLive() throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
@@ -334,7 +498,7 @@ public final class OwnedMixerSettingsDeviceTest {
   }
 
   @Test(timeout = 30000)
-  public void legacyPadRecoveryStopsOnlyLoopedPadsAndKeepsDeckAndPrivateCueGates()
+  public void sharedPadRecoveryStopsOnlyLoopedPadsAndKeepsDeckAndPrivateCueGates()
       throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
@@ -363,7 +527,7 @@ public final class OwnedMixerSettingsDeviceTest {
           });
       main(
           () -> {
-            assertNull("Fixture exercises legacy SoundPool output", PlaybackService.ownedOutput());
+            assertNotNull("Pads share the limited master even when casting is disabled", PlaybackService.ownedOutput());
             PlaybackService.player().pause();
             DjEngine dj = PlaybackService.dj();
             dj.pauseAll();

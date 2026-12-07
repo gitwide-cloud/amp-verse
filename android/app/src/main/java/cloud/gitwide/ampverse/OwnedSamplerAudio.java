@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
-/** Candidate sampler: bounded local decode in memory, common master voices, no audio temp files. */
+/** Bounded local pad decode and common master voices; no audio temp files. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class OwnedSamplerAudio implements AutoCloseable {
   private final OwnedAudioOutput output;
@@ -116,8 +116,11 @@ final class OwnedSamplerAudio implements AutoCloseable {
     }
   }
 
-  int play(int id, float volume, boolean loop) {
-    return closed ? 0 : voices.play(id, volume, loop);
+  int play(int id, float volume, boolean loop) throws IOException {
+    if (closed) return 0;
+    // Pads can be the first audio in a session; no decoder may have initialized the master.
+    output.prepare();
+    return voices.play(id, volume, loop);
   }
 
   void stop(int stream) {

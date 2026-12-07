@@ -81,6 +81,21 @@ public final class OwnedMediaAudioSinkTest {
   }
 
   @Test
+  public void rendererResetKeepsMonoResamplingAtMasterRate() throws Exception {
+    Output out = new Output();
+    OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out, OwnedPcmMixer.Source.PLAYER, false);
+    sink.reset(); // Media3 resets the sink before its first decoded format.
+    sink.configure(format(44100, 1), 0, null);
+    sink.play();
+    ByteBuffer data = pcm(4410, 1);
+    while (data.hasRemaining()) { sink.handleBuffer(data, 0, 1); out.render(480, true); }
+    for (int i = 0; i < 30 && !sink.isEnded(); i++) { sink.playToEndOfStream(); out.render(480, true); }
+    assertTrue(sink.isEnded());
+    assertEquals(100000, sink.getCurrentPositionUs(true), 200);
+    sink.release();
+  }
+
+  @Test
   public void eosWaitsForProcessorTailAndHardwarePresentation() throws Exception {
     Output out = new Output();
     OwnedMediaAudioSink sink = new OwnedMediaAudioSink(out, OwnedPcmMixer.Source.PLAYER, false);

@@ -27,7 +27,9 @@ final class LoudnessProbeJob {
   private Double loudest;
   private boolean closed;
   private LoudnessProbeSink currentSink;
-  private final Runnable deadline=()->finish(null,"Song loudness preparation exceeded eight seconds"
+  // Duration lookup and each of three finite excerpts have their own bounded
+  // decoder budget. Do not spend all four stages' budget on a single stalled read.
+  private final Runnable deadline=()->finish(null,"Song loudness excerpt exceeded eight seconds"
       +" (excerpt="+excerpt+", state="+(player==null?-1:player.getPlaybackState())
       +", position_ms="+(player==null?-1:player.getCurrentPosition())
       +", play="+(player!=null&&player.getPlayWhenReady())
@@ -91,6 +93,8 @@ final class LoudnessProbeJob {
   }
   private void next(){
     thread();if(closed)return;
+    handler.removeCallbacks(deadline);
+    handler.postDelayed(deadline,8000);
     releasePlayer();
     if(excerpt==ranges.size()){
       if(ranges.isEmpty())finish(null,null);

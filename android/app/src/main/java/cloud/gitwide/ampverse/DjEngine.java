@@ -522,7 +522,13 @@ final class DjEngine {
     boolean samplesActive(){return ownedSamples!=null&&ownedSamples.active();}
     private int loadSample(String path){return ownedSamples!=null?ownedSamples.load(path):pool.load(path,1);}
     private void unloadSample(int id){if(ownedSamples!=null)ownedSamples.unload(id);else pool.unload(id);}
-    private int playSample(int id,float volume,boolean loop){return ownedSamples!=null?ownedSamples.play(id,volume,loop):pool.play(id,volume,volume,1,loop?-1:0,1);}
+    private int playSample(int id,float volume,boolean loop){
+        if(ownedSamples!=null){
+            try{return ownedSamples.play(id,volume,loop);}
+            catch(java.io.IOException unavailable){message="Cannot play pad: "+unavailable.getMessage();return 0;}
+        }
+        return pool.play(id,volume,volume,1,loop?-1:0,1);
+    }
     private void stopSample(int id){if(ownedSamples!=null)ownedSamples.stop(id);else pool.stop(id);}
     private void volumeSample(int id,float volume){if(ownedSamples!=null)ownedSamples.volume(id,volume);else pool.setVolume(id,volume,volume);}
     private void loopSample(int id,boolean loop){if(ownedSamples!=null)ownedSamples.loop(id,loop);else pool.setLoop(id,loop?-1:0);}
