@@ -1,34 +1,53 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
-## RC38 candidate — current continuation, 2026-12-07
+## Current delivery — RC38 published, 2026-12-07
 
-Engine Codex is cutting RC38/Android82 from maine6cbe727 after PR80 merge.
-RC37 remains published and immutable; RC38 is not yet published. Release lane
-release/rc38 owns publication; Library Codex only merges finished work to main.
-PR80bf4dcfb workspace tests passed Windows/Linux, Linux strict Clippy passed;
-full47930665878 packaging/current captures continue. Earlierb866 full platform
-and Android checks passed, but renders exposed clipped pitch in its separately
-height-limited track-info viewport. bf4dcfb removes that limit and adds loaded
-600/700height coverage. Final release-tree checks/render inspection are required.
+[RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
+at 23:24:34 UTC (3:24 p.m. Los Angeles). Release ID472990143; Android82.
+Published source: `5c9da7a0d346183ca33324da82404de5916cf3e8`; tested merge:
+`908d5ba1db4ec009eb6e9de4070d67057f0977fa`; tree:
+`8550547d90805e8a58efadb516931dd1271318ed`. PR83 merged as93aaea7.
+All41 public assets, hashes/sizes and14 updater entries were verified without
+authentication. Seven APKs retain the historical signing certificate. Windows/
+Linux workspace, strict Clippy, engines, packaged stems, Android native/UI,
+embedded installer and fresh isolated desktop/server installer checks passed.
+132 release-source image dimensions were verified; actual1080p/1440p layouts
+were inspected. Receipt directory: `V:/AMPVerse/Build/rc38-delivery-r1/`, sealed
+by `PUBLISHED_IMMUTABLE.txt`. Never alter/rebuild those published assets.
 
-Included main: PR73 inactive registered-library staging, PR74 registered
-preparation routing, PR75/77/78/79/81 developer beat proofs and PR80 responsive
-mixer/pad space. RC38 notes: RC38_RELEASE_NOTES.md. Do not call the optional
-neural worker or real-song accuracy complete. PR81 native13case resample proof
-passed exact lengths and maxf64/f32error0 (run47925412605);35unit/Clippy passed.
-Source-rate-to-model join work is separate feature/beat-this-source-rate,
-not included in this candidate unless merged before a deliberate recut.
+This cut includes PR80 measured fader/pad reservations and naturally sized pitch/
+track controls, plus Library staging/preparation routing merged before the cut.
+Short/enlarged views still use deck scrolling; Linux reset glyph polish remains.
+No household installation, physical listening, owner-media edit or unsolicited
+reanalysis was performed. Real-music leveling/listening and annotated beat
+accuracy remain open. The optional neural model pack is not shipped.
 
-Next: finish/sign/verify/publish RC38 through normal updater, notify owner,
-then continue Task6 worker/protected proposals and engine work. No approval
-stop for beta. PartB remains Library Codex; Task0 waits forTask32. Owner music,
-preparation, playlists and household installations remain untouched. Local
-compiler needs existing CRT directory on PATH; don't repeat stale Windows193
-claims after successful standalone compilation. Red ee089dd failed UTF-8 before
-tests, not a reproduced layout test; correctedbf4dcfb is the qualified input.
+**Continue development:** PR84 source-rate MP3→resample→model proof and PR85
+reviewed-grid publication protection merged after the fixed RC38 source cut;
+they are main-only follow-ups for the next test build, not RC38 payload claims.
+PR84 passed38 local tests/Clippy and native oracle47933039353, with0ms event
+error at44.1/48kHz. PR85 reproduced a reviewed120→128BPM overwrite, then passed
+356 core tests (5 ignored) and strict Clippy; automatic results now use the
+existing proposal path when only grid_reviewed:true protects the song.
 
+Engine work continues on `feature/beat-worker-local-pack` in the historical
+`V:/AMPVerse/Worktrees/beat-this-whole-frontend` worktree. The isolated local-pack
+worker has34 passing Windows unit tests and strict Clippy; real-model process
+qualification is pending. Fresh review added a60-second/three-chunk independent
+oracle, physical alias/root-link checks and controlled-error validation. It
+writes no library data and is not installed. Next: qualify the actual worker,
+then integrate explicit host selection and protected proposals. Research/evidence:
+`Build/beat-this-export/WORKER_INTEGRATION_NEXT.md`, `MODEL_PACK_RIGHTS.md` and
+`runtime-audit/`. Published Beat This weights are explicitly MIT; exact CPU
+runtime archives/notices were audited. Preserve actual source/notice obligations.
 
-## Current delivery — 2026-12-07
+Engine Codex owns publication; **RC39 is next**. Library Codex owns PartB and
+merges ready PRs only. Task0 still waits for Task32. Keep working after progress
+reports; no approval stop for authorized beta delivery. Preserve the independently
+dirty `V:/AMPVerse/Source` checkout. Optional old D: installer-fixture cleanup was
+blocked by automatic approval review ("blocked by policy"); it remains untouched.
+
+## Previous delivery — RC37 (2026-12-07)
 
 **RC37 is published:** https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.37
 Published19:39:46UTC /11:39amLosAngeles. Release472781342; Android81.
@@ -134,6 +153,13 @@ every surface.
 
 
 ## Library Codex status
+
+Engine publication checkpoint: RC38 is published and publicly verified; next
+number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
+follow-ups. See Current delivery above for receipts and exact included changes.
+Library Codex continues merging finished work; Engine Codex alone cuts/publishes.
+No agreement step or owner approval is needed for the next test RC.
+
 
 Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules):
 
