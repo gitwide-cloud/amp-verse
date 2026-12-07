@@ -1,0 +1,8 @@
+{
+  "run": 47925412605,
+  "source": "d6118846ad6c58eb2b45af222d81aaef3a7354aa",
+  "tested_merge": "671f9acc03d3385e4591699f4508078d4df9c73f",
+  "artifact": 16106492488,
+  "archive_sha256": "972963d1b7ac96d03049d22f639f0d41162e54db8517d85e49116dffc9f08581",
+  "scope": "Thirteen synthetic HQ f64mono conversion/bypass cases; not joined source-rate model/production worker/accuracy"
+}

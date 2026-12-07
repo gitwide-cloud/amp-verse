@@ -33,3 +33,16 @@ Rust requires the declared pinned wheel/version in its manifest. The ABI
 builder records actual compiler-selected header, compiler, probe executable
 and linked native library hashes; Rust verifies them before typed calls.
 Fresh Spec review identified these missing bindings; both are now explicit.
+
+## Qualified isolated resampling increment
+
+Source d611884 passed independent native workflow47925412605. All13cases
+matched exact output lengths, with maximumf64error0 and maximumf32error0.
+Enginecr32s/native libsoxr-0.1.3 and matching-rate bypass were reported; ABI,
+header/compiler/probe/library hashes and pinnedwheel bytes verified. Local35
+tests, strictClippy and Python syntax passed. Fresh reviews' oracle/probe
+identity findings were fixed and re-reviewed. Verbatim Python/Rust results
+and artifact provenance are in benchmarks/beat-this-resample-*.json. These
+are synthetic rate-conversion results, not annotated musical accuracy or a
+qualified production worker. No code/model/proof inputs changed after this
+source; follow-up evidence/documentation only.
