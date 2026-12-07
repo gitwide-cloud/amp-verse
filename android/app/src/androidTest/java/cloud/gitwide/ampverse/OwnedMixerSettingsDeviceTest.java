@@ -182,6 +182,46 @@ public final class OwnedMixerSettingsDeviceTest {
   }
 
   @Test(timeout = 30000)
+  public void normalPlaybackHasSharedMasterWithoutEnablingBroadcast() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", false).commit());
+    ActivityScenario<MainActivity> home = null;
+    ActivityScenario<SettingsActivity> settings = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      main(() -> {
+        assertNotNull("Ordinary playback needs the shared limiter even with casting disabled",
+            PlaybackService.ownedOutput());
+        assertFalse("Connecting the shared output must not start playback",
+            PlaybackService.player().getPlayWhenReady());
+        assertFalse("Audio leveling must not opt into phone broadcasting",
+            PlaybackService.phoneSenderAvailable());
+      });
+      settings = ActivityScenario.launch(SettingsActivity.class);
+      settings.onActivity(activity -> {
+        android.view.View target = activity.findViewById(android.R.id.content)
+            .findViewWithTag("playback-loudness-target");
+        assertNotNull(target);
+        assertTrue("Loudness adjustment must not require live casting", target.isEnabled());
+      });
+    } finally {
+      if (settings != null) settings.close();
+      if (home != null) home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+      assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit());
+    }
+  }
+  @Test(timeout = 30000)
   public void betaMixerOptInWaitsForStoppedPlaybackAndNeverCutsOverLive() throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Isolated fixture argument required", !endpoint.isEmpty());
