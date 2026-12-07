@@ -26,3 +26,10 @@ visible card clip ended376.0. Receipt: Build/deck-pad-budget-formatted-red-
 linux.log. The implementation now awaits green qualification. A separate actual
 resize400→440→400 test requires fader travel to grow then shrink while gains,
 crossfader and stopped audio ownership stay unchanged.
+
+First correctionda3c2d4 passed the cue and resize checks but the expanded bank
+check found the nine-pad sampler cannot fit beside minimum faders in365x400:
+bank height182.5 plus the minimum fader rows exceeds the229pixel viewport.
+Linux47917302678 recorded648pass/1newfail/76ignored. The shortest-card sampler
+case now verifies actual in-place wheel scrolling to reveal the complete bank;
+440/700height cases must still fit initially. No pad is shrunk or removed.

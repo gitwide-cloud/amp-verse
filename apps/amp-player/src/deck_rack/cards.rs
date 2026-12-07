@@ -2882,6 +2882,33 @@ mod inline_pad_bank_tests {
             }
         }
     }
+    fn render_budget_deck(
+        ctx: &egui::Context,
+        player: &mut Player,
+        width: f32,
+        height: f32,
+        events: Vec<egui::Event>,
+    ) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width + 40., height + 40.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_clip_rect(egui::Rect::from_min_size(
+                    ui.next_widget_position(),
+                    egui::vec2(width, height),
+                ));
+                player.card_main_deck(ui, 0, width, height);
+            },
+        );
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn default_deck_reserves_both_cue_rows_before_growing_faders() {
         for (width, height) in [(365., 400.), (560., 440.), (560., 700.)] {
@@ -2902,25 +2929,9 @@ mod inline_pad_bank_tests {
                     data.insert_temp(egui::Id::unique(("card-pad-bank-sampler", 0usize)), samples)
                 });
                 for _ in 0..6 {
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(width + 40., height + 40.),
-                            )),
-                            ..Default::default()
-                        },
-                        |ui| {
-                            ui.set_clip_rect(egui::Rect::from_min_size(
-                                ui.next_widget_position(),
-                                egui::vec2(width, height),
-                            ));
-                            player.card_main_deck(ui, 0, width, height);
-                        },
-                    );
-                    output.textures_delta.clear();
+                    render_budget_deck(&ctx, &mut player, width, height, Vec::new());
                 }
-                let (bank, clip) = ctx
+                let (mut bank, mut clip) = ctx
                     .data(|data| {
                         data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
                             "card-pad-bank-visible",
@@ -2928,6 +2939,36 @@ mod inline_pad_bank_tests {
                         )))
                     })
                     .expect("pad bank rendered");
+                // Nine sampler pads need more vertical space than two cue rows.
+                // On the shortest card, use its real in-place scroll rather than
+                // shrinking pads or pretending every control fits simultaneously.
+                if samples && height == 400. && !clip.contains_rect(bank) {
+                    let pointer = egui::pos2(bank.center().x, clip.bottom() - 8.);
+                    for _ in 0..6 {
+                        render_budget_deck(
+                            &ctx,
+                            &mut player,
+                            width,
+                            height,
+                            vec![
+                                egui::Event::PointerMoved(pointer),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0., -80.),
+                                    modifiers: Default::default(),
+                                },
+                            ],
+                        );
+                    }
+                    (bank, clip) = ctx
+                        .data(|data| {
+                            data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                                "card-pad-bank-visible",
+                                0usize,
+                            )))
+                        })
+                        .unwrap();
+                }
                 assert!(
                     clip.expand(1.).contains_rect(bank),
                     "Bank clipped samples{samples} at{width}x{height}: {bank:?} /{clip:?}"
@@ -2973,23 +3014,7 @@ mod inline_pad_bank_tests {
         let mut measured = Vec::new();
         for height in [400., 440., 400.] {
             for _ in 0..6 {
-                let mut output = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(405., height + 40.),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        ui.set_clip_rect(egui::Rect::from_min_size(
-                            ui.next_widget_position(),
-                            egui::vec2(365., height),
-                        ));
-                        player.card_main_deck(ui, 0, 365., height);
-                    },
-                );
-                output.textures_delta.clear();
+                render_budget_deck(&ctx, &mut player, 365., height, Vec::new());
             }
             let (fader, clip) = ctx
                 .data(|data| {
