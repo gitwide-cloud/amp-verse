@@ -783,17 +783,18 @@ impl Player {
         let _ = transport;
     }
     fn card_tempo_value(&mut self, ui: &mut egui::Ui, d: usize) {
-        if ui
-            .add(
-                egui::DragValue::new(&mut self.pitch[d])
-                    .speed(0.1)
-                    .range(-16. ..=16.)
-                    .suffix("%"),
-            )
-            .on_hover_text("Pitch Â· tempo adjustment (%)")
-            .changed()
-            && let Some(audio) = &self.audio
-        {
+        let response = ui.add(
+            egui::DragValue::new(&mut self.pitch[d])
+                .speed(0.1)
+                .range(-16. ..=16.)
+                .suffix("%"),
+        ).on_hover_text("Pitch · tempo adjustment (%)");
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(
+            egui::Id::unique(("card-pitch-visible", d)),
+            (response.rect, ui.clip_rect()),
+        ));
+        if response.changed() && let Some(audio) = &self.audio {
             let _ = audio.sync(d, false);
             audio.set_rate(d, 1. + self.pitch[d] / 100.);
         }
@@ -3078,6 +3079,36 @@ mod inline_pad_bank_tests {
             })
             .unwrap();
         assert!(clip.expand(1.).contains_rect(bank));
+        assert!(player.audio.is_none());
+    }
+
+    #[test]
+    fn loaded_deck_pitch_does_not_clip_to_the_platter_height() {
+        let ctx = egui::Context::default();
+        crate::skin::configure(&ctx);
+        let root = tempfile::tempdir().unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        let mut preparation = amp_core::Preparation::default();
+        preparation.analysis = Some(amp_core::preparation::AnalysisInfo {
+            engine: "fixture".into(), duration: 180., tempo_confidence: 0.9,
+            key_confidence: 0.9, reviewed: false,
+        });
+        preparation.extensions.insert("artist".into(), serde_json::json!("Generated ensemble with a long artist credit"));
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "missing-fixture.wav".into(),
+            title: "Generated long title with an extended intro".into(),
+            preparation,
+        });
+        for _ in 0..6 {
+            render_budget_deck(&ctx, &mut player, 800., 700., Vec::new());
+        }
+        let (pitch, clip) = ctx.data(|data| data.get_temp::<(egui::Rect, egui::Rect)>(
+            egui::Id::unique(("card-pitch-visible", 0usize)),
+        )).expect("pitch rendered");
+        assert!(clip.contains_rect(pitch), "Pitch clipped to platter: {pitch:?} / {clip:?}");
         assert!(player.audio.is_none());
     }
 
