@@ -6,6 +6,8 @@ pub(super) struct Panel {
     query: Option<Query>,
     job: Option<(Query, mpsc::Receiver<Result<Event, String>>)>,
     lyrics: Option<Lyrics>,
+    lines: Vec<song_lookup::Line>,
+    evidence: Vec<song_lookup::Evidence>,
     hits: Vec<Hit>,
     details: Option<Details>,
     status: String,
@@ -24,6 +26,15 @@ enum Request {
     Details(u64),
 }
 impl Panel {
+    fn adopt_lyrics(&mut self, lyrics: Lyrics) {
+        self.lines = lyrics
+            .synced
+            .as_deref()
+            .map(song_lookup::lines)
+            .unwrap_or_default();
+        self.evidence = song_lookup::evidence(&lyrics);
+        self.lyrics = Some(lyrics);
+    }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label("Optional Genius API token · protected by this computer account");
         ui.add(
@@ -71,6 +82,8 @@ impl Panel {
         if self.query.as_ref() != Some(query) {
             self.query = Some(query.clone());
             self.lyrics = None;
+            self.lines.clear();
+            self.evidence.clear();
             self.hits.clear();
             self.details = None;
             self.status.clear();
@@ -83,8 +96,8 @@ impl Panel {
                     if owner == query {
                         match result {
                             Ok(Event::Lyrics(l)) => {
-                                self.lyrics = Some(l);
-                                self.status = "Lyrics loaded; cached for offline use.".into();
+                                self.adopt_lyrics(l);
+                                self.status = if query.identity.is_empty(){"Lyrics loaded for this session. Analyze this recording before caching."}else{"Lyrics loaded; cached for offline use."}.into();
                             }
                             Ok(Event::Hits(h)) => {
                                 self.hits = h;
@@ -114,7 +127,7 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    self.job.is_none(),
+                    self.job.is_none() && !self.editing,
                     egui::Button::new("Lyrics · load cache / fetch"),
                 )
                 .clicked()
@@ -122,13 +135,19 @@ impl Panel {
                 self.start(query, Request::Lyrics(false), ui.ctx());
             }
             if ui
-                .add_enabled(self.job.is_none(), egui::Button::new("Refresh lyrics"))
+                .add_enabled(
+                    self.job.is_none() && !self.editing,
+                    egui::Button::new("Refresh lyrics"),
+                )
                 .clicked()
             {
                 self.start(query, Request::Lyrics(true), ui.ctx());
             }
             if ui
-                .add_enabled(self.job.is_none(), egui::Button::new("Genius song details"))
+                .add_enabled(
+                    self.job.is_none() && !self.editing,
+                    egui::Button::new("Genius song details"),
+                )
                 .clicked()
             {
                 self.start(query, Request::Search(false), ui.ctx());
@@ -144,7 +163,7 @@ impl Panel {
             self.settings(ui);
             if ui
                 .add_enabled(
-                    self.job.is_none(),
+                    self.job.is_none() && !self.editing,
                     egui::Button::new("Refresh Genius search"),
                 )
                 .clicked()
@@ -178,18 +197,15 @@ impl Panel {
                 );
             }
         }
+        let mut clear_edits = false;
         if let Some(lyrics) = &self.lyrics {
             ui.separator();
             ui.hyperlink_to("Lyrics: LRCLIB", "https://lrclib.net");
             if lyrics.instrumental {
                 ui.label("Provider marks this recording instrumental; this is not a reviewed content classification.");
             }
-            let lines = lyrics
-                .synced
-                .as_deref()
-                .map(song_lookup::lines)
-                .unwrap_or_default();
-            let active = position.and_then(|p| song_lookup::active_line(&lines, p));
+            let lines = &self.lines;
+            let active = position.and_then(|p| song_lookup::active_line(lines, p));
             if position.is_none() {
                 ui.weak("Load this recording on Player or a DJ deck to follow its playback clock.");
             }
@@ -219,7 +235,7 @@ impl Panel {
                         }
                     }
                 });
-            let evidence = song_lookup::evidence(lyrics);
+            let evidence = &self.evidence;
             if evidence.is_empty() {
                 ui.weak(
                     "No listed explicit words found. This does not prove Clean or complete lyrics.",
@@ -240,7 +256,22 @@ impl Panel {
                     ));
                 }
             }
-            if ui.button("Edit cached lyrics…").clicked() {
+            if lyrics.edited {
+                ui.weak("Showing your edited lyrics; provider refreshes do not replace them.");
+                clear_edits = ui
+                    .add_enabled(
+                        self.job.is_none() && !self.editing,
+                        egui::Button::new("Use provider lyrics instead of my edits"),
+                    )
+                    .clicked();
+            }
+            if ui
+                .add_enabled(
+                    self.job.is_none() && !self.editing,
+                    egui::Button::new("Edit cached lyrics…"),
+                )
+                .clicked()
+            {
                 self.editor = lyrics
                     .synced
                     .clone()
@@ -249,13 +280,22 @@ impl Panel {
                 self.editing = true;
             }
         }
+        if clear_edits {
+            match song_lookup::clear_lyrics_edit(query) {
+                Ok(()) => self.start(query, Request::Lyrics(false), ui.ctx()),
+                Err(error) => self.status = error,
+            }
+        }
         if self.editing {
             ui.label("Plain text or LRC · saved only in AMP's cache, never into the music file");
             ui.add(egui::TextEdit::multiline(&mut self.editor).desired_rows(8));
-            if ui.button("Save edited lyrics").clicked()
+            if ui
+                .add_enabled(self.job.is_none(), egui::Button::new("Save edited lyrics"))
+                .clicked()
                 && let Some(existing) = &self.lyrics
             {
                 let mut edited = existing.clone();
+                edited.edited = true;
                 let lines = song_lookup::lines(&self.editor);
                 if lines.is_empty() {
                     edited.synced = None;
@@ -272,7 +312,7 @@ impl Panel {
                 }
                 match song_lookup::save_lyrics(query, &edited) {
                     Ok(()) => {
-                        self.lyrics = Some(edited);
+                        self.adopt_lyrics(edited);
                         self.editing = false;
                         self.status = "Edited lyrics saved in AMP only.".into();
                     }

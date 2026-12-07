@@ -20,6 +20,8 @@ pub struct Query {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lyrics {
+    #[serde(default)]
+    pub edited: bool,
     pub id: Option<u64>,
     pub artist: String,
     pub title: String,
@@ -83,7 +85,9 @@ pub fn active_line(lines: &[Line], seconds: f64) -> Option<usize> {
     if !seconds.is_finite() {
         return None;
     }
-    lines.iter().rposition(|line| line.seconds <= seconds)
+    lines
+        .partition_point(|line| line.seconds <= seconds)
+        .checked_sub(1)
 }
 #[derive(Clone, Debug)]
 pub struct Evidence {
@@ -167,6 +171,9 @@ struct Cached<T> {
     result: T,
 }
 fn cached<T: serde::de::DeserializeOwned>(query: &Query, kind: &str) -> Result<Option<T>, String> {
+    if query.identity.is_empty() {
+        return Ok(None);
+    }
     let path = cache_path(query, kind)?;
     cached_at(&path, query)
 }
@@ -186,6 +193,9 @@ fn cached_at<T: serde::de::DeserializeOwned>(
     Ok(Some(record.result))
 }
 fn save<T: Serialize>(query: &Query, kind: &str, result: &T) -> Result<(), String> {
+    if query.identity.is_empty() {
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(&Cached {
         query: query.clone(),
         result,
@@ -252,6 +262,7 @@ fn normalized(value: &str) -> String {
 }
 fn parse_lyrics(query: &Query, value: Value) -> Result<Lyrics, String> {
     let lyrics = Lyrics {
+        edited: false,
         id: value["id"].as_u64(),
         artist: value["artistName"].as_str().unwrap_or("").into(),
         title: value["trackName"].as_str().unwrap_or("").into(),
@@ -274,9 +285,30 @@ fn parse_lyrics(query: &Query, value: Value) -> Result<Lyrics, String> {
     Ok(lyrics)
 }
 pub fn lyrics(query: &Query, refresh: bool) -> Result<Lyrics, String> {
-    if !refresh && let Some(lyrics) = cached(query, "lyrics")? {
+    resolve_lyrics(
+        refresh,
+        |kind| cached(query, kind),
+        || fetch_lyrics(query),
+        |result| save(query, "lyrics", result),
+    )
+}
+fn resolve_lyrics(
+    refresh: bool,
+    mut cache: impl FnMut(&str) -> Result<Option<Lyrics>, String>,
+    mut fetch: impl FnMut() -> Result<Lyrics, String>,
+    mut store: impl FnMut(&Lyrics) -> Result<(), String>,
+) -> Result<Lyrics, String> {
+    if let Some(edited) = cache("lyrics-manual")? {
+        return Ok(edited);
+    }
+    if !refresh && let Some(lyrics) = cache("lyrics")? {
         return Ok(lyrics);
     }
+    let result = fetch()?;
+    store(&result)?;
+    Ok(cache("lyrics-manual")?.unwrap_or(result))
+}
+fn fetch_lyrics(query: &Query) -> Result<Lyrics, String> {
     if query.artist.trim().is_empty() || query.title.trim().is_empty() {
         return Err("Artist and title are required for lyrics lookup".into());
     }
@@ -295,18 +327,34 @@ pub fn lyrics(query: &Query, refresh: bool) -> Result<Lyrics, String> {
             q.append_pair("duration", &d.to_string());
         }
     }
-    let result = parse_lyrics(query, request(url.as_str(), None)?)?;
-    save(query, "lyrics", &result)?;
-    Ok(result)
+    parse_lyrics(query, request(url.as_str(), None)?)
 }
 pub fn save_lyrics(query: &Query, lyrics: &Lyrics) -> Result<(), String> {
-    save(query, "lyrics", lyrics)
+    if query.identity.is_empty() {
+        return Err("Analyze this recording before saving durable lyric edits".into());
+    }
+    let mut edited = lyrics.clone();
+    edited.edited = true;
+    save(query, "lyrics-manual", &edited)
+}
+pub fn clear_lyrics_edit(query: &Query) -> Result<(), String> {
+    if query.identity.is_empty() {
+        return Ok(());
+    }
+    match std::fs::remove_file(cache_path(query, "lyrics-manual")?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 pub fn queue_proposals(
     query: &Query,
     details: &Details,
     old: &BTreeMap<String, String>,
 ) -> Result<(), String> {
+    if query.identity.is_empty() {
+        return Err("Analyze this recording before attaching durable metadata proposals".into());
+    }
     let path = directory()?.join("review-inbox").join(format!(
         "genius-{}-{:x}.json",
         details.id,
@@ -413,6 +461,47 @@ mod tests {
         }
     }
     #[test]
+    fn unidentified_replacements_never_reuse_a_path_cache() {
+        let mut q = query();
+        q.identity.clear();
+        assert!(cached::<Lyrics>(&q, "lyrics").unwrap().is_none());
+    }
+    #[test]
+    fn manual_edits_saved_during_a_refresh_win() {
+        let provider=parse_lyrics(&query(),serde_json::json!({"artistName":"Artist","trackName":"Song","duration":10,"plainLyrics":"provider"})).unwrap();
+        let manual = std::cell::RefCell::new(None::<Lyrics>);
+        let stored = std::cell::RefCell::new(None::<Lyrics>);
+        let got = resolve_lyrics(
+            true,
+            |kind| {
+                Ok(if kind == "lyrics-manual" {
+                    manual.borrow().clone()
+                } else {
+                    None
+                })
+            },
+            || {
+                let mut edit = provider.clone();
+                edit.edited = true;
+                edit.plain = Some("my reviewed edit".into());
+                *manual.borrow_mut() = Some(edit);
+                Ok(provider.clone())
+            },
+            |data| {
+                *stored.borrow_mut() = Some(data.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(got.edited);
+        assert_eq!(got.plain.as_deref(), Some("my reviewed edit"));
+        assert_eq!(
+            stored.borrow().as_ref().unwrap().plain.as_deref(),
+            Some("provider")
+        );
+        assert!(manual.borrow().as_ref().unwrap().edited);
+    }
+    #[test]
     fn offline_cache_stays_bound_to_the_recording() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lyrics.json");
@@ -466,6 +555,7 @@ mod tests {
     #[test]
     fn profanity_is_evidence_not_a_clean_rewrite() {
         let l = Lyrics {
+            edited: false,
             id: None,
             artist: String::new(),
             title: String::new(),

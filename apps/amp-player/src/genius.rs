@@ -103,7 +103,7 @@ impl Player {
             let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
             let Some(seed)=seed else {ui.label("The selected song is no longer in this library. Select another song.");panel.results.clear();return;};
             ui.strong(format!("Based on: {}",seed.title));
-            let query=crate::song_lookup::Query{identity:seed.preparation.source_sha256.clone().unwrap_or_else(||format!("{}:{}",self.root.display(),seed.path.display())),artist:track_columns::cell(seed,"artist"),title:track_columns::cell(seed,"title"),album:track_columns::cell(seed,"album"),duration:seed.preparation.analysis.as_ref().map(|a|a.duration)};
+            let query=crate::song_lookup::Query{identity:seed.preparation.source_sha256.clone().filter(|hash|hash.len()==64&&hash.bytes().all(|b|b.is_ascii_hexdigit())).unwrap_or_default(),artist:track_columns::cell(seed,"artist"),title:track_columns::cell(seed,"title"),album:track_columns::cell(seed,"album"),duration:seed.preparation.analysis.as_ref().map(|a|a.duration)};
             egui::CollapsingHeader::new("Song details & synced lyrics").show(ui,|ui|{let old=[("title",query.title.clone()),("primary_artist",query.artist.clone()),("album",query.album.clone()),("release_date",track_columns::cell(seed,"year"))].into_iter().map(|(k,v)|(k.into(),v)).collect();panel.lookup.show(ui,&query,position,&old);});
             let mut changed=false;
             ui.horizontal_wrapped(|ui|{for (i,label) in [(0,"25 songs"),(1,"50 songs"),(2,"1 hour")]{changed|=ui.selectable_value(&mut panel.length,i,label).changed();}});
