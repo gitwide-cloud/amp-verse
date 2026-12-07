@@ -55,14 +55,30 @@ impl Panel {
             .changed();
         changed
     }
-    pub fn filter_knob(&mut self, ui: &mut egui::Ui, deck: usize, accent: egui::Color32) -> bool {
-        dial(
+    pub fn filter_fader(&mut self, ui: &mut egui::Ui, deck: usize, accent: egui::Color32) -> bool {
+        fader(
             ui,
-            "Filter (left low-pass; right high-pass)",
+            "FILTER",
             &mut self.sweep[deck],
             -1. ..=1.,
+            0.,
+            "",
             accent,
         )
+        .on_hover_text("Filter: negative = low-pass; positive = high-pass; zero = off")
+        .changed()
+    }
+    pub fn phones_fader(&mut self, ui: &mut egui::Ui, accent: egui::Color32) -> bool {
+        fader(
+            ui,
+            "PHONES",
+            &mut self.cue_volume,
+            0. ..=1.,
+            0.5,
+            "%",
+            accent,
+        )
+        .on_hover_text("Shared private headphone level; does not change speakers or live cast")
         .changed()
     }
     pub fn set_filter(&mut self, deck: usize, value: f32) {
@@ -87,6 +103,63 @@ impl Panel {
             .cue_volume
             .store(self.cue_volume.to_bits(), Relaxed);
     }
+}
+/// Mixer strip: one real parameter, live units, keyboard control and explicit reset.
+pub(super) fn fader(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    neutral: f32,
+    unit: &str,
+    accent: egui::Color32,
+) -> egui::Response {
+    ui.small(label);
+    let display = if unit == "%" {
+        format!("{:.0}%", *value * 100.)
+    } else {
+        format!("{value:.1} {unit}")
+    };
+    ui.label(egui::RichText::new(display).small().color(accent));
+    let neutral_fraction = (neutral - range.start()) / (range.end() - range.start());
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = 72.;
+            ui.visuals_mut().selection.bg_fill = accent;
+            ui.add(egui::Slider::new(value, range).vertical().show_value(false))
+        })
+        .inner;
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, response.enabled(), label));
+    let marker = egui::lerp(
+        response.rect.bottom()..=response.rect.top(),
+        neutral_fraction,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(response.rect.left() - 3., marker),
+            egui::pos2(response.rect.right() + 3., marker),
+        ],
+        egui::Stroke::new(1., accent.gamma_multiply(0.45)),
+    );
+    let reset = ui.small_button("↺").on_hover_text(format!("Reset {label}"));
+    if reset.clicked()
+        || response.hovered()
+            && ui.input(|input| {
+                input.pointer.button_down(egui::PointerButton::Secondary)
+                    || input
+                        .pointer
+                        .button_released(egui::PointerButton::Secondary)
+            })
+        || response.double_clicked()
+        || response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Home))
+    {
+        *value = neutral;
+        response.mark_changed();
+    }
+    response.on_hover_text(format!(
+        "{label}: drag the fader or use arrow keys. Right-click, double-click or Home resets."
+    ))
 }
 pub(super) fn dial(
     ui: &mut egui::Ui,
@@ -370,5 +443,66 @@ mod right_click_reset_tests {
         }
         assert_eq!(value, 0.);
         assert_eq!(amp_core::stem_mix::gains([value, 0., 0.]), [1.; 3]);
+    }
+}
+
+#[cfg(test)]
+mod fader_interaction_tests {
+    use super::*;
+    #[test]
+    fn fader_secondary_reset_uses_each_parameters_neutral() {
+        for (range, neutral, initial, unit) in [
+            (-24. ..=12., 0., -12., "dB"),
+            (-1. ..=1., 0., -0.7, "%"),
+            (0. ..=1., 1., 0.2, "%"),
+            (0. ..=1., 0.5, 0.9, "%"),
+        ] {
+            let ctx = egui::Context::default();
+            let mut value = initial;
+            let mut point = egui::Pos2::ZERO;
+            for frame in 0..4 {
+                let events = if frame == 1 || frame == 2 {
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Secondary,
+                            pressed: frame == 1,
+                            modifiers: Default::default(),
+                        },
+                    ]
+                } else {
+                    vec![]
+                };
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(300., 240.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        point = fader(
+                            ui,
+                            "Control",
+                            &mut value,
+                            range.clone(),
+                            neutral,
+                            unit,
+                            egui::Color32::CYAN,
+                        )
+                        .rect
+                        .center();
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            assert_eq!(
+                value, neutral,
+                "Reset must restore the actual DSP parameter's neutral"
+            );
+        }
     }
 }

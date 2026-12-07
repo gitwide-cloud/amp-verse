@@ -408,6 +408,51 @@ release, original audio, tags, cues or playlists changed.
 Strict local Clippy attempt failed before amp-cast compiler execution with Windows error193 (clippy-driver launch, not a lint diagnostic). Retain Build/task25-policy/content-count-clippy.log; do not rerun unchanged or mark this gate passed. The targeted Unknown-count unit passed. Exact-source Windows/Linux CI must qualify the source before merge.
 
 
+## Task26 — DJ faders and in-place pads (draft implementation, 2026-12-06)
+
+Isolated source branch fix/dj-faders, worktree V:/AMPVerse/Worktrees/dj-faders,
+stacked on Task25 checkpoint5b44c2ec3bcdce7bc59af908d62970069e58ea6f. That base
+now passes all five exact-source workflows, including full platform47635312954.
+Task24/25 unfinished integration/listening requirements above remain open.
+
+Main cards use vertical EQ/stem, filter, deck volume and shared private-headphone
+faders with values/units, neutral marks and resets. Existing DSP ranges and
+stem-neutral0 behavior retained; no new audio engine/routing. Dislike is a round
+labelled button retaining its existing action. Hot cues have four columns/two
+rows and display labels. Cue/Sampler switches in-place; all nine original sample
+assignments use the existing actions in a four-column bank. Additional Cue Deck
+and advanced tools remain available. No cue/assignment persistence format change.
+
+Short cards have an explicit Deck/controls view inside the card: selecting a
+control page temporarily replaces the platter/info area with the chosen controls,
+retaining track header and transport; Deck restores the platter. This prevents
+forcing eight pads under a fixed140px platter in a220px card. The drawing uses
+one page snapshot per frame to avoid transient content-over-platter overflow.
+Taller cards retain jogs and pad bank while faders may scroll independently.
+
+Verification pending: local native card tests compiling (session63532, log
+Build/task25-policy/dj-faders-cards-tests.log); formatting and diff checks pass.
+New actual-pointer tests cover pad-bank toggling without audio/source/cue/sample
+changes; compact pad8 clip/card containment at280/480width,220/280/360height,
+and actual-neutral reset for EQ/stems/deck/headphones. Compilation must finish
+before claiming these tests passed. Final exact-source strict checks, Linux
+screenshots and mouse/keyboard/layout review still required. No household app,
+original music, cues, playlists, install, merge or release changed. RC35 frozen.
+
+Task26 first local cards run:7passed/2failed/1ignored (Build/task25-policy/dj-faders-cards-tests.log); it compiled an earlier drawing snapshot. Exact8bfbeb0 Linux job146045220648/run47637892404:604passed/4failed/75ignored. Failures are narrow card width, private cue geometry, compact eighth-pad clip and secondary neutral reset. Retain both receipts. Current corrections use direct-size round Dislike, no duplicate clipped headphone control, focus-page header actions rather than a wrapped extra toolbar row, actual toolbar-height budget, and pointer secondary-down/release reset because Slider does not report dial-style secondary_clicked. Targeted final local run session23830 remains compiling; no corrected-source pass claimed. Task26 still draft. Base5b44c2e all5gates pass; no release/install.
+
+
+Exact140f6fd full workflow47639032245 failed on Windows/Linux unit checks. Linux job146048895352:605passed/3failed/75ignored. Fader secondary reset and private-cue geometry now pass. Remaining: compact pad8 viewport, narrow card width, and old two-deck cue test looking for a hidden bank while the new Deck page is selected. Current correction budgets five fixed-width small tabs in one row, keeps Dislike/marking in the track header and private cue in transport, and explicitly selects the Cue page in the existing geometry fixture. Clip/bounds assertions are retained; no skip or relaxed tolerance. Corrected-source execution pending; no release/install.
+
+
+Exacta1e07a4 Linux job146052375844/run47640128133:607passed/1failed/75ignored. Width/phones/reset/two-deck-resize now pass. Sole failure pad8 at220pxcard:bottom221 vsclip212.5. Padheight now40 (previous44), with distinct11pxnumber/10pxname/9pxtime baselines, retaining all8pads in2rows and originalboundsassertions. RoundDislike now has an accessible vector thumbs-down rather than a confusing remove/minus glyph. Source qualification pending.
+
+
+Task26 long-title/fill-space follow-up: shared scrolling_text widget clips text to its allocated slot, holds at the start/end, scrolls26logicalpx/s only on overflow and restarts on title change. State is bounded perUI-scope/salt; only visible overflow requests33ms animation repaint, no I/O/audio action. Main/mini DJ titles and main artist plus Player/window/mini-title variants use it with full hover names. Pureoffsettestpassed (Build/task25-policy/scrolling-title-math.log); nativepaint-clip/new-title-pause test added, executionpending. Localpinnedegui0.37 APIschecked(scope_id,Id::unique,Hash+Debug). Read-only standards review clean. Removed1900pxrackwidthcap and modestlyincreasedmaxjog240;2560x1440geometrycaseadded. Screenshots/fullstrictnewsourcechecksremainpending.
+
+
+### December 6 — title and phone pad-bank continuation
+72dd3b2 fixes the headless title test's unapplied texture delta; the prior d9 Windows/Linux run failed only that test (Linux609pass/1fail). Title reset now includes width/font extent. Phone Hot cues/Sampler buttons now switch existing banks in place, preserving their views, transport and crossfader; native action assertions added to existing DjLoadPadsDeviceTest. Full Android source/modules/instrumentation compiles (Build/task25-policy/dj-phone-compile.log); current-source native UI execution pending. Equivalent Android vertical EQ/stem faders remain open: do not pretend desktop-only processing or private headphones exist on Android. Actual9e empty-DJ screenshot inspected, but loaded long-title/fader acceptance remains pending. RC35 frozen; no household changes.
 Task25 offline cleanup owner guard: LibraryOffline.synchronize captures exact rawcatalog snapshot, conditionally publishes its durable removal plan before deleting audio, and conditionally finalizes only againstthatplan. A newerreview/cueedit survives withpendingcleanupkeptfor nextactualsyncevent; indexfolderguard remains. Reuses CatalogStore.putIfUnchanged; no newstore/poll/retryqueue. NewCatalogDeviceTest isolatesfiles/context and injectsClean+cue6 while firstplan waitsfor main-thread retirement, checks byte-exactlatestdocpreservation, then nextsynccompletespendingwithoutlosingreview. CompleteAndroid/app/module/instrumentation javac passes;78hostcontracts pass1.403s (Build/task25-policy/prune-owner-{compile,tests}.log). Bothread-onlyreviews clean. Nativecase compilednotexecuted: expectedcardUI65. Existinglocal/offlinereviewUI/outbox, RadioOffline conflict-resolutionwriters andLibraryOffline stagedfolderpublicationstillneedownercoordination; notclaimedcompletedTask25. Nooriginalaudio/musicfiles/householdinstallschanged.
 
 
@@ -424,8 +469,16 @@ Separate local integration branchfix/content-local-review frome7481af. LibrarySt
 
 Owner foundation review: Standards clean. Spec identified legacy index absence/precedence edge (no current writer reproduced); shared selector now verifies the same selected index or absence before canonical publication. Added absent-to-fallback andfallback-to-preferred regression. Recheck clean. FullAndroid/instrumentation compilePASS inlocal-owner-final-compile.log; total card suite expected68cases, executionpending. This protects structural writers only; local quick-mark field API and offline owners remainopen.
 
+### Loaded-deck capture qualification fixture
+Added explicit AMP_SCREENSHOT_DJ_FIXTURE path, requiring a marked generated temporary root before loading6paused synthetic tracks. Captures wait for actual decode readiness and show long names/artists, cue names, section strips and existing-data values; no autoplay/analysis/model call is added to normal sessions. Dedicated module keeps fixture logic outside main. CI adds classic1280x720/1920x1080/2560x1440 at1/1.5UIscale anddark/light deck/fader/pad pages at1920; this is UI scale onLinux, not physicalWindowsDPI qualification. Python fixture tests2PASS in2.522s, verifyingvalidPCM/temp-rootguard/nonemptyrefusal/audiohashes andexistingprep preserved. Rust marker/missing-library guard test andactualrender/capture gates pending. WorkflowYAML parser unavailable locally (noPyYAML), no dependency installed. Existing failed evidence preserved; no householdUI/audio/files touched.
+
+Capture review: Standards clean; Spec found defaultXvfb monitor clamping andinsufficient fader/pad sizes. Corrected to explicit3840x2160 virtualscreen, assert each PNG's actual IHDR size, andall3themes×3sizes×2UIscales×3pages. Added wrong-dimension/bad-header checker tests; all3fixture testsPASS14.877s (buffered sequential WAV writes, samehash/header checks). Read-only Spec recheck clean; fullPNGintegrity/actualrender/marquee-motion andWindowsDPI stillrequiretheir separate evidence. No assertion/deadlinewasrelaxed.
+
+Loadedcapturedevice setup: Engine usesCPAL; earlier clocked-Pulse fixture exits viaits trap, so capture explicitly restarts its existing temporary null-sink configuration withownPID/exitcleanup andseparate log. Startup readiness precedescaptures; noapplicationfallback. Xvfb96DPI plusPNGdimensionchecks makes requested sizes explicit. Read-only Standards lifecycle recheck clean; actualLinuxexecution remainsrequired.
 Ownerfoundation8caa qualification: AndroidcardUI47648276498/job146078199101 PASS68/68, includingall3newlocalLibrary snapshot cases. Beta, Rustengines andownednativebroadcastalsoPASS; fulldesktopworkflow47648276495 stillpending. Downloader remote main3db0637 independentlyadvanced andincludesTask41Tofinddocs f8/f329; initialunpublished/pre-pushhold notes arehistorical, followits currentdeliveryinstructions andretainprivate-provider exclusions. LibraryImportActivity onits unmergedhostPR55stillneedsSnapshotAPIadaptationwhencombinedwithTask25; notedindownloaderdocs withoutmodifyingtheactivehostworktree.
 
 Task25 local-reference marking increment (2026-12-06): DJ Mark content now supports analyzed content-URI references saved in the phone Library, through the existing canonical Library owner. Fresh raw rows are patched only at content_advisory; captured source/hash and both root/legacy marking locations guard review conflicts, while independent newer cues/unknown row fields remain intact. Actual source bytes are hashed off the UI thread before save; changed/unavailable audio refuses without writing audio. Local/server saves share metadata-only adoption and keep frozen gain, item configuration and loaded cues. SavedStreamReview renamed SavedReview to reflect both owners. Three new CatalogDeviceTest scenarios cover field/cue preservation, cross-library/source/ambiguity/legacy conflicts and actual content-provider byte verification; all Android/app/module/instrumentation Java compile PASS in Build/task25-policy/local-content-field-compile.log. Read-only Standards: no breaches, naming issue fixed. Spec: legacy nested conflict found/fixed/rechecked clean. Native runtime execution pending. This does not complete managed-file/offline marking, durable sync outbox, coordinated offline conflict ownership, speech proposals or physical listening. No household/original data/install touched.
+
+Task26 Android mixer increment: existing Master, Cue Deck volume, Sampler volume and Pitch controls now use vertical native sliders with values, units, neutral marks and Reset. Native rotated slider retains range actions/focus; explicit LTR axis keeps up=increase in RTL, signed pitch accessibility maps -16..16 and translates set-progress without altering caller Bundle. Deck settings scroll for short/large-text windows. Round56dp Dislike retains action/tag and accessibility description. No new Android stem/private-headphone DSP or fake controls; crossfader remains horizontal and original gain/routing callbacks unchanged. New native fixture exercises rail touch under RTL, keyboard, reset, real Cue Deck gain with master/fader unchanged, signed pitch range/action. Complete Android Java source/instrumentation compile PASS in Build/task25-policy/phone-faders-compile.log. Independent Spec RTL and Standards paint/allocation/accessibility findings fixed and rechecked clean. Native execution/screenshots pending. Prior251b58a Android68cases PASS includes in-place pad-bank switching. RC35 frozen, no release/household install/music changes.
 
 Task25 Android Library action increment: song options includes Mark content before removal, using the same captured local/server review and same bounded worker as DJ. Confirmed saves update any matching service-owned DJ metadata without loading/starting audio. Library refresh stays on its current screen. Full Java/app/instrumentation compilePASS in Build/task25-policy/local-library-action-compile.log; native menu/save runtime remains pending. No bulk/offline marking claim. Owner2026-12-06 now authorizes merging/publishing beta increments after honest automated checks; prior approval-hold statements are superseded, music/cue/playlist data protections remain.

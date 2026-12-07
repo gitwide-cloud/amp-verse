@@ -15,6 +15,33 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class DjLoadPadsDeviceTest {
+    @Test public void verticalMixerFaderAcceptsTouchAndKeyboardWithoutChangingMasterOrCrossfade()throws Exception{
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(new Intent(context,MainActivity.class))){
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();long until=android.os.SystemClock.elapsedRealtime()+6000;
+            while(!ready.get()&&android.os.SystemClock.elapsedRealtime()<until){scenario.onActivity(a->ready.set(PlaybackService.dj()!=null));if(!ready.get())Thread.sleep(40);}assertTrue("DJ service connects",ready.get());
+            scenario.onActivity(a->{try{
+                DjEngine e=PlaybackService.dj();float master=e.master,crossfade=e.fader,cue=e.decks[2].getVolume();
+                try{
+                    DjPanel panel=new DjPanel(a,new Appearance(a),e,new DjPanel.Host(){public void effect(int s,int p){}public void beforeMainPlay(){}public void equalizer(){}});
+                    LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);a.setContentView(form);
+                    java.lang.reflect.Method factory=DjPanel.class.getDeclaredMethod("mixerFader",LinearLayout.class,String.class,int.class,int.class,int.class,int.class,int.class,java.util.function.IntConsumer.class);factory.setAccessible(true);
+                    SeekBar bar=(SeekBar)factory.invoke(panel,form,"Fixture cue",100,70,70,0,DjEngine.AMBER,(java.util.function.IntConsumer)p->e.cueVolume(0,p/100f));
+                    int width=(int)(360*a.getResources().getDisplayMetrics().density),height=(int)(800*a.getResources().getDisplayMetrics().density);form.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));form.layout(0,0,width,height);
+                    View rail=(View)bar.getParent();assertEquals(-90f,bar.getRotation(),0);assertEquals("Vertical faders always increase upward, including RTL",View.LAYOUT_DIRECTION_LTR,bar.getLayoutDirection());assertTrue(rail.getWidth()>=48*a.getResources().getDisplayMetrics().density);assertTrue(rail.getHeight()>rail.getWidth());
+                    touchRail(rail,.05f);assertTrue("Top of the rail raises the real cue level",e.decks[2].getVolume()>.9f);
+                    touchRail(rail,.95f);assertTrue("Bottom of the rail lowers the real cue level",e.decks[2].getVolume()<.1f);
+                    bar.setProgress(50);bar.requestFocus();bar.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_UP,new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_UP));assertTrue("Up raises the fader",bar.getProgress()>50);assertEquals(bar.getProgress()/100f,e.decks[2].getVolume(),.001f);
+                    Button reset=findButton(form,"Reset");assertNotNull(reset);reset.performClick();assertEquals(70,bar.getProgress());assertEquals(.7f,e.decks[2].getVolume(),.001f);assertEquals(master,e.master,0);assertEquals(crossfade,e.fader,0);
+                    final int[] signed={0};SeekBar pitch=(SeekBar)factory.invoke(panel,form,"Fixture pitch",32,16,16,-16,DjEngine.AMBER,(java.util.function.IntConsumer)p->signed[0]=p-16);
+                    android.view.accessibility.AccessibilityNodeInfo node=pitch.createAccessibilityNodeInfo();assertEquals(-16f,node.getRangeInfo().getMin(),0);assertEquals(16f,node.getRangeInfo().getMax(),0);assertEquals(0f,node.getRangeInfo().getCurrent(),0);
+                    android.os.Bundle argument=new android.os.Bundle();argument.putFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE,-8);assertTrue(pitch.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(),argument));assertEquals(8,pitch.getProgress());assertEquals(-8,signed[0]);assertEquals(-8f,argument.getFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE),0);
+                }finally{e.cueVolume(0,cue);}
+            }catch(Exception error){throw new AssertionError(error);}});
+        }
+    }
+    private static void touchRail(View rail,float fraction){long now=android.os.SystemClock.uptimeMillis();for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){android.view.MotionEvent event=android.view.MotionEvent.obtain(now,now+1,action,rail.getWidth()/2f,rail.getHeight()*fraction,0);try{assertTrue("Fader consumes touch",rail.dispatchTouchEvent(event));}finally{event.recycle();}}}
+    private static Button findButton(View view,String text){if(view instanceof Button&&text.contentEquals(((Button)view).getText()))return (Button)view;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){Button match=findButton(((ViewGroup)view).getChildAt(i),text);if(match!=null)return match;}return null;}
     @Test public void confirmedStreamMarkingKeepsThePlayingPeriodCuesAndFrozenGain()throws Exception{verifyStreamMarkingContinuity(true);}
     @Test public void confirmedStreamMarkingKeepsLegacyPlaybackWithoutInventingGain()throws Exception{verifyStreamMarkingContinuity(false);}
     private static void verifyStreamMarkingContinuity(boolean owned)throws Exception{
@@ -318,6 +345,15 @@ public class DjLoadPadsDeviceTest {
                 assertEquals("Visible dislike for each displayed phone deck",activity.getResources().getConfiguration().screenWidthDp>=700?2:1,tags(panel,"deck-dislike-"));
                 assertEquals("One hot-cue bank",1,tags(panel,"dj-hot-cue-bank"));assertEquals("Eight actual hot cues",8,tags(panel,"dj-hot-cue-" )-1);
                 assertEquals("One sampler bank",1,tags(panel,"dj-sampler-bank"));assertEquals("Nine sampler pads",9,tags(panel,"dj-sample-"));
+                View cueBank=panel.findViewWithTag("dj-hot-cue-bank"),sampleBank=panel.findViewWithTag("dj-sampler-bank");
+                Button cues=panel.findViewWithTag("dj-pad-bank-cues"),samples=panel.findViewWithTag("dj-pad-bank-sampler");
+                assertEquals(View.VISIBLE,cueBank.getVisibility());assertEquals(View.GONE,sampleBank.getVisibility());assertTrue(cues.isSelected());
+                boolean aPlaying=engine.decks[0].getPlayWhenReady(),bPlaying=engine.decks[1].getPlayWhenReady();float crossfader=engine.fader;
+                Object cuePad=panel.findViewWithTag("dj-hot-cue-0"),samplePad=panel.findViewWithTag("dj-sample-0");
+                assertTrue(samples.performClick());assertEquals(View.GONE,cueBank.getVisibility());assertEquals(View.VISIBLE,sampleBank.getVisibility());assertTrue(samples.isSelected());
+                assertTrue(cues.performClick());assertEquals(View.VISIBLE,cueBank.getVisibility());assertEquals(View.GONE,sampleBank.getVisibility());
+                assertSame(cuePad,panel.findViewWithTag("dj-hot-cue-0"));assertSame(samplePad,panel.findViewWithTag("dj-sample-0"));
+                assertEquals(aPlaying,engine.decks[0].getPlayWhenReady());assertEquals(bPlaying,engine.decks[1].getPlayWhenReady());assertEquals(crossfader,engine.fader,0);
                 List<MediaItem> prior=new ArrayList<>(engine.autoQueue);MediaItem queued=new MediaItem.Builder().setMediaId("load-regression-queued").setUri("file:///not-played.mp3").setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle("Queued song").build()).build();
                 try{engine.autoQueue.add(queued);java.lang.reflect.Method method=DjPanel.class.getDeclaredMethod("stationAndPhoneSongs");method.setAccessible(true);List<?> songs=(List<?>)method.invoke(panel);assertTrue("Load must include the current DJ playlist, even when not downloaded",songs.contains(queued));}finally{engine.autoQueue.clear();engine.autoQueue.addAll(prior);}
             }catch(Exception error){throw new AssertionError(error);}});

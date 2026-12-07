@@ -36,6 +36,7 @@ final class DjPanel extends LinearLayout {
     private String paintedMixStyle="";
     private int playlistSourceTint=Integer.MIN_VALUE;
     private int visibleDeck;
+    private boolean samplerPads;
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,250);}};
     private LinearLayout pinnedMixer;
@@ -49,6 +50,26 @@ final class DjPanel extends LinearLayout {
     private LinearLayout card(LinearLayout parent){LinearLayout v=new LinearLayout(activity);v.setOrientation(VERTICAL);v.setPadding(dp(10),dp(10),dp(10),dp(10));v.setBackground(Chrome.panel(colors,false));LayoutParams p=new LayoutParams(-1,-2);p.setMargins(0,dp(8),0,0);parent.addView(v,p);return v;}
     private void row(LinearLayout parent,Button...buttons){LinearLayout row=new LinearLayout(activity);for(Button b:buttons){LayoutParams p=new LayoutParams(0,-2,1);p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(b,p);}parent.addView(row);}
     private SeekBar slider(LinearLayout parent,int max,int value,java.util.function.IntConsumer changed){SeekBar bar=new SeekBar(activity);Chrome.slider(bar,colors.accent);bar.setMax(max);bar.setProgress(value);bar.setMinimumHeight(dp(48));bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){if(user)changed.accept(p);}});parent.addView(bar,new LayoutParams(-1,dp(48)));return bar;}
+    /** Rotate a native slider so touch, TalkBack range actions and focus stay native. */
+    private SeekBar mixerFader(LinearLayout parent,String name,int max,int value,int neutral,int offset,int color,java.util.function.IntConsumer changed){
+        LinearLayout strip=new LinearLayout(activity);strip.setOrientation(VERTICAL);strip.setGravity(Gravity.CENTER_HORIZONTAL);parent.addView(strip,new LayoutParams(-1,-2));
+        TextView heading=label(name,14),reading=label((value+offset)+"%",14);heading.setGravity(Gravity.CENTER);reading.setGravity(Gravity.CENTER);reading.setTextColor(readable(color));strip.addView(heading);strip.addView(reading);
+        SeekBar bar=new SeekBar(activity){
+            @Override public boolean onKeyDown(int key,android.view.KeyEvent event){if(key==android.view.KeyEvent.KEYCODE_DPAD_UP)key=android.view.KeyEvent.KEYCODE_DPAD_RIGHT;else if(key==android.view.KeyEvent.KEYCODE_DPAD_DOWN)key=android.view.KeyEvent.KEYCODE_DPAD_LEFT;return super.onKeyDown(key,event);}
+            @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info){super.onInitializeAccessibilityNodeInfo(info);info.setRangeInfo(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.obtain(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,offset,max+offset,getProgress()+offset));}
+            @Override public boolean performAccessibilityAction(int action,android.os.Bundle args){if(action==android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId()&&args!=null&&args.containsKey(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)){args=new android.os.Bundle(args);args.putFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE,args.getFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)-offset);}return super.performAccessibilityAction(action,args);}
+        };
+        Chrome.slider(bar,color);bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);bar.setMax(max);bar.setProgress(value);bar.setMinimumHeight(dp(48));bar.setContentDescription(name);bar.setTag("dj-fader-"+name);androidx.core.view.ViewCompat.setStateDescription(bar,(value+offset)+"%");
+        Paint marker=new Paint(Paint.ANTI_ALIAS_FLAG);marker.setColor(color);marker.setAlpha(110);marker.setStrokeWidth(dp(1));
+        FrameLayout rail=new FrameLayout(activity){
+            @Override protected void onLayout(boolean changed,int l,int t,int r,int b){int width=r-l,height=b-t;bar.measure(View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY));int x=(width-height)/2,y=(height-width)/2;bar.layout(x,y,x+height,y+width);bar.setRotation(-90);}
+            @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);float span=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight(),y=getHeight()-bar.getPaddingLeft()-span*neutral/max;canvas.drawLine(getWidth()/2f-dp(16),y,getWidth()/2f+dp(16),y,marker);}
+        };
+        rail.setWillNotDraw(false);
+        rail.addView(bar);strip.addView(rail,new LayoutParams(dp(64),dp(152)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int p,boolean user){reading.setText((p+offset)+"%");androidx.core.view.ViewCompat.setStateDescription(b,(p+offset)+"%");if(user)changed.accept(p);}});
+        Button reset=button("Reset",color,()->{bar.setProgress(neutral);changed.accept(neutral);});reset.setContentDescription("Reset "+name);strip.addView(reset,new LayoutParams(dp(96),-2));return bar;
+    }
     private void draw(){
         removeAllViews();paintedMixStyle="";Arrays.fill(contentButtons,null);Arrays.fill(info,null);Arrays.fill(timelines,null);Arrays.fill(covers,null);Arrays.fill(coverIds,null);Arrays.fill(coverData,null);Arrays.fill(deckSelectors,null);secondaryInfo=null;
         boolean wide=getResources().getConfiguration().screenWidthDp>=700;
@@ -78,7 +99,7 @@ final class DjPanel extends LinearLayout {
         if(wide){removeView(center);mains.addView(center,1,new LayoutParams(0,-2,.7f));}
         int auxiliaryStart=getChildCount();
         LinearLayout aux=new LinearLayout(activity);aux.setOrientation(VERTICAL);addView(aux);
-        hotCueBank(aux); samplerBank(aux);
+        padBanks(aux);
         for(int side=0;side<2;side++) side(aux,side);
         UiSections.fold(this,colors,"Hot cues, sampler & Cue Decks",auxiliaryStart);
         LinearLayout library=card(this);library.addView(label("DJ Library",20));library.addView(button("Browse all music",colors.text,()->{engine.queue(new ArrayList<>());draw();}));
@@ -103,7 +124,7 @@ final class DjPanel extends LinearLayout {
             }catch(Exception failure){new AlertDialog.Builder(activity).setTitle("Could not share report").setMessage(failure.getMessage()).setPositiveButton("Close",null).show();}
         });
     }
-    private void mixerSettings(){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));form.setBackground(Chrome.panel(colors,false));form.addView(label("Master volume",16));slider(form,100,(int)(engine.master*100),p->{engine.master=p/100f;engine.setFader(engine.fader);});TextView timing=label("Crossfade · "+engine.fadeSeconds+" seconds",16);form.addView(timing);row(form,button("−1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds-1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}),button("+1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds+1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}));form.addView(button("Equalizer",colors.text,host::equalizer));form.addView(button("Mix reports",colors.text,this::mixReports));ScrollView scroll=new ScrollView(activity);scroll.addView(form);new AlertDialog.Builder(activity).setTitle("DJ mixer").setView(scroll).setPositiveButton("Done",null).show();}
+    private void mixerSettings(){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));form.setBackground(Chrome.panel(colors,false));mixerFader(form,"Master volume",100,(int)(engine.master*100),75,0,colors.accent,p->{engine.master=p/100f;engine.setFader(engine.fader);});TextView timing=label("Crossfade · "+engine.fadeSeconds+" seconds",16);form.addView(timing);row(form,button("−1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds-1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}),button("+1s",colors.text,()->{engine.fadeSeconds(engine.fadeSeconds+1);timing.setText("Crossfade · "+engine.fadeSeconds+" seconds");refresh();}));form.addView(button("Equalizer",colors.text,host::equalizer));form.addView(button("Mix reports",colors.text,this::mixReports));ScrollView scroll=new ScrollView(activity);scroll.addView(form);new AlertDialog.Builder(activity).setTitle("DJ mixer").setView(scroll).setPositiveButton("Done",null).show();}
     private void deck(LinearLayout parent,int index){
         int color=index==0?DjEngine.AMBER:DjEngine.CYAN;LinearLayout main=card(parent);main.setBackground(Chrome.highlighted(colors,color));boolean compact=getResources().getConfiguration().screenWidthDp>=700;if(compact)main.setPadding(dp(8),dp(6),dp(8),dp(6));TextView heading=label("DECK "+(index==0?"A":"B")+" · PHONE",compact?16:18);heading.setTag("deck-heading-"+index);heading.setTypeface(null,Typeface.BOLD);heading.setTextColor(readable(color));main.addView(heading);transport(main,index,color);drop(main,index);
         if(getResources().getConfiguration().screenWidthDp<700){
@@ -114,12 +135,12 @@ final class DjPanel extends LinearLayout {
         Button cue=button("Hot cues",color,()->cues(index)),loop=new SectionLoopButton(index,color),sync=button("Sync tempo",color,()->sync(index));
         Button staged=button("Seek & staged",color,()->seekAndStage(index)),settings=button("Deck settings",color,()->deckSettings(index)),eq=button("EQ",color,host::equalizer);
         Button dislike=button("Dislike",0xffff6464,()->{engine.dislike(index);refresh();Toast.makeText(activity,engine.message,Toast.LENGTH_LONG).show();});dislike.setTag("deck-dislike-"+index);dislike.setContentDescription("Dislike deck "+(index==0?"A":"B")+" song · remove from this playlist and mix next");
-        contentButtons[index]=button("Mark content",colors.text,()->markContent(index));contentButtons[index].setTag("deck-mark-content-"+index);contentButtons[index].setContentDescription("Mark deck "+(index==0?"A":"B")+" song Clean, Explicit or Unknown");row(main,dislike,contentButtons[index]);
+        contentButtons[index]=button("Mark content",colors.text,()->markContent(index));contentButtons[index].setTag("deck-mark-content-"+index);contentButtons[index].setContentDescription("Mark deck "+(index==0?"A":"B")+" song Clean, Explicit or Unknown");dislike.setText("👎");dislike.setTextSize(21);dislike.setPadding(0,0,0,0);android.graphics.drawable.GradientDrawable round=new android.graphics.drawable.GradientDrawable();round.setShape(android.graphics.drawable.GradientDrawable.OVAL);round.setColor(colors.background);round.setStroke(dp(2),0xffff6464);dislike.setBackground(round);dislike.setTooltipText("Dislike this song");LinearLayout actions=new LinearLayout(activity);actions.setGravity(Gravity.CENTER_VERTICAL);actions.addView(dislike,new LayoutParams(dp(56),dp(56)));LayoutParams marking=new LayoutParams(0,-2,1);marking.setMargins(dp(8),0,0,0);actions.addView(contentButtons[index],marking);main.addView(actions);
         Jog jog=new Jog(activity,color,index);
         if(surround){vinyl.setOrientation(HORIZONTAL);vinyl.setGravity(Gravity.CENTER_VERTICAL);for(Button control:new Button[]{cue,loop,sync}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));left.addView(control,slot);}for(Button control:new Button[]{staged,settings,eq}){LayoutParams slot=new LayoutParams(-1,dp(58));slot.setMargins(0,dp(3),0,dp(3));right.addView(control,slot);}vinyl.addView(left,new LayoutParams(0,-2,1));LayoutParams disc=new LayoutParams(0,dp(190),1.4f);disc.setMargins(dp(5),0,dp(5),0);vinyl.addView(jog,disc);vinyl.addView(right,new LayoutParams(0,-2,1));}
         else{vinyl.addView(jog,new LayoutParams(-1,dp(190)));row(vinyl,cue,loop,sync);row(vinyl,staged,settings,eq);}
     }
-    private void deckSettings(int index){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(12),dp(12),dp(12));form.setBackground(Chrome.panel(colors,false));form.addView(label("Pitch ±16% · tempo adjustment",16));slider(form,32,Math.round((engine.decks[index].getPlaybackParameters().speed-1)*100)+16,p->engine.decks[index].setPlaybackSpeed(1+(p-16)/100f));form.addView(button("Equalizer",colors.text,host::equalizer));new AlertDialog.Builder(activity).setTitle("Deck "+(index==0?"A":"B")+" settings").setView(form).setPositiveButton("Done",null).show();}
+    private void deckSettings(int index){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(12),dp(12),dp(12));form.setBackground(Chrome.panel(colors,false));mixerFader(form,"Pitch",32,Math.round((engine.decks[index].getPlaybackParameters().speed-1)*100)+16,16,-16,index==0?DjEngine.AMBER:DjEngine.CYAN,p->engine.decks[index].setPlaybackSpeed(1+(p-16)/100f));form.addView(button("Equalizer",colors.text,host::equalizer));ScrollView scroll=new ScrollView(activity);scroll.addView(form);new AlertDialog.Builder(activity).setTitle("Deck "+(index==0?"A":"B")+" settings").setView(scroll).setPositiveButton("Done",null).show();}
     private void seekAndStage(int index){LinearLayout form=new LinearLayout(activity);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(8),dp(12),dp(8));form.addView(label("Active tracks keep playing when a replacement is staged. Stop the deck before applying it.",14));row(form,button("−1s",colors.text,()->engine.seek(index,engine.decks[index].getCurrentPosition()-1000)),button("+1s",colors.text,()->engine.seek(index,engine.decks[index].getCurrentPosition()+1000)));form.addView(button("Load / stage track",colors.text,()->choose(index)));form.addView(button("Apply staged",colors.accent,()->engine.apply(index)));new AlertDialog.Builder(activity).setTitle("Seek & staged track").setView(form).setPositiveButton("Done",null).show();}
     private void transport(LinearLayout card,int index,int color){
         if(index>=2)card.addView(new Jog(activity,color,index),new LayoutParams(-1,dp(110)));
@@ -133,9 +154,23 @@ final class DjPanel extends LinearLayout {
         int color=side==0?DjEngine.AMBER:DjEngine.CYAN;LinearLayout card=card(parent);
         Button sideButton=button((engine.collapsed[side]?"▸ ":"▾ ")+(side==0?"Left":"Right")+" side deck",color,()->{engine.collapse(side);draw();});sideButton.setContentDescription(side==0?"Left side deck":"Right side deck");card.addView(sideButton);if(engine.collapsed[side])return;
         card.addView(label("Cue Deck · independent playback",17));transport(card,side+2,color);
-        slider(card,100,(int)(engine.decks[side+2].getVolume()*100),p->engine.cueVolume(side,p/100f));
+        mixerFader(card,"Cue Deck volume",100,(int)(engine.decks[side+2].getVolume()*100),70,0,color,p->engine.cueVolume(side,p/100f));
         row(card,button("Send → A",DjEngine.AMBER,()->send(side,0)),button("Send → B",DjEngine.CYAN,()->send(side,1)));
         card.addView(label("Uses this phone’s current audio output. No separate headphone monitoring on Android.",12));drop(card,side+2);
+    }
+    private void padBanks(LinearLayout parent){
+        LinearLayout banks=new LinearLayout(activity);banks.setOrientation(VERTICAL);parent.addView(banks);
+        Button cues=button("Hot cues",colors.accent,()->{}),samples=button("Sampler",colors.accent,()->{});
+        cues.setTag("dj-pad-bank-cues");samples.setTag("dj-pad-bank-sampler");row(banks,cues,samples);
+        hotCueBank(banks);samplerBank(banks);
+        View cueBank=banks.findViewWithTag("dj-hot-cue-bank"),sampleBank=banks.findViewWithTag("dj-sampler-bank");
+        Runnable update=()->{
+            cueBank.setVisibility(samplerPads?View.GONE:View.VISIBLE);sampleBank.setVisibility(samplerPads?View.VISIBLE:View.GONE);
+            cues.setSelected(!samplerPads);samples.setSelected(samplerPads);
+            cues.setBackground(Chrome.button(colors,!samplerPads));samples.setBackground(Chrome.button(colors,samplerPads));
+            cues.setTextColor(samplerPads?colors.text:Color.BLACK);samples.setTextColor(samplerPads?Color.BLACK:colors.text);
+        };
+        cues.setOnClickListener(v->{samplerPads=false;update.run();});samples.setOnClickListener(v->{samplerPads=true;update.run();});update.run();
     }
     private void hotCueBank(LinearLayout parent){
         LinearLayout bank=card(parent); bank.setTag("dj-hot-cue-bank");
@@ -156,7 +191,7 @@ final class DjPanel extends LinearLayout {
         LinearLayout bank=card(parent);bank.setTag("dj-sampler-bank");final int side=visibleDeck;
         int color=side==0?DjEngine.AMBER:DjEngine.CYAN;bank.addView(label("Sampler · Bank "+(side==0?"A":"B"),18));
         row(bank,button("Bank A",DjEngine.AMBER,()->{visibleDeck=0;draw();}),button("Bank B",DjEngine.CYAN,()->{visibleDeck=1;draw();}));
-        bank.addView(label("Effect pads · hold to configure",13));slider(bank,100,(int)(engine.samplerVolume[side]*100),p->engine.sampleVolume(side,p/100f));
+        bank.addView(label("Effect pads · hold to configure",13));mixerFader(bank,"Sampler volume",100,(int)(engine.samplerVolume[side]*100),70,0,color,p->engine.sampleVolume(side,p/100f));
         for(int r=0;r<3;r++){LinearLayout pads=new LinearLayout(activity);bank.addView(pads);for(int c=0;c<3;c++){
             final int slot=r*3+c;Button pad=decorate(new SquarePad(activity),engine.names[side][slot],color,()->{if(engine.samples[side][slot].isEmpty())host.effect(side,slot);else engine.trigger(side,slot);});
             pad.setTag("dj-sample-"+slot);pad.setContentDescription("Sampler "+(side==0?"A":"B")+" pad "+(slot+1));pad.setOnLongClickListener(v->{padMenu(side,slot);return true;});pads.addView(pad,new LayoutParams(0,dp(80),1));

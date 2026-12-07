@@ -245,14 +245,13 @@ impl Player {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(title_width);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(self.title(d))
-                                        .size(15.)
-                                        .strong()
-                                        .color(spectrum_color(d, self.rack.spectrum_palette)),
-                                )
-                                .truncate(),
+                            crate::scrolling_text::show(
+                                ui,
+                                ("waveform-title", d),
+                                self.title(d),
+                                title_width,
+                                egui::FontId::proportional(15.),
+                                spectrum_color(d, self.rack.spectrum_palette),
                             );
                         },
                     );
