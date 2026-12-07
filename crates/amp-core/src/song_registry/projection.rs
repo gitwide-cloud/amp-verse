@@ -15,7 +15,7 @@ pub struct Projection {
     pub preparation_links: Vec<PreparationLink>,
 }
 
-fn verify_preparation_owner(
+pub(super) fn verify_preparation_owner(
     index: &Index<'_>,
     prepared: &crate::Preparation,
     song_id: &str,

@@ -9,8 +9,10 @@ use std::{
 };
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
+mod migration_records;
 mod playlist;
 mod prepared_song;
+pub use migration_records::{PreparationMigration, PreparationRecord};
 mod scan_plan;
 pub(crate) use playlist::{
     attach_document as attach_playlist_document, resolve_document as resolve_playlist_document,

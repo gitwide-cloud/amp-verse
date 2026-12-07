@@ -44,10 +44,10 @@ fn fingerprint(
     Ok(format!("{:x}", hash.finalize()))
 }
 pub struct ScanPlan {
-    pub root: PathBuf,
-    pub base: Snapshot,
-    pub registry: Registry,
-    pub projection: Projection,
+    pub(super) root: PathBuf,
+    pub(super) base: Snapshot,
+    pub(super) registry: Registry,
+    pub(super) projection: Projection,
     sources: Vec<SourceEvidence>,
 }
 struct SourceEvidence {
@@ -57,12 +57,26 @@ struct SourceEvidence {
     modified: std::time::SystemTime,
 }
 impl ScanPlan {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+    pub fn projection(&self) -> &Projection {
+        &self.projection
+    }
     /// Recheck the audio evidence and every preparation revision before eventual
     /// adoption. A cue edit made after planning must never be replaced by the
     /// projected snapshot. This remains read-only and does not publish the plan.
     /// The eventual publisher must hold the shared metadata publication lock
     /// from this final check through adoption; checking now is not a lock.
     pub fn verify_for_adoption(&self) -> Result<(), String> {
+        if load(&self.root)?.revision != self.base.revision {
+            return Err(
+                "Song registry changed after identity planning; rescan before adoption".into(),
+            );
+        }
         self.verify_sources()?;
         let links: std::collections::BTreeMap<_, _> = self
             .projection

@@ -36,3 +36,19 @@ Evidence: `V:/AMPVerse/Build/library-identity/registered-preparation-core-analys
 and `registered-preparation-analysis-clippy.log`. Full current-head platform CI
 and real-application migration acceptance remain required. Original audio and
 legacy preparation records are unchanged by these fixture workflows.
+
+## Reviewed conversion plan (follow-up)
+
+`ScanPlan::into_preparation_migration(actor)` creates a read-only plan. Its
+`records()` iterator builds one canonical record at a time, retaining unknown
+cue/region data and recording the original revision provenance. Equal copies
+share one record; conflicting preparation requires review. Known missing songs
+retain their saved preparation, and missing duplicates are checked even when
+another copy is online. Missing preparation is not guessed for an offline song.
+
+`verify()` rechecks source bytes, registry revision, library and per-source
+storage authority, old preparation revisions and previously absent historical
+records. It also validates every generated record, regardless of whether a
+caller has already iterated. A future publisher must hold the shared metadata
+lock across verification and publication. No production seeding, compatibility
+fence, reader switch or activation is included in this step.
