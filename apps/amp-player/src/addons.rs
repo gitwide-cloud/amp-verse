@@ -604,7 +604,9 @@ impl Manager {
                             }),
                     );
                     egui::ScrollArea::vertical()
-                        .max_height(220.)
+                        .max_height(
+                            (ui.available_height().min(ui.clip_rect().height()) - 72.).max(48.),
+                        )
                         .show(ui, |ui| {
                             ui.label(&release.notes);
                         });

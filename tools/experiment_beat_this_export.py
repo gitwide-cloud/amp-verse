@@ -140,12 +140,18 @@ def experiment(source, checkpoint, output):
             path = output / f"{name}.{kind}.f32"
             path.write_bytes(array.astype("<f4").tobytes(order="C"))
             files[kind] = {"file": path.name, "sha256": fingerprint(path)}
-        rust_cases.append({"name": name, "frames": int(mel.shape[1]), "files": files})
+        rust_case = {"name": name, "frames": int(mel.shape[1]), "files": files}
+        if name == "synthetic-audio-upstream-frontend":
+            wave_path = output / "generated-audio.pcm.f32"
+            wave_path.write_bytes(signal.numpy().astype("<f4").tobytes(order="C"))
+            rust_case["waveform"] = {"file": wave_path.name, "sha256": fingerprint(wave_path),
+                                     "samples": len(signal), "sample_rate": 22050}
+        rust_cases.append(rust_case)
         cases.append({"name": name, "frames": int(mel.shape[1]), "max_abs_logit_error": differences,
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
                       "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 1, "model_sha256": fingerprint(model_path),
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 2, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,

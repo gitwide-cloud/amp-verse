@@ -13,8 +13,12 @@ import androidx.media3.session.MediaSessionService;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
-    // One room output has one notification; the current owner's session supplies controls.
-    private static final int PLAYBACK_NOTIFICATION_ID=1001;
+    // One room output has one notification per service lifetime. Reusing a
+    // retired key lets delayed SystemUI dismissal stop a newly bound session.
+    private static final java.util.concurrent.atomic.AtomicInteger NOTIFICATION_IDS=
+        new java.util.concurrent.atomic.AtomicInteger(1001+(int)((System.nanoTime()/1_000_000L)&0x3fff_ffffL));
+    private final int playbackNotificationId=NOTIFICATION_IDS.getAndIncrement();
+    static int notificationId(){PlaybackService current=instance;return current==null?0:current.playbackNotificationId;}
     @Override public void onUpdateNotification(MediaSession changed,boolean startInForegroundRequired){
         // Private cue transports never own the room's notification. Filter by source
         // ownership before Media3 queues its asynchronous controller/provider work.
@@ -207,7 +211,7 @@ public final class PlaybackService extends MediaSessionService {
     @Override public void onCreate() {
         super.onCreate();
         setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
-            .setNotificationId(PLAYBACK_NOTIFICATION_ID).build());
+            .setNotificationId(playbackNotificationId).build());
         instance=this;
         // Every audible master uses the same gain, limiter and presentation clock.
         ownedOutput=new OwnedAudioOutput();

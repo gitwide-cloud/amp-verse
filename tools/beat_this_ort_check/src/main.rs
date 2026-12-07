@@ -3,6 +3,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, time::Instant};
+mod frontend;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CHECKPOINT: &str = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331";
@@ -17,6 +18,15 @@ struct Case {
     name: String,
     frames: usize,
     files: BTreeMap<String, FixtureFile>,
+    #[serde(default)]
+    waveform: Option<Waveform>,
+}
+#[derive(Deserialize)]
+struct Waveform {
+    #[serde(flatten)]
+    file: FixtureFile,
+    samples: usize,
+    sample_rate: u32,
 }
 #[derive(Deserialize)]
 struct Fixtures {
@@ -63,8 +73,10 @@ fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
         return Err("Generated fixture changed while reading".into());
     }
     let values: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     if values.iter().any(|v| !v.is_finite()) {
         return Err("Generated fixture contains non-finite samples".into());
@@ -84,7 +96,7 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 1
+    if fixtures.version != 2
         || fixtures.checkpoint_sha256 != CHECKPOINT
         || fixtures.cases.len() != 5
         || fingerprint(model)? != fixtures.model_sha256
@@ -101,15 +113,42 @@ fn run() -> Result<serde_json::Value> {
         .with_execution_providers([CPUExecutionProvider::default().build().error_on_failure()])?
         .commit_from_file(model)?;
     let mut results = Vec::new();
+    let mut frontend_cases = 0;
     for case in fixtures.cases {
         if !(1..=1500).contains(&case.frames) {
             return Err("Experiment frame count exceeds bounds".into());
         }
-        let input = floats(
+        let reference_input = floats(
             root,
             case.files.get("input").ok_or("Input fixture missing")?,
             case.frames * 128,
         )?;
+        let mut frontend_error = None;
+        let input = if let Some(waveform) = case.waveform {
+            frontend_cases += 1;
+            if waveform.sample_rate != 22050 || waveform.samples > frontend::MAX_SAMPLES {
+                return Err("Generated waveform exceeds frontend bounds".into());
+            }
+            let pcm = floats(root, &waveform.file, waveform.samples)?;
+            let calculated = frontend::log_mel(&pcm)?;
+            if calculated.len() != reference_input.len() {
+                return Err("Rust frontend frame layout differs from upstream".into());
+            }
+            let max_error = calculated
+                .iter()
+                .zip(&reference_input)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max);
+            if max_error > 0.001 {
+                return Err(
+                    format!("Rust log-mel frontend error exceeds 0.001: {max_error}").into(),
+                );
+            }
+            frontend_error = Some(max_error);
+            calculated
+        } else {
+            reference_input
+        };
         let tensor = Tensor::from_array(([1usize, case.frames, 128], input.into_boxed_slice()))?;
         let started = Instant::now();
         let outputs = session.run(ort::inputs!["log_mel" => tensor])?;
@@ -139,11 +178,16 @@ fn run() -> Result<serde_json::Value> {
         }
         results.push(
             json!({"name":case.name,"frames":case.frames,"max_abs_logit_error":errors,
+            "rust_frontend_max_abs_error":frontend_error,
             "inference_and_comparison_seconds":started.elapsed().as_secs_f64()}),
         );
     }
+    if frontend_cases != 1 {
+        return Err("Exactly one generated-audio frontend fixture is required".into());
+    }
     Ok(
-        json!({"status":"passed","scope":"Rust ORT synthetic logit parity only",
+        json!({"status":"passed","scope":"Rust frontend and ORT synthetic logit parity only",
+        "frontend_cases":frontend_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
         "provider":"CPU","open":["Rust frontend and postprocessor","real audio/chunk parity","annotated accuracy","production integration"]}),
     )

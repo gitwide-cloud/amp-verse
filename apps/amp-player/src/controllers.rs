@@ -660,7 +660,7 @@ impl Panel {
             ));
             egui::CollapsingHeader::new("Review supported and skipped controls").show(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(200.)
+                    .max_height(ui.available_height().min(ui.clip_rect().height()))
                     .show(ui, |ui| {
                         for b in &mapping.bindings {
                             ui.label(format!("{:02X} {:?} → {:?}", b.status, b.number, b.target));

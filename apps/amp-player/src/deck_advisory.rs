@@ -172,8 +172,9 @@ impl Player {
             })
             .response
             .on_hover_text(format!(
-                "Content: {label}. Mark this song as Explicit, Clean or Unknown."
-            ));
+                "{label} content · C = Clean, E = Explicit, ? = Unknown. Click to change the marking in AMP; the music file stays unchanged."
+            ))
+            .on_disabled_hover_text("Content marking is being saved. C = Clean, E = Explicit, ? = Unknown; wait for the current save to finish.");
         });
     }
     fn start_advisory_review(

@@ -271,7 +271,7 @@ impl Arrangement {
         egui::ScrollArea::both()
             .id_salt("lab-multitrack")
             .auto_shrink([false, false])
-            .max_height(420.)
+            .max_height((ui.available_height().min(ui.clip_rect().height()) - 48.).max(100.))
             .show(ui, |ui| {
                 let (area, _) =
                     ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
