@@ -1,5 +1,33 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## RC38 candidate — current continuation, 2026-12-07
+
+Engine Codex is cutting RC38/Android82 from maine6cbe727 after PR80 merge.
+RC37 remains published and immutable; RC38 is not yet published. Release lane
+release/rc38 owns publication; Library Codex only merges finished work to main.
+PR80bf4dcfb workspace tests passed Windows/Linux, Linux strict Clippy passed;
+full47930665878 packaging/current captures continue. Earlierb866 full platform
+and Android checks passed, but renders exposed clipped pitch in its separately
+height-limited track-info viewport. bf4dcfb removes that limit and adds loaded
+600/700height coverage. Final release-tree checks/render inspection are required.
+
+Included main: PR73 inactive registered-library staging, PR74 registered
+preparation routing, PR75/77/78/79/81 developer beat proofs and PR80 responsive
+mixer/pad space. RC38 notes: RC38_RELEASE_NOTES.md. Do not call the optional
+neural worker or real-song accuracy complete. PR81 native13case resample proof
+passed exact lengths and maxf64/f32error0 (run47925412605);35unit/Clippy passed.
+Source-rate-to-model join work is separate feature/beat-this-source-rate,
+not included in this candidate unless merged before a deliberate recut.
+
+Next: finish/sign/verify/publish RC38 through normal updater, notify owner,
+then continue Task6 worker/protected proposals and engine work. No approval
+stop for beta. PartB remains Library Codex; Task0 waits forTask32. Owner music,
+preparation, playlists and household installations remain untouched. Local
+compiler needs existing CRT directory on PATH; don't repeat stale Windows193
+claims after successful standalone compilation. Red ee089dd failed UTF-8 before
+tests, not a reproduced layout test; correctedbf4dcfb is the qualified input.
+
+
 ## Current delivery — 2026-12-07
 
 **RC37 is published:** https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.37
