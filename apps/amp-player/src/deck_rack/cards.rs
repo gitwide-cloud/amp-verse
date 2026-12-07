@@ -1131,7 +1131,8 @@ impl Player {
                                 data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
                             })
                             .unwrap_or(4);
-                        let visible_height = height.min(ui.clip_rect().height());
+                        let visible_height =
+                            height.min((ui.clip_rect().bottom() - ui.min_rect().top()).max(0.));
                         let mixer_first = visible_height < 480. && inline_page == 4;
                         let focused_controls = visible_height < 480. && inline_page != 4;
                         let minimum_wheel = if self.rack.six && height < 420. { 130. } else { 160. };

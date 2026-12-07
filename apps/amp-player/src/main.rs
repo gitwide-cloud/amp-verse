@@ -1734,15 +1734,9 @@ impl Player {
                     56.,
                     (ui.available_height().min(ui.clip_rect().height()) / 3.).max(56.),
                 );
-            // A standalone DJ pane reflows to the window. Scaling a fixed
-            // 700-point scene shrinks its controls and misbudgets nested clips.
-            let standalone_dj = host == 2 && panes.len() == 1;
-            let dj_view_height = (ui.available_height() - 8.).max(1.);
             let preferred = |p| {
                 if p == 0 {
                     135.
-                } else if p == 2 && standalone_dj {
-                    dj_view_height
                 } else if p == 2 {
                     (if self.rack.six { 700. } else { 850. }) + (wave_height - 72.).max(0.) * 2.
                 } else {
@@ -1751,13 +1745,7 @@ impl Player {
             };
             let minimum_height: f32 = panes.iter().map(|&p| preferred(p) + 8.).sum();
             let available = ui.available_size().max(egui::vec2(1., 1.));
-            let minimum_width = if standalone_dj {
-                available.x
-            } else if panes.contains(&2) {
-                980.
-            } else {
-                900.
-            };
+            let minimum_width = if panes.contains(&2) { 980. } else { 900. };
             let scale = (available.x / minimum_width)
                 .min(available.y / minimum_height)
                 .min(1.);
