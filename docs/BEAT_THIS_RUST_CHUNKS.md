@@ -24,15 +24,19 @@ remains; the explicit whole-piece entry point has the separate proof limit.
 
 The new helper import needs `soxr==0.5.0.post1`, only in the developer environment
 (see THIRD_PARTY_NOTICES). Primary wheel metadata supports Python3.12 and has no
-NumPy upper bound; actual Linux import/parity still requires the workflow result.
+NumPy upper bound; actual Linux import and parity passed in the workflow below.
 
 ## Evidence and open work
 
 Stub first:8new chunk tests failed (`Build/beat-this-export/chunk-red.log`).
 Implemented planner/merge:20tests passed; after global seam/bound tests and oracle
 wiring,22tests passed (`chunk-wired-tests.log`). Strict local Clippy and Python
-syntax passed (`chunk-clippy.log`). Independent Python/Rust schema4 oracle
-execution is still pending; do not report it passed from these local tests.
+syntax passed (`chunk-clippy.log`). Independent schema4 oracle47902319162 passed on source0013518, including all
+nine chunk cases and the explicit seam patterns. Event timing errors were0ms.
+The3001-frame model case used three chunks and had maximum logit error
+0.0000023841858; event counts matched. Verbatim evidence:
+`benchmarks/beat-this-chunks-rust-report.json` and its provenance sidecar.
+These are synthetic results; real-song accuracy is still unmeasured.
 
 Still open: production audio decode/resample parity, whole-waveform frontend
 parity over song lengths, optional runtime/pack integration, variable-grid

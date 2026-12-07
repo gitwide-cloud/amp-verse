@@ -1,0 +1,9 @@
+{
+  "source_sha": "00135185f62ea64ebf15ccabf879e2e207ae28b0",
+  "workflow_run": 47902319162,
+  "workflow_url": "https://github.com/gitwide-cloud/amp-verse/actions/runs/47902319162",
+  "artifact_digest_verified": true,
+  "local_tests": 22,
+  "strict_local_clippy": "passed",
+  "scope": "Bounded synthetic developer proof; no real-song accuracy or production integration claim"
+}

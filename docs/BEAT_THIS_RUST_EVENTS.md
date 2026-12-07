@@ -44,5 +44,5 @@ reanalysis starts through this tool. Code copyright/permission notice is retaine
 in `licenses/beat-this/LICENSE` and THIRD_PARTY_NOTICES.
 
 The subsequent bounded schema4 whole-piece chunk extension is documented in
-`BEAT_THIS_RUST_CHUNKS.md`. Its independent oracle result is pending; the receipt
-above remains the completed schema3 milestone.
+`BEAT_THIS_RUST_CHUNKS.md`. Its independent schema4 oracle47902319162 passed; the receipt
+above remains the earlier completed schema3 milestone.
