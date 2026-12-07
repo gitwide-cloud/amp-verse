@@ -75,6 +75,12 @@ explicitly retain the registered ID after verifying the audio content.
   file hashes, reports progress, accepts cancellation and rejects changed source
   evidence. Its original exact-source qualification passed 261 core tests (two
   ignored) and strict Clippy. It neither publishes nor enables runtime adoption.
+- Adoption preflight also rechecks exact preparation revisions, including the
+  original record for a moved song and the absence of a destination record. New
+  cues or edits after planning invalidate the plan without replacing anything.
+  Five planner tests and strict all-target core Clippy pass. The eventual
+  publisher must hold the shared metadata lock through final verification and
+  publication; preflight alone does not establish an atomic adoption transaction.
 
 Normal application scans do not yet invoke migration. Still open: worker/UI
 wiring and incremental hash evidence; atomic adoption/preparation

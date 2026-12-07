@@ -22,6 +22,53 @@ struct SourceEvidence {
     modified: std::time::SystemTime,
 }
 impl ScanPlan {
+    /// Recheck the audio evidence and every preparation revision before eventual
+    /// adoption. A cue edit made after planning must never be replaced by the
+    /// projected snapshot. This remains read-only and does not publish the plan.
+    /// The eventual publisher must hold the shared metadata publication lock
+    /// from this final check through adoption; checking now is not a lock.
+    pub fn verify_for_adoption(&self) -> Result<(), String> {
+        self.verify_sources()?;
+        let links: std::collections::BTreeMap<_, _> = self
+            .projection
+            .preparation_links
+            .iter()
+            .map(|link| (link.current_path.as_path(), link))
+            .collect();
+        for track in &self.projection.library.tracks {
+            let current = crate::music_sources::audio_path(&self.root, &track.path);
+            let (_, revision) = crate::preparation::load_with_revision(&current)?;
+            match links.get(track.path.as_path()) {
+                Some(link) if link.current_path == link.previous_path => {
+                    if revision.as_deref() != Some(link.revision.as_slice()) {
+                        return Err(format!(
+                            "Song preparation changed after identity planning: {}",
+                            track.path.display()
+                        ));
+                    }
+                }
+                Some(link) => {
+                    let previous =
+                        crate::music_sources::audio_path(&self.root, &link.previous_path);
+                    let (_, original) = crate::preparation::load_with_revision(&previous)?;
+                    if revision.is_some() || original.as_deref() != Some(link.revision.as_slice()) {
+                        return Err(format!(
+                            "Moved song preparation changed after identity planning: {}",
+                            track.path.display()
+                        ));
+                    }
+                }
+                None if revision.is_some() => {
+                    return Err(format!(
+                        "New preparation appeared after identity planning: {}",
+                        track.path.display()
+                    ));
+                }
+                None => (),
+            }
+        }
+        Ok(())
+    }
     /// Worker-only preflight, also required immediately before eventual adoption.
     /// Reject a changed/replaced source; never silently rehash or substitute it.
     pub fn verify_sources(&self) -> Result<(), String> {
@@ -121,13 +168,90 @@ pub fn prepare_scan(
         projection,
         sources,
     };
-    plan.verify_sources()?;
+    plan.verify_for_adoption()?;
     Ok(plan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_preparation(root: &Path, path: &str, cue: f64) -> Vec<u8> {
+        let target = crate::preparation::portable(&root.join(path));
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let bytes = serde_json::to_vec(&crate::Preparation {
+            cue_in: cue,
+            manual_override: true,
+            ..Default::default()
+        })
+        .unwrap();
+        std::fs::write(target, &bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn cue_edits_after_planning_invalidate_adoption_without_writes() {
+        for had_preparation in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            crate::storage::register(&root);
+            std::fs::write(root.join("a.wav"), b"audio").unwrap();
+            if had_preparation {
+                write_preparation(&root, "a.wav", 1.);
+            }
+            let plan = prepare_scan(&root, |_| Ok(())).unwrap();
+            plan.verify_for_adoption().unwrap();
+            let changed = write_preparation(&root, "a.wav", 7.);
+            assert!(
+                plan.verify_for_adoption()
+                    .unwrap_err()
+                    .contains("preparation")
+            );
+            assert_eq!(
+                std::fs::read(crate::preparation::portable(&root.join("a.wav"))).unwrap(),
+                changed
+            );
+            assert!(!root.join("ampdj/song-registry.json").exists());
+            assert_eq!(std::fs::read(root.join("a.wav")).unwrap(), b"audio");
+        }
+    }
+
+    #[test]
+    fn moved_cue_sources_and_new_destination_preparation_are_rechecked() {
+        for edit_previous in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            crate::storage::register(&root);
+            std::fs::write(root.join("old.wav"), b"audio").unwrap();
+            let registry = Registry::default()
+                .reconcile(&[Observation {
+                    path: "old.wav".into(),
+                    sha256: crate::preparation::fingerprint(&root.join("old.wav")).unwrap(),
+                }])
+                .unwrap();
+            super::super::publish(&root, &load(&root).unwrap(), &registry).unwrap();
+            write_preparation(&root, "old.wav", 1.);
+            std::fs::rename(root.join("old.wav"), root.join("new.wav")).unwrap();
+            let plan = prepare_scan(&root, |_| Ok(())).unwrap();
+            assert_eq!(plan.projection.library.tracks[0].preparation.cue_in, 1.);
+            let ledger = std::fs::read(root.join("ampdj/song-registry.json")).unwrap();
+            let changed_path = if edit_previous { "old.wav" } else { "new.wav" };
+            let changed = write_preparation(&root, changed_path, 9.);
+            assert!(
+                plan.verify_for_adoption()
+                    .unwrap_err()
+                    .contains("Moved song preparation changed")
+            );
+            assert_eq!(
+                std::fs::read(crate::preparation::portable(&root.join(changed_path))).unwrap(),
+                changed
+            );
+            assert_eq!(
+                std::fs::read(root.join("ampdj/song-registry.json")).unwrap(),
+                ledger
+            );
+        }
+    }
 
     #[test]
     fn real_scan_plans_hashes_and_ids_without_publishing_or_changing_audio() {
