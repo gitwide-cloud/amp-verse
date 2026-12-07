@@ -112,4 +112,3 @@ Physical phone/listening and ten real-music loudness transitions, strict main-se
 
 
 Source/builds remain on NAS. V:/AMPVerse/Source has independent dirty maintenance work: do not overwrite it. Follow docs/AMP_VERSE_IMPROVEMENT_QUEUE.md. Skip external listening/annotation waits and proceed with independent queue work, recording exact gaps. Local Windows Rust sometimes fails with process error193; that is a tool failure, not a test pass. RC35/RC36published assets remain immutable.
-
