@@ -152,4 +152,12 @@ Clippy; independent re-review found no concrete findings. Original real-codec La
 export and fresh platform qualification remain required. Evidence:
 `registered-routing-export-tests.log` and `registered-routing-export-clippy.log`.
 
-Normal registered-library scans must bypass the old path-keyed catalog cache and use the same ID reader as direct loads and edits. The scan regression deliberately keeps legacy cue0 and registered cue13 in the catalog, then requires cue13 plus the registered ID from the scan. Independent standards/spec reviews found no concrete findings; tests are queued behind the isolated original Lab export check. This corrects authority, not scan-performance qualification. Whole-file hashing and normal rescan/adoption scheduling still need qualification before enabling format3.
+Normal registered-library scans must bypass the old path-keyed catalog cache and use the same ID reader as direct loads and edits. The scan regression deliberately keeps legacy cue0 and registered cue13 in the catalog, then requires cue13 plus the registered ID from the scan. Independent standards/spec reviews found no concrete findings; all8routing tests and strict all-target Clippy passed after the isolated original Lab export check. This corrects authority, not scan-performance qualification. Whole-file hashing and normal rescan/adoption scheduling still need qualification before enabling format3.
+
+The original FFmpeg fixture
+`lab_audio::render_tests::exported_mp3_remains_a_clip_when_portable_metadata_cannot_be_written`
+passed locally at5d66636 (one test,727filtered). Receipt:
+`registered-routing-real-lab-export.log`. The isolated cache correction f9649c3
+passed all8routing tests; strict all-target Clippy passed. Receipt:
+`registered-scan-cache-tests.log`. Source-equivalent cache changes are folded into
+the PR74 branch; a fresh combined platform run is still required before merging.
