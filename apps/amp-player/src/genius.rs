@@ -8,6 +8,7 @@ pub(super) struct Panel {
     generation: u64,
     results: Vec<amp_core::genius::Match>,
     job: Option<Job>,
+    lookup: crate::song_lookup_ui::Panel,
 }
 struct Job {
     generation: u64,
@@ -15,6 +16,191 @@ struct Job {
     policy: amp_core::content_advisory::Policy,
     length: u8,
     receive: mpsc::Receiver<Vec<amp_core::genius::Match>>,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            seed: None,
+            policy: amp_core::content_advisory::Policy::AvoidExplicit,
+            length: 0,
+            generation: 0,
+            results: Vec::new(),
+            job: None,
+            lookup: Default::default(),
+        }
+    }
+}
+impl Panel {
+    pub(super) fn open_for(&mut self, path: &Path) {
+        self.seed = Some(path.to_owned());
+        self.results.clear();
+        self.open = true;
+    }
+}
+impl Player {
+    pub(super) fn genius_api_settings(&mut self, ui: &mut egui::Ui) {
+        self.genius.lookup.settings(ui);
+    }
+    pub(super) fn open_genius(&mut self) {
+        if let Some(track) = self
+            .selected
+            .and_then(|i| self.library.as_ref()?.tracks.get(i))
+        {
+            self.genius.open_for(&track.path);
+        } else {
+            self.status = "Select a library song, then choose Genius.".into();
+        }
+    }
+    pub(super) fn genius_ui(&mut self, ctx: &egui::Context) {
+        if !self.genius.open {
+            return;
+        }
+        let Some(library) = &self.library else {
+            self.genius.open = false;
+            return;
+        };
+        let position = self
+            .genius
+            .seed
+            .as_ref()
+            .and_then(|path| {
+                (0..6).find(|d| self.loaded_track(*d).is_some_and(|t| &t.path == path))
+            })
+            .and_then(|d| self.audio.as_ref().map(|a| a.source_position(d)));
+        let panel = &mut self.genius;
+        if let Some(job) = &panel.job {
+            match job.receive.try_recv() {
+                Ok(results) => {
+                    if job.generation == self.library_generation
+                        && Some(&job.seed) == panel.seed.as_ref()
+                        && job.policy == panel.policy
+                        && job.length == panel.length
+                    {
+                        panel.results = results;
+                    }
+                    panel.job = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    panel.job = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Window bodies do not run while collapsed. Invalidate before rendering.
+        if panel.generation != self.library_generation {
+            panel.results.clear();
+            panel.generation = self.library_generation;
+        }
+        let mut open = panel.open;
+        let mut preview = None;
+        let mut save = false;
+        let mut start_mix = false;
+        let mut stop_preview = false;
+        egui::Window::new("Genius · songs that fit together").id(egui::Id::unique("genius-window")).open(&mut open).default_size([620.,520.]).vscroll(true).show(ctx,|ui|{
+            ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
+            let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
+            let Some(seed)=seed else {ui.label("The selected song is no longer in this library. Select another song.");panel.results.clear();return;};
+            ui.strong(format!("Based on: {}",seed.title));
+            let query=crate::song_lookup::Query{identity:seed.preparation.source_sha256.clone().unwrap_or_else(||format!("{}:{}",self.root.display(),seed.path.display())),artist:track_columns::cell(seed,"artist"),title:track_columns::cell(seed,"title"),album:track_columns::cell(seed,"album"),duration:seed.preparation.analysis.as_ref().map(|a|a.duration)};
+            egui::CollapsingHeader::new("Song details & synced lyrics").show(ui,|ui|{let old=[("title",query.title.clone()),("primary_artist",query.artist.clone()),("album",query.album.clone()),("release_date",track_columns::cell(seed,"year"))].into_iter().map(|(k,v)|(k.into(),v)).collect();panel.lookup.show(ui,&query,position,&old);});
+            let mut changed=false;
+            ui.horizontal_wrapped(|ui|{for (i,label) in [(0,"25 songs"),(1,"50 songs"),(2,"1 hour")]{changed|=ui.selectable_value(&mut panel.length,i,label).changed();}});
+            ui.horizontal_wrapped(|ui|{for policy in amp_core::content_advisory::Policy::ALL{changed|=ui.selectable_value(&mut panel.policy,policy,policy.label()).changed();}});
+            if changed||panel.generation!=self.library_generation{panel.results.clear();}
+            if ui.add_enabled(panel.job.is_none(),egui::Button::new("Generate Genius list")).clicked(){
+                let tracks:Vec<_>=library.tracks.iter().map(amp_core::genius::snapshot).collect();let seed=amp_core::genius::snapshot(seed);let policy=panel.policy;let length=panel.length;
+                let(tx,rx)=mpsc::channel();panel.job=Some(Job{generation:self.library_generation,seed:seed.path.clone(),policy,length,receive:rx});let ctx=ctx.clone();
+                std::thread::spawn(move||{let mut results=amp_core::genius::recommend(&seed,&tracks,policy,if length==0{25}else{50});if length==2{let mut seconds=0.;results.retain(|m|{if let Some(duration)=tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.)&&seconds+duration<=3600.{seconds+=duration;true}else{false}});}let _=tx.send(results);ctx.request_repaint();});
+                panel.generation=self.library_generation;
+            }
+            if panel.job.is_some(){ui.spinner();ui.label("Finding songs that fit…");ctx.request_repaint_after(Duration::from_millis(100));}
+            ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
+            if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
+            egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
+                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}});}
+            });
+            save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
+            start_mix=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Start Auto DJ")).clicked();
+            stop_preview=ui.add_enabled(self.smart_preview.active(),egui::Button::new("Stop preview")).clicked();
+        });
+        panel.open = open;
+        let paths: Vec<_> = if save || start_mix {
+            panel
+                .results
+                .iter()
+                .filter_map(|m| library.tracks.get(m.index).map(|track| track.path.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(index) = preview {
+            self.preview_library_song(index);
+        }
+        if stop_preview {
+            self.smart_preview.stop();
+        }
+        if start_mix {
+            let result = (|| -> Result<(), String> {
+                let directory = theme::settings_path()
+                    .and_then(|p| p.parent().map(|p| p.join("genius-playlists")))
+                    .ok_or("Settings folder unavailable")?;
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_nanos();
+                let path = directory.join(format!("genius-{}-{stamp}.json", std::process::id()));
+                let list = Playlist {
+                    version: 1,
+                    name: "Genius".into(),
+                    tracks: paths.clone(),
+                    companion_available: false,
+                    sync: None,
+                };
+                list.save_in_library(&path, &self.root)
+                    .map_err(|e| e.to_string())?;
+                let id = performance::regular_playlist_id(&path);
+                self.dj_browser.upsert_playlist(path, list);
+                self.execute_control(control::Action::LoadPlaylist { playlist: id })?;
+                self.execute_control(control::Action::AutoDj { enabled: true })?;
+                self.smart_preview.stop();
+                self.workspace.pane = 2;
+                Ok(())
+            })();
+            self.status = result.map_or_else(
+                |e| e,
+                |_| "Genius list sent to DJ · Auto Mix enabled".into(),
+            );
+        }
+        if save
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("AMP playlist", &["json"])
+                .set_file_name("Genius.json")
+                .save_file()
+        {
+            if path.exists() {
+                self.status =
+                    "Choose a new playlist filename; the existing playlist was kept.".into();
+                return;
+            }
+            let list = Playlist {
+                version: 1,
+                name: "Genius".into(),
+                tracks: paths,
+                companion_available: false,
+                sync: None,
+            };
+            match list.save_in_library(&path, &self.root) {
+                Ok(()) => {
+                    self.dj_browser.upsert_playlist(path, list);
+                    self.status =
+                        "Genius playlist saved. Audio, cues and preparation were unchanged.".into();
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -93,136 +279,5 @@ mod tests {
             player.genius.results.is_empty(),
             "A completed Any job must not populate a changed Clean-only view"
         );
-    }
-}
-impl Default for Panel {
-    fn default() -> Self {
-        Self {
-            open: false,
-            seed: None,
-            policy: amp_core::content_advisory::Policy::AvoidExplicit,
-            length: 0,
-            generation: 0,
-            results: Vec::new(),
-            job: None,
-        }
-    }
-}
-impl Player {
-    pub(super) fn open_genius(&mut self) {
-        if let Some(track) = self
-            .selected
-            .and_then(|i| self.library.as_ref()?.tracks.get(i))
-        {
-            self.genius.seed = Some(track.path.clone());
-            self.genius.results.clear();
-            self.genius.open = true;
-        } else {
-            self.status = "Select a library song, then choose Genius.".into();
-        }
-    }
-    pub(super) fn genius_ui(&mut self, ctx: &egui::Context) {
-        if !self.genius.open {
-            return;
-        }
-        let Some(library) = &self.library else {
-            self.genius.open = false;
-            return;
-        };
-        let panel = &mut self.genius;
-        if let Some(job) = &panel.job {
-            match job.receive.try_recv() {
-                Ok(results) => {
-                    if job.generation == self.library_generation
-                        && Some(&job.seed) == panel.seed.as_ref()
-                        && job.policy == panel.policy
-                        && job.length == panel.length
-                    {
-                        panel.results = results;
-                    }
-                    panel.job = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    panel.job = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        // Window bodies do not run while collapsed. Invalidate before rendering.
-        if panel.generation != self.library_generation {
-            panel.results.clear();
-            panel.generation = self.library_generation;
-        }
-        let mut open = panel.open;
-        let mut preview = None;
-        let mut save = false;
-        let mut stop_preview = false;
-        egui::Window::new("Genius · songs that fit together").id(egui::Id::unique("genius-window")).open(&mut open).default_size([620.,520.]).show(ctx,|ui|{
-            ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
-            let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
-            let Some(seed)=seed else {ui.label("The selected song is no longer in this library. Select another song.");panel.results.clear();return;};
-            ui.strong(format!("Based on: {}",seed.title));
-            let mut changed=false;
-            ui.horizontal_wrapped(|ui|{for (i,label) in [(0,"25 songs"),(1,"50 songs"),(2,"1 hour")]{changed|=ui.selectable_value(&mut panel.length,i,label).changed();}});
-            ui.horizontal_wrapped(|ui|{for policy in amp_core::content_advisory::Policy::ALL{changed|=ui.selectable_value(&mut panel.policy,policy,policy.label()).changed();}});
-            if changed||panel.generation!=self.library_generation{panel.results.clear();}
-            if ui.add_enabled(panel.job.is_none(),egui::Button::new("Generate Genius list")).clicked(){
-                let tracks:Vec<_>=library.tracks.iter().map(amp_core::genius::snapshot).collect();let seed=amp_core::genius::snapshot(seed);let policy=panel.policy;let length=panel.length;
-                let(tx,rx)=mpsc::channel();panel.job=Some(Job{generation:self.library_generation,seed:seed.path.clone(),policy,length,receive:rx});let ctx=ctx.clone();
-                std::thread::spawn(move||{let mut results=amp_core::genius::recommend(&seed,&tracks,policy,if length==0{25}else{50});if length==2{let mut seconds=0.;results.retain(|m|{if let Some(duration)=tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.)&&seconds+duration<=3600.{seconds+=duration;true}else{false}});}let _=tx.send(results);ctx.request_repaint();});
-                panel.generation=self.library_generation;
-            }
-            if panel.job.is_some(){ui.spinner();ui.label("Finding songs that fit…");ctx.request_repaint_after(Duration::from_millis(100));}
-            ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
-            if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
-            egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
-                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}});}
-            });
-            save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
-            stop_preview=ui.add_enabled(self.smart_preview.active(),egui::Button::new("Stop preview")).clicked();
-        });
-        panel.open = open;
-        let paths: Vec<_> = if save {
-            panel
-                .results
-                .iter()
-                .filter_map(|m| library.tracks.get(m.index).map(|track| track.path.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if let Some(index) = preview {
-            self.preview_library_song(index);
-        }
-        if stop_preview {
-            self.smart_preview.stop();
-        }
-        if save
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("AMP playlist", &["json"])
-                .set_file_name("Genius.json")
-                .save_file()
-        {
-            if path.exists() {
-                self.status =
-                    "Choose a new playlist filename; the existing playlist was kept.".into();
-                return;
-            }
-            let list = Playlist {
-                version: 1,
-                name: "Genius".into(),
-                tracks: paths,
-                companion_available: false,
-                sync: None,
-            };
-            match list.save_in_library(&path, &self.root) {
-                Ok(()) => {
-                    self.dj_browser.upsert_playlist(path, list);
-                    self.status =
-                        "Genius playlist saved. Audio, cues and preparation were unchanged.".into();
-                }
-                Err(error) => self.status = error.to_string(),
-            }
-        }
     }
 }
