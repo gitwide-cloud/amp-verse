@@ -320,11 +320,12 @@ impl Player {
                 self.card_main_deck(ui, b, main, height)
             });
             if self.rack.six {
+                let right_maximum = (budget - banks[0]).max(148.);
                 window_layout::splitter(
                     ui,
                     "dj-deck-right-divider",
                     &mut banks[1],
-                    148. ..=(budget - banks[0]).max(148.),
+                    148. ..=right_maximum,
                     true,
                     -1.,
                     height,
