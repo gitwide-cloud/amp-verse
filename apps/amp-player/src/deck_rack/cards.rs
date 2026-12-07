@@ -795,6 +795,21 @@ impl Player {
             }
         });
         ui.ctx().data_mut(|data| data.insert_temp(mode_key, stems));
+        #[cfg(test)]
+        let fader_labels = if stems {
+            ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
+        } else {
+            ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"]
+        };
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            for label in fader_labels {
+                data.remove::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                    "visible-mixer-fader",
+                    label,
+                )));
+            }
+        });
         let knobs = ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().slider_width = (height - 78.).max(24.);
@@ -861,6 +876,19 @@ impl Player {
                     }
                 });
             });
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            for label in fader_labels {
+                if let Some((rect, clip)) = data.get_temp::<(egui::Rect, egui::Rect)>(
+                    egui::Id::unique(("visible-mixer-fader", label)),
+                ) {
+                    data.insert_temp(
+                        egui::Id::unique(("startup-deck-fader", d, label)),
+                        (rect, clip, ui.layer_id()),
+                    );
+                }
+            }
         });
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
@@ -1563,6 +1591,85 @@ mod tests {
                     drafts
                 );
             }
+        }
+    }
+    #[test]
+    fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
+        for (physical, scale) in [
+            (egui::vec2(1280., 720.), 1.5),
+            (egui::vec2(1920., 1080.), 1.),
+        ] {
+            let ctx = egui::Context::default();
+            crate::skin::configure(&ctx);
+            ctx.set_zoom_factor(scale);
+            let logical = physical / scale;
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, logical);
+            let root = tempfile::tempdir().unwrap();
+            let mut player = Player {
+                root: root.path().into(),
+                ..Default::default()
+            };
+            player.rack.six = true;
+            player.loaded_snapshot = std::array::from_fn(|deck| {
+                Some(amp_core::Track {
+                    path: format!("missing-startup-{deck}.wav").into(),
+                    title: "A long loaded song name for the initial mixer layout".into(),
+                    preparation: amp_core::Preparation {
+                        bpm: Some(128.),
+                        harmonic_key: Some("8A".into()),
+                        ..Default::default()
+                    },
+                })
+            });
+            ctx.data_mut(|data| {
+                for deck in 0usize..6 {
+                    data.insert_temp(egui::Id::unique(("card-inline-controls", deck)), 4u8);
+                    data.insert_temp(egui::Id::unique(("card-knob-mode-stems", deck)), false);
+                }
+            });
+            for frame in 0..6 {
+                ctx.data_mut(|data| {
+                    for deck in [0usize, 1] {
+                        for label in ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"] {
+                            data.remove::<(egui::Rect, egui::Rect, egui::LayerId)>(
+                                egui::Id::unique(("startup-deck-fader", deck, label)),
+                            );
+                        }
+                    }
+                });
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(frame as f64 / 30.),
+                        ..Default::default()
+                    },
+                    |ui| player.group_ui(ui, 2),
+                );
+                output.textures_delta.clear();
+            }
+            for deck in [0usize, 1] {
+                for label in ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"] {
+                    let (rect, clip, layer) = ctx
+                        .data(|data| {
+                            data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(
+                                egui::Id::unique(("startup-deck-fader", deck, label)),
+                            )
+                        })
+                        .expect("Every live deck must render fresh mixer bounds");
+                    let transform = ctx.layer_transform_to_global(layer).unwrap_or_default();
+                    let rect = transform * rect;
+                    let clip = transform * clip;
+                    assert!(
+                        clip.contains_rect(rect) && screen.contains_rect(rect),
+                        "Initial deck{deck} {label} hidden at {physical:?}/{scale}: {rect:?}, clip{clip:?}"
+                    );
+                    assert!(
+                        rect.height() * scale >= 24.,
+                        "Fader travel must remain usable"
+                    );
+                }
+            }
+            assert!(player.audio.is_none());
         }
     }
     #[test]
