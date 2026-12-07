@@ -1,21 +1,37 @@
 # AMP Verse — improvement task list
 
+**Current delivery (2026-12-07): RC37 is published through the normal updater.**
+Release/source/evidence: `CLAUDE_HANDOFF_CURRENT.md` → Current delivery.
+The initial DJ fader/divider fix, dynamic DJ/Lab controls, Android shared-output
+and bulk-content increments, notification lifetime fix and developer beat proofs
+shipped. Permanent-ID groundwork/planning is included; unfinished migration and
+Library rebuild work remain open. RC37 does not automatically reorganize music.
+Next test cut is RC38. Library staging merged after RC37's cut goes into RC38.
+
+**Continue:** PartA layout polish (full deck details/platter/lower cue-row
+visibility in short allocations), then Task6 whole-piece proof/runtime work.
+PR75 local22tests/strictClippy and exact-source9-case schema4 oracle passed.
+Real-song loudness listening, annotated beat/downbeat accuracy and production
+optional model packs remain open. PartB ownership and Task0's Task32 dependency
+below continue unchanged. Earlier RC35/RC36 status lines are baseline history.
+
+
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
 available space; no arbitrary maximum display sizes. Reflow or scroll when the
 window is small, retain usable controls. Every button needs hover help explaining
-its action, including the C/E/? content badge next to Dislike. Fix RC36's blank
-Deck faders and ineffective Library divider before the next test RC. PartB
+its action, including the C/E/? content badge next to Dislike. RC37 fixes initial blank
+Deck faders and the Library divider; continue compact-layout polishing. PartB
 remains owned by Library Codex; coordinate shared surfaces through its handoff.
 
 
 **Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
 
-Status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
+Baseline status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
 (grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
 Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
 review) is in Codex's own queue and is folded into Task 37 below.
 
-Delivery checkpoint (2026-12-07): RC36 is published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. Continue Task24's legacy Android shared-output/leveling gap first. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence in docs/CLAUDE_HANDOFF_CURRENT.md.
+Previous delivery checkpoint (2026-12-07): RC36 was published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. That legacy shared-output increment subsequently shipped in RC37; physical listening remains open. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence in docs/CLAUDE_HANDOFF_CURRENT.md.
 
 This file is the single work queue. Work top to bottom.
 
