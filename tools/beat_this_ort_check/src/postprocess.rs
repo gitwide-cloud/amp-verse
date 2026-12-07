@@ -10,17 +10,28 @@ pub(super) struct Events {
 const MAX_FRAMES: usize = 1500;
 const FPS: f64 = 50.;
 
-/// Full-valid, unbatched logits only; masks and chunk stitching are not supported.
+/// Full-valid, unbatched logits only; the caller performs any chunk stitching.
 pub(super) fn events(beats: &[f32], downbeats: &[f32]) -> Result<Events, &'static str> {
+    bounded_events(beats, downbeats, MAX_FRAMES)
+}
+/// Caller first joins all chunk logits. This is still a bounded developer proof.
+pub(super) fn whole_piece_events(beats: &[f32], downbeats: &[f32]) -> Result<Events, &'static str> {
+    bounded_events(beats, downbeats, super::chunking::MAX_PROOF_FRAMES)
+}
+fn bounded_events(
+    beats: &[f32],
+    downbeats: &[f32],
+    maximum: usize,
+) -> Result<Events, &'static str> {
     if beats.is_empty()
-        || beats.len() > MAX_FRAMES
+        || beats.len() > maximum
         || beats.len() != downbeats.len()
         || beats
             .iter()
             .chain(downbeats)
             .any(|value| !value.is_finite())
     {
-        return Err("Event heads must be equal, finite and contain1–1500frames");
+        return Err("Event heads must be equal, finite and within the proof frame bound");
     }
     let beats = peaks(beats);
     let mut downbeats = peaks(downbeats);
@@ -138,5 +149,29 @@ mod tests {
         assert!(events(&[1.], &[1., 2.]).is_err());
         assert!(events(&[f32::NAN], &[0.]).is_err());
         assert!(events(&[0.], &[f32::INFINITY]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod whole_piece_tests {
+    use super::*;
+    #[test]
+    fn pooling_and_downbeat_snap_cross_chunk_seam_once() {
+        let mut beats = vec![-1.; 2977];
+        let mut downbeats = beats.clone();
+        beats[1487] = 2.;
+        beats[1488] = 3.;
+        downbeats[1487] = 4.;
+        assert!(events(&beats, &downbeats).is_err());
+        let result = whole_piece_events(&beats, &downbeats).unwrap();
+        assert_eq!(result.beats, vec![1488. / 50.]);
+        assert_eq!(result.downbeats, result.beats);
+    }
+    #[test]
+    fn whole_piece_has_an_explicit_resource_bound() {
+        let valid = vec![0.; super::super::chunking::MAX_PROOF_FRAMES];
+        assert!(whole_piece_events(&valid, &valid).unwrap().beats.is_empty());
+        let invalid = vec![0.; valid.len() + 1];
+        assert!(whole_piece_events(&invalid, &invalid).is_err());
     }
 }

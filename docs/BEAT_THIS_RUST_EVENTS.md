@@ -42,3 +42,7 @@ confidence, and annotated real-song accuracy. Synthetic parity alone cannot prov
 bar1 or beat accuracy. Manual/reviewed grids and cues remain protected; no library
 reanalysis starts through this tool. Code copyright/permission notice is retained
 in `licenses/beat-this/LICENSE` and THIRD_PARTY_NOTICES.
+
+The subsequent bounded schema4 whole-piece chunk extension is documented in
+`BEAT_THIS_RUST_CHUNKS.md`. Its independent oracle result is pending; the receipt
+above remains the completed schema3 milestone.
