@@ -36,7 +36,13 @@ fn bind_legacy_origin(root: &Path, value: &mut Value) -> Result<(), String> {
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or("Saved library identity is missing")?;
-    value["_amp_sync"]["library_id"] = id.into();
+    let object = value.as_object_mut().ok_or("Expected a playlist object")?;
+    let sync = object
+        .entry("_amp_sync")
+        .or_insert_with(|| serde_json::json!({}));
+    sync.as_object_mut()
+        .ok_or("Invalid playlist revision record")?
+        .insert("library_id".into(), id.into());
     Ok(())
 }
 
@@ -373,6 +379,31 @@ mod tests {
                 .contains("another library")
         );
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn malformed_legacy_revision_is_an_error_not_a_panic() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        crate::coordination::library_id(root).unwrap();
+        std::fs::write(root.join("a.wav"), b"audio").unwrap();
+        let registry = Registry::default()
+            .reconcile(&[Observation {
+                path: "a.wav".into(),
+                sha256: "a".repeat(64),
+            }])
+            .unwrap();
+        publish(root, &load(root).unwrap(), &registry).unwrap();
+        let file = root.join("broken.json");
+        let bytes = br#"{"version":1,"name":"Broken","tracks":["a.wav"],"_amp_sync":false}"#;
+        std::fs::write(&file, bytes).unwrap();
+        assert!(
+            crate::Playlist::load(&file, root)
+                .unwrap_err()
+                .to_string()
+                .contains("Invalid playlist revision")
+        );
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
     }
 
     #[test]

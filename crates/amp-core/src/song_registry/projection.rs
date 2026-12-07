@@ -1,5 +1,5 @@
 //! Read-only scan projection. Moving audio must not discard the old preparation.
-use super::{ID_FIELD, Registry};
+use super::{ID_FIELD, Index, Registry, Song, legacy_id, registered_id};
 use crate::{Library, music_sources, preparation};
 use std::path::{Path, PathBuf};
 
@@ -15,11 +15,41 @@ pub struct Projection {
     pub preparation_links: Vec<PreparationLink>,
 }
 
+fn verify_preparation_owner(
+    index: &Index<'_>,
+    prepared: &crate::Preparation,
+    song_id: &str,
+    song: &Song,
+    path: &str,
+) -> Result<(), String> {
+    if prepared
+        .source_sha256
+        .as_ref()
+        .is_some_and(|hash| hash != &song.sha256)
+    {
+        return Err(format!(
+            "Preparation source differs from scanned song: {path}"
+        ));
+    }
+    if let Some(saved_id) = registered_id(prepared) {
+        if index.canonical_id(saved_id) != Some(song_id) {
+            return Err(format!("Preparation belongs to another song: {path}"));
+        }
+    } else if prepared.source_sha256.is_none()
+        && index.canonical_id(&legacy_id(path)) != Some(song_id)
+    {
+        // Unanalyzed manual cues may have no hash. The initial path-ID alias
+        // attributes those old records; a replacement cannot inherit them.
+        return Err(format!("Preparation identity needs review: {path}"));
+    }
+    Ok(())
+}
+
 /// `verified` must be the reconciliation of this complete scan's verified hashes.
 /// Reads old records only; it does not publish, save preparation or modify audio.
 /// A later migration publisher must recheck every returned preparation revision.
 pub fn project(root: &Path, verified: &Registry, scanned: &Library) -> Result<Projection, String> {
-    verified.validate()?;
+    let index = verified.index()?;
     let bindings: std::collections::BTreeMap<_, _> = verified
         .songs
         .iter()
@@ -43,15 +73,7 @@ pub fn project(root: &Path, verified: &Registry, scanned: &Library) -> Result<Pr
         let audio = music_sources::audio_path(root, &track.path);
         let (current_preparation, current) = preparation::load_with_revision(&audio)?;
         if let Some(revision) = current {
-            if current_preparation
-                .source_sha256
-                .as_ref()
-                .is_some_and(|hash| hash != &song.sha256)
-            {
-                return Err(format!(
-                    "Preparation source differs from scanned song: {relative}"
-                ));
-            }
+            verify_preparation_owner(&index, &current_preparation, id, song, &relative)?;
             track.preparation = current_preparation;
             preparation_links.push(PreparationLink {
                 current_path: track.path.clone(),
@@ -66,13 +88,7 @@ pub fn project(root: &Path, verified: &Registry, scanned: &Library) -> Result<Pr
                 let Some(revision) = revision else {
                     continue;
                 };
-                if previous
-                    .source_sha256
-                    .as_ref()
-                    .is_some_and(|hash| hash != &song.sha256)
-                {
-                    return Err(format!("Preparation source differs from moved song: {old}"));
-                }
+                verify_preparation_owner(&index, &previous, id, song, old)?;
                 if found
                     .as_ref()
                     .is_some_and(|(_, _, existing)| existing != &revision)
@@ -120,6 +136,84 @@ mod tests {
         Folder, Preparation, Track, show,
         song_registry::{Observation, legacy_id},
     };
+
+    #[test]
+    fn replacement_cannot_inherit_unhashed_manual_cues_or_another_saved_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        crate::storage::register(&root);
+        std::fs::create_dir_all(root.join("ampdj/tracks")).unwrap();
+        let audio = root.join("same.wav");
+        std::fs::write(&audio, b"original song").unwrap();
+        let first = Registry::default()
+            .reconcile(&[Observation {
+                path: "same.wav".into(),
+                sha256: preparation::fingerprint(&audio).unwrap(),
+            }])
+            .unwrap();
+        let mut cues = Preparation {
+            cue_in: 3.,
+            manual_override: true,
+            ..Default::default()
+        };
+        let record = preparation::portable(&audio);
+        let bytes = serde_json::to_vec(&cues).unwrap();
+        std::fs::write(&record, &bytes).unwrap();
+        let original = crate::scan(&root).unwrap();
+        assert_eq!(
+            project(&root, &first, &original).unwrap().library.tracks[0]
+                .preparation
+                .cue_in,
+            3.
+        );
+        std::fs::write(&audio, b"replacement song").unwrap();
+        let hash = preparation::fingerprint(&audio).unwrap();
+        let replacement = first
+            .reconcile(&[Observation {
+                path: "same.wav".into(),
+                sha256: hash.clone(),
+            }])
+            .unwrap();
+        let scanned = crate::scan(&root).unwrap();
+        assert!(
+            project(&root, &replacement, &scanned)
+                .err()
+                .unwrap()
+                .contains("identity needs review")
+        );
+        assert_eq!(std::fs::read(&record).unwrap(), bytes);
+        cues.source_sha256 = Some(hash);
+        cues.extensions
+            .insert(ID_FIELD.into(), serde_json::json!(legacy_id("same.wav")));
+        let foreign = serde_json::to_vec(&cues).unwrap();
+        std::fs::write(&record, &foreign).unwrap();
+        assert!(
+            project(&root, &replacement, &scanned)
+                .err()
+                .unwrap()
+                .contains("another song")
+        );
+        assert_eq!(std::fs::read(&record).unwrap(), foreign);
+        // An explicit reviewed attribution to B is accepted; projection itself
+        // never makes that attribution or rewrites the record.
+        cues.extensions.insert(
+            ID_FIELD.into(),
+            serde_json::json!(replacement.id_at("same.wav").unwrap()),
+        );
+        let reviewed = serde_json::to_vec(&cues).unwrap();
+        std::fs::write(&record, &reviewed).unwrap();
+        assert_eq!(
+            project(&root, &replacement, &scanned)
+                .unwrap()
+                .library
+                .tracks[0]
+                .preparation
+                .cue_in,
+            3.
+        );
+        assert_eq!(std::fs::read(&record).unwrap(), reviewed);
+        assert_eq!(std::fs::read(&audio).unwrap(), b"replacement song");
+    }
 
     #[test]
     fn twenty_moved_songs_keep_manual_preparation_and_ids_without_writes() {

@@ -87,6 +87,12 @@ explicitly retain the registered ID after verifying the audio content.
   source-SHA256 scheme. Latest local qualification: 269 core tests passed, two
   existing tests ignored; strict all-target core Clippy passed. No normal scan
   or household library has been switched to this migration path.
+- Preparation projection checks a saved registered ID as well as source hashes.
+  Unhashed manual preparation is attributed through its original path-ID alias;
+  a replacement at that path needs review rather than inheriting those cues.
+  Existing ownership, move and planner tests pass; the ownership increment passed
+  270 core tests and strict Clippy. The subsequent malformed-revision guard awaits
+  exact-source CI after Windows refused to launch rustc (error 193).
 
 Normal application scans do not yet invoke migration. Still open: worker/UI
 wiring and incremental hash evidence; atomic adoption/preparation
@@ -94,3 +100,7 @@ location lookup; remaining smart/runtime reference consumers; consolidation;
 server/Android/offline synchronization; full application acceptance. The existing
 analysis `audio_sha256` is decoded-audio evidence; `source_sha256` is whole-file
 evidence. They must not be compared as the same hash scheme.
+
+Before enabling adoption, also qualify path-casing aliases on Windows/SMB and
+explicit identity retention through tag-only rewrites. A plain path alias or
+unchanged file size is not sufficient evidence for those cases.
