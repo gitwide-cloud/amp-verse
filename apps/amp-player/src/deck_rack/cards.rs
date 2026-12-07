@@ -1123,6 +1123,7 @@ impl Player {
                         ui.set_width(width - 24.);
                         ui.set_min_height(height - 24.);
                         ui.spacing_mut().item_spacing.y = 3.;
+                        let card_top = ui.min_rect().top();
                         let compact_card = width < 1000.;
                         let short_controls = height < 280.;
                         let inline_page = ui
@@ -1241,6 +1242,7 @@ impl Player {
                             // the next frame without briefly drawing new controls over the platter.
                             let rendered_page = if height < 480. { inline_page } else { page };
                             {
+                                let controls_top = ui.cursor().top();
                                 egui::ScrollArea::vertical()
                                     .id_salt(("deck-inline-controls", d))
                                     .max_height(
@@ -1250,7 +1252,17 @@ impl Player {
                                     .show(ui, |ui| {
                                         let controls_height = (available - tools_height - 8.).max(80.);
                                         if rendered_page == 4 {
-                                            self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7).min(controls_height));
+                                            let strip = ui.scope(|ui| {
+                                                self.card_fader_strip(ui, d, true, (controls_height - 116.).max(controls_height * 0.7).min(controls_height));
+                                            });
+                                            if mixer_first {
+                                                // Measure real rows, including labels and reset, rather
+                                                // than estimating from requested slider dimensions.
+                                                let required = controls_top - card_top + strip.response.rect.height() + 12.;
+                                                ui.ctx().data_mut(|data| data.insert_temp(
+                                                    egui::Id::unique(("compact-mixer-required-height", d)), required,
+                                                ));
+                                            }
                                             self.card_pad_bank(ui, d, false);
                                         } else if rendered_page == 0 || rendered_page == 1 {
                                             self.card_fader_strip(ui, d, true, controls_height);

@@ -446,10 +446,19 @@ impl Player {
         // the saved divider preference intact when a smaller window constrains it.
         let workspace_height = ui.available_height().min(ui.clip_rect().height());
         let footer_height = if self.rack.six { 64. } else { 52. };
-        let minimum_library = 48.;
-        let mixer_minimum = (ui.spacing().interact_size.y * 3. + 112.)
-            .min((workspace_height - footer_height - minimum_library).max(80.));
-        let max_library = (workspace_height - footer_height - mixer_minimum).max(minimum_library);
+        let measured_mixer = self
+            .rack
+            .live
+            .into_iter()
+            .filter_map(|deck| {
+                ui.ctx().data(|data| {
+                    data.get_temp::<f32>(egui::Id::unique(("compact-mixer-required-height", deck)))
+                })
+            })
+            .fold(0f32, f32::max);
+        let mixer_minimum = measured_mixer.max(ui.spacing().interact_size.y * 3. + 112.);
+        let max_library = (workspace_height - footer_height - mixer_minimum).max(0.);
+        let minimum_library = max_library.min(48.);
         let mut library_height = ui
             .ctx()
             .data_mut(|d| d.get_persisted::<f32>(library_id))
