@@ -140,7 +140,12 @@ def experiment(source, checkpoint, output):
             path = output / f"{name}.{kind}.f32"
             path.write_bytes(array.astype("<f4").tobytes(order="C"))
             files[kind] = {"file": path.name, "sha256": fingerprint(path)}
-        rust_case = {"name": name, "frames": int(mel.shape[1]), "files": files}
+        for kind, events in zip(("beat_events", "downbeat_events"), reference_events):
+            path = output / f"{name}.{kind}.f64"
+            path.write_bytes(events[0].astype("<f8").tobytes(order="C"))
+            files[kind] = {"file": path.name, "sha256": fingerprint(path)}
+        rust_case = {"name": name, "frames": int(mel.shape[1]), "files": files,
+                     "event_counts": event_counts}
         if name == "synthetic-audio-upstream-frontend":
             wave_path = output / "generated-audio.pcm.f32"
             wave_path.write_bytes(signal.numpy().astype("<f4").tobytes(order="C"))
@@ -151,13 +156,44 @@ def experiment(source, checkpoint, output):
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
                       "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 2, "model_sha256": fingerprint(model_path),
-        "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases}, indent=2) + "\n", encoding="utf-8")
+    event_cases = []
+    specifications = [
+        ("strict-zero", 8, [], []),
+        ("single-frame", 1, [(0, 1.)], [(0, 1.)]),
+        ("edge-pool", 20, [(0, 1.), (3, 2.), (19, 3.)], []),
+        ("plateau", 10, [(i, 1.) for i in range(4)], []),
+        ("nearest-tie", 8, [(0, 1.), (2, 1.)], [(1, 1.)]),
+        ("duplicate-snap", 20, [(10, 1.)], [(4, 1.), (15, 1.)]),
+        ("no-beats", 20, [], [(4, 1.), (15, 1.)]),
+        ("far-snap", 64, [(0, 1.)], [(63, 1.)]),
+    ]
+    for name, frames, beat_peaks, downbeat_peaks in specifications:
+        heads = [torch.full((1, frames), -1., dtype=torch.float32) for _ in range(2)]
+        if name == "strict-zero":
+            heads = [torch.zeros((1, frames), dtype=torch.float32) for _ in range(2)]
+        for head, peaks in zip(heads, (beat_peaks, downbeat_peaks)):
+            for index, value in peaks:
+                head[0, index] = value
+        expected_events = post(*heads)
+        files = {}
+        for kind, values, dtype in [("beat", heads[0].numpy(), "<f4"),
+                                    ("downbeat", heads[1].numpy(), "<f4"),
+                                    ("beat_events", expected_events[0][0], "<f8"),
+                                    ("downbeat_events", expected_events[1][0], "<f8")]:
+            path = output / f"event-{name}.{kind}.bin"
+            path.write_bytes(values.astype(dtype).tobytes(order="C"))
+            files[kind] = {"file": path.name, "sha256": fingerprint(path)}
+        event_cases.append({"name": name, "frames": frames, "files": files,
+                            "event_counts": [len(values[0]) for values in expected_events]})
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 3, "model_sha256": fingerprint(model_path),
+        "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
+        "event_cases": event_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
+            "adversarial_event_oracles": len(event_cases),
             "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
             "export_and_comparison_seconds": time.monotonic() - started,
             "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,

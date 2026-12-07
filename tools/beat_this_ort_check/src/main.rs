@@ -4,6 +4,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, time::Instant};
 mod frontend;
+mod postprocess;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CHECKPOINT: &str = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331";
@@ -18,6 +19,7 @@ struct Case {
     name: String,
     frames: usize,
     files: BTreeMap<String, FixtureFile>,
+    event_counts: [usize; 2],
     #[serde(default)]
     waveform: Option<Waveform>,
 }
@@ -34,6 +36,7 @@ struct Fixtures {
     model_sha256: String,
     checkpoint_sha256: String,
     cases: Vec<Case>,
+    event_cases: Vec<Case>,
 }
 
 fn fingerprint(path: &Path) -> Result<String> {
@@ -50,7 +53,7 @@ fn fingerprint(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
+fn fixture_bytes(root: &Path, file: &FixtureFile, bytes_expected: usize) -> Result<Vec<u8>> {
     let name = Path::new(&file.file);
     if name.components().count() != 1
         || !matches!(
@@ -61,17 +64,29 @@ fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
         return Err("Fixture must name a local generated file".into());
     }
     let path = root.join(name);
-    let bytes_expected = count.checked_mul(4).ok_or("Fixture size overflow")?;
-    if fs::metadata(&path)?.len() != bytes_expected as u64 || fingerprint(&path)? != file.sha256 {
-        return Err("Generated fixture size or hash changed".into());
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() != bytes_expected as u64
+    {
+        return Err("Generated fixture type or size changed".into());
     }
     let mut bytes = Vec::new();
     fs::File::open(&path)?
         .take(bytes_expected as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() != bytes_expected {
+    if bytes.len() != bytes_expected || format!("{:x}", Sha256::digest(&bytes)) != file.sha256 {
         return Err("Generated fixture changed while reading".into());
     }
+    Ok(bytes)
+}
+
+fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
+    let bytes = fixture_bytes(
+        root,
+        file,
+        count.checked_mul(4).ok_or("Fixture size overflow")?,
+    )?;
     let values: Vec<_> = bytes
         .as_chunks::<4>()
         .0
@@ -82,6 +97,72 @@ fn floats(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f32>> {
         return Err("Generated fixture contains non-finite samples".into());
     }
     Ok(values)
+}
+
+fn event_times(root: &Path, file: &FixtureFile, count: usize) -> Result<Vec<f64>> {
+    let bytes = fixture_bytes(
+        root,
+        file,
+        count.checked_mul(8).ok_or("Event fixture size overflow")?,
+    )?;
+    let values: Vec<_> = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect();
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err("Event fixture contains non-finite times".into());
+    }
+    Ok(values)
+}
+
+struct EventComparison {
+    counts: [usize; 2],
+    errors_ms: [f64; 2],
+}
+fn verify_events(
+    root: &Path,
+    case: &Case,
+    beat: &[f32],
+    downbeat: &[f32],
+) -> Result<EventComparison> {
+    if case.event_counts.iter().any(|&count| count > case.frames) {
+        return Err("Event count exceeds frame bound".into());
+    }
+    let decoded = postprocess::events(beat, downbeat)?;
+    let mut errors_ms = [0.; 2];
+    let counts = [decoded.beats.len(), decoded.downbeats.len()];
+    for (index, (head, actual)) in [
+        ("beat_events", &decoded.beats),
+        ("downbeat_events", &decoded.downbeats),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let expected = event_times(
+            root,
+            case.files.get(head).ok_or("Event fixture missing")?,
+            case.event_counts[index],
+        )?;
+        if actual.len() != expected.len() {
+            return Err(format!("{} {head}: event counts differ", case.name).into());
+        }
+        let error = actual
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f64, f64::max);
+        if error > 0.01 {
+            return Err(format!(
+                "{} {head}: event timing differs by more than10ms",
+                case.name
+            )
+            .into());
+        }
+        errors_ms[index] = error * 1000.;
+    }
+    Ok(EventComparison { counts, errors_ms })
 }
 
 fn run() -> Result<serde_json::Value> {
@@ -96,9 +177,10 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 2
+    if fixtures.version != 3
         || fixtures.checkpoint_sha256 != CHECKPOINT
         || fixtures.cases.len() != 5
+        || fixtures.event_cases.len() != 8
         || fingerprint(model)? != fixtures.model_sha256
     {
         return Err("Wrong model or experiment fixture identity".into());
@@ -115,7 +197,9 @@ fn run() -> Result<serde_json::Value> {
     let mut results = Vec::new();
     let mut frontend_cases = 0;
     for case in fixtures.cases {
-        if !(1..=1500).contains(&case.frames) {
+        if !(1..=1500).contains(&case.frames)
+            || case.event_counts.iter().any(|&count| count > case.frames)
+        {
             return Err("Experiment frame count exceeds bounds".into());
         }
         let reference_input = floats(
@@ -124,7 +208,7 @@ fn run() -> Result<serde_json::Value> {
             case.frames * 128,
         )?;
         let mut frontend_error = None;
-        let input = if let Some(waveform) = case.waveform {
+        let input = if let Some(ref waveform) = case.waveform {
             frontend_cases += 1;
             if waveform.sample_rate != 22050 || waveform.samples > frontend::MAX_SAMPLES {
                 return Err("Generated waveform exceeds frontend bounds".into());
@@ -176,20 +260,50 @@ fn run() -> Result<serde_json::Value> {
             }
             errors.push(max_error);
         }
+        let (_, beat) = outputs
+            .get("beat")
+            .ok_or("Beat head missing")?
+            .try_extract_tensor::<f32>()?;
+        let (_, downbeat) = outputs
+            .get("downbeat")
+            .ok_or("Downbeat head missing")?
+            .try_extract_tensor::<f32>()?;
+        let events = verify_events(root, &case, beat, downbeat)?;
         results.push(
             json!({"name":case.name,"frames":case.frames,"max_abs_logit_error":errors,
             "rust_frontend_max_abs_error":frontend_error,
+            "event_counts":events.counts,"max_event_time_error_ms":events.errors_ms,
             "inference_and_comparison_seconds":started.elapsed().as_secs_f64()}),
         );
     }
     if frontend_cases != 1 {
         return Err("Exactly one generated-audio frontend fixture is required".into());
     }
+    let mut event_results = Vec::new();
+    for case in fixtures.event_cases {
+        if !(1..=64).contains(&case.frames) || case.waveform.is_some() {
+            return Err("Adversarial event fixture exceeds bounds".into());
+        }
+        let beat = floats(
+            root,
+            case.files.get("beat").ok_or("Beat fixture missing")?,
+            case.frames,
+        )?;
+        let downbeat = floats(
+            root,
+            case.files
+                .get("downbeat")
+                .ok_or("Downbeat fixture missing")?,
+            case.frames,
+        )?;
+        let events = verify_events(root, &case, &beat, &downbeat)?;
+        event_results.push(json!({"name":case.name,"event_counts":events.counts,"max_event_time_error_ms":events.errors_ms}));
+    }
     Ok(
-        json!({"status":"passed","scope":"Rust frontend and ORT synthetic logit parity only",
+        json!({"status":"passed","scope":"Rust frontend, ORT logits and minimal event synthetic parity only",
         "frontend_cases":frontend_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
-        "provider":"CPU","open":["Rust frontend and postprocessor","real audio/chunk parity","annotated accuracy","production integration"]}),
+        "event_oracles":event_results,"provider":"CPU","open":["production decode/resample and chunk stitching","real audio/chunk parity","annotated accuracy","production integration"]}),
     )
 }
 
