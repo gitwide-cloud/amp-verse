@@ -7,6 +7,10 @@ on:
       - 'tools/beat_this_resample_oracles.py'
       - 'tools/beat_this_native_probe.py'
       - 'tools/beat_this_ort_check/**'
+      - 'tools/beat_this_worker/**'
+      - 'tools/beat_this_worker_oracles.py'
+      - 'tools/verify_beat_worker.py'
+      - 'tools/test_verify_beat_worker.py'
       - '.github/workflows/beat-this-export.yml'
 permissions:
   contents: read
@@ -72,6 +76,17 @@ jobs:
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
           resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['system_path'])")
           cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg "$resampler" > test-output/beat-this/rust-report.json
+      - name: Check the isolated local-pack beat worker
+        run: |
+          python -m unittest discover -s tools -p test_verify_beat_worker.py
+          cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
+          cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
+          cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
+      - name: Verify real worker identity and event parity without library writes
+        run: |
+          runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
+          package=$(python -c "import pathlib,onnxruntime; print(pathlib.Path(onnxruntime.__file__).parent)")
+          python tools/verify_beat_worker.py --worker tools/beat_this_worker/target/release/amp-beat-worker --model test-output/beat-this/parity/beat-this-final0-experiment.onnx --runtime "$runtime" --fixtures test-output/beat-this/parity/worker-fixtures.json --output test-output/beat-this/worker-integration --notice upstream-beat-this/LICENSE --notice "$package/LICENSE" --notice "$package/ThirdPartyNotices.txt"
       - name: Save evidence only, never a distributable model
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,4 +96,6 @@ jobs:
             test-output/beat-this/parity/report.json
             test-output/beat-this/environment.txt
             test-output/beat-this/rust-report.json
+            test-output/beat-this/worker-integration/worker-report.json
+            test-output/beat-this/parity/worker-fixtures.json
           if-no-files-found: warn
