@@ -65,6 +65,7 @@ public final class OwnedAudioOutputTest {
     short[] source = new short[960];
     for (int i = 0; i < source.length; i++) source[i] = (short) (i + 1);
     voice.write(source, 0, 480, voice.generation());
+    voice.end(); // This finite fixture has no additional preview samples to decode.
     voice.play();
     try {
       output.prepare();

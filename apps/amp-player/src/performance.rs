@@ -900,7 +900,9 @@ impl Player {
         if self.cancel_changed_regular_queue() {
             return Err(self.status.clone());
         }
-        if let Some((deck, _)) = self.run.preloaded {
+        if let Some((deck, _)) = self.run.preloaded
+            && self.admit_staged_content(deck)
+        {
             if self
                 .loaded_track(deck)
                 .is_some_and(|track| self.auto_loaded_conflict_except(track, Some(deck)))
@@ -1395,6 +1397,14 @@ impl Player {
             return self.output_admission.local_allowed();
         }
         match action {
+            Action::MarkContent {
+                deck,
+                value,
+                expected,
+            } => {
+                let deck = self.requested_deck(deck, false);
+                self.mark_remote_content(deck, &expected, value)?;
+            }
             Action::FlagLastTransition { reason } => self.reports.flag_last(reason)?,
             Action::SaveMusicScene { name } => self.save_music_scene(&name)?,
             Action::RecallMusicScene { scene, execution } => {
@@ -2383,6 +2393,15 @@ impl Player {
         }
         self.commit_regular_audible_start();
         self.commit_smart_audible();
+        if (self.run.auto || self.run.pending.is_some() || self.run.transition.is_some())
+            && let Some((deck, _)) = self
+                .run
+                .preloaded
+                .or(self.run.pending.map(|(deck, _)| (deck, 0)))
+            && !self.admit_staged_content(deck)
+        {
+            return;
+        }
         if self.run.auto
             && self.run.has_regular_playlist()
             && self.run.preloaded.is_none()
@@ -3148,7 +3167,7 @@ impl Player {
         let tracks:Vec<_>=(0..6).map(|d|{
             let engine_loaded=a.is_some_and(|a|a.load_current(d)&&a.loaded(d));let t=self.loaded_track(d);
             let playing=engine_loaded&&a.is_some_and(|a|a.playing(d));
-            json!({"transition_decision": self.run.transition_trace.as_ref(),"deck":crate::deck_rack::NAMES[d],"key_lock":a.is_some_and(|a|a.controls.key_lock[d].load(Relaxed)),"key_lock_available":a.is_some_and(|a|a.controls.key_lock_available[d].load(Relaxed)),"stem_levels":std::array::from_fn::<_,3,_>(|i|a.map_or(1.,|a|f32::from_bits(a.controls.stem_level[d][i].load(Relaxed)))),"stems_ready":a.is_some_and(|a|a.controls.stems_loaded[d].load(Relaxed)),"sync":a.is_some_and(|a|a.controls.synced[d].load(Relaxed)),"looping":a.is_some_and(|a|a.controls.looping[d].load(Relaxed)),"gain":a.map_or(0.,|a|a.channel_level(d)),"underruns":a.map_or(0,|a|a.controls.underruns[d].load(Relaxed)),"loaded":engine_loaded,"ready":engine_loaded&&a.is_some_and(|a|a.controls.ready[d].load(Relaxed)),"playing":playing,"state":if playing{"playing"}else if engine_loaded{"paused"}else{"stopped"},"song_id":if engine_loaded{t.map(show::song_id)}else{None},"title":if engine_loaded{t.map(|t|t.title.as_str())}else{None},"artist":if engine_loaded{t.and_then(|t|t.preparation.extensions.get("artist")).cloned()}else{None},"position":if engine_loaded{a.map(|a|a.source_position(d))}else{None},"remaining":if engine_loaded{a.and_then(|a|a.remaining(d)).or_else(||t.and_then(|t|t.preparation.extensions.get("duration_seconds")).and_then(|v|v.as_f64()).map(|duration|(duration-a.map_or(0.,|a|a.source_position(d))).max(0.) as f32))}else{None}})
+            json!({"transition_decision": self.run.transition_trace.as_ref(),"deck":crate::deck_rack::NAMES[d],"content_advisory":if engine_loaded {t.map(|t|amp_core::content_advisory::classification(&t.preparation))}else{None},"advisory_token":if engine_loaded {self.advisory_token(d)}else{None},"key_lock":a.is_some_and(|a|a.controls.key_lock[d].load(Relaxed)),"key_lock_available":a.is_some_and(|a|a.controls.key_lock_available[d].load(Relaxed)),"stem_levels":std::array::from_fn::<_,3,_>(|i|a.map_or(1.,|a|f32::from_bits(a.controls.stem_level[d][i].load(Relaxed)))),"stems_ready":a.is_some_and(|a|a.controls.stems_loaded[d].load(Relaxed)),"sync":a.is_some_and(|a|a.controls.synced[d].load(Relaxed)),"looping":a.is_some_and(|a|a.controls.looping[d].load(Relaxed)),"gain":a.map_or(0.,|a|a.channel_level(d)),"underruns":a.map_or(0,|a|a.controls.underruns[d].load(Relaxed)),"loaded":engine_loaded,"ready":engine_loaded&&a.is_some_and(|a|a.controls.ready[d].load(Relaxed)),"playing":playing,"state":if playing{"playing"}else if engine_loaded{"paused"}else{"stopped"},"song_id":if engine_loaded{t.map(show::song_id)}else{None},"title":if engine_loaded{t.map(|t|t.title.as_str())}else{None},"artist":if engine_loaded{t.and_then(|t|t.preparation.extensions.get("artist")).cloned()}else{None},"position":if engine_loaded{a.map(|a|a.source_position(d))}else{None},"remaining":if engine_loaded{a.and_then(|a|a.remaining(d)).or_else(||t.and_then(|t|t.preparation.extensions.get("duration_seconds")).and_then(|v|v.as_f64()).map(|duration|(duration-a.map_or(0.,|a|a.source_position(d))).max(0.) as f32))}else{None}})
         }).collect();
         let fading = a.is_some_and(|a| a.fading() || a.controls.level_fading.load(Relaxed));
         json!({"version":1,"amp":{"playback_owner":self.playback_owner,"preparation_paused":crate::preparation_speed::paused(),"preparation_throttled":crate::preparation_speed::throttled(),"preparation_playback_policy":crate::preparation_speed::policy().label(),"preparation_speed":crate::preparation_speed::mode().label(),"connected":true,"status":self.status,"mix_report":self.reports.snapshot(),"playback_state":tracks[active]["state"],"recognition_context":self.run.recognition_context,"current_song":tracks[active]["title"],"current_artist":tracks[active]["artist"],"current_cue":if tracks[active]["loaded"]==true{self.loaded_track(active).and_then(|t|a.and_then(|a|t.preparation.manual_cues.iter().chain(&t.preparation.cues).find(|c|(c.seconds-(a.source_position(active)-a.position(active))).abs()<0.001).map(|c|c.id.clone())))}else{None},"active_deck":if active.is_multiple_of(2){"A"}else{"B"},"next_song":self.run.preloaded.and_then(|(_,i)|self.library.as_ref()?.tracks.get(i)).map(|t|t.title.clone()),"remaining_time":tracks[active]["remaining"],"playlist":self.run.playlist,"mix_style":self.run.style,"target_energy":self.run.progression.as_ref().map(|p|p.target).or(self.run.planned_progression.as_ref().map(|p|p.target)).or(self.run.target),"current_energy":self.current_energy(),"progression_remaining":self.run.progression.as_ref().map_or(0,|p|p.remaining()),"auto_dj_enabled":self.run.auto,"auto_dj_paused":self.run.paused,"auto_crossfade_enabled":self.run.crossfade,"fade_state":if fading{"running"}else{"idle"},"fade_progress":a.map_or(0.,|a|f32::from_bits(a.controls.fade_progress.load(Relaxed))),"position":tracks[active]["position"],"crossfader":a.map_or(0.5,|a|a.fader()),"master_level":a.map_or(self.volume as f32/100.,|a|a.master_level()),"shuffle":self.shuffle,"repeat":self.repeat_one,"manual_dj_locked":false},"samplers":[self.sampler.snapshot(a),self.right_sampler.snapshot(self.right_sample_audio.as_ref())],"google_cast":self.cast.get().map(|c|c.google.snapshot()).unwrap_or_else(||crate::google_cast::Output::default().snapshot()),"live_broadcast":self.live_mix.as_ref().map(|b|json!({"running":b.running(),"source":if b.player_only{"player"}else{"dj"},"levels":b.levels(),"status":b.status.lock().ok().map(|s|s.clone())})),"deck_layers":tracks,"selected_decks":self.rack.live.map(|d|crate::deck_rack::NAMES[d]),"crossfade_pair":self.pair().map(|d|crate::deck_rack::NAMES[d]),"clock":{"bpm":a.map_or(120.,|a|f32::from_bits(a.controls.master_bpm.load(Relaxed))),"quantization":a.map_or(4,|a|a.controls.quantization.load(Relaxed)),"sample_frames":a.map_or(0,|a|a.controls.rendered.load(Relaxed)),"sample_rate":a.map_or(48000,|a|a.sample_rate),"beat":a.map_or(0.,|a|a.controls.beat_at(a.controls.rendered.load(Relaxed),a.sample_rate))},"decks":self.rack.live.map(|d|{let mut v=tracks[d].clone();v["deck"]=json!(if d%2==0{"A"}else{"B"});v}),"cue_decks":self.sides.iter().map(|side|side.snapshot()).collect::<Vec<_>>()})
@@ -3711,7 +3730,7 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "anullsrc=r=44100:cl=stereo",
+                    "sine=frequency=440:sample_rate=44100",
                     "-t",
                     "12"
                 ])
@@ -4722,7 +4741,12 @@ mod tests {
             assert!(report.exit_seconds.unwrap() > report.entry_seconds);
             assert_eq!(report.outgoing_energy, Some(7.3));
             assert_eq!(report.incoming_energy, Some(7.3));
-            assert_eq!(report.outgoing_gain_db, Some(0.));
+            // The generated sine measures about -22 LUFS. Unprepared playback
+            // now probes it and logs the applied +8 dB, rather than pretending
+            // that an unknown recording received a neutral gain.
+            for gain in [report.outgoing_gain_db, report.incoming_gain_db] {
+                assert!((gain.expect("measured deck gain") - 8.).abs() < 0.15);
+            }
             assert!(!report.selection_reason.is_empty());
         }
         let flags: Vec<Transition> =
@@ -4739,6 +4763,10 @@ mod tests {
             3
         );
         for index in 0..6 {
+            let saved =
+                amp_core::preparation::load(&music.join(format!("song{index}.wav"))).unwrap();
+            assert!(!saved.extensions.contains_key("loudness"));
+            assert!(!saved.extensions.contains_key("mix_loudness"));
             assert_eq!(
                 std::fs::read(&fixture).unwrap(),
                 std::fs::read(music.join(format!("song{index}.wav"))).unwrap()

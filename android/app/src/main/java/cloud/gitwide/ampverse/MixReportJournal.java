@@ -52,15 +52,25 @@ final class MixReportJournal {
             if(flag.getLong("timestamp_ms")<0||!flag.has("reason"))throw new JSONException("Invalid flag");
             if(!flag.isNull("reason")&&!REASONS.contains(flag.getString("reason")))throw new JSONException("Invalid flag reason");
         }
+        if(row.has("limiter")&&!row.isNull("limiter")){
+            JSONObject meter=row.getJSONObject("limiter");
+            if(meter.has("error")) {if(meter.getString("error").isEmpty())throw new JSONException("Missing limiter error");return;}
+            long limited=meter.getLong("limited_frames"),heavy=meter.getLong("heavily_limited_frames");
+            double maximum=meter.getDouble("session_max_reduction_db"),ceiling=meter.getDouble("ceiling_dbtp");
+            if(limited<0||heavy<0||heavy>limited||!Double.isFinite(maximum)||maximum<0||!Double.isFinite(ceiling)||ceiling>0
+                ||meter.getBoolean("heavy_limiting")!=(heavy>0))throw new JSONException("Invalid limiter telemetry");
+        }
     }
     private static void validateSong(JSONObject song)throws JSONException {
         for(String key:Arrays.asList("id","title","path"))if(song.getString(key).isEmpty())throw new JSONException("Missing song "+key);
     }
-    void end(String id,String phase,double exit,Double energy)throws JSONException {
+    void end(String id,String phase,double exit,Double energy)throws JSONException {end(id,phase,exit,energy,null);}
+    void end(String id,String phase,double exit,Double energy,JSONObject limiter)throws JSONException {
         if(!phase.equals("completed")&&!phase.equals("cancelled"))throw new JSONException("Invalid end phase");
         for(int n=0;n<records.size();n++)if(id.equals(records.get(n).getString("id"))){
             JSONObject update=new JSONObject(records.get(n).toString());
             update.put("phase",phase).put("exit_seconds",exit).put("outgoing_energy",energy==null?JSONObject.NULL:energy);
+            if(limiter!=null)update.put("limiter",new JSONObject(limiter.toString()));
             validate(update);records.set(n,update);return;
         }
         throw new JSONException("That mix is no longer in history");

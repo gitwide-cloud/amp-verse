@@ -11,6 +11,7 @@ pub(super) struct Release {
     pub version: String,
     pub notes: String,
     pub url: String,
+    pub size: Option<u64>,
 }
 #[derive(Clone)]
 pub(super) struct Catalog {
@@ -186,12 +187,13 @@ pub(super) fn fetch() -> Result<Catalog, String> {
     });
     let mut result = Catalog::default();
     for r in releases {
-        let info = Release {
+        let mut info = Release {
             version: r["tag_name"]
                 .as_str()
                 .unwrap()
                 .trim_start_matches('v')
                 .into(),
+            size: None,
             notes: r["body"]
                 .as_str()
                 .unwrap_or("No release notes published.")
@@ -221,6 +223,14 @@ pub(super) fn fetch() -> Result<Catalog, String> {
                     ))
                     .is_some_and(crate::update_package::valid_package)
             {
+                info.size = m
+                    .packages
+                    .get(&format!(
+                        "{}-{}",
+                        std::env::consts::OS,
+                        std::env::consts::ARCH
+                    ))
+                    .map(|p| p.size);
                 for (i, _) in ENTRIES
                     .iter()
                     .enumerate()
@@ -250,6 +260,10 @@ pub(super) fn fetch() -> Result<Catalog, String> {
             {
                 result.releases[7] = Some(Release {
                     version: v.into(),
+                    size: assets
+                        .iter()
+                        .find(|a| a["name"] == name)
+                        .and_then(|a| a["size"].as_u64()),
                     ..info.clone()
                 });
             }

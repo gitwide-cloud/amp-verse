@@ -14,13 +14,42 @@ import java.util.*;
 
 /** Signed Android applications, never downloaded code loaded into AMP Player. */
 public final class Modules {
+    interface UpdateActions {void core();void module(String id);}
+    private static UpdateActions updateActions(Activity a){return new UpdateActions(){public void core(){AppUpdate.start(a);}public void module(String id){download(a,id);}};}
+    /** One durable queue, advanced by package/foreground events, never a timer. */
+    static synchronized void queueUpdates(Activity a,JSONArray targets,UpdateActions actions)throws Exception{
+        if(targets.length()>IDS.length+1)throw new IOException("Too many queued updates");
+        Set<String> ids=new HashSet<>();
+        for(int i=0;i<targets.length();i++){JSONObject target=targets.getJSONObject(i);String id=target.getString("id");if((!id.equals("core")&&!Arrays.asList(IDS).contains(id))||!ids.add(id)||target.getLong("version_code")<=0)throw new IOException("Invalid queued update");target.put("started",false);}
+        SharedPreferences prefs=a.getSharedPreferences("modules",0);
+        // Repeated Update all clicks must not reset an installer already awaiting confirmation.
+        if(new JSONArray(prefs.getString("update-all","[]")).length()>0){advanceUpdates(a,actions);return;}
+        if(!prefs.edit().putString("update-all",targets.toString()).commit())throw new IOException("Could not save the update queue");
+        advanceUpdates(a,actions);
+    }
+    static void resumeQueuedUpdates(Activity a){try{advanceUpdates(a,updateActions(a));}catch(Exception error){UpdateProgress.publish("core","Queued updates paused: "+error.getMessage(),-1,false);}}
+    static synchronized void retryQueuedUpdates(Activity a,UpdateActions actions)throws Exception{
+        SharedPreferences prefs=a.getSharedPreferences("modules",0);JSONArray queue=new JSONArray(prefs.getString("update-all","[]"));if(queue.length()==0)return;queue.getJSONObject(0).put("started",false);if(!prefs.edit().putString("update-all",queue.toString()).commit())throw new IOException("Could not resume updates");advanceUpdates(a,actions);
+    }
+    static synchronized void advanceUpdates(Activity a,UpdateActions actions)throws Exception{
+        if(a.isFinishing()||a.isDestroyed())return;
+        SharedPreferences prefs=a.getSharedPreferences("modules",0);JSONArray queue=new JSONArray(prefs.getString("update-all","[]"));boolean changed=false;
+        while(queue.length()>0){JSONObject target=queue.getJSONObject(0);String id=target.getString("id");long installed=-1;if(id.equals("core"))installed=BuildConfig.VERSION_CODE;else if(Arrays.asList(IDS).contains(id)){try{installed=Modules.installed(a,id).getLongVersionCode();}catch(PackageManager.NameNotFoundException missing){}}else throw new IOException("Unknown queued add-on");
+            if(installed<target.getLong("version_code"))break;queue.remove(0);changed=true;
+        }
+        if(changed&&!prefs.edit().putString("update-all",queue.toString()).commit())throw new IOException("Could not record the completed update");
+        if(queue.length()==0||AppUpdate.busy||downloading.get())return;
+        JSONObject next=queue.getJSONObject(0);if(next.optBoolean("started"))return;
+        next.put("started",true);if(!prefs.edit().putString("update-all",queue.toString()).commit())throw new IOException("Could not start the queued update");
+        String id=next.getString("id");if(id.equals("core"))actions.core();else actions.module(id);
+    }
     private static final java.util.concurrent.atomic.AtomicBoolean downloading=new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile ModuleDownloads activeDownload;
     private static volatile String activeId="";
     static void cancelDownload(String id){ModuleDownloads current=activeDownload;if(id.equals(activeId)&&current!=null)current.cancel();}
     static final String BASE="cloud.gitwide.ampverse";
     static final String[] IDS={"dj","lab","cast","podcasts","remote"};
-    static String label(String id){return id.equals("dj")?"AMP DJ":id.equals("lab")?"AMP Lab":id.equals("cast")?"AMP Cast":id.equals("remote")?"AMP Remote":"AMP Podcasts";}
+    static String label(String id){return id.equals("core")?"AMP Verse":id.equals("dj")?"AMP DJ":id.equals("lab")?"AMP Lab":id.equals("cast")?"AMP Cast":id.equals("remote")?"AMP Remote":"AMP Podcasts";}
     static String moduleId(String label){for(String id:IDS)if(label(id).equals(label))return id;return null;}
     static boolean embedded(String id){return BuildConfig.EDITION.equals("full")&&Arrays.asList(IDS).contains(id);}
     static PackageInfo installed(Context c,String id)throws Exception{

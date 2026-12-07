@@ -1234,6 +1234,21 @@ self.status=match queued{Ok(path)=>format!("{e}. Draft kept locally at {}. Recon
         ui.horizontal(|ui|{ui.label("Cue IN (s)");if ui.add(egui::DragValue::new(&mut self.draft.cue_in).speed(0.01).range(0. ..=21600.)).changed(){self.draft.manual_override=true;}ui.label("Cue OUT (s)");let mut end=self.draft.cue_out.unwrap_or(0.);if ui.add(egui::DragValue::new(&mut end).speed(0.01).range(0. ..=21600.)).changed(){self.draft.cue_out=if end>0.{Some(end)}else{None};self.draft.manual_override=true;}});
         ui.horizontal(|ui|{ui.label("BPM");let mut bpm=self.draft.bpm.unwrap_or(0.);if ui.add(egui::DragValue::new(&mut bpm).speed(0.1).range(0. ..=300.)).changed(){self.draft.bpm=if bpm>0.{Some(bpm)}else{None};self.draft.manual_override=true;}ui.label("Grid offset (s)");let mut offset=self.draft.beat_offset.unwrap_or(0.);if ui.add(egui::DragValue::new(&mut offset).speed(0.01).range(0. ..=21600.)).changed(){self.draft.beat_offset=Some(offset);self.draft.manual_override=true;}});
         ui.horizontal(|ui|{ui.label("Key");let mut key=self.draft.key.clone().unwrap_or_default();if ui.add(egui::TextEdit::singleline(&mut key).desired_width(140.)).changed(){self.draft.key=if key.is_empty(){None}else{Some(key)};self.draft.manual_override=true;}ui.label("Harmonic code");let mut code=self.draft.harmonic_key.clone().unwrap_or_default();if ui.add(egui::TextEdit::singleline(&mut code).desired_width(70.)).changed(){self.draft.harmonic_key=if code.is_empty(){None}else{Some(code)};self.draft.manual_override=true;}});
+        let name_hints = amp_core::content_advisory::name_hints(&self.title, &self.path);
+        if !name_hints.is_empty() {
+            ui.collapsing("Content suggestions from the song name", |ui| {
+                ui.label("Name labels are suggestions. Listen before confirming a marking.");
+                for hint in name_hints {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} suggests {}", hint.marker, hint.classification.label()));
+                        if ui.button(format!("Mark {}", hint.classification.label())).clicked() {
+                            amp_core::content_advisory::set_manual(&mut self.draft, hint.classification);
+                        }
+                    });
+                }
+                ui.weak("Save preparation to keep your choice. The MP3 tags stay unchanged.");
+            });
+        }
         ui.horizontal(|ui| {
             ui.label("Content advisory");
             let mut advisory = amp_core::content_advisory::classification(&self.draft);

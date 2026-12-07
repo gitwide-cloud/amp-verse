@@ -89,13 +89,14 @@ final class CastClient {
     }
     JSONObject get(String path)throws Exception {return new JSONObject(request(path,false));}
     void post(String path,JSONObject body)throws Exception {request(path,true,body);}
+    JSONObject postJson(String path,JSONObject body)throws Exception {return new JSONObject(request(path,true,body));}
     private String request(String path,boolean command)throws Exception {return request(path,command,null);}
     private String request(String path,boolean command,JSONObject body)throws Exception {
         HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection();
         connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(4000);connection.setReadTimeout(path.equals("/api/player/play")?PLAYER_START_READ_TIMEOUT_MS:6000);
         try {
             if(!password.isEmpty())connection.setRequestProperty("x-amp-password",password);
-            if(path.startsWith("/api/sync/")||path.startsWith("/api/player/")){connection.setRequestProperty("x-amp-server",serverId);connection.setRequestProperty("x-amp-library",libraryId);}
+            if(path.startsWith("/api/sync/")||path.startsWith("/api/player/")||path.equals("/api/library/content")){connection.setRequestProperty("x-amp-server",serverId);connection.setRequestProperty("x-amp-library",libraryId);}
             if(command){connection.setRequestMethod("POST");connection.setRequestProperty("x-amp-server",serverId);connection.setRequestProperty("x-amp-station",stationId);if(!password.isEmpty())connection.setRequestProperty("x-amp-password",password);connection.setDoOutput(true);if(body!=null)connection.setRequestProperty("Content-Type","application/json");try(OutputStream output=connection.getOutputStream()){if(body!=null)output.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
             int code=connection.getResponseCode();
             if(code==401||code==403)throw new AuthorizationException(code);

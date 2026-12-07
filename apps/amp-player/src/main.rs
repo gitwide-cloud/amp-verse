@@ -16,6 +16,7 @@ mod catalog_export;
 mod control;
 mod controllers;
 mod crossfade_settings;
+mod deck_advisory;
 mod deck_rack;
 mod dj_browser;
 #[path = "mixer.rs"]
@@ -40,6 +41,7 @@ mod library_cache;
 mod library_organizer;
 mod live_mix;
 mod manual_load;
+mod manual_mix_info;
 mod mashup;
 mod media_lookup;
 mod mix_schedule;
@@ -48,6 +50,7 @@ mod onnx_stem_stream;
 mod onnx_stem_worker;
 mod output_admission;
 mod playlist_stem_prep;
+mod plugin_import;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
@@ -70,6 +73,7 @@ mod library_commit_publisher;
 mod library_events;
 mod library_remote;
 mod library_remote_player;
+mod loudness_settings;
 mod playback_owner;
 mod player_sequence;
 mod playlist_sync;
@@ -90,6 +94,7 @@ mod sample_editor;
 mod sample_library;
 mod sampler;
 mod saved_servers;
+mod scrolling_text;
 mod seasonal_lookup;
 mod section_controls;
 mod session;
@@ -102,6 +107,7 @@ mod smart_preview;
 #[cfg(test)]
 mod station_download;
 mod transcription;
+mod ui_capture_fixture;
 use dj_engine::stems;
 mod theme;
 mod track_columns;
@@ -482,7 +488,7 @@ impl Player {
     }
     fn activate(&mut self, ui: &mut egui::Ui, module: Option<skin::Module>) {
         if module.is_some() && !matches!(&module, Some(skin::Module::Addons)) {
-            self.addons.plugins.close();
+            self.addons.plugins.hide();
         }
         if matches!(module, Some(skin::Module::Podcasts)) {
             self.workspace.enabled = true;
@@ -1917,8 +1923,13 @@ impl Player {
                         );
                         ui.vertical(|ui| {
                             ui.set_max_width(235.);
-                            ui.add(
-                                egui::Label::new(RichText::new(self.title(0)).strong()).truncate(),
+                            crate::scrolling_text::show(
+                                ui,
+                                "player-title",
+                                self.title(0),
+                                ui.available_width(),
+                                egui::FontId::proportional(16.),
+                                ui.visuals().text_color(),
                             );
                             ui.weak(
                                 self.loaded_track(0)
@@ -2197,7 +2208,14 @@ impl Player {
             .size(23.)
             .color(skin::accent(ui)),
         );
-        ui.add(egui::Label::new(RichText::new(self.title(0)).strong()).truncate());
+        crate::scrolling_text::show(
+            ui,
+            "player-title",
+            self.title(0),
+            ui.available_width(),
+            egui::FontId::proportional(16.),
+            ui.visuals().text_color(),
+        );
         let metadata = self
             .loaded_track(0)
             .map(|track| {
@@ -2401,15 +2419,16 @@ impl Player {
                     }
                 });
                 if !mini {
-                    ui.add_sized(
-                        [480., 30.],
-                        egui::Label::new(
-                            RichText::new(self.title(0))
-                                .strong()
-                                .color(skin::signal(ui)),
-                        )
-                        .truncate(),
-                    );
+                    ui.allocate_ui(egui::vec2(480., 30.), |ui| {
+                        crate::scrolling_text::show(
+                            ui,
+                            "player-window-title",
+                            self.title(0),
+                            480.,
+                            egui::FontId::proportional(16.),
+                            skin::signal(ui),
+                        );
+                    });
                     let position = self.audio.as_ref().map_or(0., |a| a.source_position(0));
                     ui.label(format!(
                         "{:02}:{:02}",
@@ -2457,7 +2476,16 @@ impl Player {
                         }
                     }
                     if mini {
-                        ui.add_sized([170., 28.], egui::Label::new(self.title(0)).truncate());
+                        ui.allocate_ui(egui::vec2(170., 28.), |ui| {
+                            crate::scrolling_text::show(
+                                ui,
+                                "mini-player-title",
+                                self.title(0),
+                                170.,
+                                egui::FontId::proportional(14.),
+                                ui.visuals().text_color(),
+                            );
+                        });
                     }
                     ui.spacing_mut().slider_width = 90.;
                     ui.add(egui::Slider::new(&mut self.volume, 0..=100).show_value(false))
@@ -3245,12 +3273,18 @@ impl Player {
         accent: egui::Color32,
         count: usize,
     ) {
+        self.main_hot_cues_count_heading(ui, deck, accent, count, !self.rack.six);
+    }
+    fn main_hot_cues_count_heading(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: usize,
+        accent: egui::Color32,
+        count: usize,
+        heading: bool,
+    ) {
         let prep = self.loaded_track(deck).map(|t| t.preparation.clone());
-        let action = if self.rack.six {
-            hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, false)
-        } else {
-            hot_cues::pads_count(ui, prep.as_ref(), accent, count)
-        };
+        let action = hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading);
         if let Some(action) = action {
             let position = self.audio.as_ref().map_or(0., |a| a.source_position(deck));
             match action {
@@ -3757,15 +3791,99 @@ impl Player {
             }
         }
     }
+    fn add_download_references(&mut self, ui: &mut egui::Ui, paths: &[String]) {
+        self.addons.plugins.status = match self.addons.plugins.imports.start(
+            self.root.clone(),
+            paths.iter().map(PathBuf::from).collect(),
+            ui.ctx().clone(),
+        ) {
+            Ok(()) => "Adding original-file references to Library…".into(),
+            Err(error) => error,
+        };
+    }
+    fn complete_download_import(&mut self, ui: &mut egui::Ui) {
+        if let Some(message) = self.addons.plugins.imports.show_playlist_chooser(ui.ctx()) {
+            self.addons.plugins.status = message;
+        }
+        let Some(result) = self.addons.plugins.imports.take() else {
+            return;
+        };
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.addons.plugins.status = error;
+                ui.ctx().request_repaint();
+                return;
+            }
+        };
+        if prepared.root != self.root {
+            self.addons.plugins.status="Source references were added to the Library selected when you clicked Library. Current Library was kept.".into();
+            return;
+        }
+        self.source_roots = prepared.sources;
+        self.scan = None;
+        self.scan();
+        if !prepared.tracks.is_empty() {
+            let sample = amp_core::Library {
+                tree: amp_core::Folder {
+                    name: "Downloaded audio".into(),
+                    tracks: (0..prepared.tracks.len()).collect(),
+                    folders: vec![],
+                },
+                tracks: prepared.tracks.clone(),
+            };
+            self.lookup.start_batch(&self.root, &sample);
+            if crate::engine::path().is_some() {
+                self.preparer
+                    .resume_cached(self.root.clone(), &prepared.tracks);
+            }
+        }
+        self.addons.plugins.status = format!(
+            "Added {} source references; metadata suggestions requested. {}{}",
+            prepared.count,
+            if crate::engine::path().is_some() {
+                "Analysis queued."
+            } else {
+                "Install the analysis engine to prepare these songs."
+            },
+            if prepared.unreadable > 0 {
+                format!(
+                    " {} files need preparation/path review.",
+                    prepared.unreadable
+                )
+            } else {
+                String::new()
+            }
+        );
+        if let Some(saved) = &prepared.playlist {
+            self.addons.plugins.status = format!(
+                "Playlist ‘{}’: {} songs added · {} total. Files kept in place.",
+                saved.name, saved.added, saved.total
+            );
+            self.dj_browser
+                .playlists
+                .retain(|(path, _)| path != &saved.path);
+            if let Some(list) = &prepared.playlist_record {
+                self.dj_browser
+                    .playlists
+                    .push((saved.path.clone(), list.clone()));
+            }
+        }
+        self.status = self.addons.plugins.status.clone();
+        self.library_page = if prepared.playlist.is_some() { 2 } else { 0 };
+        if self.addons.plugins.active() {
+            self.activate(ui, Some(skin::Module::Library));
+        }
+    }
     fn addons_ui(&mut self, ui: &mut egui::Ui) {
         skin::panel(ui, false, |ui| {
             ui.set_min_size(ui.available_size());
             self.header(ui, "Plugin Manager", false);
             if self.addons.plugins.needs_context(self.library_generation) {
-                let context = serde_json::json!({"tracks":self.library.as_ref().map(|l|l.tracks.iter().take(500).map(|t|serde_json::json!({"title":t.title.chars().take(512).collect::<String>(),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or("").chars().take(256).collect::<String>()})).collect::<Vec<_>>()).unwrap_or_default()});
+                let context = serde_json::json!({"schema":1,"revision":format!("{}:{}",self.root.display(),self.library_generation),"available":self.library.is_some(),"tracks":self.library.as_ref().map(|l|l.tracks.iter().map(|t|serde_json::json!({"title":t.preparation.extensions.get("title").and_then(|v|v.as_str()).unwrap_or(&t.title),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or(""),"version":t.preparation.extensions.get("version").and_then(|v|v.as_str()).unwrap_or(""),"filename":t.path.file_name().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default()});
                 self.addons
                     .plugins
-                    .set_context(self.library_generation, context);
+                    .set_context(self.library_generation, context, ui.ctx());
             }
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {
@@ -3777,73 +3895,24 @@ impl Player {
                         continue;
                     }
                     amp_plugin::Call::LibraryAddReference { path } => {
-                        match amp_core::music_sources::add_file(
-                            &self.root,
-                            std::path::Path::new(path),
-                        ) {
-                            Ok(sources) => {
-                                self.source_roots = sources;
-                                self.scan = None;
-                                self.scan();
-                                // Only this explicit handoff enters analysis/metadata review.
-                                let relative = self.root.canonicalize().ok().and_then(|root| {
-                                    std::fs::canonicalize(path)
-                                        .ok()
-                                        .and_then(|audio| amp_core::relative_folder(&audio, &root))
-                                });
-                                if let Some(relative) = relative {
-                                    let audio = std::path::Path::new(path);
-                                    let mut preparation = match amp_core::preparation::load(audio) {
-                                        Ok(p) => p,
-                                        Err(error) => {
-                                            self.addons.plugins.status = format!(
-                                                "Source reference added, but preparation could not be read: {error}"
-                                            );
-                                            continue;
-                                        }
-                                    };
-                                    amp_core::genres::read_embedded(audio, &mut preparation);
-                                    let track = amp_core::Track {
-                                        path: relative,
-                                        title: preparation
-                                            .extensions
-                                            .get("title")
-                                            .and_then(|value| value.as_str())
-                                            .filter(|title| !title.trim().is_empty())
-                                            .map(str::to_owned)
-                                            .unwrap_or_else(|| {
-                                                audio
-                                                    .file_stem()
-                                                    .unwrap_or_default()
-                                                    .to_string_lossy()
-                                                    .into()
-                                            }),
-                                        preparation,
-                                    };
-                                    let sample = amp_core::Library {
-                                        tracks: vec![track.clone()],
-                                        tree: amp_core::Folder {
-                                            name: "Downloaded audio".into(),
-                                            tracks: vec![0],
-                                            folders: vec![],
-                                        },
-                                    };
-                                    self.lookup.start_batch(&self.root, &sample);
-                                    if crate::engine::path().is_some() {
-                                        self.preparer.resume_cached(self.root.clone(), &[track]);
-                                        self.addons.plugins.status = "Added source reference; analysis queued and metadata lookup started. Review matches in Library > Tags & artwork.".into();
-                                    } else {
-                                        self.addons.plugins.status = "Added source reference and requested metadata suggestions. Install the analysis engine to prepare it.".into();
-                                    }
-                                } else {
-                                    self.addons.plugins.status = "Source reference added, but its path could not be resolved for analysis.".into();
-                                }
-                                self.status = self.addons.plugins.status.clone();
-                                self.library_page = 0;
-                                self.activate(ui, Some(skin::Module::Library));
-                            }
-                            Err(error) => self.addons.plugins.status = error,
-                        }
+                        self.add_download_references(ui, std::slice::from_ref(path));
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistImport { paths, name } => {
+                        self.addons.plugins.status =
+                            match self.addons.plugins.imports.offer_playlist(
+                                self.root.clone(),
+                                paths.iter().map(PathBuf::from).collect(),
+                                name.clone(),
+                                ui.ctx().clone(),
+                            ) {
+                                Ok(()) => "Choose a new or existing playlist.".into(),
+                                Err(error) => error,
+                            };
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryAddReferences { paths } => {
+                        self.add_download_references(ui, paths);
                         continue;
                     }
                     _ => {}
@@ -3867,7 +3936,9 @@ impl Player {
                     amp_plugin::Call::PlayerStop => self.stop_player(),
                     amp_plugin::Call::PlayerNext => self.next(),
                     amp_plugin::Call::LabOpen { .. }
-                    | amp_plugin::Call::LibraryAddReference { .. } => {}
+                    | amp_plugin::Call::LibraryAddReference { .. }
+                    | amp_plugin::Call::LibraryAddReferences { .. }
+                    | amp_plugin::Call::LibraryPlaylistImport { .. } => {}
                 }
             }
             self.activate(ui, action);
@@ -3894,7 +3965,9 @@ impl eframe::App for Player {
         let _ = onnx_stem_worker::shutdown();
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.addons.poll_updates(ctx);
         self.reports.attach(ctx);
+        self.apply_advisory_review(ctx);
         if !cfg!(test) {
             static NETWORK_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
             NETWORK_STARTED.get_or_init(|| {
@@ -3913,6 +3986,7 @@ impl eframe::App for Player {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.complete_download_import(ui);
         let _output_scope = output_admission::scope(self.output_admission.clone());
         self.minimized_controls(ui.ctx());
         if self.output_admission.leased() {
@@ -4320,7 +4394,7 @@ impl eframe::App for Player {
                             4 => self.cast_open = false,
                             _ => {
                                 self.addons_open = false;
-                                self.addons.plugins.close();
+                                self.addons.plugins.hide();
                             }
                         }
                     }
@@ -4357,10 +4431,7 @@ impl eframe::App for Player {
         if let Some(path) = std::env::var_os("AMP_SCREENSHOT")
             && self.scan.is_none()
         {
-            self.screenshot_frames += 1;
-            if self.screenshot_frames == 20 {
-                capture(&ctx, path.into());
-            }
+            self.capture_test_frame(&ctx, path.into());
         }
         if self.recovery.needs_attention() {
             egui::Window::new("Session recovery")
@@ -5218,6 +5289,12 @@ mod window_tests {
             },
             ..Default::default()
         };
+        // Select the in-place Cue page before checking its real visible geometry.
+        ctx.data_mut(|data| {
+            for deck in 0usize..2 {
+                data.insert_temp(egui::Id::unique(("card-inline-controls", deck)), 3u8);
+            }
+        });
         for (size, expanded, _below) in [
             (egui::vec2(1920., 1080.), true, true),
             (egui::vec2(1440., 900.), true, true),

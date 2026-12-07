@@ -49,4 +49,17 @@ public class MixReportJournalTest {
         assertThrows(JSONException.class,()->journal.end("mix-1","completed",-1.,7.));
         assertEquals(before,journal.json(false));
     }
+    @Test public void limiterCountersAreMeasuredAndSurviveFlaggedExport()throws Exception {
+        OwnedPcmMixer bus=new OwnedPcmMixer(true);OwnedPcmMixer.Voice voice=bus.voice(OwnedPcmMixer.Source.PLAYER);
+        float[] hot=new float[2000];java.util.Arrays.fill(hot,4f);voice.writeFloat(hot,0,1000,voice.generation());voice.play();
+        LimiterReport capture=new LimiterReport(bus);short[] output=new short[960];bus.render(output,480);
+        JSONObject meter=capture.finish();assertTrue(meter.getLong("heavily_limited_frames")>0);
+        assertTrue(meter.getBoolean("heavy_limiting"));assertTrue(meter.getDouble("session_max_reduction_db")>6);
+        MixReportJournal journal=new MixReportJournal();journal.record(record(1));journal.end("mix-1","completed",99.,6.,meter);journal.flag("mix-1",null,100);
+        meter.put("limited_frames",-100);
+        JSONObject saved=new JSONArray(MixReportJournal.read(journal.json(false)).flaggedJson()).getJSONObject(0).getJSONObject("limiter");
+        assertTrue(saved.getLong("limited_frames")>0);assertTrue(saved.getBoolean("heavy_limiting"));
+        assertTrue(journal.csv().contains("heavily_limited_frames"));
+        assertEquals(0,new LimiterReport(bus).finish().getLong("limited_frames"));
+    }
 }

@@ -1,6 +1,6 @@
 # Auto Mix energy fixes — implementation contract
 
-Build order and additional Tasks 11–21 are tracked in the owner's
+Build order and additional tasks, including Task 39, are tracked in the owner's
 [master improvement queue](AMP_VERSE_IMPROVEMENT_QUEUE.md).
 
 User-supplied review of e314628 / RC33, accepted 2026-12-02. Implement in this
@@ -36,6 +36,26 @@ order. This file records requirements, not completion claims. See
    gently within one level (1/9 on normalized scale) and steeply beyond it.
    Preserve explicit target/progression settings and exact queue permutations.
    Test rising/falling Hype pools, available smooth steps and Steady neighbors.
+
+## Owner open-source additions (2026-12-05)
+
+The same-header master list is [AMP Verse — improvement task list](AMP_VERSE_IMPROVEMENT_QUEUE.md).
+Its top-level license rule and task-local **Reference (open-source)** notes
+are authoritative; this engine contract remains the detailed technical supplement.
+
+- Task 5 follow-up: ClubCraft whole-set ordering for the Hype energy arc.
+- Tasks 6/7: compare its beat grid and structure model with the current experiments.
+- Tasks 9/10: eight fixed auto-cue slots, a measured vocal map, vocal-gap timing
+  and drum-alignment checks; AutoMix Engine is ideas-only under the master rule.
+- Task 25: optional local whisper.cpp explicit-lyric proposals.
+- Task 27: one shared trick system with prepared-stem controls.
+- Task 21: Inbox → In Prep → Play Ready.
+- Tasks 37/38: beets-inspired genre/tree, cautious cleanup, duplicate review and naming.
+- New Task 39: VirtualDJ/rekordbox/Serato/Mixxx and M3U8 imports as reviewable
+  suggestions; existing AMP preparation and playlists remain protected.
+
+These additions neither reopen completed RC34 Tasks 1–5 nor change the build
+order/release approval rule. The wish list is empty; work is in the master queue.
 
 ## Scope and constraints
 
@@ -155,3 +175,15 @@ external recommendation services remain out of scope.
 Receiving Player glows and identifies sender device + Player/DJ. AMP Verse's own
 active audio navigation tabs replace their icons with the animated spectrum.
 These are queued behind this engine work; they are not implemented by this document.
+
+## Owner reference details (2026-12-06)
+
+The master queue now covers Part B Tasks 31–40. It adds exact upstream
+inspection paths, reported benchmark/resource figures to verify (not AMP
+results), native whisper.cpp reuse for Transcribe, fixed auto-cue roles,
+per-stem preset curves and optional persistent model packs. Task 39 includes
+M3U8/PLS/XSPF round trips. Task 40 adds optional Genius metadata proposals,
+LRCLIB lyric evidence and local-library Genius recommendations, with manual
+preparation and classification protected. Follow the master queue's license
+and deferred-integration rules; no new code/model/provider is installed by
+these notes. Current Task 24/25 qualification and the RC35 freeze are unchanged.

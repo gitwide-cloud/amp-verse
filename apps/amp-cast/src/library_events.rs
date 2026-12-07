@@ -286,7 +286,7 @@ fn external_kind(path: &std::path::Path) -> Option<&'static str> {
         return Some("catalog");
     }
 
-    if name == "library.json" {
+    if name == "library.json" || name == "playback.json" {
         return Some("library");
     }
     if name == "music-ingest.generation" {

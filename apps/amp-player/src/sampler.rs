@@ -225,96 +225,118 @@ impl Sampler {
         engine: Option<&Engine>,
         all: bool,
     ) -> Vec<Action> {
+        self.inline_pad_layout(ui, engine, all, if all { 9 } else { 4 })
+    }
+    /// All nine existing assignments, arranged within a deck rather than a new window.
+    pub fn deck_pads(&mut self, ui: &mut egui::Ui, engine: Option<&Engine>) -> Vec<Action> {
+        self.inline_pad_layout(ui, engine, true, 4)
+    }
+    fn inline_pad_layout(
+        &mut self,
+        ui: &mut egui::Ui,
+        engine: Option<&Engine>,
+        all: bool,
+        columns: usize,
+    ) -> Vec<Action> {
         let count = if all { 9 } else { 4 };
         let mut actions = Vec::new();
         if ui.small_button("Sound effects…").clicked() {
             actions.push(Action::Browse(self.selected_pad));
         }
-        let pad_width = ((ui.available_width() - ui.spacing().item_spacing.x * (count - 1) as f32)
-            / count as f32)
+        let pad_width = ((ui.available_width()
+            - ui.spacing().item_spacing.x * (columns - 1) as f32)
+            / columns as f32)
             .max(30.);
-        ui.horizontal(|ui| {
-            for favorite in 0..count {
-                let pad = if all {
-                    favorite
-                } else {
-                    self.bank.favorites[favorite].min(8)
-                };
-                let name = if self.bank.paths[pad].is_none() {
-                    format!("+ S{}", pad + 1)
-                } else if self.bank.names[pad].is_empty() {
-                    format!("S{}", pad + 1)
-                } else {
-                    self.bank.names[pad].clone()
-                };
-                let playing = engine.is_some_and(|a| {
-                    a.controls.sample_playing[pad].load(std::sync::atomic::Ordering::Relaxed)
-                });
-                let response = ui.add_sized(
-                    [pad_width, 30.],
-                    egui::Button::new(name)
-                        .truncate()
-                        .selected(playing)
-                        .stroke(egui::Stroke::new(1., egui::Color32::from_rgb(150, 85, 180))),
-                );
-                if response.clicked() {
-                    actions.push(if self.bank.paths[pad].is_none() {
-                        Action::Load(pad)
+        egui::Grid::new("inline-sampler-pads")
+            .num_columns(columns)
+            .show(ui, |ui| {
+                for favorite in 0..count {
+                    let pad = if all {
+                        favorite
                     } else {
-                        Action::Trigger(pad)
+                        self.bank.favorites[favorite].min(8)
+                    };
+                    let name = if self.bank.paths[pad].is_none() {
+                        format!("+ S{}", pad + 1)
+                    } else if self.bank.names[pad].is_empty() {
+                        format!("S{}", pad + 1)
+                    } else {
+                        self.bank.names[pad].clone()
+                    };
+                    let playing = engine.is_some_and(|a| {
+                        a.controls.sample_playing[pad].load(std::sync::atomic::Ordering::Relaxed)
                     });
-                }
-                response.context_menu(|ui| {
-                    ui.label(format!("Bank pad {}", pad + 1));
-                    if !all {
-                        ui.menu_button("Favorite assignment", |ui| {
-                            for candidate in 0..9 {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.bank.favorites[favorite],
-                                        candidate,
-                                        format!(
-                                            "Pad {} · {}",
-                                            candidate + 1,
-                                            self.bank.names[candidate]
-                                        ),
-                                    )
-                                    .changed()
-                                {
-                                    self.save();
-                                }
-                            }
+                    let response = ui.add_sized(
+                        [pad_width, 30.],
+                        egui::Button::new(name)
+                            .truncate()
+                            .selected(playing)
+                            .stroke(egui::Stroke::new(1., egui::Color32::from_rgb(150, 85, 180))),
+                    );
+                    if response.clicked() {
+                        actions.push(if self.bank.paths[pad].is_none() {
+                            Action::Load(pad)
+                        } else {
+                            Action::Trigger(pad)
                         });
                     }
-                    if ui.text_edit_singleline(&mut self.bank.names[pad]).changed() {
-                        self.save();
-                    }
-                    if ui
-                        .checkbox(&mut self.bank.loops[pad], "Loop sample")
-                        .changed()
-                    {
-                        self.save();
-                    }
-                    if ui
-                        .add(egui::Slider::new(&mut self.bank.gains[pad], 0. ..=1.).text("Volume"))
-                        .changed()
-                    {
-                        self.save();
-                    }
-                    for (label, action) in [
-                        ("Replace", Action::Load(pad)),
-                        ("Stop", Action::Stop(pad)),
-                        ("Remove", Action::Clear(pad)),
-                    ] {
-                        if ui.button(label).clicked() {
-                            actions.push(action);
-                            ui.close();
+                    response.context_menu(|ui| {
+                        ui.label(format!("Bank pad {}", pad + 1));
+                        if !all {
+                            ui.menu_button("Favorite assignment", |ui| {
+                                for candidate in 0..9 {
+                                    if ui
+                                        .selectable_value(
+                                            &mut self.bank.favorites[favorite],
+                                            candidate,
+                                            format!(
+                                                "Pad {} · {}",
+                                                candidate + 1,
+                                                self.bank.names[candidate]
+                                            ),
+                                        )
+                                        .changed()
+                                    {
+                                        self.save();
+                                    }
+                                }
+                            });
                         }
+                        if ui.text_edit_singleline(&mut self.bank.names[pad]).changed() {
+                            self.save();
+                        }
+                        if ui
+                            .checkbox(&mut self.bank.loops[pad], "Loop sample")
+                            .changed()
+                        {
+                            self.save();
+                        }
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut self.bank.gains[pad], 0. ..=1.)
+                                    .text("Volume"),
+                            )
+                            .changed()
+                        {
+                            self.save();
+                        }
+                        for (label, action) in [
+                            ("Replace", Action::Load(pad)),
+                            ("Stop", Action::Stop(pad)),
+                            ("Remove", Action::Clear(pad)),
+                        ] {
+                            if ui.button(label).clicked() {
+                                actions.push(action);
+                                ui.close();
+                            }
+                        }
+                        ui.label(format!("Companion: side sampler, pad {}", pad + 1));
+                    });
+                    if (favorite + 1) % columns == 0 {
+                        ui.end_row();
                     }
-                    ui.label(format!("Companion: side sampler, pad {}", pad + 1));
-                });
-            }
-        });
+                }
+            });
         if !self.status.starts_with("Load sound effects") {
             ui.add(egui::Label::new(&self.status).wrap());
         }

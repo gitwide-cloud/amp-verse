@@ -183,7 +183,7 @@ public final class TvActivity extends Activity {
         try{getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException e){message("Cannot keep access to this folder. Choose a readable media source.");return;}
         message("Importing folder and subfolders…");
         worker.execute(()->{try{
-            List<MediaItem> items=LibraryStore.read(this);Set<String> ids=new HashSet<>();for(MediaItem song:items)ids.add(song.mediaId);
+            LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> items=snapshot.items;Set<String> ids=new HashSet<>();for(MediaItem song:items)ids.add(song.mediaId);
             List<Uri> songs=FolderScanner.scan(getContentResolver(),tree);String warning="";try{FolderScanner.catalog(this,tree);}catch(Exception error){warning="Some saved preparation could not be read.";}
             SharedPreferences.Editor sources=getSharedPreferences("import-sources",0).edit(),folders=getSharedPreferences("phone-folders",0).edit();
             int skipped=0;
@@ -193,7 +193,7 @@ public final class TvActivity extends Activity {
                 if(ids.add(item.mediaId))items.add(item);
                 sources.putString(song.toString(),item.mediaId);folders.putString(item.mediaId,android.provider.DocumentsContract.getTreeDocumentId(tree));
             }catch(Exception error){skipped++;}}
-            LibraryStore.write(this,items);sources.apply();folders.apply();String report=items.size()+" indexed songs"+(skipped>0?" · "+skipped+" files skipped":"")+(warning.isEmpty()?"":" · "+warning);
+            LibraryStore.write(this,snapshot,items);sources.apply();folders.apply();String report=items.size()+" indexed songs"+(skipped>0?" · "+skipped+" files skipped":"")+(warning.isEmpty()?"":" · "+warning);
             runOnUiThread(()->{if(active){reloadLibrary();message(report);}});
         }catch(Exception error){runOnUiThread(()->{if(active)message("Folder import failed: "+error.getMessage()+". Existing music was kept.");});}});
     }

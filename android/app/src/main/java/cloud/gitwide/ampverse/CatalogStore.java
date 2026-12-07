@@ -46,7 +46,27 @@ final class CatalogStore {
             try{return query.simpleQueryForString();}catch(SQLiteDoneException absent){return null;}
         }
     }
-    static void put(Context context,String key,String document){put(file(context),key,document);}
+    static void put(Context context,String key,String document){put(file(context),key,document);if("library".equals(key))LibraryNamesProvider.changed(context);}
+    /** A staged owner edit must not replace a newer document published meanwhile. */
+    static boolean putIfUnchanged(File file,String key,String expected,String document){
+        if(!file.getParentFile().isDirectory()&&!file.getParentFile().mkdirs())throw new IllegalStateException("Cannot create catalog folder");
+        try(SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(file,null)){
+            db.execSQL("PRAGMA synchronous=FULL");if(db.getVersion()==0)db.setVersion(1);db.execSQL("CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,document TEXT NOT NULL)");
+            db.beginTransaction();try{
+                boolean changed;
+                if(expected==null){
+                    try(SQLiteStatement insert=db.compileStatement("INSERT OR IGNORE INTO records(key,document) VALUES(?,?)")){
+                        insert.bindString(1,key);insert.bindString(2,document);changed=insert.executeInsert()!=-1;
+                    }
+                }else{
+                    try(SQLiteStatement update=db.compileStatement("UPDATE records SET document=? WHERE key=? AND document=?")){
+                        update.bindString(1,document);update.bindString(2,key);update.bindString(3,expected);changed=update.executeUpdateDelete()==1;
+                    }
+                }
+                db.setTransactionSuccessful();return changed;
+            }finally{db.endTransaction();}
+        }
+    }
     static void put(File file,String key,String document){
         if(!file.getParentFile().isDirectory()&&!file.getParentFile().mkdirs())throw new IllegalStateException("Cannot create catalog folder");
         try(SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(file,null)){

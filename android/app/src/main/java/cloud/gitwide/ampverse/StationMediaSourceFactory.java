@@ -20,9 +20,12 @@ import okhttp3.OkHttpClient;
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class StationMediaSourceFactory implements MediaSource.Factory {
     private final DefaultMediaSourceFactory ordinary;
+    private final Context context;
+    private final LoudnessProbeQueue loudness;
     private DrmSessionManagerProvider drm;
     private LoadErrorHandlingPolicy errors;
-    StationMediaSourceFactory(Context context){ordinary=new DefaultMediaSourceFactory(new ProtectedCastSource.Factory(context));}
+    StationMediaSourceFactory(Context context){this(context,null);}
+    StationMediaSourceFactory(Context context,LoudnessProbeQueue loudness){this.context=context.getApplicationContext();this.loudness=loudness;ordinary=new DefaultMediaSourceFactory(new ProtectedCastSource.Factory(context));}
     static boolean adaptive(Uri uri){return uri!=null&&"/api/audio/hls/master.m3u8".equals(uri.getPath())&&identity(uri.getQueryParameter("server"))&&identity(uri.getQueryParameter("station"));}
     private static boolean identity(String value){return value!=null&&!value.isEmpty()&&value.length()<=256;}
     static void report(MediaItem item,String text){if(item!=null&&item.localConfiguration!=null&&adaptive(item.localConfiguration.uri)){Uri uri=item.localConfiguration.uri;StationAudioStatus.set(uri.getQueryParameter("server"),uri.getQueryParameter("station"),text);}}
@@ -50,6 +53,10 @@ final class StationMediaSourceFactory implements MediaSource.Factory {
         return source.createMediaSource(item);
     }
     @Override public MediaSource createMediaSource(MediaItem item){
+        if(loudness!=null&&LoudnessMediaSource.eligible(item))return new LoudnessMediaSource(context,loudness,item,this);
+        return createUnprobed(item);
+    }
+    MediaSource createUnprobed(MediaItem item){
         if(item.localConfiguration!=null&&PrivateLibraryPlayback.owns(item))return privateSource(item);
         if(item.localConfiguration==null||!adaptive(item.localConfiguration.uri))return ordinary.createMediaSource(item);
         Uri uri=item.localConfiguration.uri;

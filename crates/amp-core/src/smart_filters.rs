@@ -10,6 +10,7 @@ pub enum Field {
     Instrumental,
     Clip,
     Clean,
+    AvoidExplicit,
     Holiday,
     Season,
     Bpm,
@@ -56,6 +57,7 @@ impl Field {
         Self::Holiday,
         Self::Season,
         Self::Clean,
+        Self::AvoidExplicit,
         Self::AiGenerated,
         Self::Acappella,
         Self::Instrumental,
@@ -98,6 +100,7 @@ impl Field {
             Self::Holiday => "Holiday",
             Self::Season => "Season",
             Self::Clean => "Clean / non-explicit (known clean only)",
+            Self::AvoidExplicit => "Avoid explicit (allow unknown)",
             Self::AiGenerated => "Marked AI-generated",
             Self::Acappella => "Marked a cappella",
             Self::Instrumental => "Marked instrumental",
@@ -150,6 +153,7 @@ impl Field {
             | Self::Album
             | Self::Year => Kind::Text,
             Self::Clean
+            | Self::AvoidExplicit
             | Self::AiGenerated
             | Self::Acappella
             | Self::Instrumental
@@ -327,6 +331,10 @@ fn flag(field: Field, p: &Preparation) -> bool {
         Field::Clean => {
             crate::content_advisory::classification(p)
                 == crate::content_advisory::Classification::Clean
+        }
+        Field::AvoidExplicit => {
+            crate::content_advisory::classification(p)
+                != crate::content_advisory::Classification::Explicit
         }
         Field::Analyzed => p.analysis.is_some(),
         Field::Reviewed => p.analysis.as_ref().is_some_and(|a| a.reviewed),

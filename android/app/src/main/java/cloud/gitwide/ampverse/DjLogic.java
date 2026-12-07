@@ -25,7 +25,9 @@ final class DjLogic {
         String fromKey=outgoing==null?"":details.getString(outgoing.mediaId+":key",DjEngine.preparation(outgoing).optString("harmonic_key",""));
         double target=rules.optDouble("energy",-1);if(!Double.isFinite(target)||target<0||target>1)target=fromEnergy;
         String style=rules.optString("style","steady");
+        boolean reviewContent=PhoneSmartRules.requiresContent(rules);
         for(MediaItem item:candidates){
+            if(reviewContent&&!PhoneSmartRules.allowsContent(DjEngine.preparation(item),rules))continue;
             Set<String> identity=PhoneSongIdentity.keys(item);
             if(!Collections.disjoint(identity,blocked)||!Collections.disjoint(identity,heard))continue;
             double energy=PhoneMixSections.sectionEnergy(DjEngine.preparation(item),entry(item,rules));

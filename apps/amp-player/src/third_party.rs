@@ -1,6 +1,8 @@
 //! Trusted process modules: explicit install, bounded protocol, event-driven rendering.
 mod catalog;
+mod catalog_ui;
 mod package;
+mod updates;
 use amp_plugin::{Action, Capability, HostMessage, Manifest, Node, Reply, Request, Viewport};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -25,7 +27,11 @@ pub struct Manager {
     installed: Vec<Installed>,
     loaded: bool,
     pending: Option<package::Pending>,
+    pending_owner: Option<Installed>,
     active: Option<String>,
+    view_open: bool,
+    refresh_view: bool,
+    render_pending: bool,
     process: Option<Process>,
     tree: Option<Node>,
     state: Value,
@@ -34,20 +40,34 @@ pub struct Manager {
     sequence: u64,
     pub status: String,
     pub calls: Vec<amp_plugin::Call>,
+    pub imports: crate::plugin_import::Manager,
     context: Value,
     context_generation: Option<u64>,
+    names_job: Option<mpsc::Receiver<Result<Value, String>>>,
     drafts: std::collections::BTreeMap<String, Value>,
     queued: std::collections::VecDeque<Action>,
+    updates: std::collections::BTreeMap<String, updates::Update>,
+    update_job: Option<mpsc::Receiver<Result<UpdateEvent, String>>>,
+    update_confirmation: Option<String>,
+    expanded_addon: Option<String>,
+    queued_updates: std::collections::BTreeSet<String>,
+    update_failed: bool,
+    update_progress: Option<f32>,
     online: Vec<catalog::Entry>,
     catalog_checked: bool,
     catalog_job: Option<mpsc::Receiver<Result<Vec<catalog::Entry>, String>>>,
     download_job: Option<mpsc::Receiver<Result<package::Pending, String>>>,
+}
+enum UpdateEvent {
+    Progress(u64, u64),
+    Downloaded(Box<(package::Pending, Installed)>),
 }
 struct Process {
     child: Arc<Mutex<crate::receiver_process::Decoder>>,
     send: mpsc::SyncSender<Request>,
     receive: mpsc::Receiver<Result<Reply, String>>,
     ended: Arc<std::sync::atomic::AtomicBool>,
+    invalidated: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -110,12 +130,24 @@ impl Process {
         });
         let (line_tx, line_rx) = mpsc::sync_channel(1);
         let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader_invalidated = invalidated.clone();
         let reader_ended = ended.clone();
         let reader_ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
                 let line = read_line(&mut reader);
+                if line.as_ref().is_ok_and(|bytes| {
+                    serde_json::from_slice::<Value>(bytes)
+                        .ok()
+                        .is_some_and(|v| v == json!({"event":"invalidate"}))
+                }) {
+                    if !reader_invalidated.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                        reader_ctx.request_repaint();
+                    }
+                    continue;
+                }
                 let done = line.is_err();
                 if done {
                     reader_ended.store(true, std::sync::atomic::Ordering::Release);
@@ -173,6 +205,7 @@ impl Process {
             send,
             receive,
             ended,
+            invalidated,
         })
     }
 }
@@ -196,21 +229,43 @@ impl Manager {
     }
     pub fn open(&mut self, id: &str) {
         self.load();
-        self.close();
         // Re-read grants on an explicit open; another window may have updated or
         // removed this module since navigation was built. Never use stale grants.
         match package::load_registry() {
-            Ok(records) => self.installed = records,
+            Ok(records) => {
+                let unchanged = self.active.as_deref() == Some(id)
+                    && self
+                        .installed
+                        .iter()
+                        .find(|p| p.manifest.id == id)
+                        .zip(records.iter().find(|p| p.manifest.id == id))
+                        .is_some_and(|(a, b)| {
+                            serde_json::to_value(a)
+                                .ok()
+                                .zip(serde_json::to_value(b).ok())
+                                .is_some_and(|(a, b)| a == b)
+                        });
+                if !unchanged {
+                    self.close();
+                }
+                self.refresh_view = unchanged;
+                self.installed = records;
+            }
             Err(error) => {
+                self.close();
                 self.status = error;
                 return;
             }
         }
         if self.installed.iter().any(|p| p.manifest.id == id) {
             self.active = Some(id.into());
+            self.view_open = true;
         } else {
             self.status = "This plug-in is no longer installed.".into();
         }
+    }
+    pub fn hide(&mut self) {
+        self.view_open = false;
     }
     pub fn close(&mut self) {
         if let Some(id) = &self.active
@@ -223,6 +278,8 @@ impl Manager {
         }
         self.process = None;
         self.active = None;
+        self.view_open = false;
+        self.refresh_view = false;
         self.tree = None;
         self.drafts.clear();
         self.queued.clear();
@@ -230,215 +287,139 @@ impl Manager {
         self.failed = false;
     }
     pub fn active(&self) -> bool {
-        self.active.is_some()
+        self.view_open && self.active.is_some()
     }
     pub fn is_active(&self, id: &str) -> bool {
-        self.active.as_deref() == Some(id)
+        self.view_open && self.active.as_deref() == Some(id)
     }
     pub fn needs_context(&self, generation: u64) -> bool {
         self.context_generation != Some(generation)
     }
-    pub fn set_context(&mut self, generation: u64, context: Value) {
-        self.context = context;
+    pub fn set_context(&mut self, generation: u64, context: Value, ctx: &egui::Context) {
         self.context_generation = Some(generation);
-    }
-    fn package_rows(&self) -> Vec<(&str, &str, bool, bool)> {
-        let mut rows = Vec::new();
-        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            for entry in &self.online {
-                let installed = self.installed.iter().find(|p| p.manifest.id == entry.id);
-                let update = installed.is_some_and(|p| {
-                    amp_updater::release::version(&p.manifest.version)
-                        .ok()
-                        .zip(amp_updater::release::version(&entry.version).ok())
-                        .is_some_and(|(local, available)| local < available)
-                });
-                rows.push((
-                    entry.id.as_str(),
-                    entry.name.as_str(),
-                    installed.is_some(),
-                    update,
-                ));
-            }
-        }
-        for p in &self.installed {
-            if !rows.iter().any(|row| row.0 == p.manifest.id) {
-                rows.push((&p.manifest.id, &p.manifest.name, true, false));
-            }
-        }
-        rows
-    }
-    pub fn counts(&self) -> [usize; 6] {
-        let mut counts = [0; 6];
-        for (_, _, installed, update) in self.package_rows() {
-            for (index, matches) in [true, installed, update, !installed, true, !installed]
-                .into_iter()
-                .enumerate()
-            {
-                if matches {
-                    counts[index] += 1;
+        let previous = self.context["library_names"]["path"]
+            .as_str()
+            .map(str::to_owned);
+        self.context = json!({});
+        self.refresh_view = true;
+        let (send, receive) = mpsc::channel();
+        let ctx = ctx.clone();
+        self.names_job = Some(receive);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let settings = crate::theme::settings_path().ok_or("Settings unavailable")?;
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_nanos();
+                let path = settings.with_file_name(format!("module-library-names-{stamp}.json"));
+                let bytes = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
+                crate::addon_root::atomic_write(&path, &bytes)?;
+                if let Some(previous) = previous {
+                    let _ = std::fs::remove_file(previous);
                 }
+                Ok(json!({"library_names":{"schema":1,"revision":context["revision"],"path":path}}))
+            })();
+            if let Err(unsent) = send.send(result)
+                && let Ok(context) = unsent.0
+                && let Some(path) = context["library_names"]["path"].as_str()
+            {
+                let _ = std::fs::remove_file(path);
+            }
+            ctx.request_repaint();
+        });
+    }
+    pub fn poll_updates(&mut self, ctx: &egui::Context) {
+        self.poll_catalog(ctx);
+        if self.update_job.is_none()
+            && self.pending.is_none()
+            && let Some(id) = self.queued_updates.pop_first()
+        {
+            self.start_plugin_update(&id, ctx);
+        }
+        if let Some(rx) = &self.update_job {
+            match rx.try_recv() {
+                Ok(Ok(UpdateEvent::Progress(done, total))) => {
+                    self.update_progress = Some(done as f32 / total.max(1) as f32);
+                    ctx.request_repaint();
+                }
+                Ok(Ok(UpdateEvent::Downloaded(downloaded))) => {
+                    let (pending, owner) = *downloaded;
+                    self.update_job = None;
+                    if pending.trusted {
+                        let id = pending.manifest.id.clone();
+                        self.close();
+                        match package::install_update(pending.clone(), &owner) {
+                            Ok(records) => {
+                                self.installed = records;
+                                self.updates.remove(&id);
+                                self.status = "Add-on updated; settings kept.".into();
+                            }
+                            Err(error) => {
+                                self.status = error;
+                                self.pending = Some(pending);
+                                self.pending_owner = Some(owner);
+                            }
+                        }
+                    } else {
+                        self.pending = Some(pending);
+                        self.pending_owner = Some(owner);
+                        self.status =
+                            "This update changes permissions. Review them before installing."
+                                .into();
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.update_job = None;
+                    self.status = error;
+                    self.update_failed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.update_job = None;
+                    self.update_failed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        counts
-    }
-    fn package_visible(
-        name: &str,
-        installed: bool,
-        update: bool,
-        filter: &str,
-        search: &str,
-    ) -> bool {
-        name.to_lowercase().contains(search)
-            && match filter {
-                "Installed" => installed,
-                "Updates" => update,
-                "New" | "Available" => !installed,
-                _ => true,
-            }
     }
     pub fn install_ui(&mut self, ui: &mut egui::Ui, filter: &str, search: &str) -> usize {
         self.load();
-        let mut visible = 0;
-        if !self.catalog_checked || ui.button("Check for new add-ons & updates").clicked() {
-            self.catalog_checked = true;
-            if self.catalog_job.is_none() {
-                let (tx, rx) = mpsc::channel();
-                self.catalog_job = Some(rx);
-                let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(catalog::fetch());
-                    ctx.request_repaint();
-                });
-                self.status = "Checking published add-ons…".into();
-            }
+        let mut visible = self.online_ui(ui, filter, search);
+        ui.heading("Third-party plug-ins");
+        let check_updates = ui
+            .add_enabled(
+                self.update_job.is_none(),
+                egui::Button::new("Check plug-in updates"),
+            )
+            .clicked();
+        if check_updates {
+            self.catalog_checked = false;
+            ui.ctx().request_repaint();
         }
-        if let Some(rx) = &self.catalog_job {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.catalog_job = None;
-                    match result {
-                        Ok(entries) => {
-                            self.online = entries;
-                            self.status = "Add-on catalog checked".into();
-                        }
-                        Err(error) => self.status = error,
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.catalog_job = None;
-                    self.status = "Catalog check stopped".into();
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if let Some(rx) = &self.download_job {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.download_job = None;
-                    match result {
-                        Ok(p) => {
-                            self.pending = Some(p);
-                            self.status =
-                                "Downloaded and verified. Review the add-on below to install."
-                                    .into();
-                        }
-                        Err(error) => self.status = error,
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.download_job = None;
-                    self.status = "Download stopped".into();
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        let mut download = None;
-        let mut open = None;
-        let mut remove = None;
-        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            for entry in &self.online {
-                let installed = self.installed.iter().find(|p| p.manifest.id == entry.id);
-                let current = installed.is_some_and(|p| {
-                    p.digest == entry.sha256
-                        || amp_updater::release::version(&p.manifest.version)
-                            .ok()
-                            .zip(amp_updater::release::version(&entry.version).ok())
-                            .is_some_and(|(local, available)| local >= available)
-                });
-                if !Self::package_visible(
-                    &entry.name,
-                    installed.is_some(),
-                    installed.is_some() && !current,
-                    filter,
-                    search,
-                ) {
-                    continue;
-                }
-                visible += 1;
-                ui.group(|ui| {
-                    ui.set_min_width((ui.available_width() - 16.).max(0.));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(format!("{} · {}", entry.name, entry.version));
-                        ui.colored_label(
-                            if current {
-                                egui::Color32::GREEN
-                            } else if installed.is_some() {
-                                egui::Color32::RED
-                            } else {
-                                egui::Color32::YELLOW
-                            },
-                            if current {
-                                "Installed"
-                            } else if installed.is_some() {
-                                "Update available"
-                            } else {
-                                "Available"
-                            },
-                        );
-                        if !current
-                            && ui
-                                .add_enabled(
-                                    self.download_job.is_none(),
-                                    egui::Button::new("Download & review"),
-                                )
-                                .clicked()
-                        {
-                            download = Some(entry.clone());
-                        }
-                        if installed.is_some() {
-                            if ui.button("Open").clicked() {
-                                open = Some(entry.id.clone());
-                            }
-                            if ui.button("Remove").clicked() {
-                                remove = Some(entry.id.clone());
-                            }
-                        }
-                    });
-                });
-            }
-        }
-        if let Some(entry) = download {
-            let (tx, rx) = mpsc::channel();
-            self.download_job = Some(rx);
-            let ctx = ui.ctx().clone();
-            self.status = "Downloading add-on…".into();
-            std::thread::spawn(move || {
-                let _ = tx.send(catalog::download(&entry));
-                ctx.request_repaint();
-            });
-        }
-        if self.download_job.is_some() || self.catalog_job.is_some() {
+        if self.update_job.is_some() {
             ui.spinner();
+            ui.label("Checking or downloading add-on update…");
+            if let Some(progress) = self.update_progress {
+                ui.add(egui::ProgressBar::new(progress).show_percentage());
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         ui.weak("Install a plug-in package from its developer. Opening a plug-in runs its program on this computer.");
-        if ui.button("Install plug-in package…").clicked()
+        if ui
+            .add_enabled(
+                self.update_job.is_none() && self.pending.is_none(),
+                egui::Button::new("Install plug-in package…"),
+            )
+            .clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("AMP plug-in", &["ampplugin"])
                 .pick_file()
         {
             match package::inspect(&path) {
-                Ok(p) => self.pending = Some(p),
+                Ok(p) => {
+                    self.pending = Some(p);
+                    self.pending_owner = None;
+                }
                 Err(e) => self.status = e,
             }
         }
@@ -460,45 +441,123 @@ impl Manager {
             let cancel = ui.button("Cancel installation").clicked();
             if install {
                 self.close();
-                let result = self
-                    .pending
-                    .as_ref()
-                    .ok_or_else(|| "No reviewed package is available".to_owned())
-                    .and_then(|pending| package::install(pending, &self.installed));
+                let pending = self.pending.take().unwrap();
+                let id = pending.manifest.id.clone();
+                let result = if let Some(owner) = &self.pending_owner {
+                    package::install_update(pending.clone(), owner)
+                } else {
+                    package::install(&pending, &self.installed)
+                };
                 match result {
                     Ok(records) => {
                         self.installed = records;
-                        self.pending = None;
+                        self.updates.remove(&id);
+                        self.pending_owner = None;
+                        self.update_failed = false;
                         self.status = "Plug-in installed. Open its tab to start it.".into()
                     }
                     Err(e) => {
-                        self.status = format!(
-                            "{e}. Download retained; retry installation without downloading again."
-                        )
+                        self.status = e;
+                        self.pending = Some(pending);
                     }
                 }
             } else if cancel {
                 self.pending = None;
             }
         }
+        let mut open = None;
+        let mut remove = None;
+        let mut update_now = None;
         for p in &self.installed {
-            if (cfg!(all(target_os = "windows", target_arch = "x86_64"))
-                && self.online.iter().any(|e| e.id == p.manifest.id))
-                || !Self::package_visible(&p.manifest.name, true, false, filter, search)
-            {
+            if !Self::package_visible(
+                &p.manifest.name,
+                true,
+                self.updates.contains_key(&p.manifest.id),
+                filter,
+                search,
+            ) {
                 continue;
             }
             visible += 1;
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} · v{}", p.manifest.name, p.manifest.version));
-                ui.colored_label(egui::Color32::GREEN, "Installed");
-                if ui.button("Open").clicked() {
-                    open = Some(p.manifest.id.clone())
+            let card = ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt((&p.manifest.id, "addon"))
+                    .sense(egui::Sense::click()),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} · v{}", p.manifest.name, p.manifest.version));
+                        if let Some(update) = self.updates.get(&p.manifest.id) {
+                            if ui
+                                .button(
+                                    egui::RichText::new("↑ Update").color(egui::Color32::YELLOW),
+                                )
+                                .clicked()
+                            {
+                                self.update_confirmation = Some(p.manifest.id.clone());
+                            }
+                            ui.label(format!("{} → {}", p.manifest.version, update.version));
+                        } else if ui
+                            .button(egui::RichText::new("✓ Installed").color(egui::Color32::GREEN))
+                            .clicked()
+                        {
+                            self.expanded_addon = Some(p.manifest.id.clone());
+                        }
+                        if ui.button("Open").clicked() {
+                            open = Some(p.manifest.id.clone())
+                        }
+                        if ui.button("Remove").clicked() {
+                            remove = Some(p.manifest.id.clone())
+                        }
+                    });
+                },
+            );
+            if card.response.clicked() {
+                if self.updates.contains_key(&p.manifest.id) {
+                    update_now = Some(p.manifest.id.clone());
+                } else {
+                    self.expanded_addon = Some(p.manifest.id.clone());
                 }
-                if ui.button("Remove").clicked() {
-                    remove = Some(p.manifest.id.clone())
+            }
+            if self.expanded_addon.as_deref() == Some(&p.manifest.id) {
+                ui.label(format!("Publisher: {}", p.manifest.publisher.name));
+                ui.label(format!("Permissions: {:?}", p.grants));
+                if let Ok(path) = package::directory(p) {
+                    ui.label(format!("Install location: {}", path.display()));
                 }
-            });
+            }
+        }
+        if let Some(id) = self.update_confirmation.clone()
+            && let Some(update) = self.updates.get(&id)
+        {
+            let mut close = false;
+            egui::Window::new("Update add-on")
+                .collapsible(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!(
+                        "New version: {} · {}",
+                        update.version,
+                        if update.size == 0 {
+                            "Size verified during download".into()
+                        } else {
+                            format!("{} bytes", update.size)
+                        }
+                    ));
+                    ui.label(&update.notes);
+                    ui.hyperlink_to("Release notes", &update.page);
+                    if ui.button("Update now").clicked() {
+                        update_now = Some(id.clone());
+                        close = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.update_confirmation = None;
+            }
+        }
+        if let Some(id) = update_now {
+            self.start_plugin_update(&id, ui.ctx());
         }
         if let Some(id) = remove {
             self.close();
@@ -519,6 +578,29 @@ impl Manager {
         visible
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        if let Some(rx) = &self.names_job {
+            match rx.try_recv() {
+                Ok(Ok(context)) => {
+                    if let Some(path) = self.context["library_names"]["path"].as_str() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    self.context = context;
+                    self.names_job = None;
+                    self.refresh_view = true;
+                }
+                Ok(Err(error)) => {
+                    self.context = json!({});
+                    self.status = format!("Library check unavailable: {error}");
+                    self.names_job = None;
+                    self.refresh_view = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.names_job = None;
+                    self.context = json!({});
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let Some(id) = self.active.clone() else {
             return;
         };
@@ -561,10 +643,30 @@ impl Manager {
                 }
             }
         }
+        if self.process.as_ref().is_some_and(|p| {
+            p.invalidated
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        }) {
+            self.refresh_view = true;
+        }
         if let Some(process) = &self.process {
             match process.receive.try_recv() {
                 Ok(Ok(reply)) => {
-                    self.drafts.clear();
+                    if !self.render_pending {
+                        self.drafts.clear();
+                    }
+                    if let Some(old) = &self.tree {
+                        fn changed_draft(node: &Node, id: &str, value: &Value) -> bool {
+                            if node.id == id {
+                                return &node.value != value;
+                            }
+                            node.children
+                                .iter()
+                                .any(|child| changed_draft(child, id, value))
+                        }
+                        self.drafts
+                            .retain(|id, value| changed_draft(old, id, value));
+                    }
                     self.tree = Some(reply.tree);
                     self.state = reply.state;
                     self.calls.extend(reply.calls);
@@ -606,13 +708,23 @@ impl Manager {
             }
             return;
         }
-        self.send_next(&installed);
-        if self.busy {
-            ui.spinner();
+        if self.refresh_view && !self.busy && self.queued.is_empty() {
+            self.refresh_view = false;
+            self.submit(HostMessage::Render {
+                state: self.state.clone(),
+                viewport: Viewport {
+                    w: ui.available_width(),
+                    h: ui.available_height(),
+                },
+                grants: installed.grants.clone(),
+                context: self.context_for(&installed),
+            });
         }
+        self.send_next(&installed);
         if let Some(tree) = &self.tree {
             let mut actions = Vec::new();
-            ui.add_enabled_ui(!self.busy, |ui| {
+            render_activity(ui, self.busy, self.render_pending);
+            ui.add_enabled_ui(!self.busy || self.render_pending, |ui| {
                 ui.push_id(&installed.manifest.id, |ui| {
                     if tree.kind == "workspace" {
                         render(ui, tree, &mut self.drafts, &mut actions);
@@ -650,13 +762,18 @@ impl Manager {
     }
 
     fn context_for(&self, p: &Installed) -> Value {
-        if p.grants.contains(&Capability::LibraryRead) {
+        let mut context = if p.grants.contains(&Capability::LibraryRead) {
             self.context.clone()
         } else {
             json!({})
+        };
+        if p.grants.contains(&Capability::LibraryAddReference) {
+            context["playlist_import"] = json!(true);
         }
+        context
     }
     fn submit(&mut self, message: HostMessage) {
+        self.render_pending = matches!(&message, HostMessage::Render { .. });
         self.sequence += 1;
         if let Some(p) = &self.process {
             match p.send.try_send(Request {
@@ -680,6 +797,14 @@ fn emit(actions: &mut Vec<(bool, Action)>, action: Option<Action>, command: bool
         actions.push((command, a));
     }
 }
+// Background progress replies must neither shift nor dim the live workspace.
+fn render_activity(ui: &mut egui::Ui, busy: bool, background: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(20., 20.), egui::Sense::hover());
+    if busy && !background {
+        ui.put(rect, egui::Spinner::new());
+    }
+}
+
 fn order_actions(
     tree: &Node,
     drafts: &std::collections::BTreeMap<String, Value>,
@@ -733,7 +858,9 @@ fn render(
                     );
                     ui.separator();
                     ui.vertical(|ui| {
-                        let body_height = (height - 165.).max(100.);
+                        let footer_height =
+                            n.children[2].value.as_f64().unwrap_or(165.).clamp(0., 250.) as f32;
+                        let body_height = (height - footer_height).max(100.);
                         egui::ScrollArea::vertical()
                             .id_salt("results-scroll")
                             .auto_shrink([false, false])
@@ -780,6 +907,131 @@ fn render(
                 }
             });
         }
+        "input_actions" => {
+            ui.horizontal(|ui| {
+                if let Some(input) = n.children.first() {
+                    let width = (ui.available_width() - 92.).max(40.);
+                    ui.scope(|ui| {
+                        ui.set_width(width);
+                        render(ui, input, drafts, actions);
+                    });
+                }
+                for child in n.children.iter().skip(1) {
+                    render(ui, child, drafts, actions);
+                }
+            });
+        }
+        "icon_button" => {
+            let icon = n.value["icon"].as_str().unwrap_or("");
+            let named = n.value["label"].as_bool().unwrap_or(false);
+            let text = if named {
+                format!("     {}", n.text)
+            } else {
+                String::new()
+            };
+            let response = ui.add_enabled(
+                n.action.is_some(),
+                egui::Button::new(text).min_size(egui::vec2(32., 30.)),
+            );
+            let rect = egui::Rect::from_min_size(
+                response.rect.min + egui::vec2(4., 4.),
+                egui::vec2(24., 22.),
+            );
+            let color = ui.visuals().text_color();
+            match icon {
+                "close" => {
+                    let r = rect.shrink(5.);
+                    let stroke = egui::Stroke::new(2., color);
+                    ui.painter()
+                        .line_segment([r.left_top(), r.right_bottom()], stroke);
+                    ui.painter()
+                        .line_segment([r.right_top(), r.left_bottom()], stroke);
+                }
+                "check" => {
+                    let r = rect.shrink(3.);
+                    ui.painter().add(egui::Shape::line(
+                        vec![
+                            r.left_center(),
+                            egui::pos2(r.center().x - 1., r.bottom() - 2.),
+                            r.right_top(),
+                        ],
+                        egui::Stroke::new(2., color),
+                    ));
+                }
+                _ => crate::icons::draw(
+                    ui,
+                    rect,
+                    match icon {
+                        "folder" => crate::icons::Icon::Folder,
+                        "lab" => crate::icons::Icon::Flask,
+                        _ => crate::icons::Icon::Layers,
+                    },
+                    color,
+                ),
+            }
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique(("plugin-widget", &n.id)),
+                    (response.id, response.rect),
+                )
+            });
+            if response.clicked() {
+                emit(actions, n.action.clone(), true);
+            }
+            response.on_hover_text(&n.text);
+        }
+        "image" => {
+            use std::hash::{Hash, Hasher};
+            let bytes = n.value["bytes"]
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .map(|v| v.as_u64().and_then(|v| u8::try_from(v).ok()))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .filter(|a| a.len() <= 49_152);
+            let mut texture = None;
+            if let Some(bytes) = bytes {
+                let mut hash = std::hash::DefaultHasher::new();
+                bytes.hash(&mut hash);
+                let key = egui::Id::unique(("plugin-artwork", hash.finish()));
+                texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key));
+                if texture.is_none() {
+                    let dimensions = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|r| r.into_dimensions().ok());
+                    if dimensions.is_some_and(|(w, h)| w > 0 && h > 0 && w <= 512 && h <= 512)
+                        && let Ok(image) = image::load_from_memory(&bytes)
+                    {
+                        let image = image.to_rgba8();
+                        let color = egui::ColorImage::from_rgba_unmultiplied(
+                            [image.width() as usize, image.height() as usize],
+                            image.as_raw(),
+                        );
+                        let loaded = ui.ctx().load_texture(
+                            format!("plugin-art-{}", hash.finish()),
+                            color,
+                            Default::default(),
+                        );
+                        ui.ctx().data_mut(|d| d.insert_temp(key, loaded.clone()));
+                        texture = Some(loaded);
+                    }
+                }
+            }
+            if let Some(texture) = texture {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(80., 80.)));
+            } else {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(80., 80.), egui::Sense::hover());
+                crate::icons::draw(
+                    ui,
+                    rect,
+                    crate::icons::Icon::Layers,
+                    ui.visuals().text_color(),
+                );
+            }
+        }
         "row" => {
             ui.horizontal_wrapped(|ui| {
                 for c in &n.children {
@@ -797,6 +1049,35 @@ fn render(
         }
         "heading" => {
             ui.heading(&n.text);
+        }
+        "copy_text" => {
+            if ui.button(&n.text).clicked()
+                && let Some(text) = n.value.as_str()
+                && text.len() <= 128_000
+            {
+                ui.ctx().copy_text(text.to_owned());
+            }
+        }
+        "ownership_toggle" => {
+            let color = match n.value["status"].as_str() {
+                Some("have") => egui::Color32::GREEN,
+                Some("maybe") => egui::Color32::YELLOW,
+                _ => egui::Color32::RED,
+            };
+            let draft = drafts
+                .entry(n.id.clone())
+                .or_insert_with(|| n.value["selected"].clone());
+            let mut selected = draft.as_bool().unwrap_or(false);
+            if ui
+                .add_enabled(
+                    n.action.is_some(),
+                    egui::Checkbox::new(&mut selected, egui::RichText::new(&n.text).color(color)),
+                )
+                .changed()
+            {
+                *draft = json!(selected);
+                emit(actions, changed(n, json!(selected)), false);
+            }
         }
         "label" => {
             ui.label(&n.text);
@@ -884,7 +1165,8 @@ fn render(
         "progress" => {
             ui.add(
                 egui::ProgressBar::new(n.value.as_f64().unwrap_or(0.).clamp(0., 1.) as f32)
-                    .text(&n.text),
+                    .text(&n.text)
+                    .animate(n.value.is_null()),
             );
         }
         "table" => {
@@ -920,9 +1202,40 @@ fn changed(n: &Node, value: Value) -> Option<Action> {
 mod tests {
     use super::*;
     #[test]
+    fn ownership_toggle_keeps_row_index_in_the_host_action_envelope() {
+        let node:Node=serde_json::from_value(json!({"kind":"ownership_toggle","id":"song-7","text":"Have it","value":{"selected":false,"status":"have"},"action":{"name":"select_track","args":{"index":7}}})).unwrap();
+        let action = changed(&node, json!(true)).unwrap();
+        assert_eq!(action.args["args"]["index"], 7);
+        assert_eq!(action.args["value"], true);
+    }
+    #[test]
+    fn name_snapshot_is_only_exposed_with_the_read_only_library_grant() {
+        let manager = Manager {
+            context: json!({"library_names":{"schema":1,"revision":"one","path":"names.json"}}),
+            ..Default::default()
+        };
+        let manifest:Manifest=serde_json::from_value(json!({"id":"amp-fixture","name":"Test","version":"1","publisher":{"name":"Test","key":null},"host_api":{"min":2,"max":2},"kind":"optional","entry":{"title":"Test","icon":"tools","order":1},"capabilities":["library.read"],"runtime":{"type":"process","exec":"bin/app","args":[]},"state_schema":1})).unwrap();
+        let mut installed = Installed {
+            manifest,
+            grants: vec![],
+            trusted: true,
+            digest: String::new(),
+            files: Default::default(),
+        };
+        assert_eq!(manager.context_for(&installed), json!({}));
+        installed.grants.push(Capability::LibraryRead);
+        assert_eq!(
+            manager.context_for(&installed)["library_names"]["revision"],
+            "one"
+        );
+        assert!(!installed.grants.contains(&Capability::LibraryAddReference));
+    }
+    #[test]
     fn installed_and_published_package_share_one_filtered_catalog_row() {
         let mut manager = Manager::default();
         manager.online.push(catalog::Entry {
+            size: 0,
+            release_notes: String::new(),
             id: "amp-downloader".into(),
             name: "AMP Downloader".into(),
             version: "0.1.1".into(),
@@ -964,6 +1277,31 @@ mod tests {
             "never offer an older published package as an update"
         );
     }
+    #[test]
+    fn progress_refresh_does_not_shift_or_disable_controls() {
+        let ctx = egui::Context::default();
+        let mut positions = Vec::new();
+        for (busy, background) in [(false, false), (true, true), (false, false), (true, false)] {
+            let mut rect = egui::Rect::NOTHING;
+            let mut enabled = false;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                render_activity(ui, busy, background);
+                ui.add_enabled_ui(!busy || background, |ui| {
+                    let response = ui.button("Start download");
+                    rect = response.rect;
+                    enabled = ui.is_enabled();
+                });
+            });
+            output.textures_delta.clear();
+            assert_eq!(enabled, !busy || background);
+            positions.push(rect);
+        }
+        assert!(
+            positions.windows(2).all(|r| r[0] == r[1]),
+            "busy replies moved controls: {positions:?}"
+        );
+    }
+
     #[test]
     fn workspace_keeps_handoff_visible_beside_a_long_playlist() {
         let ctx = egui::Context::default();
@@ -1132,6 +1470,106 @@ mod tests {
         }
     }
     #[test]
+    fn hiding_navigation_retains_process_and_its_reply_until_explicit_close() {
+        let mut manager = Manager {
+            active: Some("fixture".into()),
+            view_open: true,
+            process: Some(process("valid")),
+            ..Default::default()
+        };
+        let owner = manager.process.as_ref().unwrap().child.clone();
+        manager.hide();
+        assert!(!manager.active());
+        assert!(!manager.is_active("fixture"));
+        let retained = manager.process.as_ref().unwrap();
+        retained.send.send(request(2000)).unwrap();
+        let reply = retained
+            .receive
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.state["retained"], true);
+        manager.close();
+        assert!(manager.process.is_none());
+        assert!(owner.lock().unwrap().wait().unwrap().code() != Some(0));
+    }
+    #[test]
+    fn module_invalidation_pushes_repaint_without_a_command_or_reply() {
+        let ctx = egui::Context::default();
+        let (send, repaints) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = send.send(());
+        });
+        let mut command = Command::new(fixture().join(if cfg!(windows) {
+            "fixture.exe"
+        } else {
+            "fixture"
+        }));
+        command.arg("notify");
+        let process = Process::spawn_command(command, Vec::new(), ctx.clone()).unwrap();
+        process.send.send(request(2000)).unwrap();
+        assert!(
+            process
+                .receive
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .is_ok()
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !process
+            .invalidated
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let mut output = ctx.run_ui(Default::default(), |_| {});
+            output.textures_delta.clear();
+            if process
+                .invalidated
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                break;
+            }
+            repaints
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        }
+        assert!(
+            process.receive.try_recv().is_err(),
+            "a notification cannot masquerade as an action reply"
+        );
+    }
+    #[test]
+    fn url_actions_fit_beside_the_input_in_a_narrow_feature_card() {
+        let ctx = egui::Context::default();
+        let tree:Node=serde_json::from_value(json!({"kind":"card","id":"feature","children":[{"kind":"input_actions","id":"entry","children":[{"kind":"text_input","id":"url","value":"https://example.invalid/a-long-title"},{"kind":"icon_button","id":"clear","text":"Clear URL","value":{"icon":"close"},"action":{"name":"clear"}},{"kind":"icon_button","id":"confirm","text":"Inspect URL","value":{"icon":"check"},"action":{"name":"inspect"}}]}]})).unwrap();
+        let mut drafts = Default::default();
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300., 300.),
+                )),
+                ..Default::default()
+            },
+            |ui| render(ui, &tree, &mut drafts, &mut actions),
+        );
+        output.textures_delta.clear();
+        let rect = |id: &str| {
+            ctx.data(|d| {
+                d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique(("plugin-widget", id)))
+            })
+            .unwrap()
+            .1
+        };
+        assert!(rect("url").right() <= rect("clear").left());
+        assert!(rect("clear").right() <= rect("confirm").left());
+        assert!(
+            rect("confirm").right() <= 300.,
+            "confirm must not overflow the feature card"
+        );
+        assert!(rect("clear").width() <= 34. && rect("confirm").width() <= 34.);
+    }
+    #[test]
     fn process_protocol_handles_ui_and_fails_closed_without_replay() {
         let p = process("valid");
         p.send.send(request(2000)).unwrap();
@@ -1145,7 +1583,14 @@ mod tests {
         let owner = p.child.clone();
         drop(p);
         assert!(owner.lock().unwrap().wait().unwrap().code() != Some(0));
-        for mode in ["die", "malformed", "oversized", "timeout", "unauthorized"] {
+        for mode in [
+            "die",
+            "malformed",
+            "oversized",
+            "timeout",
+            "unauthorized",
+            "notify-calls",
+        ] {
             let p = process(mode);
             p.send
                 .send(request(if mode == "timeout" { 100 } else { 2000 }))

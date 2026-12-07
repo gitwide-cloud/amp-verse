@@ -188,6 +188,7 @@ impl Editor {
                 .as_nanos()
         );
         playlist.name = "New Smart Playlist".into();
+        amp_core::content_advisory::Policy::AvoidExplicit.apply(&mut playlist.filters);
         set_source_mode(&mut playlist, SourceMode::All);
         settings.playlists.push(playlist);
         self.selected = settings.playlists.len() - 1;
@@ -327,7 +328,8 @@ impl Editor {
                     }
                 }
                 if !p.source_unavailable && let Some(lib)=library {normalize_folder_spelling(p,&lib.tree);}
-                let count = library.map(|lib| lib.tracks.iter().filter(|track|amp_core::show::eligible(p,track)).count());
+                let counts = library.map(|lib| matching_content_counts(p,lib));
+                let count = counts.map(|(matching,_)|matching);
                 let source = source_summary(p);
                 ui.add(egui::Label::new(format!("{} — {}", source, count.map_or("waiting for library scan".into(), |count|format!("{count} songs")))).wrap());
                 ui.add_enabled_ui(!p.source_unavailable, |ui| {
@@ -422,6 +424,30 @@ impl Editor {
                     if !self.seasonal_status.is_empty(){ui.label(&self.seasonal_status);}
                 }
 
+                ui.add_space(16.);
+                ui.strong("Content");
+                let content = amp_core::content_advisory::Policy::selected(&p.filters);
+                egui::ComboBox::from_id_salt("content-policy")
+                    .selected_text(content.map_or("Custom content rules", |policy| policy.label()))
+                    .show_ui(ui, |ui| {
+                        for policy in amp_core::content_advisory::Policy::ALL {
+                            if ui.selectable_label(content == Some(policy), policy.label()).clicked() {
+                                policy.apply(&mut p.filters);
+                            }
+                        }
+                    });
+                ui.menu_button("Apply content preset…", |ui| {
+                    for (name, policy) in amp_core::content_advisory::Policy::PRESETS {
+                        if ui.button(format!("{name} · {}", policy.label())).clicked() {
+                            policy.apply(&mut p.filters);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.weak("Unknown means not checked. Name hints need review before they count as clean.");
+                if let Some((matching,unknown))=counts {
+                    ui.label(format!("Not checked for explicit content: {unknown} of {matching} matching songs"));
+                }
                 ui.add_space(16.);
                 ui.strong("Mixing style");
                 ui.horizontal(|ui| {
@@ -658,6 +684,21 @@ impl Editor {
         });
         self.cache_draft();
     }
+}
+/// Share the editor's existing matching pass; do not add a per-frame catalogue traversal.
+fn matching_content_counts(
+    playlist: &amp_core::show::SmartPlaylist,
+    library: &amp_core::Library,
+) -> (usize, usize) {
+    library
+        .tracks
+        .iter()
+        .filter(|track| amp_core::show::eligible(playlist, track))
+        .fold((0, 0), |(matching, unknown), track| {
+            let unchecked = amp_core::content_advisory::classification(&track.preparation)
+                == amp_core::content_advisory::Classification::Unknown;
+            (matching + 1, unknown + usize::from(unchecked))
+        })
 }
 // Compare the selected draft at the button, after this frame's edits. Other
 // playlists' drafts do not block a handoff and are never discarded by it.
@@ -1283,6 +1324,52 @@ fn source_ui(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_count_uses_matching_songs_and_does_not_treat_title_hints_as_clean() {
+        let tracks = [
+            ("included/clean.mp3", "Known clean", Some("Clean")),
+            ("included/explicit.mp3", "Known explicit", Some("Explicit")),
+            ("included/unknown.mp3", "Song (Clean Radio Edit)", None),
+            ("outside/unknown.mp3", "Outside source", None),
+        ]
+        .into_iter()
+        .map(|(path, title, label)| {
+            let mut preparation = amp_core::Preparation::default();
+            if let Some(label) = label {
+                preparation
+                    .extensions
+                    .insert("content_advisory".into(), serde_json::json!(label));
+            }
+            amp_core::Track {
+                path: path.into(),
+                title: title.into(),
+                preparation,
+            }
+        })
+        .collect();
+        let library = amp_core::Library {
+            tracks,
+            tree: amp_core::Folder {
+                name: String::new(),
+                tracks: Vec::new(),
+                folders: Vec::new(),
+            },
+        };
+        let mut playlist = amp_core::show::Settings::default().playlists.remove(0);
+        playlist.source_unavailable = false;
+        playlist.folders = vec!["included".into()];
+        playlist.restrict_folders = true;
+        playlist.restrict_allowed = false;
+        playlist.allowed.clear();
+        playlist.excluded.clear();
+        playlist.genres.clear();
+        playlist.filters.clear();
+        assert_eq!(super::matching_content_counts(&playlist, &library), (3, 1));
+        amp_core::content_advisory::Policy::AvoidExplicit.apply(&mut playlist.filters);
+        assert_eq!(super::matching_content_counts(&playlist, &library), (2, 1));
+        amp_core::content_advisory::Policy::CleanOnly.apply(&mut playlist.filters);
+        assert_eq!(super::matching_content_counts(&playlist, &library), (1, 0));
+    }
     use super::*;
     #[test]
     fn dj_handoff_requires_published_matching_sources_and_preserves_other_drafts() {

@@ -26,7 +26,7 @@ fn card_stem_control(
     });
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            dj_mixer::dial(ui, label, &mut value, -1. ..=1., accent(deck))
+            dj_mixer::fader(ui, label, &mut value, -1. ..=1., 0., "%", accent(deck))
         })
         .inner
         .on_hover_text("Turn to filter; right-click to reset. All stem knobs at 0 stop separation.")
@@ -142,10 +142,30 @@ impl Player {
         }
     }
     fn card_dislike_button(&mut self, ui: &mut egui::Ui, deck: usize) {
-        if ui.add_enabled(self.can_dislike_deck(deck), egui::Button::new("Dislike"))
+        let dislike = ui.add_enabled(
+            self.can_dislike_deck(deck),
+            egui::Button::new("")
+                .min_size(egui::vec2(32., 32.))
+                .corner_radius(255),
+        );
+        icons::draw(
+            ui,
+            dislike.rect,
+            icons::Icon::Dislike,
+            if dislike.enabled() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().weak_text_color()
+            },
+        );
+        dislike.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, dislike.enabled(), "Dislike")
+        });
+        if dislike
             .on_hover_text("Remove this deck’s song from the playback playlist, keep the music file, and mix next immediately. Load a playback playlist first.").clicked() {
             self.dislike_deck(deck);
         }
+        self.deck_advisory_button(ui, deck);
     }
     fn card_clear_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let loaded = self.loaded[deck].is_some()
@@ -245,7 +265,7 @@ impl Player {
             return;
         }
         let available = (ui.available_width() - 40.).max(1.);
-        let total = available.min(1900.);
+        let total = available;
         let gap = 8.;
         let center = if total < 1250. { 94. } else { 108. };
         let mut banks = if self.rack.six {
@@ -535,14 +555,14 @@ impl Player {
                     });
                     ui.horizontal(|ui| {
                         self.card_clear_button(ui, deck);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(self.title(deck))
-                                    .color(spectrum_color(deck, self.rack.spectrum_palette)),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(self.title(deck));
+                        crate::scrolling_text::show(
+                            ui,
+                            ("quick-title", deck),
+                            self.title(deck),
+                            ui.available_width(),
+                            egui::FontId::proportional(14.),
+                            spectrum_color(deck, self.rack.spectrum_palette),
+                        );
                     });
                     let position = self.audio.as_ref().map_or(0., |audio| {
                         if self.loaded_track(deck).is_some() {
@@ -635,8 +655,6 @@ impl Player {
                 audio.controls.stem_level[d][i].store(gain.to_bits(), Relaxed);
             }
         }
-
-        ui.small(label);
     }
     fn card_transport(&mut self, ui: &mut egui::Ui, d: usize, width: f32, phones: bool) {
         let transport = ui.horizontal(|ui| {
@@ -726,6 +744,165 @@ impl Player {
             }
         }
     }
+    fn card_fader_strip(&mut self, ui: &mut egui::Ui, d: usize, compact: bool) {
+        let mode_key = egui::Id::unique(("card-knob-mode-stems", d));
+        let mut stems = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(mode_key))
+            .unwrap_or(true);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut stems, false, "EQ");
+            ui.selectable_value(&mut stems, true, "Stems");
+            if ui.small_button("Stem settings").clicked() {
+                self.card_open_tools(ui.ctx(), d, 1);
+            }
+            if !compact {
+                self.card_dislike_button(ui, d);
+                self.deck_headphones_button(ui, d);
+            }
+            if stems && let Some(audio) = &self.audio {
+                let knobs = std::array::from_fn(|i| {
+                    f32::from_bits(audio.controls.stem_knobs[d][i].load(Relaxed))
+                });
+                ui.small(if !amp_core::stem_mix::changed(knobs) {
+                    "Idle"
+                } else if audio.controls.stems_loaded[d].load(Relaxed) {
+                    "Active"
+                } else {
+                    "Preparing…"
+                });
+            }
+        });
+        ui.ctx().data_mut(|data| data.insert_temp(mode_key, stems));
+        let knobs = ui.scope(|ui| {
+            ui.columns(6, |columns| {
+                for (band, label) in [(0, "LOW"), (1, "MID"), (2, "HIGH")] {
+                    columns[band].vertical_centered(|ui| {
+                        ui.spacing_mut().interact_size.y = 34.;
+                        if stems {
+                            let (stem, label) = [(0, "VOC"), (2, "BEAT"), (1, "INST")][band];
+                            self.card_stem_dial(ui, d, stem, label);
+                            return;
+                        }
+                        if dj_mixer::fader(
+                            ui,
+                            label,
+                            &mut self.eq[d][band],
+                            -24. ..=12.,
+                            0.,
+                            "dB",
+                            accent(d),
+                        )
+                        .changed()
+                            && let Some(audio) = &self.audio
+                        {
+                            if self.pair().contains(&d) {
+                                self.run.cancel_effects(audio);
+                            }
+                            audio.set_eq(d, band, self.eq[d][band]);
+                        }
+                    });
+                }
+                columns[3].vertical_centered(|ui| {
+                    ui.spacing_mut().interact_size.y = 34.;
+                    if self.mixer_panel.filter_fader(ui, d, accent(d))
+                        && let Some(audio) = &self.audio
+                    {
+                        if self.pair().contains(&d) {
+                            self.run.cancel_effects(audio);
+                        }
+                        self.mixer_panel.apply(audio);
+                    }
+                });
+                columns[4].vertical_centered(|ui| {
+                    if dj_mixer::fader(
+                        ui,
+                        "VOLUME",
+                        &mut self.channel_gain[d],
+                        0. ..=1.,
+                        1.,
+                        "%",
+                        accent(d),
+                    )
+                    .changed()
+                        && let Some(audio) = &self.audio
+                    {
+                        audio.set_gain(d, self.channel_gain[d]);
+                    }
+                });
+                columns[5].vertical_centered(|ui| {
+                    if self.mixer_panel.phones_fader(ui, accent(d))
+                        && let Some(audio) = &self.audio
+                    {
+                        self.mixer_panel.apply(audio);
+                    }
+                });
+            });
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::unique(("rack-knobs", d)), knobs.response.rect);
+            data.insert_temp(
+                egui::Id::unique(("rack-knobs", d)).with("screen"),
+                (knobs.response.rect, ui.layer_id()),
+            );
+        });
+        #[cfg(not(test))]
+        let _ = knobs;
+        ui.separator();
+    }
+    fn card_pad_bank(&mut self, ui: &mut egui::Ui, d: usize, compact: bool) {
+        let bank = ui.scope(|ui| {
+            let key = egui::Id::unique(("card-pad-bank-sampler", d));
+            let mut samples = ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(key))
+                .unwrap_or(false);
+            if !compact {
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(if samples {
+                        "SAMPLER"
+                    } else {
+                        "HOT CUES · 1–8"
+                    });
+                    let toggle = ui.selectable_label(samples, "Sampler / Cue");
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::unique(("card-pad-toggle", d)), toggle.rect)
+                    });
+                    if toggle.clicked() {
+                        samples = !samples;
+                    }
+                    if ui.small_button("More / Cue Deck").clicked() {
+                        self.card_open_tools(ui.ctx(), d, if samples { 2 } else { 3 });
+                    }
+                });
+            }
+            ui.ctx().data_mut(|data| data.insert_temp(key, samples));
+            if samples {
+                let actions = if d.is_multiple_of(2) {
+                    self.sampler.deck_pads(ui, self.audio.as_ref())
+                } else {
+                    self.right_sampler
+                        .deck_pads(ui, self.right_sample_audio.as_ref())
+                };
+                for action in actions {
+                    self.side_sample_action(d % 2, action);
+                }
+            } else {
+                self.main_hot_cues_count_heading(ui, d, accent(d), 8, false);
+            }
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(("dj-cue-pads", d)).with("screen"),
+                (bank.response.rect, ui.layer_id()),
+            );
+        });
+        #[cfg(not(test))]
+        let _ = bank;
+    }
     fn card_main_deck(&mut self, ui: &mut egui::Ui, d: usize, width: f32, height: f32) {
         let area = ui.allocate_ui_with_layout(
             egui::vec2(width, height),
@@ -743,9 +920,16 @@ impl Player {
                         ui.spacing_mut().item_spacing.y = 3.;
                         let compact_card = width < 1000.;
                         let short_controls = height < 280.;
+                        let inline_page = ui
+                            .ctx()
+                            .data(|data| {
+                                data.get_temp::<u8>(egui::Id::unique(("card-inline-controls", d)))
+                            })
+                            .unwrap_or(4);
+                        let focused_controls = height < 480. && inline_page != 4;
                         let minimum_wheel = if short_controls { 140. } else { 160. };
                         let wheel = (height - if compact_card { 222. } else { 180. })
-                            .clamp(minimum_wheel, 218.)
+                            .clamp(minimum_wheel, 240.)
                             .min((width * 0.43).max(minimum_wheel));
                         let info = (width
                             - 20.
@@ -753,384 +937,232 @@ impl Player {
                             - if compact_card { 0. } else { 34. }
                             - ui.spacing().item_spacing.x * if compact_card { 1. } else { 2. })
                         .max(96.);
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(info, wheel),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(info);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt(("deck-track-info", d))
-                                        .max_height(wheel)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(NAMES[d])
-                                                        .size(22.)
-                                                        .strong()
-                                                        .color(spectrum_color(
-                                                            d,
-                                                            self.rack.spectrum_palette,
-                                                        )),
-                                                );
-                                                ui.colored_label(
-                                                    spectrum_color(d, self.rack.spectrum_palette),
-                                                    if d.is_multiple_of(2) {
-                                                        "DECK A"
-                                                    } else {
-                                                        "DECK B"
-                                                    },
-                                                );
-                                                if info >= 160.
-                                                    && ui
-                                                        .small_button("···")
-                                                        .on_hover_text("Keep deck controls open")
-                                                        .clicked()
-                                                {
-                                                    self.card_open_tools(ui.ctx(), d, 0);
-                                                }
-                                            });
-                                            ui.horizontal(|ui| {
-                                                self.card_clear_button(ui, d);
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(self.title(d))
-                                                            .size(18.)
+                        if !focused_controls {
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(info, wheel),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(info);
+                                        egui::ScrollArea::vertical()
+                                            .id_salt(("deck-track-info", d))
+                                            .max_height(wheel)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(NAMES[d])
+                                                            .size(22.)
                                                             .strong()
                                                             .color(spectrum_color(
                                                                 d,
                                                                 self.rack.spectrum_palette,
                                                             )),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                            });
-                                            let track = self.loaded_track(d);
-                                            let artist = track
-                                                .and_then(|t| {
-                                                    t.preparation.extensions.get("artist")
-                                                })
-                                                .and_then(|v| v.as_str())
-                                                .unwrap_or("Artist unavailable");
-                                            if width >= 400. {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(artist).size(16.),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                            }
-                                            let bpm = track
-                                                .and_then(|t| t.preparation.bpm)
-                                                .map(|b| b * self.deck_rate(d));
-                                            let key = track
-                                                .and_then(|t| t.preparation.harmonic_key.as_deref())
-                                                .unwrap_or("—");
-                                            ui.label(format!(
-                                                "{} BPM   {key}",
-                                                bpm.map_or("—".into(), |b| format!("{b:.1}"))
-                                            ));
-                                            let position = self.audio.as_ref().map_or(0., |a| {
-                                                if self.loaded_track(d).is_some() {
-                                                    a.source_position(d)
-                                                } else {
-                                                    0.
-                                                }
-                                            });
-                                            let duration = self
-                                                .audio
-                                                .as_ref()
-                                                .and_then(|a| a.remaining(d))
-                                                .map(|r| position + r as f64)
-                                                .or_else(|| {
-                                                    track.and_then(|t| {
-                                                        t.preparation
-                                                            .analysis
-                                                            .as_ref()
-                                                            .map(|a| a.duration)
+                                                    );
+                                                    ui.colored_label(
+                                                        spectrum_color(
+                                                            d,
+                                                            self.rack.spectrum_palette,
+                                                        ),
+                                                        if d.is_multiple_of(2) {
+                                                            "DECK A"
+                                                        } else {
+                                                            "DECK B"
+                                                        },
+                                                    );
+                                                    if info >= 160.
+                                                        && ui
+                                                            .small_button("···")
+                                                            .on_hover_text(
+                                                                "Keep deck controls open",
+                                                            )
+                                                            .clicked()
+                                                    {
+                                                        self.card_open_tools(ui.ctx(), d, 0);
+                                                    }
+                                                });
+                                                ui.horizontal(|ui| self.card_dislike_button(ui, d));
+                                                ui.horizontal(|ui| {
+                                                    self.card_clear_button(ui, d);
+                                                    crate::scrolling_text::show(
+                                                        ui,
+                                                        ("main-title", d),
+                                                        self.title(d),
+                                                        ui.available_width(),
+                                                        egui::FontId::proportional(18.),
+                                                        spectrum_color(
+                                                            d,
+                                                            self.rack.spectrum_palette,
+                                                        ),
+                                                    );
+                                                });
+                                                let track = self.loaded_track(d);
+                                                let artist = track
+                                                    .and_then(|t| {
+                                                        t.preparation.extensions.get("artist")
                                                     })
-                                                });
-                                            let time = |s: f64| {
-                                                format!(
-                                                    "{:02}:{:02}",
-                                                    (s.max(0.) / 60.) as u64,
-                                                    (s.max(0.) as u64) % 60
-                                                )
-                                            };
-                                            let timing = format!(
-                                                "{} / {}",
-                                                time(position),
-                                                duration.map_or("—:—".into(), time)
-                                            );
-                                            if short_controls {
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 4.;
-                                                    ui.small(timing);
-                                                    self.card_tempo_value(ui, d);
-                                                });
-                                            } else {
-                                                ui.small(timing);
-                                                if compact_card {
-                                                    self.card_tempo(ui, d);
+                                                    .and_then(|v| v.as_str())
+                                                    .unwrap_or("Artist unavailable");
+                                                if width >= 400. {
+                                                    crate::scrolling_text::show(
+                                                        ui,
+                                                        ("main-artist", d),
+                                                        artist,
+                                                        ui.available_width(),
+                                                        egui::FontId::proportional(16.),
+                                                        ui.visuals().text_color(),
+                                                    );
                                                 }
-                                            }
-                                            let mut seek = position as f32;
-                                            ui.spacing_mut().slider_width = info;
-                                            let response = ui.add_enabled(
-                                                duration.is_some(),
-                                                egui::Slider::new(
-                                                    &mut seek,
-                                                    0. ..=duration.unwrap_or(1.).max(0.01) as f32,
-                                                )
-                                                .show_value(false),
-                                            );
-                                            if response.drag_stopped()
-                                                || response.changed() && !response.dragged()
-                                            {
-                                                self.mix_to_waveform_section(
-                                                    ui.ctx(),
-                                                    d,
-                                                    seek as f64,
+                                                self.manual_mix_key_tempo(ui, d);
+                                                let position =
+                                                    self.audio.as_ref().map_or(0., |a| {
+                                                        if self.loaded_track(d).is_some() {
+                                                            a.source_position(d)
+                                                        } else {
+                                                            0.
+                                                        }
+                                                    });
+                                                let duration = self
+                                                    .audio
+                                                    .as_ref()
+                                                    .and_then(|a| a.remaining(d))
+                                                    .map(|r| {
+                                                        position + r as f64 * self.deck_rate(d)
+                                                    })
+                                                    .or_else(|| {
+                                                        track.and_then(|t| {
+                                                            t.preparation
+                                                                .analysis
+                                                                .as_ref()
+                                                                .map(|a| a.duration)
+                                                        })
+                                                    });
+                                                let time = |s: f64| {
+                                                    format!(
+                                                        "{:02}:{:02}",
+                                                        (s.max(0.) / 60.) as u64,
+                                                        (s.max(0.) as u64) % 60
+                                                    )
+                                                };
+                                                let timing = format!(
+                                                    "{} / {}",
+                                                    time(position),
+                                                    duration.map_or("—:—".into(), time)
                                                 );
-                                            }
-                                            if !compact_card {
-                                                self.card_transport(ui, d, info, false);
-                                            }
-                                        });
-                                },
-                            );
-                            self.rack_platter(ui, d, wheel);
-                            if !compact_card {
-                                self.rack_pitch(ui, d, wheel);
-                            }
-                        });
-                        if compact_card {
-                            self.card_transport(ui, d, width - 24., short_controls);
+                                                self.manual_mix_clock(ui, d, position, duration);
+                                                if short_controls {
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 4.;
+                                                        ui.small(timing);
+                                                        self.card_tempo_value(ui, d);
+                                                    });
+                                                } else {
+                                                    ui.small(timing);
+                                                    if compact_card {
+                                                        self.card_tempo(ui, d);
+                                                    }
+                                                }
+                                                let mut seek = position as f32;
+                                                ui.spacing_mut().slider_width = info;
+                                                let response = ui.add_enabled(
+                                                    duration.is_some(),
+                                                    egui::Slider::new(
+                                                        &mut seek,
+                                                        0. ..=duration.unwrap_or(1.).max(0.01)
+                                                            as f32,
+                                                    )
+                                                    .show_value(false),
+                                                );
+                                                if response.drag_stopped()
+                                                    || response.changed() && !response.dragged()
+                                                {
+                                                    self.mix_to_waveform_section(
+                                                        ui.ctx(),
+                                                        d,
+                                                        seek as f64,
+                                                    );
+                                                }
+                                                if !compact_card {
+                                                    self.card_transport(ui, d, info, false);
+                                                }
+                                            });
+                                    },
+                                );
+                                self.rack_platter(ui, d, wheel);
+                                if !compact_card {
+                                    self.rack_pitch(ui, d, wheel);
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(accent(d), NAMES[d]);
+                                self.card_clear_button(ui, d);
+                                self.card_dislike_button(ui, d);
+                                self.deck_headphones_button(ui, d);
+                                ui.add(egui::Label::new(self.title(d)).truncate());
+                            });
+                        }
+                        if compact_card || focused_controls {
+                            self.card_transport(ui, d, width - 24., true);
                         }
                         ui.separator();
                         // Sampling readiness is independent of the responsive presentation.
                         self.card_restore_samples(d);
-                        let lower_controls = |ui: &mut egui::Ui| {
-                            let mode_key = egui::Id::unique(("card-knob-mode-stems", d));
-                            let mut stems = ui
+                        let available = (height
+                            - (ui.cursor().top() - ui.min_rect().top())
+                            - if focused_controls { 12. } else { 24. })
+                        .max(80.);
+                        if available < 280. || focused_controls {
+                            let page_key = egui::Id::unique(("card-inline-controls", d));
+                            let mut page = ui
                                 .ctx()
-                                .data(|data| data.get_temp::<bool>(mode_key))
-                                .unwrap_or(true);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.selectable_value(&mut stems, false, "EQ");
-                                ui.selectable_value(&mut stems, true, "Stems");
-                                if ui.small_button("Stem settings").clicked() {
-                                    self.card_open_tools(ui.ctx(), d, 1);
-                                }
-                                self.card_dislike_button(ui, d);
-                                if stems && let Some(audio) = &self.audio {
-                                    let knobs = std::array::from_fn(|i| {
-                                        f32::from_bits(
-                                            audio.controls.stem_knobs[d][i].load(Relaxed),
+                                .data(|data| data.get_temp::<u8>(page_key))
+                                .unwrap_or(if height < 480. { 4 } else { 3 });
+                            let tools = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.;
+                                ui.spacing_mut().button_padding.x = 2.;
+                                let tab_width = ((ui.available_width() - 12.) / 5.).max(20.);
+                                for (label, tab) in [
+                                    ("Deck", 4),
+                                    ("EQ", 0),
+                                    ("Stems", 1),
+                                    ("Cues", 3),
+                                    ("Sampler", 2),
+                                ] {
+                                    let action = ui
+                                        .add_sized(
+                                            [tab_width, 24.],
+                                            egui::Button::new(egui::RichText::new(label).size(11.))
+                                                .selected(page == tab)
+                                                .truncate(),
                                         )
-                                    });
-                                    ui.small(if !amp_core::stem_mix::changed(knobs) {
-                                        "Idle"
-                                    } else if audio.controls.stems_loaded[d].load(Relaxed) {
-                                        "Active"
-                                    } else {
-                                        "Preparing…"
-                                    });
-                                }
-                            });
-                            ui.ctx().data_mut(|data| data.insert_temp(mode_key, stems));
-                            let knobs = ui.scope(|ui| {
-                                ui.columns(5, |columns| {
-                                    for (band, label) in [(0, "LOW"), (1, "MID"), (2, "HIGH")] {
-                                        columns[band].vertical_centered(|ui| {
-                                            ui.spacing_mut().interact_size.y = 34.;
-                                            if stems {
-                                                let (stem, label) =
-                                                    [(0, "VOC"), (2, "BEAT"), (1, "INST")][band];
-                                                self.card_stem_dial(ui, d, stem, label);
-                                                return;
-                                            }
-                                            if dj_mixer::dial(
-                                                ui,
-                                                label,
-                                                &mut self.eq[d][band],
-                                                -24. ..=12.,
-                                                accent(d),
-                                            )
-                                            .changed()
-                                                && let Some(audio) = &self.audio
-                                            {
-                                                if self.pair().contains(&d) {
-                                                    self.run.cancel_effects(audio);
-                                                }
-                                                audio.set_eq(d, band, self.eq[d][band]);
-                                            }
-                                            ui.small(label);
-                                        });
-                                    }
-                                    columns[3].vertical_centered(|ui| {
-                                        ui.spacing_mut().interact_size.y = 34.;
-                                        if self.mixer_panel.filter_knob(ui, d, accent(d))
-                                            && let Some(audio) = &self.audio
-                                        {
-                                            if self.pair().contains(&d) {
-                                                self.run.cancel_effects(audio);
-                                            }
-                                            self.mixer_panel.apply(audio);
-                                        }
-                                        ui.small("FILTER");
-                                    });
-                                    columns[4]
-                                        .vertical_centered(|ui| self.deck_headphones_button(ui, d));
-                                });
-                            });
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|data| {
-                                data.insert_temp(
-                                    egui::Id::unique(("rack-knobs", d)),
-                                    knobs.response.rect,
-                                );
-                                data.insert_temp(
-                                    egui::Id::unique(("rack-knobs", d)).with("screen"),
-                                    (knobs.response.rect, ui.layer_id()),
-                                );
-                            });
-                            #[cfg(not(test))]
-                            let _ = knobs;
-                            ui.separator();
-                            if self.rack.six {
-                                ui.horizontal(|ui| {
-                                    ui.small("Volume");
-                                    ui.spacing_mut().slider_width = (width - 115.).max(90.);
-                                    if ui
-                                        .add(
-                                            egui::Slider::new(&mut self.channel_gain[d], 0. ..=1.)
-                                                .show_value(false),
-                                        )
-                                        .changed()
-                                        && let Some(audio) = &self.audio
-                                    {
-                                        audio.set_gain(d, self.channel_gain[d]);
-                                    }
-                                });
-                            }
-                            if width < 400. {
-                                let cues = ui.scope(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.small("HOT CUES");
-                                        if ui.small_button("1–8").clicked() {
-                                            self.card_open_tools(ui.ctx(), d, 3);
-                                            self.dj_cues[d] = true;
-                                        }
-                                        if ui.small_button("Sampler / Cue").clicked() {
-                                            self.card_open_tools(ui.ctx(), d, 2);
-                                        }
-                                    });
-                                    self.main_hot_cues_count(ui, d, accent(d), 4);
-                                });
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::unique(("dj-cue-pads", d)).with("screen"),
-                                        (cues.response.rect, ui.layer_id()),
-                                    )
-                                });
-                                #[cfg(not(test))]
-                                let _ = cues;
-                            } else {
-                                ui.columns(2, |columns| {
-                                    let cues = columns[0].scope(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.small("HOT CUES");
-                                            if ui.small_button("1–8").clicked() {
-                                                self.card_open_tools(ui.ctx(), d, 3);
-                                                self.dj_cues[d] = true;
-                                            }
-                                        });
-                                        self.main_hot_cues_count(ui, d, accent(d), 4);
-                                    });
-                                    #[cfg(test)]
-                                    columns[0].ctx().data_mut(|data| {
-                                        data.insert_temp(
-                                            egui::Id::unique(("dj-cue-pads", d)).with("screen"),
-                                            (cues.response.rect, columns[0].layer_id()),
-                                        )
-                                    });
-                                    #[cfg(not(test))]
-                                    let _ = cues;
-                                    columns[1].horizontal(|ui| {
-                                        ui.small("SAMPLER");
-                                        if ui.small_button("Bank / Cue").clicked() {
-                                            self.card_open_tools(ui.ctx(), d, 2);
-                                        }
-                                    });
-                                    let actions = if d.is_multiple_of(2) {
-                                        if !self.sampler.started {
-                                            self.sampler.started = true;
-                                            if self.sampler.has_saved()
-                                                && self.ensure_audio().is_ok()
-                                            {
-                                                self.sampler.restore();
-                                            }
-                                        }
-                                        self.sampler.inline_pads(
-                                            &mut columns[1],
-                                            self.audio.as_ref(),
-                                            false,
-                                        )
-                                    } else {
-                                        if !self.right_sampler.started {
-                                            self.right_sampler.started = true;
-                                            if self.right_sampler.has_saved()
-                                                && self.ensure_right_samples().is_ok()
-                                            {
-                                                self.right_sampler.restore();
-                                            }
-                                        }
-                                        self.right_sampler.inline_pads(
-                                            &mut columns[1],
-                                            self.right_sample_audio.as_ref(),
-                                            false,
-                                        )
-                                    };
-                                    for action in actions {
-                                        self.side_sample_action(d % 2, action);
-                                    }
-                                });
-                            }
-                        };
-                        if height < 370. {
-                            // A short performance card keeps the vinyl and transport pinned.
-                            // Real, named control panels replace a clipped fragment of knobs.
-                            let tools = ui.horizontal_wrapped(|ui| {
-                                for (label, tab) in
-                                    [("EQ", 0), ("Stems", 1), ("Cues", 3), ("Sampler", 2)]
-                                {
-                                    let action = ui.small_button(label);
+                                        .on_hover_text(label);
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|data| {
                                         data.insert_temp(
                                             egui::Id::unique(("card-visible-tool", d, tab)),
                                             (action.rect, ui.layer_id(), ui.clip_rect()),
-                                        );
+                                        )
                                     });
-                                    if tab == 1 {
-                                        self.card_dislike_button(ui, d);
-                                    }
                                     if action.clicked() {
-                                        self.card_open_tools(ui.ctx(), d, tab);
-                                        if tab == 3 {
-                                            self.dj_cues[d] = true;
-                                        }
+                                        page = tab;
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                egui::Id::unique(("card-knob-mode-stems", d)),
+                                                tab == 1,
+                                            );
+                                            if tab == 2 || tab == 3 {
+                                                data.insert_temp(
+                                                    egui::Id::unique(("card-pad-bank-sampler", d)),
+                                                    tab == 2,
+                                                );
+                                            }
+                                        });
                                     }
-                                }
-                                if !short_controls {
-                                    self.deck_headphones_button(ui, d);
                                 }
                             });
-                            // Geometry consumers follow the current controls surface, not
-                            // the previous tall layout's knobs retained in egui data.
+                            let tools_height = tools.response.rect.height();
+                            ui.ctx().data_mut(|data| data.insert_temp(page_key, page));
                             #[cfg(test)]
                             ui.ctx().data_mut(|data| {
                                 data.insert_temp(
@@ -1144,8 +1176,30 @@ impl Player {
                             });
                             #[cfg(not(test))]
                             let _ = tools;
+                            // Use one layout snapshot for this frame; a tab click changes
+                            // the next frame without briefly drawing new controls over the platter.
+                            let rendered_page = if height < 480. { inline_page } else { page };
+                            if rendered_page != 4 {
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("deck-inline-controls", d))
+                                    .max_height(
+                                        (available - tools_height - ui.spacing().item_spacing.y)
+                                            .max(40.),
+                                    )
+                                    .show(ui, |ui| {
+                                        if rendered_page == 0 || rendered_page == 1 {
+                                            self.card_fader_strip(ui, d, true);
+                                        } else {
+                                            self.card_pad_bank(ui, d, true);
+                                        }
+                                    });
+                            }
                         } else {
-                            ui.scope(lower_controls);
+                            egui::ScrollArea::vertical()
+                                .id_salt(("deck-faders", d))
+                                .max_height(available - 140.)
+                                .show(ui, |ui| self.card_fader_strip(ui, d, false));
+                            self.card_pad_bank(ui, d, false);
                         }
                     });
             },
@@ -1530,12 +1584,14 @@ mod tests {
                     );
                 }
                 assert!(
-                    ctx.data(|d| d.get_temp::<bool>(tool_key(0)))
+                    !ctx.data(|d| d.get_temp::<bool>(tool_key(0)))
                         .unwrap_or(false),
-                    "Actual Stems button must open its persistent controls"
+                    "Inline Stems must not open another window"
                 );
                 assert_eq!(
-                    ctx.data(|d| d.get_temp::<u8>(tool_key(0).with("tab"))),
+                    ctx.data(
+                        |d| d.get_temp::<u8>(egui::Id::unique(("card-inline-controls", 0usize)))
+                    ),
                     Some(1)
                 );
                 assert_eq!(player.loaded, loaded);
@@ -1724,7 +1780,11 @@ mod tests {
 
     #[test]
     fn quick_track_promotion_targets_reach_admission_without_mutating_manual_state() {
-        for size in [egui::vec2(1280., 1100.), egui::vec2(1570., 1000.)] {
+        for size in [
+            egui::vec2(1280., 1100.),
+            egui::vec2(1570., 1000.),
+            egui::vec2(2560., 1440.),
+        ] {
             for deck in 2..6 {
                 let ctx = egui::Context::default();
                 crate::skin::configure(&ctx);
@@ -2213,5 +2273,160 @@ mod armed_stem_card_tests {
         }
         assert_eq!(f32::from_bits(controls.stem_knobs[0][0].load(Relaxed)), 0.);
         assert!(!controls.stems_loaded[0].load(Relaxed));
+    }
+}
+
+#[cfg(test)]
+mod inline_pad_bank_tests {
+    use super::*;
+    #[test]
+    fn compact_cue_page_keeps_eighth_pad_inside_the_card_and_visible_clip() {
+        for width in [280., 480.] {
+            for height in [220., 280., 360.] {
+                for six in [false, true] {
+                    let ctx = egui::Context::default();
+                    let mut player = Player::default();
+                    player.rack.six = six;
+                    let root = tempfile::tempdir().unwrap();
+                    player.root = root.path().into();
+                    ctx.data_mut(|data| {
+                        data.insert_temp(egui::Id::unique(("card-inline-controls", 0usize)), 3u8)
+                    });
+                    for _ in 0..3 {
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1000., 900.),
+                                )),
+                                ..Default::default()
+                            },
+                            |ui| player.card_main_deck(ui, 0, width, height),
+                        );
+                        output.textures_delta.clear();
+                    }
+                    let pad = ctx
+                        .data(|data| {
+                            data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", 8u16)))
+                        })
+                        .unwrap();
+                    let clip = ctx
+                        .data(|data| {
+                            data.get_temp::<egui::Rect>(
+                                egui::Id::unique(("hot-cue-pad", 8u16)).with("clip"),
+                            )
+                        })
+                        .unwrap();
+                    let (card, _) = ctx
+                        .data(|data| {
+                            data.get_temp::<(egui::Rect, egui::LayerId)>(egui::Id::unique((
+                                "rack-main-extent",
+                                0usize,
+                            )))
+                        })
+                        .unwrap();
+                    assert!(
+                        clip.expand(1.).contains_rect(pad),
+                        "Eighth cue clipped: width{width},height{height},six{six}: pad{pad:?},clip{clip:?}"
+                    );
+                    assert!(card.expand(1.).contains_rect(pad));
+                    assert!(
+                        card.height() <= height + 25.,
+                        "Compact cue page must not expand into Library: {card:?}, requested{height}"
+                    );
+                    assert!(player.audio.is_none());
+                }
+            }
+        }
+    }
+    #[test]
+    fn cue_sampler_toggle_keeps_both_banks_in_place_without_starting_audio() {
+        let ctx = egui::Context::default();
+        let mut player = Player::default();
+        let root = tempfile::tempdir().unwrap();
+        player.root = root.path().into();
+        player.fader = 0.37;
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "missing.mp3".into(),
+            title: "Test".into(),
+            preparation: Default::default(),
+        });
+        let before = player.sampler.snapshot(None);
+        let cues = player.loaded_snapshot[0]
+            .as_ref()
+            .unwrap()
+            .preparation
+            .clone();
+        let loaded = player.loaded;
+        let mut point = egui::Pos2::ZERO;
+        for frame in 0..7 {
+            let events = match frame {
+                1 | 2 | 4 | 5 => vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 1 || frame == 4,
+                        modifiers: Default::default(),
+                    },
+                ],
+                _ => vec![],
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(360., 280.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| player.card_pad_bank(ui, 0, false),
+            );
+            output.textures_delta.clear();
+            point = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("card-pad-toggle", 0usize)))
+                })
+                .unwrap()
+                .center();
+            let samples = ctx
+                .data(|data| {
+                    data.get_temp::<bool>(egui::Id::unique(("card-pad-bank-sampler", 0usize)))
+                })
+                .unwrap();
+            if frame == 3 {
+                assert!(samples, "Actual toggle must display sampler pads in place");
+            }
+            if frame == 0 || frame == 6 {
+                assert!(!samples);
+                let rect = |number: u16| {
+                    ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(egui::Id::unique(("hot-cue-pad", number)))
+                    })
+                    .unwrap()
+                };
+                for number in 1..=4 {
+                    assert_eq!(rect(number).top(), rect(1).top());
+                }
+                for number in 5..=8 {
+                    assert_eq!(rect(number).top(), rect(5).top());
+                }
+                assert!(rect(5).top() > rect(1).bottom());
+                assert!(rect(8).right() <= 360.);
+            }
+        }
+        assert_eq!(player.sampler.snapshot(None), before);
+        assert_eq!(
+            serde_json::to_value(&player.loaded_snapshot[0].as_ref().unwrap().preparation).unwrap(),
+            serde_json::to_value(&cues).unwrap()
+        );
+        assert_eq!(player.loaded, loaded);
+        assert_eq!(player.fader, 0.37);
+        assert!(player.audio.is_none());
+        assert!(
+            !ctx.data(|data| data.get_temp::<bool>(tool_key(0)))
+                .unwrap_or(false)
+        );
     }
 }

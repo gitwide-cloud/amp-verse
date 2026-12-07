@@ -139,10 +139,30 @@ impl SmartPlaylist {
             )
         })
     }
-    pub fn requires_advisory(&self) -> bool {
+    /// Content rules must also be rechecked after staging, before the deck is heard.
+    pub fn allows_content(&self, track: &Track) -> bool {
         self.filters
             .iter()
-            .any(|f| f.field() == crate::smart_filters::Field::Clean)
+            .filter(|filter| {
+                matches!(
+                    filter.field(),
+                    crate::smart_filters::Field::Clean | crate::smart_filters::Field::AvoidExplicit
+                )
+            })
+            .all(|filter| filter.matches(track))
+    }
+    pub fn requires_advisory(&self) -> bool {
+        self.filters.iter().any(|f| {
+            matches!(
+                f.field(),
+                crate::smart_filters::Field::Clean | crate::smart_filters::Field::AvoidExplicit
+            )
+        })
+    }
+    pub fn requires_avoid_explicit(&self) -> bool {
+        self.filters
+            .iter()
+            .any(|f| f.field() == crate::smart_filters::Field::AvoidExplicit)
     }
 }
 fn default_recent() -> usize {
@@ -195,7 +215,9 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn required_version(&self) -> u32 {
-        if self.playlists.iter().any(|p| p.requires_annotations()) {
+        if self.playlists.iter().any(|p| p.requires_avoid_explicit()) {
+            5
+        } else if self.playlists.iter().any(|p| p.requires_annotations()) {
             4
         } else if self.playlists.iter().any(|p| p.requires_advisory()) {
             3
@@ -242,7 +264,7 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !(1..=4).contains(&self.version) || self.playlists.len() > 1000 {
+        if !(1..=5).contains(&self.version) || self.playlists.len() > 1000 {
             return Err("Unsupported show settings".into());
         }
         let mut ids = std::collections::HashSet::new();
@@ -255,6 +277,7 @@ impl Settings {
                 || p.recent_repeat > 1000
                 || (p.requires_advisory() && self.version < 3)
                 || (p.requires_annotations() && self.version < 4)
+                || (p.requires_avoid_explicit() && self.version < 5)
                 || p.filters.len() > 64
                 || p.filters.iter().any(|f| f.validate().is_err())
                 || p.genres.len() > 256
@@ -348,7 +371,9 @@ impl SmartPlaylistExport {
         }
         let package = Self {
             format: "ampverse-smart-playlist".into(),
-            version: if playlist.requires_annotations() {
+            version: if playlist.requires_avoid_explicit() {
+                6
+            } else if playlist.requires_annotations() {
                 5
             } else if playlist.requires_advisory() {
                 4
@@ -369,10 +394,13 @@ impl SmartPlaylistExport {
         Ok(bytes)
     }
     fn validate(&self) -> Result<(), String> {
-        if self.format != "ampverse-smart-playlist" || !(1..=5).contains(&self.version) {
+        if self.format != "ampverse-smart-playlist" || !(1..=6).contains(&self.version) {
             return Err("Unsupported AMP Smart Playlist file".into());
         }
         let p = &self.playlist;
+        if p.requires_avoid_explicit() && self.version < 6 {
+            return Err("Avoid-explicit rules require playlist export version 6".into());
+        }
         if p.requires_annotations() && self.version < 5 {
             return Err("Track category rules require playlist export version 5".into());
         }
@@ -391,7 +419,9 @@ impl SmartPlaylistExport {
         }
         Settings {
             sync: None,
-            version: if p.requires_annotations() {
+            version: if p.requires_avoid_explicit() {
+                5
+            } else if p.requires_annotations() {
                 4
             } else if p.requires_advisory() {
                 3
@@ -606,9 +636,22 @@ pub(crate) fn ranked_candidates(
             0.
         }
     };
-    let mut scored: Vec<_> = candidates.iter().map(|(i, t)| (score(t), *i)).collect();
-    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut scored: Vec<_> = candidates
+        .iter()
+        .map(|(i, t)| {
+            let measured =
+                crate::loudness::gain_db(&t.preparation, crate::loudness::DEFAULT_TARGET_LUFS)
+                    .is_ok_and(|gain| gain.is_some());
+            (score(t), measured, *i)
+        })
+        .collect();
+    // Musical fit and explicit preferences remain authoritative. Among equal
+    // matches, avoid an unnecessary on-load measurement before the next mix.
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     scored
+        .into_iter()
+        .map(|(cost, _, index)| (cost, index))
+        .collect()
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Progression {
@@ -760,6 +803,43 @@ mod tests {
         p.completed = 3;
         assert_eq!(p.next(), 3.);
     }
+    #[test]
+    fn equal_musical_matches_prefer_saved_loudness_without_changing_preparation() {
+        let tracks = vec![
+            Track {
+                path: "unprepared.wav".into(),
+                title: "Unprepared".into(),
+                preparation: Preparation::default(),
+            },
+            Track {
+                path: "prepared.wav".into(),
+                title: "Prepared".into(),
+                preparation: {
+                    let mut p = Preparation::default();
+                    p.extensions.insert(
+                        "loudness".into(),
+                        serde_json::json!({
+                            "integrated_lufs": -20., "true_peak_dbtp": -2., "lra_lu": 3.
+                        }),
+                    );
+                    p
+                },
+            },
+        ];
+        let before: Vec<_> = tracks.iter().map(|t| t.preparation.clone()).collect();
+        let mut profile = Settings::default().playlists.remove(0);
+        assert_eq!(choose(&profile, &tracks, None, &[], None, 0), Some(1));
+        profile.preferred.push(song_id(&tracks[0]));
+        assert_eq!(choose(&profile, &tracks, None, &[], None, 0), Some(0));
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.preparation.clone())
+                .collect::<Vec<_>>(),
+            before
+        );
+    }
+
     #[test]
     fn hype_selection_scores_the_drop_it_will_actually_play() {
         let make = |name: &str, opening: f64, peak: f64| {

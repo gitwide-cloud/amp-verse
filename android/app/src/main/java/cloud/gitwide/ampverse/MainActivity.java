@@ -206,7 +206,7 @@ public final class MainActivity extends Activity {
         status=label(message,12,muted);if(module.equals("AMP Player")&&page.getOrientation()==LinearLayout.HORIZONTAL)root.addView(status,root.getChildCount()-1);else page.addView(status);refresh();
     }
     private void showModules(){String[] choices={"AMP Player","AMP Library","AMP DJ","AMP Lab","AMP Cast","AMP Podcasts","AMP Remote","Add-ons and updates","Settings"};new android.app.AlertDialog.Builder(this).setTitle("AMP Verse · "+BuildConfig.EDITION).setItems(choices,(d,n)->{if(n==7)Modules.show(this);else if(n==8)openSettings();else selectModule(choices[n]);}).setNegativeButton("Close",null).show();}
-    @Override protected void onResume(){super.onResume();SharedPreferences updates=getSharedPreferences("updates",0);if(updates.getBoolean("permission_pending",false)&&getPackageManager().canRequestPackageInstalls())updates.edit().putBoolean("permission_pending",false).putBoolean("install",true).apply();AppUpdate.installPending(this);if(castPanel!=null)castPanel.resumeConnection();PlaylistSync.onForeground(this);Modules.installPending(this);}
+    @Override protected void onResume(){super.onResume();SharedPreferences updates=getSharedPreferences("updates",0);if(updates.getBoolean("permission_pending",false)&&getPackageManager().canRequestPackageInstalls())updates.edit().putBoolean("permission_pending",false).putBoolean("install",true).apply();AppUpdate.installPending(this);if(castPanel!=null)castPanel.resumeConnection();PlaylistSync.onForeground(this);Modules.installPending(this);Modules.resumeQueuedUpdates(this);}
     private void castPhoneMaster(){try{Class.forName("cloud.gitwide.ampverse.PhoneCastPicker").getMethod("show",android.app.Activity.class).invoke(null,this);}catch(ReflectiveOperationException error){new android.app.AlertDialog.Builder(this).setTitle("Cast your audio").setMessage("Install AMP Verse Full for live Google Cast, DLNA and AMP Verse output.").setPositiveButton("Add-ons and updates",(d,n)->Modules.show(this)).setNegativeButton("Close",null).show();}}
     private void audioOptions(){new android.app.AlertDialog.Builder(this).setTitle("Audio & devices").setMessage("Phone playback follows Android’s selected audio output. Casting station audio and controlling a computer are separate actions.").setItems(new String[]{"Bluetooth / phone audio settings","Listen & Cast · stations and speakers","Remote Control · another computer","Audio settings · new mixer"},(d,n)->{if(n==0)startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));else if(n==3)openSettings();else selectModule(n==1?"AMP Cast":"AMP Remote");}).setNegativeButton("Close",null).show();}
     private void navigation(){LinearLayout navigation=new LinearLayout(this);navigation.setPadding(0,dp(4),0,dp(2));String[] names={"Player","Library","DJ","Devices"};for(String name:names){String destination=name.equals("Devices")?deviceMode:"AMP "+name;boolean selected=name.equals("Devices")?(module.equals("AMP Cast")||module.equals("AMP Remote")):module.equals(destination);Button tab=button(name,()->selectModule(destination));tab.setTextSize(12);tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tab.setContentDescription("Open "+name);tab.setTag("nav-"+name.toLowerCase(Locale.ROOT));boolean shortWindow=getResources().getConfiguration().screenHeightDp<520;NavIcon icon=new NavIcon(this,name,selected?Color.BLACK:text);tab.setCompoundDrawablesWithIntrinsicBounds(shortWindow?icon:null,shortWindow?null:icon,null,null);tab.setCompoundDrawablePadding(dp(4));tab.setMinHeight(dp(shortWindow?48:62));LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.setMargins(dp(2),0,dp(2),0);navigation.addView(tab,params);}root.addView(navigation);}
@@ -293,12 +293,30 @@ public final class MainActivity extends Activity {
         catch(Exception error){message="Could not play this song: "+error.getMessage();Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
     }
     private void librarySongMenu(MediaItem item,List<MediaItem> items,int index){
-        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Remove from library…"},(dialog,choice)->{
+        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Mark content…","Remove from library…"},(dialog,choice)->{
             if(choice==0)playLibrarySong(items,index,true);
             if(choice==1){if(player==null){Toast.makeText(this,"Player is starting. Try again shortly.",Toast.LENGTH_SHORT).show();return;}player.addMediaItem(item);Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show();}
             if(choice==2)PhoneLibraryPanel.trackDetails(this,item);
-            if(choice==3)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{List<MediaItem> saved=LibraryStore.read(this);saved.removeIf(song->song.mediaId.equals(item.mediaId));LibraryStore.write(this,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
+            if(choice==3)markLibraryContent(item);
+            if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
         }).setNegativeButton("Close",null).show();
+    }
+    private void markLibraryContent(MediaItem item){
+        try{
+            ContentReviewProtocol.Review review=ContentReviewProtocol.capture(getApplicationContext(),item);
+            String[] labels={"Clean","Explicit","Unknown"};
+            new android.app.AlertDialog.Builder(this).setTitle("Mark "+item.mediaMetadata.title).setItems(labels,(dialog,which)->{
+                try{
+                    ContentReviewProtocol.submit(()->{
+                        try{ContentReviewProtocol.SavedReview saved=review.save(labels[which]);handler.post(()->{
+                            DjEngine dj=PlaybackService.dj();if(dj!=null)dj.applyContent(saved);
+                            if(isFinishing()||isDestroyed())return;message="Marked "+saved.label+" "+saved.destination()+".";draw();Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                        });}catch(Exception error){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Content marking not confirmed: "+error.getMessage(),Toast.LENGTH_LONG).show();});}
+                    });
+                    Toast.makeText(this,"Saving content marking…",Toast.LENGTH_SHORT).show();
+                }catch(java.util.concurrent.RejectedExecutionException busy){Toast.makeText(this,"Another marking is still saving. Try again when it finishes.",Toast.LENGTH_LONG).show();}
+            }).setNegativeButton("Cancel",null).show();
+        }catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}
     }
     private void drawFolderNavigation(LinearLayout parent,List<MediaItem> items){
         Set<String> paths=new HashSet<>();for(MediaItem item:items)paths.add(PhoneLibraryFolders.of(this,item));
@@ -442,7 +460,7 @@ public final class MainActivity extends Activity {
                 importing = false;
                 // Persist from the current saved library if the activity controller was stopped by the picker.
                 try {
-                    List<MediaItem> items = LibraryStore.read(this); items.addAll(added); LibraryStore.write(this, items);
+                    LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> items=snapshot.items;items.addAll(added);LibraryStore.write(this,snapshot,items);
                     if(tree!=null){String folder=android.provider.DocumentsContract.getTreeDocumentId(tree);android.content.SharedPreferences.Editor folders=getSharedPreferences("phone-folders",0).edit();for(MediaItem item:added)folders.putString(item.mediaId,importedFolders.getOrDefault(item.mediaId,folder));folders.apply();}
                     android.content.SharedPreferences.Editor sourceEditor=sources.edit();for(Map.Entry<String,String> entry:importedSources.entrySet())sourceEditor.putString(entry.getKey(),entry.getValue());sourceEditor.apply();
                     if (player != null && !isRadio()) player.addMediaItems(added);

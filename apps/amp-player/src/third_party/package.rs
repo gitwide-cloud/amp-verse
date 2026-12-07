@@ -5,7 +5,8 @@ use std::{
     io::{Cursor, Read},
     path::{Path, PathBuf},
 };
-const MAX_PACKAGE: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_PACKAGE: u64 = 64 * 1024 * 1024;
+#[derive(Clone)]
 pub(super) struct Pending {
     pub manifest: Manifest,
     pub grants: Vec<Capability>,
@@ -127,6 +128,12 @@ fn archive(bytes: &[u8]) -> Result<(Manifest, BTreeMap<String, String>), String>
 }
 pub(super) fn inspect(path: &Path) -> Result<Pending, String> {
     let bytes = crate::addon_root::bounded_read(path, MAX_PACKAGE)?;
+    inspect_bytes(bytes)
+}
+pub(super) fn inspect_bytes(bytes: Vec<u8>) -> Result<Pending, String> {
+    if bytes.len() as u64 > MAX_PACKAGE {
+        return Err("Plug-in package exceeds its size limit".into());
+    }
     let (manifest, files) = archive(&bytes)?;
     Ok(Pending {
         manifest,
@@ -139,6 +146,28 @@ pub(super) fn inspect(path: &Path) -> Result<Pending, String> {
 pub(super) fn install(p: &Pending, _records: &[Installed]) -> Result<Vec<Installed>, String> {
     let _lock = registry_lock()?;
     install_at(p, &load_registry()?, &root()?)
+}
+pub(super) fn install_update(p: Pending, expected: &Installed) -> Result<Vec<Installed>, String> {
+    let _lock = registry_lock()?;
+    let records = load_registry()?;
+    install_update_at(p, expected, &records, &root()?)
+}
+fn install_update_at(
+    p: Pending,
+    expected: &Installed,
+    records: &[Installed],
+    base: &Path,
+) -> Result<Vec<Installed>, String> {
+    let current = records
+        .iter()
+        .find(|r| r.manifest.id == expected.manifest.id)
+        .ok_or("Add-on was removed while updating; download retained for review")?;
+    if serde_json::to_vec(current).map_err(|e| e.to_string())?
+        != serde_json::to_vec(expected).map_err(|e| e.to_string())?
+    {
+        return Err("Installed add-on or permissions changed while updating. Check updates again; current installation kept.".into());
+    }
+    install_at(&p, records, base)
 }
 fn install_at(p: &Pending, records: &[Installed], base: &Path) -> Result<Vec<Installed>, String> {
     if !p.trusted
@@ -350,6 +379,21 @@ mod tests {
             grants: Vec::new(),
             trusted: true,
         }
+    }
+    #[test]
+    fn delayed_update_cannot_restore_removed_or_replace_changed_installation() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        let first = install_at(&pending("0.1.0"), &[], base).unwrap();
+        let before = std::fs::read(base.join("registry.json")).unwrap();
+        assert!(install_update_at(pending("0.2.0"), &first[0], &[], base).is_err());
+        let mut changed = first.clone();
+        changed[0].trusted = false;
+        assert!(install_update_at(pending("0.2.0"), &first[0], &changed, base).is_err());
+        assert_eq!(std::fs::read(base.join("registry.json")).unwrap(), before);
+        let newer = install_at(&pending("0.3.0"), &first, base).unwrap();
+        assert!(install_update_at(pending("0.2.0"), &first[0], &newer, base).is_err());
+        verified_at(base, &newer[0]).unwrap();
     }
     #[test]
     fn install_update_and_failed_verification_preserve_registered_package() {

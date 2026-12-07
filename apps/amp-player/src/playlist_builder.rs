@@ -1,5 +1,26 @@
 // Shared Library and normal-playlist picker. Selection never owns playback.
 impl Player {
+    fn library_advisory_menu(&mut self, ui: &mut egui::Ui) {
+        use amp_core::content_advisory::Classification;
+        ui.menu_button("Mark content…", |ui| {
+            ui.weak("Saves AMP markings; music files stay unchanged.");
+            ui.weak("Songs need analysis first to verify their audio identity.");
+            for folder in [false, true] {
+                ui.menu_button(if folder { "Whole folder" } else { "Checked songs" }, |ui| {
+                    for value in [Classification::Clean, Classification::Explicit, Classification::Unknown] {
+                        if ui.button(format!("Mark {}", value.label())).clicked() {
+                            let indices = self.library.as_ref().map_or_else(Vec::new, |lib| lib.tracks.iter().enumerate().filter(|(_, t)|
+                                if folder { t.path.starts_with(&self.folder) } else { self.library_builder.checked.contains(&t.path) })
+                                .map(|(i, _)| i).collect());
+                            self.mark_library_content(ui.ctx(), indices, value);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     fn library_browser_results(&mut self) -> Vec<usize> {
         let fresh = self.library_builder.results.as_ref().is_some_and(|r| {
             r.generation == self.library_generation
@@ -197,6 +218,7 @@ impl Player {
         let checked = self.checked_library_indices().len();
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{checked} checked · {} matching", filtered.len()));
+            self.library_advisory_menu(ui);
             if ui.button("Check results").clicked()
                 && let Some(lib) = &self.library
             {
@@ -279,6 +301,12 @@ impl Player {
             {
                 edit = self.selected;
             }
+            if ui.button("Analyze music…")
+                .on_hover_text("Open analysis, progress, and Start / resume controls for your library. Saved cues and reviewed preparation stay protected.")
+                .clicked()
+            {
+                self.library_page = 6;
+            }
         });
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(folders_width, height-100.), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -304,7 +332,17 @@ impl Player {
                     let row_width = ui.available_width().max(780.);
                     let title_width = (row_width*0.29).max(190.);
                     ui.horizontal(|ui| {
-                        ui.add_sized([28.,20.],egui::Label::new("✓"));
+                        let marked = self.library.as_ref().map_or(0, |lib| filtered.iter().filter(|i| self.library_builder.checked.contains(&lib.tracks[**i].path)).count());
+                        let mut all = !filtered.is_empty() && marked == filtered.len();
+                        let selection = ui.add_enabled(!filtered.is_empty(), egui::Checkbox::without_text(&mut all).indeterminate(marked > 0 && marked < filtered.len()))
+                            .on_hover_text("Select or clear all songs in these folder/search results");
+                        if selection.changed() && let Some(lib) = &self.library {
+                            for &i in &filtered {
+                                let path = &lib.tracks[i].path;
+                                if all { self.library_builder.checked.insert(path.clone()); }
+                                else { self.library_builder.checked.remove(path); }
+                            }
+                        }
                         for (key,label,w) in [("title","Title",title_width),("artist","Artist",155.),("album","Album / Genre",180.),("length","Length / BPM / Key / Grid",155.)] { crate::track_sort::button(ui,"library-picker",key,label,w); }
                     });
                     if let Some(lib)=&self.library {

@@ -22,9 +22,13 @@ final class RadioOffline {
     }
     /** Re-running with preparation=true catches up against existing audio without downloading it again. */
     static synchronized File save(Context context,CastClient client,JSONObject manifest,JSONObject playlist,Progress progress,boolean preparationRequested)throws Exception {
+        LoudnessTarget.envelope(manifest);
         File base=new File(context.getFilesDir(),"radio-offline");if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Cannot create offline storage");
-        File previousFolder=null;JSONObject previous=null;
-        for(File folder:albums(context)){JSONObject candidate=album(folder);if(sameSource(candidate.optJSONObject("source"),manifest)&&playlistKey(candidate.getJSONObject("playlist")).equals(playlistKey(playlist))){previousFolder=folder;previous=candidate;break;}}
+        File previousFolder=null;JSONObject previous=null;String previousDocument=null;
+        for(File folder:albums(context)){
+            String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");JSONObject candidate=packed==null?album(folder):new JSONObject(packed);
+            if(sameSource(candidate.optJSONObject("source"),manifest)&&playlistKey(candidate.getJSONObject("playlist")).equals(playlistKey(playlist))){previousFolder=folder;previous=candidate;previousDocument=packed;break;}
+        }
         PreviousSongs previousSongs=new PreviousSongs(previous);
         String token=previousFolder==null?UUID.randomUUID().toString():previousFolder.getName();
         File stage=new File(base,".pending-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("Cannot stage download");
@@ -49,6 +53,7 @@ final class RadioOffline {
                         preparationMetadata=meta.has("preparation")?meta:metadata(client,id,"preparation");
                         if(!sameSource(preparationMetadata,manifest)||!key.equals(preparationMetadata.optString("track_key",key))||!checksum.equalsIgnoreCase(preparationMetadata.optString("sha256"))||bytes!=preparationMetadata.optLong("bytes",-1))throw new IOException("Song changed while fetching preparation. Your saved copy was kept.");
                     }
+                    OfflineSongMetadata.requireSameSource(old,checksum);
                     String mediaId=old==null?"station-"+token+"-"+name:old.optString("media_id","station-"+token+"-"+old.getString("file"));
                     if(old!=null&&checksum.equals(OfflineSongMetadata.checksum(old))&&available(context,previousFolder,old,bytes,checksum,progress)){
                         item=new JSONObject(old.toString());reused++;
@@ -78,7 +83,7 @@ final class RadioOffline {
             if(progress.cancelled())throw new IOException("Download cancelled. Existing offline playlists were kept.");
             File target=previousFolder==null?new File(base,token):previousFolder;
             if(previousFolder==null){CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());Files.move(stage.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE);}
-            else CatalogStore.put(new File(target,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());
+            else if(!CatalogStore.putIfUnchanged(new File(target,"ampdj/catalog.ampdb"),"offline-playlist",previousDocument,album.toString()))throw new IOException("The offline playlist changed during download. Your newer markings and cues were kept; review the changes before syncing again.");
             published=true;for(Runnable migration:cueMigrations)migration.run();return target;
         }finally{if(!published){for(android.net.Uri uri:stagedAudio)ManagedMusic.discard(context,uri);for(File file:stagedLegacy)file.delete();}if(stage.exists())removeStage(stage);}
     }
@@ -114,12 +119,12 @@ final class RadioOffline {
     static List<File> albums(Context context){List<File> result=new ArrayList<>();File[] files=new File(context.getFilesDir(),"radio-offline").listFiles();if(files!=null)for(File file:files)if(!file.getName().startsWith(".")&&(new File(file,"playlist.json").isFile()||new File(file,"ampdj/catalog.ampdb").isFile())){if(LibraryOffline.isPublished(context,file))result.add(file);}return result;}
     static JSONObject album(File folder)throws Exception{String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");return new JSONObject(packed!=null?packed:new String(Files.readAllBytes(new File(folder,"playlist.json").toPath()),StandardCharsets.UTF_8));}
     static List<MediaItem> items(File folder)throws Exception {
-        List<MediaItem> result=new ArrayList<>();JSONArray entries=album(folder).getJSONArray("items");
+        List<MediaItem> result=new ArrayList<>();JSONObject saved=album(folder);JSONArray entries=saved.getJSONArray("items");double target=LoudnessTarget.offline(saved);
         for(int i=0;i<entries.length();i++){JSONObject entry=entries.getJSONObject(i);File audio=new File(folder,entry.getString("file"));android.net.Uri source;
             if(entry.has("uri")){source=android.net.Uri.parse(entry.getString("uri"));if(!"content".equals(source.getScheme())||!"media".equals(source.getAuthority()))throw new IOException("Invalid managed music reference");}
             else{if(!audio.getCanonicalPath().startsWith(folder.getCanonicalPath()+File.separator)||!audio.isFile())throw new IOException("Offline song unavailable");source=android.net.Uri.fromFile(audio);}
             JSONObject tags=entry.optJSONObject("tags");if(tags==null)tags=new JSONObject();
-            android.os.Bundle extras=new android.os.Bundle();if(entry.optJSONObject("preparation")!=null)extras.putString("amp-preparation",entry.getJSONObject("preparation").toString());result.add(new MediaItem.Builder().setMediaId(entry.optString("media_id","station-"+folder.getName()+"-"+audio.getName())).setUri(source).setMediaMetadata(new MediaMetadata.Builder().setTitle(entry.optString("title")).setArtist(tags.optString("artist","Offline station")).setAlbumTitle(tags.optString("album","")).setExtras(extras).build()).build());}return result;
+            android.os.Bundle extras=new android.os.Bundle();extras.putDouble(PlaybackLoudness.EXTRA,target);if(entry.optJSONObject("preparation")!=null)extras.putString("amp-preparation",entry.getJSONObject("preparation").toString());result.add(new MediaItem.Builder().setMediaId(entry.optString("media_id","station-"+folder.getName()+"-"+audio.getName())).setUri(source).setMediaMetadata(new MediaMetadata.Builder().setTitle(entry.optString("title")).setArtist(tags.optString("artist","Offline station")).setAlbumTitle(tags.optString("album","")).setExtras(extras).build()).build());}return result;
     }
     static List<MediaItem> all(Context context){List<MediaItem> result=new ArrayList<>();for(File folder:albums(context))try{result.addAll(items(folder));}catch(Exception ignored){}return result;}
 }
