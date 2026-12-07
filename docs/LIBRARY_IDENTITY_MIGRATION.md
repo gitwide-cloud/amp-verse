@@ -55,9 +55,13 @@ explicitly retain the registered ID after verifying the audio content.
 - Staged playlist sync protocol 2 validates permanent IDs and their registered
   historical/current paths using one validated lookup index per batch. Protocol 1
   still enforces its original path hash. No route advertises protocol 2 yet.
+- Read-only background bootstrap planner enumerates complete sources, measures
+  file hashes, reports progress, accepts cancellation and rejects changed source
+  evidence. Its tests are pending exact-source CI after the local compiler launch
+  failed. It neither publishes nor enables runtime adoption.
 
-Normal application scans do not yet invoke migration. Still open: background
-bootstrap/progress and incremental hash evidence; atomic adoption/preparation
+Normal application scans do not yet invoke migration. Still open: worker/UI
+wiring and incremental hash evidence; atomic adoption/preparation
 location lookup; normal/smart/runtime reference consumers; consolidation;
 server/Android/offline synchronization; full application acceptance. The existing
 analysis `audio_sha256` is decoded-audio evidence; `source_sha256` is whole-file

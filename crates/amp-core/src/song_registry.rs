@@ -9,6 +9,8 @@ use std::{
 };
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
+mod scan_plan;
+pub use scan_plan::{ScanPlan, ScanProgress, prepare_scan};
 pub const ID_FIELD: &str = "amp_song_id";
 
 pub fn registered_id(preparation: &crate::Preparation) -> Option<&str> {
