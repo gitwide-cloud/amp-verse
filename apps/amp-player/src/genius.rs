@@ -71,6 +71,26 @@ mod tests {
             player.genius.results.is_empty(),
             "A collapsed window must invalidate indices after library replacement"
         );
+        let (tx, rx) = mpsc::channel();
+        player.genius.job = Some(Job {
+            generation: 2,
+            seed: "seed.mp3".into(),
+            policy: amp_core::content_advisory::Policy::Any,
+            length: 0,
+            receive: rx,
+        });
+        player.genius.policy = amp_core::content_advisory::Policy::CleanOnly;
+        tx.send(vec![amp_core::genius::Match {
+            index: 0,
+            cost: 0.,
+            reasons: vec![],
+        }])
+        .unwrap();
+        let _ = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        assert!(
+            player.genius.results.is_empty(),
+            "A completed Any job must not populate a changed Clean-only view"
+        );
     }
 }
 impl Default for Panel {
