@@ -34,20 +34,33 @@ fn compare(actual: &[f32], expected: &[f32], model: bool) -> Result<f32> {
     }
     Ok(maximum)
 }
+fn validate_cases(cases: &[ChunkCase]) -> Result<()> {
+    if cases.len() != 10 || cases.iter().filter(|c| c.model).count() != 2 {
+        return Err("Expected eight helper oracles and two model chunk oracles".into());
+    }
+    let mut waves = cases.iter().filter(|c| c.case.waveform.is_some());
+    let wave = waves.next().ok_or("Whole-waveform oracle is required")?;
+    let pcm = wave.case.waveform.as_ref().ok_or("Waveform missing")?;
+    if waves.next().is_some()
+        || !wave.model
+        || wave.case.frames != 3001
+        || pcm.sample_rate != 22050
+        || pcm.samples != 22050 * 60 + 293
+    {
+        return Err("Expected one complete 60-second whole-waveform model oracle".into());
+    }
+    Ok(())
+}
+
 pub(super) fn verify(
     root: &Path,
     session: &mut Session,
     cases: &[ChunkCase],
 ) -> Result<Vec<serde_json::Value>> {
-    if cases.len() != 9 || cases.iter().filter(|c| c.model).count() != 1 {
-        return Err("Expected eight helper oracles and one model chunk oracle".into());
-    }
+    validate_cases(cases)?;
     let mut reports = Vec::new();
     for fixture in cases {
         let case = &fixture.case;
-        if case.waveform.is_some() {
-            return Err("Whole-waveform decoding is outside the chunk proof".into());
-        }
         let plan = chunking::Plan::new(case.frames)?;
         if plan.chunks().len() != fixture.chunks.len() {
             return Err("Upstream/Rust chunk counts differ".into());
@@ -57,6 +70,29 @@ pub(super) fn verify(
             case.files.get("input").ok_or("Whole-piece input missing")?,
             case.frames * 128,
         )?;
+        let mut frontend_error = None;
+        let input = if let Some(waveform) = &case.waveform {
+            if !fixture.model
+                || waveform.sample_rate != 22050
+                || waveform.samples > frontend::MAX_WHOLE_SAMPLES
+            {
+                return Err("Whole-waveform fixture exceeds proof bounds".into());
+            }
+            let pcm = floats(root, &waveform.file, waveform.samples)?;
+            let calculated = frontend::log_mel_whole(&pcm)?;
+            let error = calculated
+                .iter()
+                .zip(&input)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max);
+            if calculated.len() != input.len() || error > 0.001 {
+                return Err("Whole-waveform frontend differs from upstream".into());
+            }
+            frontend_error = Some(error);
+            calculated
+        } else {
+            input
+        };
         let started = Instant::now();
         let mut heads = Vec::new();
         let mut chunk_error = 0f32;
@@ -88,11 +124,13 @@ pub(super) fn verify(
                 reference.files.get("input").ok_or("Chunk input missing")?,
                 chunk.frames * 128,
             )?;
-            if actual_input
-                .iter()
-                .zip(&expected_input)
-                .any(|(a, b)| a.to_bits() != b.to_bits())
-            {
+            if actual_input.iter().zip(&expected_input).any(|(a, b)| {
+                if case.waveform.is_some() {
+                    (a - b).abs() > 0.001
+                } else {
+                    a.to_bits() != b.to_bits()
+                }
+            }) {
                 return Err("Upstream/Rust padded chunk input differs".into());
             }
             let expected = [
@@ -155,9 +193,39 @@ pub(super) fn verify(
             if fixture.model { 0.01 } else { 1e-12 },
         )?;
         reports.push(json!({"name":case.name,"frames":case.frames,"chunks":heads.len(),"model_inference":fixture.model,
-            "max_chunk_logit_error":chunk_error,"max_merged_logit_error":merged_error,
+            "rust_whole_frontend_max_abs_error":frontend_error,"max_chunk_logit_error":chunk_error,"max_merged_logit_error":merged_error,
             "event_counts":events.counts,"max_event_time_error_ms":events.errors_ms,
             "comparison_seconds":started.elapsed().as_secs_f64()}));
     }
     Ok(reports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waveform_oracle_cannot_be_omitted_or_replaced_by_python_mel() {
+        let mut cases: Vec<ChunkCase> = (0..10)
+            .map(|i| {
+                serde_json::from_value(json!({
+                    "name":format!("case-{i}"),"frames":3001,"files":{},"event_counts":[0,0],
+                    "model":i>=8,"chunks":[]
+                }))
+                .expect("generated case")
+            })
+            .collect();
+        assert!(validate_cases(&cases).is_err());
+        cases[9].case.waveform = Some(Waveform {
+            file: FixtureFile {
+                file: "pcm.bin".into(),
+                sha256: "unused".into(),
+            },
+            samples: 22050 * 60 + 293,
+            sample_rate: 22050,
+        });
+        assert!(validate_cases(&cases).is_ok());
+        cases[9].case.waveform.as_mut().expect("fixture").samples -= 1;
+        assert!(validate_cases(&cases).is_err());
+    }
 }

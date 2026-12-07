@@ -7,6 +7,8 @@ const FFT: usize = 1024;
 const HOP: usize = 441;
 pub const BINS: usize = 128;
 pub const MAX_SAMPLES: usize = RATE * 30;
+// Match the whole-piece planner bound, including the centered final frame.
+pub const MAX_WHOLE_SAMPLES: usize = super::chunking::MAX_PROOF_FRAMES * HOP - 1;
 
 fn hz_to_mel(hz: f64) -> f64 {
     if hz < 1000. {
@@ -35,8 +37,17 @@ fn reflected(index: isize, len: usize) -> usize {
 }
 
 pub fn log_mel(signal: &[f32]) -> Result<Vec<f32>, String> {
-    if signal.len() <= FFT / 2 || signal.len() > MAX_SAMPLES {
-        return Err("Frontend requires 513 samples through 30 seconds at 22050 Hz".into());
+    log_mel_bounded(signal, MAX_SAMPLES)
+}
+
+/// Center/pad the entire waveform once, before splitting model input frames.
+pub fn log_mel_whole(signal: &[f32]) -> Result<Vec<f32>, String> {
+    log_mel_bounded(signal, MAX_WHOLE_SAMPLES)
+}
+
+fn log_mel_bounded(signal: &[f32], max_samples: usize) -> Result<Vec<f32>, String> {
+    if signal.len() <= FFT / 2 || signal.len() > max_samples {
+        return Err("Frontend waveform length exceeds its explicit proof bounds".into());
     }
     if signal.iter().any(|value| !value.is_finite()) {
         return Err("Frontend input must contain finite mono PCM".into());
@@ -112,6 +123,16 @@ mod tests {
         assert!(log_mel(&input).is_err());
         input[20] = f32::INFINITY;
         assert!(log_mel(&input).is_err());
+    }
+
+    #[test]
+    fn whole_waveform_exceeds_single_call_without_changing_legacy_bound() {
+        let signal = vec![0.; RATE * 31 + 17];
+        assert!(log_mel(&signal).is_err());
+        let actual = log_mel_whole(&signal).expect("bounded whole waveform");
+        assert_eq!(actual.len(), (signal.len() / HOP + 1) * BINS);
+        assert!(actual.iter().all(|v| *v == 0.));
+        assert!(log_mel_whole(&vec![0.; MAX_WHOLE_SAMPLES + 1]).is_err());
     }
 
     #[test]

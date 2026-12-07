@@ -185,11 +185,11 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 4
+    if fixtures.version != 5
         || fixtures.checkpoint_sha256 != CHECKPOINT
         || fixtures.cases.len() != 5
         || fixtures.event_cases.len() != 8
-        || fixtures.chunk_cases.len() != 9
+        || fixtures.chunk_cases.len() != 10
         || fingerprint(model)? != fixtures.model_sha256
     {
         return Err("Wrong model or experiment fixture identity".into());
