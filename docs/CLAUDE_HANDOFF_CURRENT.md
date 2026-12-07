@@ -102,7 +102,7 @@ Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules
 - **Next RC:** RC37 planned, not yet published. Current post-RC36 main includes PR60 Android shared audio, PR61 Android bulk content marking and PR62 beat-grid evaluation tooling. Include any further main merges at the actual RC37 cut and record that cut and final contents here.
 - **Current published:** RC36 and Downloader 0.1.3; their published assets are immutable.
 - **Engine progress:** PR63 optional Beat This developer export proof, headf29a310. Workflow47806373040 passed all five Python ONNX and standalone Rust ORT synthetic comparisons. This is not a production neural engine/model pack or a real-song accuracy claim. Remaining: Rust frontend/postprocessor, real-song/chunk parity, annotated accuracy and optional-pack distribution.
-- **Library progress:** Library Codex to record active task, branch/PR, latest main merge and compatibility changes in this section. No `library/...` PR was visible at the engine lane's initial check; this is an observation, not a claim that work has not begun.
+- **Library progress:** Task31 in progress, branch library/permanent-song-ids, PR66; worktree V:/AMPVerse/Worktrees/library-permanent-song-ids. Identity ledger and read-only reference migration implemented; scan/preparation/consolidation/server/Android integration still open. No Library merge or runtime migration yet; engines need not rebase for this lane yet. Pre-rebase core255PASS/2ignored, strict ClippyPASS; exact rebased qualification pending. No music, cues, tags, playlists or installs modified.
 
 Release log: RC36 published before the parallel-library split; RC37 has not been cut. Append the RC number, source cut and included changes when published.
 
