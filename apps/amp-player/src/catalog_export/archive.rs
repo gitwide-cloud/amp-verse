@@ -295,6 +295,7 @@ fn metadata(
     lists.retain(|list| !list.tracks.is_empty());
     if lists.is_empty() {
         lists.push(Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,
@@ -768,6 +769,7 @@ mod tests {
         };
         amp_core::preparation::save(source.path(), &path, &prep).unwrap();
         let list = Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: "Selected set".into(),
             tracks: vec![path.clone(), "Unselected.mp3".into()],

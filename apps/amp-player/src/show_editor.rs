@@ -1837,6 +1837,7 @@ mod tests {
             },
         };
         let list = amp_core::Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,

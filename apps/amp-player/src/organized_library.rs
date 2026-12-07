@@ -1294,6 +1294,7 @@ impl Player {
             return;
         };
         let list = Playlist {
+            song_references: Vec::new(),
             version: 1,
             name: path
                 .file_stem()
@@ -1744,6 +1745,7 @@ mod tests {
             player.dj_browser.playlists.push((
                 dir.path().join(format!("{name}.json")),
                 Playlist {
+                    song_references: Vec::new(),
                     version: 1,
                     name: name.into(),
                     tracks,

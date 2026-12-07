@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 pub fn song_id(track: &Track) -> String {
+    if let Some(id) = crate::song_registry::registered_id(&track.preparation) {
+        return id.into();
+    }
     format!(
         "song_{:x}",
         Sha256::digest(track.path.to_string_lossy().replace('\\', "/").as_bytes())

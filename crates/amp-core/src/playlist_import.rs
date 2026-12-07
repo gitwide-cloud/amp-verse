@@ -37,6 +37,7 @@ pub fn save(root: &Path, destination: Destination, tracks: &[PathBuf]) -> Result
             (
                 path,
                 Playlist {
+                    song_references: Vec::new(),
                     version: 1,
                     name: name.into(),
                     tracks: vec![],
@@ -45,13 +46,16 @@ pub fn save(root: &Path, destination: Destination, tracks: &[PathBuf]) -> Result
                 },
             )
         }
-        Destination::Existing { path, snapshot } => {
+        Destination::Existing { path, mut snapshot } => {
             if !crate::catalog_db::playlist_paths(root)?.contains(&path) {
                 return Err(
                     "This playlist is no longer in the selected Library. Reopen the chooser."
                         .into(),
                 );
             }
+            snapshot
+                .refresh_locations(root)
+                .map_err(|e| e.to_string())?;
             let current = Playlist::load(&path, root).map_err(|e| e.to_string())?;
             if serde_json::to_value(&current).map_err(|e| e.to_string())?
                 != serde_json::to_value(&snapshot).map_err(|e| e.to_string())?

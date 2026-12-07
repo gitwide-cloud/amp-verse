@@ -733,6 +733,7 @@ mod tests {
         }
         fs::create_dir_all(source.path().join("ampdj/playlists")).unwrap();
         let list = Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,
@@ -903,6 +904,7 @@ mod tests {
         settings.save(source.path()).unwrap();
         fs::create_dir_all(source.path().join("ampdj/playlists")).unwrap();
         let list = Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,

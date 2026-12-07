@@ -1499,6 +1499,7 @@ impl Player {
         let tracks = tracks
             .ok_or("Some queued songs are not indexed. Refresh the library before saving.")?;
         let list = Playlist {
+            song_references: Vec::new(),
             companion_available: false,
             sync: None,
             version: 1,
@@ -1553,6 +1554,7 @@ impl Player {
             return;
         };
         let list = Playlist {
+            song_references: Vec::new(),
             companion_available: self
                 .playlist_snapshot
                 .as_ref()
