@@ -28,11 +28,13 @@ final class LoudnessMediaSource extends CompositeMediaSource<Void> {
   LoudnessMediaSource(Context context,LoudnessProbeQueue queue,MediaItem item,StationMediaSourceFactory factory){
     this.context=context;this.queue=queue;this.factory=factory;
     Bundle extras=item.mediaMetadata.extras==null?new Bundle():new Bundle(item.mediaMetadata.extras);
+    boolean transientMetadata=extras.containsKey(StreamLoudness.PROBE_EXTRA)
+        ||extras.containsKey(StreamLoudness.LOCAL_TARGET_EXTRA);
     extras.remove(StreamLoudness.PROBE_EXTRA); // A prior source's transient result is never a new load's authority.
     if(extras.getBoolean(StreamLoudness.LOCAL_TARGET_EXTRA,false))extras.remove(PlaybackLoudness.EXTRA);
     extras.remove(StreamLoudness.LOCAL_TARGET_EXTRA);
     localTarget=!extras.containsKey(PlaybackLoudness.EXTRA);
-    original=item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build();prepared=original;
+    original=transientMetadata?item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build():item;prepared=original;
   }
   static boolean eligible(MediaItem item){
     if(item.localConfiguration==null||item.mediaId.equals("amp-radio")||item.mediaId.startsWith("amp-podcast:"))return false;

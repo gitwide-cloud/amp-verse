@@ -83,6 +83,8 @@ final class OwnedMediaAudioSink implements AudioSink {
   private void apply(Format next, boolean trimEncoder) throws ConfigurationException {
     try {
       input.trim(trimEncoder ? next.encoderDelay : 0, next.encoderPadding);
+      // Sonic.reset() clears this setting when Media3 resets the renderer.
+      sonic.setOutputSampleRateHz(48000);
       sonic.setSpeed(parameters.speed);
       sonic.setPitch(parameters.pitch);
       AudioProcessor.AudioFormat result =
