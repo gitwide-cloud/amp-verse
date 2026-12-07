@@ -183,6 +183,9 @@ fn transport_button(
 }
 impl Player {
     pub(super) fn deck_workspace_ui(&mut self, ui: &mut egui::Ui) {
+        for d in 0..6 {
+            self.waveforms[d].loop_region = self.audio.as_ref().and_then(|a| a.loop_region(d));
+        }
         let compact = ui.available_width() < 1280. || ui.available_height() < 900.;
         // In short windows, identity and tempo remain on the deck cards; lane
         // badges replace duplicate waveform captions to preserve browser space.
@@ -192,13 +195,17 @@ impl Player {
             .unwrap_or_default()
             * ui.clip_rect())
         .height();
-        let compact_wave_captions = native_height < 760.;
+        // Reserve the phase strip and its spacing before choosing the short-window layout.
+        let short_window = native_height < 800.;
+        let compact_wave_captions = short_window;
         let wave_id = egui::Id::unique("dj-wave-height");
         let mut wave_height = if self.rack.six {
-            if compact || !self.rack.expanded {
+            if compact {
                 24.
+            } else if self.rack.expanded {
+                72.
             } else {
-                38.
+                56.
             }
         } else {
             ui.ctx()
@@ -354,7 +361,7 @@ impl Player {
                     1
                 }];
                 let delta = ((pointer.x - rect.left()) / rect.width()) as f64 * self.wave_span
-                    - self.wave_span * 0.3;
+                    - self.wave_span * crate::waveform::PLAYHEAD_FRACTION;
                 let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
                 self.seek_waveform(ui.ctx(), d, position + delta);
             }
@@ -394,6 +401,7 @@ impl Player {
                 }
             }
         }
+        self.manual_mix_phase_strip(ui);
         if !self.rack.six {
             let previous = wave_height;
             window_layout::splitter(
@@ -503,16 +511,16 @@ impl Player {
             .ctx()
             .data_mut(|d| *d.get_temp_mut_or_insert_with(saved_id, || self.rack.strip_ratios));
         let rendered = if self.rack.six { strips } else { [0.; 2] };
-        if self.rack.six {
+        let viewport_height = (ui.available_height()
+            - if self.dj_library_hidden {
+                40.
+            } else {
+                minimum_library + if self.rack.six { 64. } else { 52. }
+            })
+        .max(80.);
+        if self.rack.six || height > viewport_height {
             // Keep full-size jog controls in a local vertical viewport when a
             // short window cannot fit the rack and the selectable browser.
-            let viewport_height = (ui.available_height()
-                - if self.dj_library_hidden {
-                    40.
-                } else {
-                    minimum_library + 64.
-                })
-            .max(80.);
             let rack = egui::ScrollArea::vertical()
                 .id_salt("two-jogs-six-quick-tracks")
                 .max_height(viewport_height)
@@ -1642,6 +1650,37 @@ mod tests {
         assert!(!legacy.overlay_waveforms);
     }
     #[test]
+    fn short_large_text_layout_keeps_master_controls_inside_the_window() {
+        // 1280x720 at 150% gives roughly 853x480 logical points.
+        for six in [false, true] {
+            let size = egui::vec2(853., 480.);
+            let ctx = egui::Context::default();
+            let mut player = Player::default();
+            player.rack.six = six;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ui| player.group_ui(ui, 2),
+                );
+                output.textures_delta.clear();
+            }
+            let layer = ctx
+                .data(|d| d.get_temp::<egui::LayerId>(egui::Id::unique(("pane-layer", 2usize))))
+                .unwrap();
+            let bounds = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("six-deck-content-bounds")))
+                .unwrap();
+            let bounds = ctx.layer_transform_to_global(layer).unwrap_or_default() * bounds;
+            assert!(
+                bounds.bottom() <= size.y + 1.,
+                "Master controls left the short window (six={six}): {bounds:?}"
+            );
+        }
+    }
+    #[test]
     fn native_deck_layout_keeps_vinyl_and_controls_readable_at_each_size() {
         // Two-deck readability stays unchanged. Six full cards have dedicated
         // parity, direct-control, LIVE-hit and bank-scroll coverage in cards.rs.
@@ -1697,7 +1736,7 @@ mod tests {
                 );
                 assert!(
                     a.width() >= 130. && b.width() >= 130.,
-                    "Vinyl must remain usable"
+                    "Vinyl must remain usable at {size:?}: {a:?} {b:?}"
                 );
             } else {
                 assert!(rect("rack-knobs", 0).right() <= a.left());

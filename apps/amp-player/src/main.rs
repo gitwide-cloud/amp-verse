@@ -41,6 +41,7 @@ mod library_cache;
 mod library_organizer;
 mod live_mix;
 mod manual_load;
+mod manual_mix_info;
 mod mashup;
 mod media_lookup;
 mod mix_schedule;

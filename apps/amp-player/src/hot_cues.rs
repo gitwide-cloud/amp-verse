@@ -17,6 +17,21 @@ pub fn slot(p: &Preparation, number: u16) -> Option<&Cue> {
         .chain(&p.cues)
         .find(|c| c.number == Some(number))
 }
+/// A beat offset is not bar one; show bar positions only from an explicit anchor.
+pub(super) fn bar_number(p: &Preparation, seconds: f64) -> Option<u64> {
+    let bpm = p
+        .bpm
+        .filter(|bpm| bpm.is_finite() && (40. ..=300.).contains(bpm))?;
+    let anchor = p
+        .extensions
+        .get("mix_bar_anchor")?
+        .as_f64()
+        .filter(|anchor| anchor.is_finite() && *anchor >= 0.)?;
+    if !seconds.is_finite() || seconds < anchor {
+        return None;
+    }
+    (((seconds - anchor) / (240. / bpm) + 1e-9).floor() as u64).checked_add(1)
+}
 pub fn pads(ui: &mut egui::Ui, p: Option<&Preparation>, accent: egui::Color32) -> Option<Action> {
     pads_count(ui, p, accent, 8)
 }
@@ -95,7 +110,18 @@ pub fn pads_count_named(
                 );
                 let time = cue.map_or_else(
                     || "Set cue".into(),
-                    |cue| format!("{:02}:{:05.2}", cue.seconds as u64 / 60, cue.seconds % 60.),
+                    |cue| {
+                        p.and_then(|p| bar_number(p, cue.seconds)).map_or_else(
+                            || format!("{:02}:{:05.2}", cue.seconds as u64 / 60, cue.seconds % 60.),
+                            |bar| {
+                                format!(
+                                    "Bar{bar} {}:{:02}",
+                                    cue.seconds as u64 / 60,
+                                    cue.seconds as u64 % 60
+                                )
+                            },
+                        )
+                    },
                 );
                 if count != 4 {
                     if let Some(cue) = cue {
@@ -267,5 +293,25 @@ mod tests {
         };
         update_snapshot(&mut loaded, saved);
         assert_eq!(loaded.bpm, Some(120.));
+    }
+}
+
+#[cfg(test)]
+mod bar_position_tests {
+    use super::*;
+    #[test]
+    fn cue_bar_positions_require_a_real_bar_anchor() {
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            ..Default::default()
+        };
+        assert_eq!(bar_number(&p, 18.), None);
+        p.extensions
+            .insert("mix_bar_anchor".into(), serde_json::json!(2.));
+        assert_eq!(bar_number(&p, 18.), Some(9));
+        assert_eq!(bar_number(&p, 1.99), None);
+        assert_eq!(bar_number(&p, f64::NAN), None);
+        assert_eq!(bar_number(&p, f64::MAX), None);
     }
 }
