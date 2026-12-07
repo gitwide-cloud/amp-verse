@@ -1,6 +1,6 @@
-# Field-specific content review (draft)
+# Field-specific content review
 
-Task 25, source-only. Server capability `content_review: 1` advertises
+Task 25. The guarded endpoint and single-song actions shipped in RC36; Android bulk review is a post-RC36 candidate (PR61). Server capability `content_review: 1` advertises
 `POST /api/library/content`. Older servers are unsupported for this action;
 clients must not submit the whole preparation as an alternative.
 
@@ -69,10 +69,7 @@ An older optional module does not need the app-only validation classes.
 
 Ready-source metadata adoption has a native emulator regression: the same
 MP3 source, playback period and frozen gain survive a content-only update.
-This is a prerequisite, not a completed phone UI or physical listening test.
-Local and downloaded Library records still need owner-specific transactional
-edits and guarded UI wiring; they must not be saved through a stale whole-list
-write or a separate override authority.
+RC36 includes guarded single-song phone Library/DJ actions and verified local field edits. PR61 adds selected/all-filtered Android bulk review with per-song progress, failure identities and cancel-after-current-save. Its new device checks remain pending. Managed downloaded/offline outbox handling and physical listening are still open. Never use a stale whole-list write or a separate override authority.
 
 Radio checks fresh content at decode and performs a bounded preloaded check
 while outgoing lead audio continues. A single worker permit survives timed-out

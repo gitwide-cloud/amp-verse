@@ -142,6 +142,8 @@ those 2 with all fields filled; the log survives an app restart.
 
 ## Task 24 — Volume normalization still uneven
 
+Implementation checkpoint (2026-12-07): shared Android default playback merged in PR60/main08c0070 after 123 audio tests, 16 native and 78 UI checks passed. This is post-RC36 source; physical ten-transition/±1 LU acceptance remains open.
+
 Heard on RC34: levels between songs are still a little off.
 Code: `crates/amp-core/src/loudness.rs::auto_gain_db` (target −14 LUFS),
 `apps/amp-player/src/live_mix.rs` and `apps/amp-cast/src/{radio,studio}.rs`
