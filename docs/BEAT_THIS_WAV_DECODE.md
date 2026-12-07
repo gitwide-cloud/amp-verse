@@ -33,7 +33,11 @@ open. Synthetic tests do not establish musical beat/downbeat accuracy.
 First independent run47911076484 failed before decode: the hosted environment
 exposed no TorchAudio backend. Evidence archive is retained at Build/beat-this-
 export/wav-decode-failed-evidence.zip. The workflow now explicitly installs
-Ubuntu24.04 FFmpeg6 and selects TORCHAUDIO_USE_FFMPEG_VERSION=6, asserts the
+Ubuntu24.04 FFmpeg6 and selects TORIO_USE_FFMPEG_VERSION=6, asserts the
 backend exists, and reports linked library versions. This is development-only;
 no decoder substitution or application dependency was introduced. New parity
 qualification remains pending.
+
+Decoder provisioning follows the version-specific primary installation contract:
+https://docs.pytorch.org/audio/2.5.0/installation.html#optional-dependencies .
+The selector is TORIO_USE_FFMPEG_VERSION for this pinned release.

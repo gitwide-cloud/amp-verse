@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 25
     env:
       CARGO_BUILD_JOBS: '2'
-      TORCHAUDIO_USE_FFMPEG_VERSION: '6'
+      TORIO_USE_FFMPEG_VERSION: '6'
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
       OPENBLAS_NUM_THREADS: '2'
