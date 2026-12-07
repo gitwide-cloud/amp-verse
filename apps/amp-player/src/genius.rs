@@ -66,7 +66,8 @@ mod tests {
         }];
         player.genius.generation = 1;
         player.library_generation = 2;
-        let _ = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        let mut output = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        output.textures_delta.clear();
         assert!(
             player.genius.results.is_empty(),
             "A collapsed window must invalidate indices after library replacement"
@@ -86,7 +87,8 @@ mod tests {
             reasons: vec![],
         }])
         .unwrap();
-        let _ = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        let mut output = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
+        output.textures_delta.clear();
         assert!(
             player.genius.results.is_empty(),
             "A completed Any job must not populate a changed Clean-only view"
@@ -154,6 +156,7 @@ impl Player {
         let mut open = panel.open;
         let mut preview = None;
         let mut save = false;
+        let mut stop_preview = false;
         egui::Window::new("Genius · songs that fit together").id(egui::Id::unique("genius-window")).open(&mut open).default_size([620.,520.]).show(ctx,|ui|{
             ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
             let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
@@ -176,6 +179,7 @@ impl Player {
                 for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}});}
             });
             save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
+            stop_preview=ui.add_enabled(self.smart_preview.active(),egui::Button::new("Stop preview")).clicked();
         });
         panel.open = open;
         let paths: Vec<_> = if save {
@@ -189,6 +193,9 @@ impl Player {
         };
         if let Some(index) = preview {
             self.preview_library_song(index);
+        }
+        if stop_preview {
+            self.smart_preview.stop();
         }
         if save
             && let Some(path) = rfd::FileDialog::new()
