@@ -136,3 +136,7 @@ final host native SHAc4c7c1978e5bf0f097e8e76b882a213ccc8ab567bd3e112e4e367979fa5
 Native test window is refreshed with this package; no public release. Updated
 Android matcher APK/lint18975PASS after tag-priority changes. Phone runtime
 qualification remains open; no private provider code or music was published.
+
+2026-12-06 active UI repair: background progress Render requests previously inserted/removed a spinner and disabled the workspace, causing movement/dimming on every notification. Fixed stable20px activityslot, spinner only for actions, background renders remain interactive. New egui controlbounds/enabled-state regression; pending local checks. Live downloader remains running while candidate builds.
+
+Verificationfollowup: initial11-test run10pass, newlayouttest hit egui TexturesDelta disposal assertion in harness; corrected output.textures_delta.clear(). Exact helper/test extracted into small nativeprobe and PASS (boundsstable acrossidle/background/action, enabled duringbackground). Full rerun/native/Clippy stillpending. Oldnative-replay rejected stale amp-core dependency(add_files absent); replaced with Cargoresolved nativecandidate outputseparate fromrunninghost. No music/runtimeinterruption.

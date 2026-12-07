@@ -735,12 +735,10 @@ impl Manager {
             });
         }
         self.send_next(&installed);
-        if self.busy {
-            ui.spinner();
-        }
         if let Some(tree) = &self.tree {
             let mut actions = Vec::new();
-            ui.add_enabled_ui(!self.busy, |ui| {
+            render_activity(ui, self.busy, self.render_pending);
+            ui.add_enabled_ui(!self.busy || self.render_pending, |ui| {
                 ui.push_id(&installed.manifest.id, |ui| {
                     if tree.kind == "workspace" {
                         render(ui, tree, &mut self.drafts, &mut actions);
@@ -809,6 +807,14 @@ fn emit(actions: &mut Vec<(bool, Action)>, action: Option<Action>, command: bool
         actions.push((command, a));
     }
 }
+// Background progress replies must neither shift nor dim the live workspace.
+fn render_activity(ui: &mut egui::Ui, busy: bool, background: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(20., 20.), egui::Sense::hover());
+    if busy && !background {
+        ui.put(rect, egui::Spinner::new());
+    }
+}
+
 fn order_actions(
     tree: &Node,
     drafts: &std::collections::BTreeMap<String, Value>,
@@ -1279,6 +1285,31 @@ mod tests {
             "never offer an older published package as an update"
         );
     }
+    #[test]
+    fn progress_refresh_does_not_shift_or_disable_controls() {
+        let ctx = egui::Context::default();
+        let mut positions = Vec::new();
+        for (busy, background) in [(false, false), (true, true), (false, false), (true, false)] {
+            let mut rect = egui::Rect::NOTHING;
+            let mut enabled = false;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                render_activity(ui, busy, background);
+                ui.add_enabled_ui(!busy || background, |ui| {
+                    let response = ui.button("Start download");
+                    rect = response.rect;
+                    enabled = ui.is_enabled();
+                });
+            });
+            output.textures_delta.clear();
+            assert_eq!(enabled, !busy || background);
+            positions.push(rect);
+        }
+        assert!(
+            positions.windows(2).all(|r| r[0] == r[1]),
+            "busy replies moved controls: {positions:?}"
+        );
+    }
+
     #[test]
     fn workspace_keeps_handoff_visible_beside_a_long_playlist() {
         let ctx = egui::Context::default();
