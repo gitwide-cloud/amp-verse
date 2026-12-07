@@ -250,6 +250,9 @@ impl Player {
         }
     }
     pub(super) fn card_rack(&mut self, ui: &mut egui::Ui, height: f32) {
+        let rack_top = ui.next_widget_position().y;
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique("rack-content-top"), rack_top));
         if self.rack.six && ui.available_width() < 900. {
             egui::ScrollArea::horizontal()
                 .id_salt("quick-slots-rack-overflow")
@@ -361,6 +364,7 @@ impl Player {
         #[cfg(test)]
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("native-dj-card-layout"), true));
+        self.card_narrow_crossfader(ui, width);
         ui.horizontal_top(|ui| {
             for d in self.rack.live {
                 ui.push_id(("live-jog", d), |ui| {
@@ -368,7 +372,6 @@ impl Player {
                 });
             }
         });
-        self.card_narrow_crossfader(ui, width);
         if self.rack.six {
             ui.horizontal_top(|ui| {
                 self.card_auxiliary_row(ui, main, 0);
@@ -1258,7 +1261,8 @@ impl Player {
                                             if mixer_first {
                                                 // Measure real rows, including labels and reset, rather
                                                 // than estimating from requested slider dimensions.
-                                                let required = controls_top - card_top + strip.response.rect.height() + 12.;
+                                                let rack_top = ui.ctx().data(|data| data.get_temp::<f32>(egui::Id::unique("rack-content-top"))).unwrap_or(card_top);
+                                                let required = controls_top - rack_top + strip.response.rect.height() + 12.;
                                                 ui.ctx().data_mut(|data| data.insert_temp(
                                                     egui::Id::unique(("compact-mixer-required-height", d)), required,
                                                 ));
