@@ -120,6 +120,33 @@ impl ScanPlan {
     }
     /// Worker-only preflight, also required immediately before eventual adoption.
     /// Reject a changed/replaced source; never silently rehash or substitute it.
+    /// Worker-only content verification; cancellation is checked within 1 MiB
+    /// reads, not just between songs. Stat equality alone is not content proof.
+    pub(super) fn verify_content(
+        &self,
+        mut advanced: impl FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.verify_sources()?;
+        let index = self.registry.index()?;
+        for source in &self.sources {
+            advanced()?;
+            let relative = source
+                .relative
+                .to_str()
+                .ok_or("Non-UTF8 source needs review")?
+                .replace('\\', "/");
+            let id = self
+                .registry
+                .id_at(&relative)
+                .ok_or("Unregistered migration source")?;
+            let expected = &index.song(id).ok_or("Unknown migration source")?.sha256;
+            if fingerprint(&source.absolute, source.length, |_| advanced())? != *expected {
+                return Err("Audio content changed after identity planning".into());
+            }
+        }
+        self.verify_sources()
+    }
+
     pub fn verify_sources(&self) -> Result<(), String> {
         for source in &self.sources {
             let current =

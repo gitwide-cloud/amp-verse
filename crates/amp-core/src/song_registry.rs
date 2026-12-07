@@ -10,6 +10,8 @@ use std::{
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod migration_records;
+mod migration_stage;
+pub use migration_stage::{StagedMigration, StagingProgress};
 mod playlist;
 mod prepared_song;
 pub use migration_records::{PreparationMigration, PreparationRecord};

@@ -11,7 +11,7 @@ use std::{
 
 pub struct PreparationMigration {
     source: ScanPlan,
-    binding: prepared_song::Binding,
+    pub(super) binding: prepared_song::Binding,
     actor: String,
     groups: BTreeMap<String, Group>,
     links: BTreeMap<PathBuf, usize>,
@@ -186,6 +186,13 @@ impl PreparationMigration {
             record?;
         }
         Ok(())
+    }
+
+    pub(super) fn verify_source_content(
+        &self,
+        advanced: impl FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.source.verify_content(advanced)
     }
 
     fn verify_input_authorities(&self) -> Result<(), String> {
