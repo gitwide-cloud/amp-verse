@@ -9,13 +9,62 @@ pub(super) struct Panel {
     results: Vec<amp_core::genius::Match>,
     job: Option<Job>,
     lookup: crate::song_lookup_ui::Panel,
+    feedback: amp_core::genius::Feedback,
+    status: String,
 }
 struct Job {
     generation: u64,
     seed: PathBuf,
     policy: amp_core::content_advisory::Policy,
     length: u8,
-    receive: mpsc::Receiver<Vec<amp_core::genius::Match>>,
+    receive: mpsc::Receiver<Result<Vec<amp_core::genius::Match>, String>>,
+}
+fn feedback_path(seed: &amp_core::Track) -> Option<PathBuf> {
+    let id = amp_core::genius::identity(seed);
+    let hash = id.strip_prefix("sha256:")?;
+    Some(
+        theme::settings_path()?
+            .parent()?
+            .join("genius-feedback")
+            .join(format!("{hash}.json")),
+    )
+}
+fn load_feedback(seed: &amp_core::Track) -> Result<amp_core::genius::Feedback, String> {
+    let Some(path) = feedback_path(seed) else {
+        return Ok(Default::default());
+    };
+    if !path.exists() {
+        return Ok(Default::default());
+    }
+    serde_json::from_slice(&crate::addon_root::bounded_read(&path, 128 * 1024)?)
+        .map_err(|_| "Genius preferences could not be read; existing file kept.".into())
+}
+fn save_feedback(seed: &amp_core::Track, actions: &[(String, bool)]) -> Result<bool, String> {
+    if !actions.iter().any(|(id, _)| id.starts_with("sha256:")) {
+        return Ok(false);
+    }
+    let Some(path) = feedback_path(seed) else {
+        return Ok(false);
+    };
+    let mut feedback = load_feedback(seed)?;
+    for (id, prefer) in actions {
+        if !id.starts_with("sha256:") {
+            continue;
+        }
+        if *prefer {
+            feedback.rejected.remove(id);
+            feedback.preferred.insert(id.clone());
+        } else {
+            feedback.preferred.remove(id);
+            feedback.rejected.insert(id.clone());
+        }
+    }
+    let bytes = serde_json::to_vec(&feedback).map_err(|e| e.to_string())?;
+    if bytes.len() > 128 * 1024 {
+        return Err("Genius preference limit reached; existing preferences kept.".into());
+    }
+    crate::addon_root::atomic_write(&path, &bytes)?;
+    Ok(true)
 }
 
 impl Default for Panel {
@@ -29,11 +78,16 @@ impl Default for Panel {
             results: Vec::new(),
             job: None,
             lookup: Default::default(),
+            feedback: Default::default(),
+            status: String::new(),
         }
     }
 }
 impl Panel {
     pub(super) fn open_for(&mut self, path: &Path) {
+        if self.seed.as_deref() != Some(path) {
+            self.feedback = Default::default();
+        }
         self.seed = Some(path.to_owned());
         self.results.clear();
         self.open = true;
@@ -78,7 +132,10 @@ impl Player {
                         && job.policy == panel.policy
                         && job.length == panel.length
                     {
-                        panel.results = results;
+                        match results {
+                            Ok(results) => panel.results = results,
+                            Err(error) => panel.status = error,
+                        }
                     }
                     panel.job = None;
                 }
@@ -91,6 +148,7 @@ impl Player {
         // Window bodies do not run while collapsed. Invalidate before rendering.
         if panel.generation != self.library_generation {
             panel.results.clear();
+            panel.feedback = Default::default();
             panel.generation = self.library_generation;
         }
         let mut open = panel.open;
@@ -98,6 +156,7 @@ impl Player {
         let mut save = false;
         let mut start_mix = false;
         let mut stop_preview = false;
+        let mut feedback_action = None;
         egui::Window::new("Genius · songs that fit together").id(egui::Id::unique("genius-window")).open(&mut open).default_size([620.,520.]).vscroll(true).show(ctx,|ui|{
             ui.weak("Matches from your library using tempo, key, energy and genre. No API token needed.");
             let seed=panel.seed.as_ref().and_then(|p|library.tracks.iter().find(|t|&t.path==p));
@@ -110,22 +169,43 @@ impl Player {
             ui.horizontal_wrapped(|ui|{for policy in amp_core::content_advisory::Policy::ALL{changed|=ui.selectable_value(&mut panel.policy,policy,policy.label()).changed();}});
             if changed||panel.generation!=self.library_generation{panel.results.clear();}
             if ui.add_enabled(panel.job.is_none(),egui::Button::new("Generate Genius list")).clicked(){
-                let tracks:Vec<_>=library.tracks.iter().map(amp_core::genius::snapshot).collect();let seed=amp_core::genius::snapshot(seed);let policy=panel.policy;let length=panel.length;
+                let tracks:Vec<_>=library.tracks.iter().map(amp_core::genius::snapshot).collect();let seed=amp_core::genius::snapshot(seed);let policy=panel.policy;let length=panel.length;let mut session=panel.feedback.clone();
+                let saved:std::collections::HashSet<_>=self.dj_browser.playlists.iter().flat_map(|(_,p)|p.tracks.iter()).collect();for track in &tracks{if saved.contains(&track.path){session.preferred.insert(amp_core::genius::identity(track));}}
                 let(tx,rx)=mpsc::channel();panel.job=Some(Job{generation:self.library_generation,seed:seed.path.clone(),policy,length,receive:rx});let ctx=ctx.clone();
-                std::thread::spawn(move||{let mut results=amp_core::genius::recommend(&seed,&tracks,policy,if length==0{25}else{50});if length==2{let mut seconds=0.;results.retain(|m|{if let Some(duration)=tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.)&&seconds+duration<=3600.{seconds+=duration;true}else{false}});}let _=tx.send(results);ctx.request_repaint();});
+                std::thread::spawn(move||{let result=(||->Result<_,String>{let mut feedback=load_feedback(&seed)?;feedback.preferred.extend(session.preferred);feedback.rejected.extend(session.rejected);let mut results=amp_core::genius::recommend_with_feedback(&seed,&tracks,policy,if length==0{25}else{50},&feedback);if length==2{let mut seconds=0.;results.retain(|m|{if let Some(duration)=tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.)&&seconds+duration<=3600.{seconds+=duration;true}else{false}});}Ok(results)})();let _=tx.send(result);ctx.request_repaint();});
                 panel.generation=self.library_generation;
             }
             if panel.job.is_some(){ui.spinner();ui.label("Finding songs that fit…");ctx.request_repaint_after(Duration::from_millis(100));}
             ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
             if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
             egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
-                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}});}
+                for found in &panel.results{let track=&library.tracks[found.index];ui.horizontal_wrapped(|ui|{ui.label(&track.title).on_hover_text(format!("{} · fit cost {:.2}",found.reasons.join("; "),found.cost));if ui.button("Preview").clicked(){preview=Some(found.index);}if ui.button("+ Prefer").clicked(){feedback_action=Some((amp_core::genius::identity(track),true));}if ui.button("− Reject").clicked(){feedback_action=Some((amp_core::genius::identity(track),false));}});}
             });
             save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
             start_mix=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Start Auto DJ")).clicked();
             stop_preview=ui.add_enabled(self.smart_preview.active(),egui::Button::new("Stop preview")).clicked();
+            ui.label(&panel.status);
         });
         panel.open = open;
+        if let Some((id, prefer)) = feedback_action {
+            if prefer {
+                panel.feedback.rejected.remove(&id);
+                panel.feedback.preferred.insert(id.clone());
+            } else {
+                panel.feedback.preferred.remove(&id);
+                panel.feedback.rejected.insert(id.clone());
+                panel
+                    .results
+                    .retain(|m| amp_core::genius::identity(&library.tracks[m.index]) != id);
+            }
+            if let Some(seed) = panel
+                .seed
+                .as_ref()
+                .and_then(|p| library.tracks.iter().find(|t| &t.path == p))
+            {
+                panel.status=save_feedback(seed,&[(id,prefer)]).map_or_else(|e|e,|durable|if durable{"Genius preference saved; no playlists changed."}else{"Preference kept for this session. Analyze the recording to remember it."}.into());
+            }
+        }
         let paths: Vec<_> = if save || start_mix {
             panel
                 .results
@@ -193,9 +273,29 @@ impl Player {
             };
             match list.save_in_library(&path, &self.root) {
                 Ok(()) => {
+                    let remembered = self.library.as_ref().and_then(|library| {
+                        self.genius
+                            .seed
+                            .as_ref()
+                            .and_then(|seed| library.tracks.iter().find(|t| &t.path == seed))
+                            .map(|seed| {
+                                let actions = list
+                                    .tracks
+                                    .iter()
+                                    .filter_map(|path| {
+                                        library.tracks.iter().find(|t| &t.path == path)
+                                    })
+                                    .map(|track| (amp_core::genius::identity(track), true))
+                                    .collect::<Vec<_>>();
+                                save_feedback(seed, &actions)
+                            })
+                    });
                     self.dj_browser.upsert_playlist(path, list);
-                    self.status =
-                        "Genius playlist saved. Audio, cues and preparation were unchanged.".into();
+                    self.status = if let Some(Err(error)) = remembered {
+                        format!("Genius playlist saved; preference saving failed: {error}")
+                    } else {
+                        "Genius playlist saved. Audio, cues and preparation were unchanged.".into()
+                    };
                 }
                 Err(error) => self.status = error.to_string(),
             }
@@ -267,11 +367,11 @@ mod tests {
             receive: rx,
         });
         player.genius.policy = amp_core::content_advisory::Policy::CleanOnly;
-        tx.send(vec![amp_core::genius::Match {
+        tx.send(Ok(vec![amp_core::genius::Match {
             index: 0,
             cost: 0.,
             reasons: vec![],
-        }])
+        }]))
         .unwrap();
         let mut output = ctx.run_ui(Default::default(), |_| player.genius_ui(&ctx));
         output.textures_delta.clear();

@@ -10,6 +10,20 @@ pub struct Match {
     pub cost: f64,
     pub reasons: Vec<String>,
 }
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Feedback {
+    pub preferred: std::collections::BTreeSet<String>,
+    pub rejected: std::collections::BTreeSet<String>,
+}
+pub fn identity(track: &Track) -> String {
+    track
+        .preparation
+        .source_sha256
+        .as_ref()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|s| format!("sha256:{}", s.to_ascii_lowercase()))
+        .unwrap_or_else(|| format!("path:{}", track.path.display()))
+}
 /// Small ranking input: never clone waveform, stem, cue or section arrays for a worker.
 pub fn snapshot(track: &Track) -> Track {
     let p = &track.preparation;
@@ -22,7 +36,7 @@ pub fn snapshot(track: &Track) -> Track {
         source_sha256: p.source_sha256.clone(),
         ..Default::default()
     };
-    for key in ["artist", "title", "audio_sha256"] {
+    for key in ["artist", "title", "audio_sha256", "rating"] {
         if let Some(value) = p.extensions.get(key) {
             preparation.extensions.insert(key.into(), value.clone());
         }
@@ -70,13 +84,23 @@ pub fn permitted(track: &Track, policy: Policy) -> bool {
 }
 /// Rank against the seed, exclude alternate copies/edits, then deduplicate results.
 pub fn recommend(seed: &Track, library: &[Track], policy: Policy, count: usize) -> Vec<Match> {
+    recommend_with_feedback(seed, library, policy, count, &Feedback::default())
+}
+pub fn recommend_with_feedback(
+    seed: &Track,
+    library: &[Track],
+    policy: Policy,
+    count: usize,
+    feedback: &Feedback,
+) -> Vec<Match> {
     let genres = crate::genres::values(&seed.preparation);
     let target = crate::smart::energy(&seed.preparation);
     let mut ranked: Vec<_> = library
         .iter()
         .enumerate()
         .filter_map(|(index, track)| {
-            if crate::song_identity::same_song(seed, track)
+            if feedback.rejected.contains(&identity(track))
+                || crate::song_identity::same_song(seed, track)
                 || !permitted(track, policy)
                 || crate::media_kind::kind(&track.path, &track.preparation)
                     != crate::media_kind::Kind::Music
@@ -85,6 +109,20 @@ pub fn recommend(seed: &Track, library: &[Track], policy: Policy, count: usize) 
             }
             let mut cost = crate::smart::cost(&seed.preparation, &track.preparation, target);
             let mut reasons = Vec::new();
+            if feedback.preferred.contains(&identity(track)) {
+                cost -= 3.;
+                reasons.push("You preferred or saved this song".into());
+            }
+            if track
+                .preparation
+                .extensions
+                .get("rating")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|r| r >= 4)
+            {
+                cost -= 1.;
+                reasons.push("Your library rating".into());
+            }
             let other = crate::genres::values(&track.preparation);
             if !genres.is_empty() && other.iter().any(|g| genres.contains(g)) {
                 cost -= 2.;
@@ -178,6 +216,22 @@ mod tests {
                 .extensions
                 .contains_key("waveform")
         );
+    }
+    #[test]
+    fn preferences_never_override_clean_policy_or_reintroduce_rejects() {
+        let pool = vec![
+            track(0, Classification::Clean),
+            track(1, Classification::Clean),
+            track(2, Classification::Explicit),
+            track(3, Classification::Clean),
+        ];
+        let mut feedback = Feedback::default();
+        feedback.preferred.insert(identity(&pool[2]));
+        feedback.preferred.insert(identity(&pool[3]));
+        feedback.rejected.insert(identity(&pool[1]));
+        let got = recommend_with_feedback(&pool[0], &pool, Policy::CleanOnly, 25, &feedback);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].index, 3);
     }
     #[test]
     fn seed_copies_and_duplicate_results_are_excluded() {
