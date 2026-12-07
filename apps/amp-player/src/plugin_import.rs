@@ -15,6 +15,7 @@ pub struct Manager {
     pending: Option<mpsc::Receiver<Result<Prepared, String>>>,
     chooser: Option<Chooser>,
     choices_rx: Option<mpsc::Receiver<PlaylistChoices>>,
+    notice: Option<String>,
 }
 struct Chooser {
     root: PathBuf,
@@ -70,6 +71,20 @@ impl Manager {
         Ok(())
     }
     pub fn show_playlist_chooser(&mut self, ctx: &eframe::egui::Context) -> Option<String> {
+        if let Some(message) = self.notice.clone() {
+            let mut open = true;
+            eframe::egui::Window::new("Download import needs attention")
+                .id(eframe::egui::Id::unique("download-import-notice"))
+                .open(&mut open)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.label(message);
+                });
+            if !open {
+                self.notice = None;
+            }
+        }
+
         if let Some(rx) = &self.choices_rx {
             match rx.try_recv() {
                 Ok(result) => {
@@ -293,6 +308,9 @@ impl Manager {
             Err(mpsc::TryRecvError::Disconnected) => Err("Library handoff worker stopped.".into()),
         };
         self.pending = None;
+        if let Err(error) = &result {
+            self.notice = Some(error.clone());
+        }
         Some(result)
     }
 }

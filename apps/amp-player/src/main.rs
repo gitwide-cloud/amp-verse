@@ -3779,6 +3779,7 @@ impl Player {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.addons.plugins.status = error;
+                ui.ctx().request_repaint();
                 return;
             }
         };
