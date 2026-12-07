@@ -1,7 +1,9 @@
 # Task 24 â€” playback loudness (in progress)
 
-This source candidate starts Task 24; it is not a released update or a claim
-that the whole task is finished.
+## Current checkpoint — 2026-12-07
+
+Native loudness, the shared target and Android limiter telemetry shipped in RC36. PR60 subsequently merged ordinary Android playback into the shared float master even with casting disabled, including pad-first startup and decoder-reset format repair.16native,78card/UI and123audio tests passed. This post-RC36 source is not yet in a release. Physical real-music ten-transition and strict±1LU acceptance remain open. The implementation notes below describe earlier increments and must not be read as the current remaining-work list. Android probing now bounds each finite duration/excerpt stage separately to8seconds; the native process deadline described below is unchanged.
+
 
 ## Implemented in this pass
 
