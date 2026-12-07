@@ -168,6 +168,39 @@ impl PreparationMigration {
     }
 }
 impl StagedMigration {
+    /// Initialize unused canonical records in an existing catalog. This neither
+    /// adopts the registry nor changes the library format. Identical seeded
+    /// records are retained; conflicting data requires review. Call on a worker.
+    pub fn initialize_catalog(
+        &self,
+        plan: &PreparationMigration,
+        progress: impl FnMut(StagingProgress) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        if !plan.binding.catalog {
+            return Err("This initialization step requires an existing catalog".into());
+        }
+        let callback = std::cell::RefCell::new(progress);
+        let completed = std::cell::Cell::new(0);
+        let notify = |count| {
+            let mut callback = callback
+                .try_borrow_mut()
+                .map_err(|_| "Initialization progress callback is already active".to_string())?;
+            (*callback)(StagingProgress {
+                completed: count,
+                total: plan.record_count(),
+            })
+        };
+        crate::catalog_db::initialize(
+            plan.root(),
+            plan.records(),
+            || self.verify_with_progress(plan, || notify(completed.get())),
+            |count| {
+                completed.set(count);
+                notify(count)
+            },
+        )
+    }
+
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -177,7 +210,14 @@ impl StagedMigration {
 
     /// Revalidate against a live plan, not just the ready marker. No writes.
     pub fn verify(&self, plan: &PreparationMigration) -> Result<(), String> {
-        self.verify_contents(plan, || Ok(()))?;
+        self.verify_with_progress(plan, || Ok(()))
+    }
+    fn verify_with_progress(
+        &self,
+        plan: &PreparationMigration,
+        advanced: impl FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.verify_contents(plan, advanced)?;
         let ready = read(
             &self.directory.join("ready.json"),
             serialized_size(&self.ready()?)?,
@@ -194,10 +234,10 @@ impl StagedMigration {
     fn verify_contents(
         &self,
         plan: &PreparationMigration,
-        advanced: impl FnMut() -> Result<(), String>,
+        mut advanced: impl FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
         plan.verify()?;
-        plan.verify_source_content(advanced)?;
+        plan.verify_source_content(&mut advanced)?;
         if self.manifest != plan.staging_manifest()?
             || self.directory
                 != plan
@@ -250,6 +290,7 @@ impl StagedMigration {
         {
             return Err("Migration ready marker changed".into());
         }
+        advanced()?;
         // Hash callbacks and additional-source writers can edit preparation
         // during the long content pass. Recheck immediately before readiness.
         plan.verify()

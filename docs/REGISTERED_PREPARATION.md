@@ -161,3 +161,55 @@ passed locally at5d66636 (one test,727filtered). Receipt:
 passed all8routing tests; strict all-target Clippy passed. Receipt:
 `registered-scan-cache-tests.log`. Source-equivalent cache changes are folded into
 the PR74 branch; a fresh combined platform run is still required before merging.
+
+## Catalog initialization after staging
+
+`StagedMigration::initialize_catalog(plan, progress)` seeds unused ID preparation
+records in an existing catalog. It requires a complete verified stage and a
+still-current plan. It does not publish the proposed registry or change library
+format; normal legacy reads and audio playback remain on their existing route.
+JSON-only roots are explicitly outside this catalog-specific method.
+
+The initializer snapshots the index and existing ID shards under publication,
+then performs local insert-only work. Existing equivalent records are retained;
+conflicting records require review. Progress/verification callbacks run outside
+publication locks. The source is reverified and the live index fingerprint must
+still match before one atomic index publication. A version1 catalog is copied
+once per batch; version2 appends new immutable shards of at most500records and
+retains all original snapshots. Failure before index publication can leave only
+unreferenced new snapshots, never a partially visible set of ID rows. Repeating
+a completed initialization is a no-op when records still match.
+
+This is canonical-record initialization, not activation/recovery fencing.
+Temporary disk use and real-NAS durability remain unqualified. Source-only
+fixtures cover both catalog formats; verification is in progress.
+
+Initialization cancellation is checked during both audio verification passes
+(including within1MiB reads) and after staged-record checks before the final
+source/revision check. Verification/progress callbacks remain outside catalog
+publication locks. The final atomic publication boundary is not interruptible.
+The initial six initialization fixtures passed; added initial/final rehash and
+final-checkpoint cancellation regressions are undergoing full qualification.
+
+Task31 next executable steps (not completed):
+1. Finish catalog initialization tests and source merge. JSON-only initialization
+   remains separate from this deliberately catalog-specific operation.
+2. Add transactional registry/format activation with a recoverable journal and
+   old-client fence. Inject interruption at each publication boundary; preserve
+   original cues/records and reject unexpected concurrent changes on recovery.
+3. Reconcile content before preparation lookup on normal rescans. Prove20external
+   moves and reused filenames through the actual application, including casing
+   and reviewed tag-only edits.
+4. Finish smart/runtime/queue/consolidation/archive reference consumers, then
+   server/Android/offline protocol integration. Preserve library scope and IDs.
+5. Qualify resource limits and real-device acceptance before exposing adoption.
+
+Catalog initialization qualification:363core tests passed with analysis enabled
+(5existing ignored) and strict all-target Clippy passed. Eight initialization
+fixtures cover both catalog versions, insert-only/no-op repeat behavior, preserved
+original rows, conflicting cues, cancellation, failed final verification,
+concurrent index edits and501new rows split500/1. Review's cancellation gap was
+fixed and re-reviewed, including cancellation during initial/final audio hashes
+and the final checkpoint. Platform CI is pending. Receipts:
+`catalog-initialization-qualified-tests.log` and
+`catalog-initialization-qualified-clippy.log` in the NAS identity build directory.
