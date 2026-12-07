@@ -56,8 +56,12 @@ pub(super) fn decode(
     input: &Path,
     samples: usize,
     channels: usize,
+    sample_rate: u32,
 ) -> Result<wav_decode::Decoded> {
-    if samples > frontend::MAX_SAMPLES || !(1..=2).contains(&channels) {
+    if ![22050, 44100, 48000].contains(&sample_rate)
+        || samples > sample_rate as usize * 30
+        || !(1..=2).contains(&channels)
+    {
         return Err("Compressed fixture exceeds decode proof bounds".into());
     }
     let probe = ffmpeg.with_file_name(if cfg!(windows) {
@@ -88,7 +92,10 @@ pub(super) fn decode(
         .as_array()
         .ok_or("Probe streams missing")?;
     if streams.len() != 1
-        || streams[0]["sample_rate"] != "22050"
+        || streams[0]["sample_rate"]
+            .as_str()
+            .and_then(|v| v.parse::<u32>().ok())
+            != Some(sample_rate)
         || streams[0]["channels"] != channels
     {
         return Err("Compressed source rate/channels differ from reference".into());
@@ -173,6 +180,22 @@ mod tests {
                 std::process::exit(0);
             }
             _ => {}
+        }
+    }
+    #[test]
+    fn unsupported_or_oversized_source_is_rejected_before_launch() {
+        for (samples, channels, rate) in [(1, 2, 96000), (48000 * 30 + 1, 2, 48000), (1, 3, 44100)]
+        {
+            assert!(
+                decode(
+                    Path::new("missing-tool"),
+                    Path::new("missing-input"),
+                    samples,
+                    channels,
+                    rate
+                )
+                .is_err()
+            );
         }
     }
     #[test]

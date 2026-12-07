@@ -42,11 +42,78 @@ struct Waveform {
 #[derive(Deserialize)]
 struct EncodedFile {
     channels: usize,
+    sample_rate: u32,
+    samples: usize,
+    #[serde(default)]
+    resampled: Option<FixtureFile>,
     decoded: FixtureFile,
     mean: FixtureFile,
     #[serde(flatten)]
     file: FixtureFile,
     bytes: usize,
+}
+fn validate_encoded_source(name: &str, encoded: &EncodedFile, is_mp3: bool) -> Result<usize> {
+    let (channels, rate) = match (name, is_mp3) {
+        ("generated-pcm16-mono", false) => (1, 22050),
+        ("generated-pcm16-stereo", false) | ("generated-mp3-stereo", true) => (2, 22050),
+        ("generated-mp3-stereo-44100", true) => (2, 44100),
+        ("generated-mp3-stereo-48000", true) => (2, 48000),
+        _ => return Err("Unexpected encoded oracle identity".into()),
+    };
+    if encoded.sample_rate != rate
+        || encoded.channels != channels
+        || encoded.samples == 0
+        || encoded.samples > rate as usize * 30
+        || encoded.bytes > 16 * 1024 * 1024
+        || encoded.bytes > encoded.samples * 4 + 65536
+        || encoded.resampled.is_some() != (rate != 22050)
+    {
+        return Err("Encoded source identity or absolute byte/sample bound differs".into());
+    }
+    Ok(channels)
+}
+fn validate_model_cases(cases: &[Case]) -> Result<()> {
+    let expected = [
+        "seeded-log-mel-128",
+        "seeded-log-mel-300",
+        "seeded-log-mel-511",
+        "seeded-log-mel-1500",
+        "synthetic-audio-upstream-frontend",
+        "generated-pcm16-mono",
+        "generated-pcm16-stereo",
+        "generated-mp3-stereo",
+        "generated-mp3-stereo-44100",
+        "generated-mp3-stereo-48000",
+    ];
+    let names: std::collections::BTreeSet<_> =
+        cases.iter().map(|case| case.name.as_str()).collect();
+    if cases.len() != expected.len() || names != expected.into_iter().collect() {
+        return Err("Mandatory model fixture identities differ".into());
+    }
+    for case in cases {
+        let encoded = case.name.starts_with("generated-");
+        let synthetic = case.name == "synthetic-audio-upstream-frontend";
+        if case.waveform.is_some() != (encoded || synthetic) {
+            return Err("Required generated waveform missing or seed waveform substituted".into());
+        }
+        if let Some(waveform) = &case.waveform {
+            if (waveform.wav.is_some() || waveform.mp3.is_some()) != encoded
+                || waveform.wav.is_some() && waveform.mp3.is_some()
+            {
+                return Err(
+                    "Required encoded source missing or synthetic source substituted".into(),
+                );
+            }
+        } else if case
+            .name
+            .strip_prefix("seeded-log-mel-")
+            .and_then(|n| n.parse::<usize>().ok())
+            != Some(case.frames)
+        {
+            return Err("Seed frame identity differs".into());
+        }
+    }
+    Ok(())
 }
 #[derive(Deserialize)]
 struct Fixtures {
@@ -208,9 +275,9 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 8
+    if fixtures.version != 9
         || fixtures.checkpoint_sha256 != CHECKPOINT
-        || fixtures.cases.len() != 8
+        || fixtures.cases.len() != 10
         || fixtures.event_cases.len() != 8
         || fixtures.chunk_cases.len() != 10
         || fixtures.resample_oracle["wheel_sha256"]
@@ -236,12 +303,7 @@ fn run() -> Result<serde_json::Value> {
         .with_execution_providers([CPUExecutionProvider::default().build().error_on_failure()])?
         .commit_from_file(model)?;
     let mut results = Vec::new();
-    let mut names = std::collections::HashSet::new();
-    for case in &fixtures.cases {
-        if !names.insert(&case.name) {
-            return Err("Duplicate model fixture identity".into());
-        }
-    }
+    validate_model_cases(&fixtures.cases)?;
     let mut frontend_cases = 0;
     let mut wav_cases = 0;
     let mut mp3_cases = 0;
@@ -273,25 +335,18 @@ fn run() -> Result<serde_json::Value> {
                 } else {
                     wav_cases += 1;
                 }
-                if encoded.bytes > waveform.samples * 4 + 65536 {
-                    return Err("Encoded fixture byte bound exceeded".into());
-                }
+                let expected_channels = validate_encoded_source(&case.name, encoded, is_mp3)?;
                 let bytes = fixture_bytes(root, &encoded.file, encoded.bytes)?;
                 let decoded = if is_mp3 {
                     ffmpeg_decode::decode(
                         &ffmpeg,
                         &root.join(&encoded.file.file),
-                        waveform.samples,
+                        encoded.samples,
                         encoded.channels,
+                        encoded.sample_rate,
                     )?
                 } else {
                     wav_decode::decode(&bytes)?
-                };
-                let expected_channels = match case.name.as_str() {
-                    "generated-pcm16-mono" if !is_mp3 => 1,
-                    "generated-pcm16-stereo" if !is_mp3 => 2,
-                    "generated-mp3-stereo" if is_mp3 => 2,
-                    _ => return Err("Unexpected encoded oracle identity".into()),
                 };
                 if is_mp3 && fingerprint(&root.join(&encoded.file.file))? != encoded.file.sha256 {
                     return Err("Compressed fixture changed during decode".into());
@@ -299,14 +354,34 @@ fn run() -> Result<serde_json::Value> {
                 if encoded.channels != expected_channels
                     || decoded.channels != expected_channels
                     || decoded.interleaved
-                        != floats(root, &encoded.decoded, waveform.samples * expected_channels)?
-                    || decoded.mean != doubles(root, &encoded.mean, waveform.samples)?
+                        != floats(root, &encoded.decoded, encoded.samples * expected_channels)?
+                    || decoded.mean != doubles(root, &encoded.mean, encoded.samples)?
                 {
                     return Err(
                         "Encoded channel decode or float64 mean differs from upstream".into(),
                     );
                 }
-                let decoded: Vec<f32> = decoded.mean.iter().map(|&v| v as f32).collect();
+                let mono = if encoded.sample_rate == 22050 {
+                    if encoded.resampled.is_some() || encoded.samples != waveform.samples {
+                        return Err("Matching-rate fixture must bypass resampling".into());
+                    }
+                    decoded.mean
+                } else {
+                    let converted = resampler.convert(&decoded.mean, encoded.sample_rate)?;
+                    let expected = doubles(
+                        root,
+                        encoded
+                            .resampled
+                            .as_ref()
+                            .ok_or("Resampled oracle missing")?,
+                        waveform.samples,
+                    )?;
+                    if converted.samples != expected {
+                        return Err("Decoded source-rate resampling differs from upstream".into());
+                    }
+                    converted.samples
+                };
+                let decoded: Vec<f32> = mono.iter().map(|&v| v as f32).collect();
                 if decoded != reference_pcm {
                     return Err("Decoded/downmixed audio differs from upstream".into());
                 }
@@ -372,13 +447,15 @@ fn run() -> Result<serde_json::Value> {
         results.push(
             json!({"name":case.name,"frames":case.frames,"max_abs_logit_error":errors,
             "rust_frontend_max_abs_error":frontend_error,
+            "encoded_source_rate":case.waveform.as_ref().and_then(|w| w.mp3.as_ref().or(w.wav.as_ref())).map(|e| e.sample_rate),
+            "resampled_from_source":case.waveform.as_ref().and_then(|w| w.mp3.as_ref()).is_some_and(|e| e.sample_rate != 22050),
             "event_counts":events.counts,"max_event_time_error_ms":events.errors_ms,
             "inference_and_comparison_seconds":started.elapsed().as_secs_f64()}),
         );
     }
-    if frontend_cases != 4 || wav_cases != 2 || mp3_cases != 1 {
+    if frontend_cases != 6 || wav_cases != 2 || mp3_cases != 3 {
         return Err(
-            "Four frontend fixtures including two WAV and one MP3 case are required".into(),
+            "Six frontend fixtures including two WAV and three MP3 cases are required".into(),
         );
     }
     let mut event_results = Vec::new();
@@ -417,5 +494,48 @@ fn main() {
             println!("{}", json!({"status":"failed","error":error.to_string()}));
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod source_rate_tests {
+    use super::*;
+    #[test]
+    fn malformed_rate_and_large_files_are_rejected_before_fixture_io() {
+        let file = || FixtureFile {
+            file: "missing".into(),
+            sha256: String::new(),
+        };
+        let mut encoded = EncodedFile {
+            channels: 2,
+            sample_rate: u32::MAX,
+            samples: 10_000_000_000,
+            resampled: Some(file()),
+            decoded: file(),
+            mean: file(),
+            file: file(),
+            bytes: 20_000_000_000,
+        };
+        assert!(validate_encoded_source("generated-mp3-stereo-48000", &encoded, true).is_err());
+        encoded.sample_rate = 48000;
+        encoded.samples = 48000 * 8;
+        assert!(validate_encoded_source("generated-mp3-stereo-48000", &encoded, true).is_err());
+        encoded.bytes = 100000;
+        assert_eq!(
+            validate_encoded_source("generated-mp3-stereo-48000", &encoded, true).unwrap(),
+            2
+        );
+        assert!(validate_encoded_source("generated-mp3-stereo-44100", &encoded, true).is_err());
+    }
+    #[test]
+    fn arbitrary_replacement_case_is_not_a_mandatory_oracle() {
+        let case = Case {
+            name: "replacement".into(),
+            frames: 128,
+            files: BTreeMap::new(),
+            event_counts: [0, 0],
+            waveform: None,
+        };
+        assert!(validate_model_cases(&[case]).is_err());
     }
 }
