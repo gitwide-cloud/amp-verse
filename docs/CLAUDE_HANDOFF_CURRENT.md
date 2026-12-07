@@ -11,7 +11,10 @@ sizing caps found in Lab, Player EQ/spectrum, controller review and add-on notes
 are replaced by finite viewport budgets. This is pending tests/screenshots;
 not a published or installed update. CI d4cac46 had642pass/3fail;
 latest follow-up preserves the platter, budgets all auxiliary rows and bounds
-pane overflow. It is still being qualified.
+pane overflow. Source75066b8 now passed the Linux workspace suite (646desktop
+checks plus separately scheduled clocked playback checks), including tiny-window
+scrolling. One test-only Clippy style issue was corrected afterward; fresh release
+qualification/screenshots remain pending. Do not claim strict Clippy passed yet.
 
 PR68 playback lifetime fix merged331498ce after source2a462e3 passed18native,
 80Android UI and beta build. RC37’s old891c43a artifacts remain held; recut from

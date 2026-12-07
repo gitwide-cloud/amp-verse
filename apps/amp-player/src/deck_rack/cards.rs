@@ -1794,15 +1794,15 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            if frame == 9 {
-                if let Some((_, clip)) = ctx.data(|data| {
+            if frame == 9
+                && let Some((_, clip)) = ctx.data(|data| {
                     data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
                         "visible-mixer-fader",
                         "VOC",
                     )))
-                }) {
-                    inner_point = clip.center();
-                }
+                })
+            {
+                inner_point = clip.center();
             }
             for (index, label) in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
                 .into_iter()

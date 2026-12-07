@@ -45,3 +45,13 @@ passed. Remaining failure: bottom auxiliary row clipped in a wide1000px-high
 workspace. Follow-up omits the optional drag hint on short auxiliary cards,
 retaining title, state and transport within their actual height; the full hint
 remains on taller cards. Added actual wheel-driven tiny-deck reachability test.
+
+
+Source75066b8 passed the full Linux workspace unit suite, including646 desktop
+checks (76special tests separately scheduled), the tiny wheel-driven reachability
+case, default faders, integrated cue/sampler controls, both Library-divider
+assertions, platter readability and all resize cases. Subsequent clocked audio
+and transport checks also passed. Strict Clippy found one collapsible nested if
+in the new test; the follow-up uses a let-chain, with no production-code change.
+Fresh release qualification and rendered screenshots are still required before
+publishing RC37. No strict-Clippy/release pass is claimed yet.
