@@ -284,3 +284,30 @@ fn unadopted_export_remains_readable_when_identity_write_failed() {
     assert!(preparation::save(&root, Path::new("clip.wav"), &Preparation::default()).is_err());
     assert_eq!(fs::read(marker).unwrap(), bytes);
 }
+
+#[test]
+fn library_scan_uses_id_cues_instead_of_retained_path_catalog_rows() {
+    let (temp, _) = fixture(1);
+    let root = temp.path().canonicalize().unwrap();
+    let audio = root.join("song-0.wav");
+    crate::catalog_db::compact(&root).unwrap();
+    let (mut p, revision) = preparation::load_with_revision(&audio).unwrap();
+    let id = registered_id(&p).unwrap().to_owned();
+    p.cue_in = 13.;
+    preparation::save_if_unchanged(&root, Path::new("song-0.wav"), &p, revision.as_deref())
+        .unwrap();
+    let legacy = crate::catalog_db::read(&preparation::portable(&audio))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&legacy).unwrap()["cue_in"],
+        0.
+    );
+    let library = crate::scan(&root).unwrap();
+    assert_eq!(library.tracks.len(), 1);
+    assert_eq!(library.tracks[0].preparation.cue_in, 13.);
+    assert_eq!(
+        registered_id(&library.tracks[0].preparation),
+        Some(id.as_str())
+    );
+}

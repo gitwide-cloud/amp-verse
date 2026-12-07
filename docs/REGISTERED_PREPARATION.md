@@ -151,3 +151,5 @@ The export compatibility correction passed all7routing tests and strict all-targ
 Clippy; independent re-review found no concrete findings. Original real-codec Lab
 export and fresh platform qualification remain required. Evidence:
 `registered-routing-export-tests.log` and `registered-routing-export-clippy.log`.
+
+Normal registered-library scans must bypass the old path-keyed catalog cache and use the same ID reader as direct loads and edits. The scan regression deliberately keeps legacy cue0 and registered cue13 in the catalog, then requires cue13 plus the registered ID from the scan. Independent standards/spec reviews found no concrete findings; tests are queued behind the isolated original Lab export check. This corrects authority, not scan-performance qualification. Whole-file hashing and normal rescan/adoption scheduling still need qualification before enabling format3.
