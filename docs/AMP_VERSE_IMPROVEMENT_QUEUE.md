@@ -1,26 +1,28 @@
 # AMP Verse — improvement task list
 
-**Current delivery (2026-12-07): RC37 is published through the normal updater.**
-Release/source/evidence: `CLAUDE_HANDOFF_CURRENT.md` → Current delivery.
-The initial DJ fader/divider fix, dynamic DJ/Lab controls, Android shared-output
-and bulk-content increments, notification lifetime fix and developer beat proofs
-shipped. Permanent-ID groundwork/planning is included; unfinished migration and
-Library rebuild work remain open. RC37 does not automatically reorganize music.
-Next test cut is RC38. Library staging merged after RC37's cut goes into RC38.
+**Current delivery (2026-12-07): RC38 is published through the normal updater.**
+[Release](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38),
+Android82; exact source/receipt pointers are in `CLAUDE_HANDOFF_CURRENT.md`.
+Measured fader/pad reservations and the natural-height pitch fix shipped, along
+with Library staging/preparation routing merged before the cut. All platform,
+Android, UI, isolated installer and public catalog checks passed. This is not
+completion of the remaining queue. No music reorganization/reanalysis was run.
 
-**Continue:** PartA layout polish (full deck details/platter/lower cue-row
-visibility in short allocations), then Task6 whole-piece proof/runtime work.
-PR75 local22tests/strictClippy and exact-source9-case schema4 oracle passed.
-Real-song loudness listening, annotated beat/downbeat accuracy and production
-optional model packs remain open. PartB ownership and Task0's Task32 dependency
-below continue unchanged. Earlier RC35/RC36 status lines are baseline history.
-
+**Continue:** Task6 explicit local-pack worker, protected host proposals and
+variable-grid integration, then remaining engine work. PR84 source-rate proof
+and PR85 reviewed-grid publication guard are merged after the RC38 cut and are
+reserved for the next test build. The worker's initial local34 tests/Clippy
+passed; actual model-process qualification and the installable pack remain open.
+Real-music loudness listening and annotated accuracy remain unmeasured. RC39 is
+next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37
+status paragraphs below are baseline history.
 
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
 available space; no arbitrary maximum display sizes. Reflow or scroll when the
 window is small, retain usable controls. Every button needs hover help explaining
 its action, including the C/E/? content badge next to Dislike. RC37 fixes initial blank
-Deck faders and the Library divider; continue compact-layout polishing. PartB
+Deck faders and the Library divider; RC38 reserves the pad bank and fixes pitch
+clipping. Continue compact-layout polishing without shrinking usable controls. PartB
 remains owned by Library Codex; coordinate shared surfaces through its handoff.
 
 
