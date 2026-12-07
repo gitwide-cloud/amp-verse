@@ -1584,7 +1584,7 @@ mod tests {
                     }],
                     _ => vec![],
                 };
-                let _ = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                         events,
@@ -1592,6 +1592,7 @@ mod tests {
                     },
                     |ui| player.deck_workspace_ui(ui),
                 );
+                output.textures_delta.clear();
                 if frame == 1 {
                     let (rect, layer) = ctx
                         .data(|data| {
@@ -1638,7 +1639,7 @@ mod tests {
                         )));
                     }
                 });
-                let _ = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -1654,6 +1655,7 @@ mod tests {
                         player.card_main_deck(ui, 0, 365., height);
                     },
                 );
+                output.textures_delta.clear();
             }
             for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
                 let (rect, clip) = ctx
@@ -2555,11 +2557,17 @@ mod inline_pad_bank_tests {
                     events,
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(360., 280.),
+                        egui::vec2(380., 900.),
                     )),
                     ..Default::default()
                 },
-                |ui| player.card_pad_bank(ui, 0, false),
+                |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_min_size(
+                        ui.next_widget_position(),
+                        egui::vec2(365., 760.),
+                    )));
+                    player.card_main_deck(ui, 0, 365., 760.);
+                },
             );
             output.textures_delta.clear();
             point = ctx
@@ -2568,6 +2576,20 @@ mod inline_pad_bank_tests {
                 })
                 .unwrap()
                 .center();
+            for label in ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"] {
+                let (rect, clip) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "visible-mixer-fader",
+                            label,
+                        )))
+                    })
+                    .expect("Faders stay present beside either bank");
+                assert!(
+                    clip.contains_rect(rect),
+                    "{label} must stay visible beside cue/sampler bank"
+                );
+            }
             let samples = ctx
                 .data(|data| {
                     data.get_temp::<bool>(egui::Id::unique(("card-pad-bank-sampler", 0usize)))
@@ -2591,7 +2613,17 @@ mod inline_pad_bank_tests {
                     assert_eq!(rect(number).top(), rect(5).top());
                 }
                 assert!(rect(5).top() > rect(1).bottom());
-                assert!(rect(8).right() <= 360.);
+                let clip = ctx
+                    .data(|data| {
+                        data.get_temp::<egui::Rect>(
+                            egui::Id::unique(("hot-cue-pad", 8u16)).with("clip"),
+                        )
+                    })
+                    .unwrap();
+                assert!(
+                    clip.contains_rect(rect(1)) && clip.contains_rect(rect(8)),
+                    "Both cue rows must fit with the mixer"
+                );
             }
         }
         assert_eq!(player.sampler.snapshot(None), before);
