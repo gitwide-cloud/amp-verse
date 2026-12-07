@@ -185,6 +185,53 @@ public final class OwnedMixerSettingsDeviceTest {
   }
 
   @Test(timeout = 30000)
+  public void aPadCanStartTheSharedMasterBeforeAnyPlayerOrDeckAudio() throws Exception {
+    String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
+    org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
+    assertEquals("http://127.0.0.1:28987", endpoint);
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    boolean previous = prefs.getBoolean("owned-pcm-master-candidate", false);
+    context.stopService(new Intent(context, PlaybackService.class));
+    AtomicBoolean ready = new AtomicBoolean();
+    await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+    assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", false).commit());
+    File source = input(context);
+    ActivityScenario<MainActivity> home = null;
+    try {
+      home = ActivityScenario.launch(MainActivity.class);
+      await(() -> {main(() -> ready.set(PlaybackService.player() != null));return ready.get();});
+      main(() -> {
+        assertNotNull(PlaybackService.ownedOutput());
+        assertFalse("No source has initialized hardware yet", PlaybackService.ownedOutput().ready());
+        DjEngine dj = PlaybackService.dj();
+        assertEquals(0, PlaybackService.player().getMediaItemCount());
+        for (Player deck : dj.decks) assertEquals(0, deck.getMediaItemCount());
+        dj.assign(0, 0, source.getAbsolutePath(), "Generated pad-first tone", true);
+      });
+      await(() -> {main(() -> {
+        DjEngine dj = PlaybackService.existingDj();
+        if (dj.streams[0][0] == 0) dj.trigger(0, 0);
+        ready.set(dj.streams[0][0] != 0);
+      });return ready.get();});
+      await(() -> PlaybackService.ownedOutput().hasOwnedPcm()
+          && PlaybackService.ownedOutput().presentedFrames() > 4800);
+      main(() -> {
+        assertFalse(PlaybackService.player().getPlayWhenReady());
+        for (Player deck : PlaybackService.existingDj().decks) assertFalse(deck.getPlayWhenReady());
+        assertFalse("A local pad must not enable phone broadcasting", PlaybackService.phoneSenderAvailable());
+        PlaybackService.stopSamplerPads();
+        assertFalse(PlaybackService.samplerPadsBusy());
+      });
+    } finally {
+      if (home != null) home.close();
+      context.stopService(new Intent(context, PlaybackService.class));
+      await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});
+      assertTrue(prefs.edit().putBoolean("owned-pcm-master-candidate", previous).commit());
+      if (source.exists()) assertTrue(source.delete());
+    }
+  }
+  @Test(timeout = 30000)
   public void failedMasterOutputIsReportedWithoutSwitchingToIndependentAudio() throws Exception {
     String endpoint = InstrumentationRegistry.getArguments().getString("amp_server", "");
     org.junit.Assume.assumeTrue("Disposable native fixture required", !endpoint.isEmpty());
