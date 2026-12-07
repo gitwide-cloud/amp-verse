@@ -2954,6 +2954,8 @@ mod inline_pad_bank_tests {
                                 egui::Event::PointerMoved(pointer),
                                 egui::Event::MouseWheel {
                                     unit: egui::MouseWheelUnit::Point,
+                                    phase: egui::TouchPhase::Move,
+                                    source: egui::MouseWheelSource::Unknown,
                                     delta: egui::vec2(0., -80.),
                                     modifiers: Default::default(),
                                 },
