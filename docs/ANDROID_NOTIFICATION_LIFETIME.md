@@ -28,7 +28,7 @@ actual Open-with/background/unreadable-request flow across three cold service
 lifetimes, without adding settling sleeps or retrying failed playback. Existing notification assertions
 and the traced provider use the active lifetime's ID.
 
-All251current Java sources compiled before the extra cold-open test; the updated compile and18-case native qualification are pending. The failing
+All251current Java sources compiled with the extra cold-open test. Source2a462e3 passed18native checks (47813955982),80card UI checks (47813955981), and Android beta build (47813956029). Both incremental reviews found no actionable issues. The failing
 RC37 source is not cleared by an unchanged retry. After this increment is
 verified and merged, refresh RC37's source/packages and qualify that new
 candidate before signing/publishing. Original music and household installs
