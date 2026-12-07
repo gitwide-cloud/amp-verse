@@ -18,13 +18,15 @@ put platters/full deck details and lower cue rows behind card scrolling; some
 Linux reset glyphs need font polish. Keep improving these after this release.
 Never claim every control fits simultaneously or physical listening passed.
 
-**Continue now:** qualify PR75 whole-piece chunk/event oracles, then continue
-Task6 production decode/resample and optional-worker/proposal integration.
-Local22tests/strictClippy passed; initialb6f7e03 schema4 oracle47898818223 passed.
-Latest0013518 adds explicit seam ties/plateaus/downbeat cases; exact-source
-oracle47902319162 passed all9cases with0ms event error. See
-`BEAT_THIS_RUST_CHUNKS.md` and `BEAT_THIS_CHUNK_RESEARCH.md`. This is developer
-proof, not a shipped neural pack or real-song accuracy result. Keep PartA UI
+**Continue now:** Task6 decode/downmix parity, then resampling and optional
+worker/protected proposal integration. PR75 whole-piece chunk proof merged
+de8e4d3; post-rebase oracle47907895082 passed. PR77 source921be9b extends this
+through a generated minute-long waveform:24localtests/strictClippy and independent
+oracle47909053606 passed. Ten chunk cases, including whole-waveform155beats /
+49downbeats, had0ms event differences. Evidence: BEAT_THIS_WHOLE_FRONTEND.md and
+benchmarks/beat-this-whole-frontend-*.json. This is isolated developer proof,
+not a shipped neural pack, decoder/resampler or real-song accuracy result.
+Next exact file contract is in BEAT_THIS_DECODE_RESEARCH.md. Keep PartA UI
 polish moving; PartB remains Library Codex's lane and Task0 waits forTask32.
 
 Evidence: `V:/AMPVerse/Build/rc37-delivery-r3/` contains source-cut.json,
