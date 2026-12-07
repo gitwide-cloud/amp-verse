@@ -1705,11 +1705,13 @@ mod tests {
                 .unwrap_or(false);
             if cards {
                 assert!(
-                    rect("rack-knobs", 0).top() >= a.bottom() - 1. || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
+                    rect("rack-knobs", 0).top() >= a.bottom() - 1.
+                        || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
                     "Mixer controls and vinyl must not overlap in either responsive order"
                 );
                 assert!(
-                    rect("rack-knobs", 1).top() >= b.bottom() - 1. || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
+                    rect("rack-knobs", 1).top() >= b.bottom() - 1.
+                        || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
                     "Both cards keep the same control hierarchy"
                 );
                 assert!(

@@ -1598,7 +1598,9 @@ mod tests {
             crate::skin::configure(&ctx);
             ctx.set_zoom_factor(scale);
             if maximum_library {
-                ctx.data_mut(|data| data.insert_persisted(egui::Id::unique("dj-library-height"), 10000f32));
+                ctx.data_mut(|data| {
+                    data.insert_persisted(egui::Id::unique("dj-library-height"), 10000f32)
+                });
             }
 
             let logical = physical / scale;
@@ -1845,7 +1847,7 @@ mod tests {
         let mut cues = [false; 2];
         let mut toggle = false;
         let mut initially_clipped = false;
-        
+
         let mut last_cue = None;
         for frame in 0..120 {
             ctx.data_mut(|data| {
