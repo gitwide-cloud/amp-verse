@@ -1039,10 +1039,10 @@ impl Manager {
                     .strong()
                     .color(status_color(1, ui)),
             );
-            if update_owner(self.selected) == UpdateOwner::Core {
-                if ui.button("Queue update").clicked() {
-                    self.queue_update(self.selected, ui.ctx());
-                }
+            if update_owner(self.selected) == UpdateOwner::Core
+                && ui.button("Queue update").clicked()
+            {
+                self.queue_update(self.selected, ui.ctx());
             }
         } else if self.local[self.selected].installed {
             ui.weak(if self.local[self.selected].version.is_none() {

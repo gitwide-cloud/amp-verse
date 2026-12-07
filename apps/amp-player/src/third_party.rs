@@ -49,7 +49,7 @@ pub struct Manager {
 enum UpdateEvent {
     Progress(u64, u64),
     Checked(String, Option<updates::Update>),
-    Downloaded(package::Pending, Installed),
+    Downloaded(Box<(package::Pending, Installed)>),
 }
 struct Process {
     child: Arc<Mutex<crate::receiver_process::Decoder>>,
@@ -262,7 +262,8 @@ impl Manager {
                     }
                     ctx.request_repaint();
                 }
-                Ok(Ok(UpdateEvent::Downloaded(pending, owner))) => {
+                Ok(Ok(UpdateEvent::Downloaded(downloaded))) => {
+                    let (pending, owner) = *downloaded;
                     self.update_job = None;
                     if pending.trusted {
                         let id = pending.manifest.id.clone();
@@ -491,7 +492,9 @@ impl Manager {
                         ctx.request_repaint();
                     }
                 });
-                let _ = tx.send(result.map(|pending| UpdateEvent::Downloaded(pending, installed)));
+                let _ = tx.send(
+                    result.map(|pending| UpdateEvent::Downloaded(Box::new((pending, installed)))),
+                );
                 ctx.request_repaint();
             });
         }
