@@ -42,8 +42,6 @@ Strict Clippy passes locally using the configured AMP Cargo cache. The earlier
 registry-unpack error belonged to the older alternate cache; it is not a
 current compiler failure. Python syntax compilation also passes.
 
-CI will compare the generated audio's mel values with an absolute0.001 bound,
-then run Rust-generated input through the same pinned model using the existing
-logit tolerance. That numerical comparison has not yet run. No real-song
-accuracy, Rust postprocessor, whole-song chunk parity, source decoding or
-production packaging result is claimed.
+Workflow47810960564 passed at exact sourced34afd9, including the four Rust tests, strict Clippy and all five model comparisons. On the generated8second/401frame waveform, maximum Rust/upstream mel error was0.00008606910705566406 (bound0.001). Feeding those Rust frames into ORT produced maximum logit errors0.00002181529998779297 and0.000027179718017578125 against PyTorch. Receipt: `docs/benchmarks/beat-this-rust-frontend-d34afd9.json`.
+
+This proves numerical parity on the generated fixture only. No real-song accuracy, Rust postprocessor, whole-song chunk parity, source decoding/resampling or production packaging result is claimed.
