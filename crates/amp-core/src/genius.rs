@@ -10,14 +10,63 @@ pub struct Match {
     pub cost: f64,
     pub reasons: Vec<String>,
 }
-pub fn permitted(track: &Track, policy: Policy) -> bool {
-    match (policy, content_advisory::classification(&track.preparation)) {
-        (Policy::Any, _) => true,
-        (Policy::AvoidExplicit, Classification::Explicit) => false,
-        (Policy::AvoidExplicit, _) => true,
-        (Policy::CleanOnly, Classification::Clean) => true,
-        _ => false,
+/// Small ranking input: never clone waveform, stem, cue or section arrays for a worker.
+pub fn snapshot(track: &Track) -> Track {
+    let p = &track.preparation;
+    let mut preparation = crate::Preparation {
+        bpm: p.bpm,
+        key: p.key.clone(),
+        harmonic_key: p.harmonic_key.clone(),
+        analysis: p.analysis.clone(),
+        manual_override: p.manual_override,
+        source_sha256: p.source_sha256.clone(),
+        ..Default::default()
+    };
+    for key in ["artist", "title", "audio_sha256"] {
+        if let Some(value) = p.extensions.get(key) {
+            preparation.extensions.insert(key.into(), value.clone());
+        }
     }
+    if let Some(tags) = p.extensions.get("embedded_tags") {
+        let mut values = serde_json::Map::new();
+        for key in ["TrackArtist", "TrackTitle"] {
+            if let Some(value) = tags.get(key) {
+                values.insert(key.into(), value.clone());
+            }
+        }
+        preparation
+            .extensions
+            .insert("embedded_tags".into(), values.into());
+    }
+    preparation
+        .extensions
+        .insert("genre".into(), serde_json::json!(crate::genres::values(p)));
+    preparation.extensions.insert(
+        "media_kind".into(),
+        crate::media_kind::kind(&track.path, p).id().into(),
+    );
+    if let Some(energy) = crate::smart::energy(p) {
+        preparation
+            .extensions
+            .insert("perceptual_energy".into(), energy.into());
+    }
+    content_advisory::set_manual(&mut preparation, content_advisory::classification(p));
+    Track {
+        path: track.path.clone(),
+        title: track.title.clone(),
+        preparation,
+    }
+}
+pub fn permitted(track: &Track, policy: Policy) -> bool {
+    matches!(
+        (policy, content_advisory::classification(&track.preparation)),
+        (Policy::Any, _)
+            | (
+                Policy::AvoidExplicit,
+                Classification::Clean | Classification::Unknown
+            )
+            | (Policy::CleanOnly, Classification::Clean)
+    )
 }
 /// Rank against the seed, exclude alternate copies/edits, then deduplicate results.
 pub fn recommend(seed: &Track, library: &[Track], policy: Policy, count: usize) -> Vec<Match> {
@@ -112,6 +161,23 @@ mod tests {
             &library[m.index].preparation
         ) == Classification::Clean));
         assert_eq!(before, serde_json::to_vec(&library).unwrap());
+        let compact: Vec<_> = library.iter().map(snapshot).collect();
+        let compact_result = recommend(&compact[0], &compact, Policy::CleanOnly, 25);
+        assert_eq!(
+            result.iter().map(|m| m.index).collect::<Vec<_>>(),
+            compact_result.iter().map(|m| m.index).collect::<Vec<_>>()
+        );
+        let mut large = library[1].clone();
+        large
+            .preparation
+            .extensions
+            .insert("waveform".into(), serde_json::json!([0, 1, 2, 3]));
+        assert!(
+            !snapshot(&large)
+                .preparation
+                .extensions
+                .contains_key("waveform")
+        );
     }
     #[test]
     fn seed_copies_and_duplicate_results_are_excluded() {

@@ -7,6 +7,14 @@ pub(super) struct Panel {
     length: u8,
     generation: u64,
     results: Vec<amp_core::genius::Match>,
+    job: Option<Job>,
+}
+struct Job {
+    generation: u64,
+    seed: PathBuf,
+    policy: amp_core::content_advisory::Policy,
+    length: u8,
+    receive: mpsc::Receiver<Vec<amp_core::genius::Match>>,
 }
 
 #[cfg(test)]
@@ -74,6 +82,7 @@ impl Default for Panel {
             length: 0,
             generation: 0,
             results: Vec::new(),
+            job: None,
         }
     }
 }
@@ -99,6 +108,24 @@ impl Player {
             return;
         };
         let panel = &mut self.genius;
+        if let Some(job) = &panel.job {
+            match job.receive.try_recv() {
+                Ok(results) => {
+                    if job.generation == self.library_generation
+                        && Some(&job.seed) == panel.seed.as_ref()
+                        && job.policy == panel.policy
+                        && job.length == panel.length
+                    {
+                        panel.results = results;
+                    }
+                    panel.job = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    panel.job = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         // Window bodies do not run while collapsed. Invalidate before rendering.
         if panel.generation != self.library_generation {
             panel.results.clear();
@@ -116,13 +143,13 @@ impl Player {
             ui.horizontal_wrapped(|ui|{for (i,label) in [(0,"25 songs"),(1,"50 songs"),(2,"1 hour")]{changed|=ui.selectable_value(&mut panel.length,i,label).changed();}});
             ui.horizontal_wrapped(|ui|{for policy in amp_core::content_advisory::Policy::ALL{changed|=ui.selectable_value(&mut panel.policy,policy,policy.label()).changed();}});
             if changed||panel.generation!=self.library_generation{panel.results.clear();}
-            if ui.button("Generate Genius list").clicked(){
-                panel.results=amp_core::genius::recommend(seed,&library.tracks,panel.policy,if panel.length==0{25}else{50});
-                if panel.length==2 {
-                    let mut seconds=0.;panel.results.retain(|m|{let duration=library.tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.);if let Some(duration)=duration&&seconds+duration<=3600.{seconds+=duration;true}else{false}});
-                }
+            if ui.add_enabled(panel.job.is_none(),egui::Button::new("Generate Genius list")).clicked(){
+                let tracks:Vec<_>=library.tracks.iter().map(amp_core::genius::snapshot).collect();let seed=amp_core::genius::snapshot(seed);let policy=panel.policy;let length=panel.length;
+                let(tx,rx)=mpsc::channel();panel.job=Some(Job{generation:self.library_generation,seed:seed.path.clone(),policy,length,receive:rx});let ctx=ctx.clone();
+                std::thread::spawn(move||{let mut results=amp_core::genius::recommend(&seed,&tracks,policy,if length==0{25}else{50});if length==2{let mut seconds=0.;results.retain(|m|{if let Some(duration)=tracks[m.index].preparation.analysis.as_ref().map(|a|a.duration).filter(|d|d.is_finite()&&*d>0.)&&seconds+duration<=3600.{seconds+=duration;true}else{false}});}let _=tx.send(results);ctx.request_repaint();});
                 panel.generation=self.library_generation;
             }
+            if panel.job.is_some(){ui.spinner();ui.label("Finding songs that fit…");ctx.request_repaint_after(Duration::from_millis(100));}
             ui.label(format!("{} matching songs · nothing added to your playlists",panel.results.len()));
             if panel.length==2{ui.weak("Up to one hour; songs without a measured duration are omitted.");}
             egui::ScrollArea::vertical().max_height(320.).show(ui,|ui|{
@@ -131,11 +158,15 @@ impl Player {
             save=ui.add_enabled(!panel.results.is_empty(),egui::Button::new("Save as new playlist…")).clicked();
         });
         panel.open = open;
-        let paths: Vec<_> = panel
-            .results
-            .iter()
-            .filter_map(|m| library.tracks.get(m.index).map(|track| track.path.clone()))
-            .collect();
+        let paths: Vec<_> = if save {
+            panel
+                .results
+                .iter()
+                .filter_map(|m| library.tracks.get(m.index).map(|track| track.path.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if let Some(index) = preview {
             self.preview_library_song(index);
         }
