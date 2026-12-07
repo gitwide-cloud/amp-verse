@@ -446,7 +446,12 @@ impl Manager {
         }
         let mut action = None;
         let counts = self.counts();
-        if counts[2] > 1 && ui.button("Update all").clicked() {
+        if counts[2] > 1
+            && ui
+                .add_enabled(!self.updater.running(), egui::Button::new("Update all"))
+                .clicked()
+        {
+            self.allow_failed_core = false;
             self.plugins.queue_all_updates(ui.ctx());
             for i in 0..ENTRIES.len() {
                 if self.is_update(i) {

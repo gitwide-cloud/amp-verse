@@ -50,10 +50,8 @@ pub struct Manager {
     update_job: Option<mpsc::Receiver<Result<UpdateEvent, String>>>,
     update_confirmation: Option<String>,
     expanded_addon: Option<String>,
-    updates_checked: bool,
     queued_updates: std::collections::BTreeSet<String>,
     update_failed: bool,
-    update_was_requested: bool,
     update_progress: Option<f32>,
     online: Vec<catalog::Entry>,
     catalog_checked: bool,
@@ -62,7 +60,6 @@ pub struct Manager {
 }
 enum UpdateEvent {
     Progress(u64, u64),
-    Checked(String, Option<updates::Update>),
     Downloaded(Box<(package::Pending, Installed)>),
 }
 struct Process {
@@ -346,14 +343,6 @@ impl Manager {
                     self.update_progress = Some(done as f32 / total.max(1) as f32);
                     ctx.request_repaint();
                 }
-                Ok(Ok(UpdateEvent::Checked(id, update))) => {
-                    if let Some(update) = update {
-                        self.updates.insert(id, update);
-                    } else {
-                        self.updates.remove(&id);
-                    }
-                    ctx.request_repaint();
-                }
                 Ok(Ok(UpdateEvent::Downloaded(downloaded))) => {
                     let (pending, owner) = *downloaded;
                     self.update_job = None;
@@ -383,11 +372,11 @@ impl Manager {
                 Ok(Err(error)) => {
                     self.update_job = None;
                     self.status = error;
-                    self.update_failed = self.update_was_requested;
+                    self.update_failed = true;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.update_job = None;
-                    self.update_failed |= self.update_was_requested;
+                    self.update_failed = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -403,26 +392,9 @@ impl Manager {
                 egui::Button::new("Check plug-in updates"),
             )
             .clicked();
-        if check_updates || (!self.updates_checked && self.update_job.is_none()) {
-            self.updates_checked = true;
-            self.update_was_requested = false;
-            let records = self.installed.clone();
-            let ctx = ui.ctx().clone();
-            let (tx, rx) = mpsc::channel();
-            self.update_job = Some(rx);
-            self.status = "Checking plug-in releases…".into();
-            std::thread::spawn(move || {
-                for installed in records {
-                    let result = updates::check(&installed)
-                        .map(|update| UpdateEvent::Checked(installed.manifest.id, update));
-                    let failed = result.is_err();
-                    let _ = tx.send(result);
-                    ctx.request_repaint();
-                    if failed {
-                        break;
-                    }
-                }
-            });
+        if check_updates {
+            self.catalog_checked = false;
+            ui.ctx().request_repaint();
         }
         if self.update_job.is_some() {
             ui.spinner();
@@ -562,8 +534,13 @@ impl Manager {
                 .collapsible(false)
                 .show(ui.ctx(), |ui| {
                     ui.label(format!(
-                        "New version: {} · {} bytes",
-                        update.version, update.size
+                        "New version: {} · {}",
+                        update.version,
+                        if update.size == 0 {
+                            "Size verified during download".into()
+                        } else {
+                            format!("{} bytes", update.size)
+                        }
                     ));
                     ui.label(&update.notes);
                     ui.hyperlink_to("Release notes", &update.page);
@@ -1257,6 +1234,8 @@ mod tests {
     fn installed_and_published_package_share_one_filtered_catalog_row() {
         let mut manager = Manager::default();
         manager.online.push(catalog::Entry {
+            size: 0,
+            release_notes: String::new(),
             id: "amp-downloader".into(),
             name: "AMP Downloader".into(),
             version: "0.1.1".into(),
