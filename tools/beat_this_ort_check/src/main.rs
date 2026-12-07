@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, time::Instant};
+mod chunk_proof;
+mod chunking;
 mod frontend;
 mod postprocess;
 
@@ -37,6 +39,7 @@ struct Fixtures {
     checkpoint_sha256: String,
     cases: Vec<Case>,
     event_cases: Vec<Case>,
+    chunk_cases: Vec<chunk_proof::ChunkCase>,
 }
 
 fn fingerprint(path: &Path) -> Result<String> {
@@ -131,7 +134,11 @@ fn verify_events(
     if case.event_counts.iter().any(|&count| count > case.frames) {
         return Err("Event count exceeds frame bound".into());
     }
-    let decoded = postprocess::events(beat, downbeat)?;
+    let decoded = if case.frames > 1500 {
+        postprocess::whole_piece_events(beat, downbeat)?
+    } else {
+        postprocess::events(beat, downbeat)?
+    };
     let mut errors_ms = [0.; 2];
     let counts = [decoded.beats.len(), decoded.downbeats.len()];
     for (index, (head, actual)) in [
@@ -178,10 +185,11 @@ fn run() -> Result<serde_json::Value> {
         return Err("Experiment input exceeds bounds".into());
     }
     let fixtures: Fixtures = serde_json::from_slice(&fs::read(fixture_path)?)?;
-    if fixtures.version != 3
+    if fixtures.version != 4
         || fixtures.checkpoint_sha256 != CHECKPOINT
         || fixtures.cases.len() != 5
         || fixtures.event_cases.len() != 8
+        || fixtures.chunk_cases.len() != 9
         || fingerprint(model)? != fixtures.model_sha256
     {
         return Err("Wrong model or experiment fixture identity".into());
@@ -300,11 +308,12 @@ fn run() -> Result<serde_json::Value> {
         let events = verify_events(root, &case, &beat, &downbeat, 1e-12)?;
         event_results.push(json!({"name":case.name,"event_counts":events.counts,"max_event_time_error_ms":events.errors_ms}));
     }
+    let chunk_results = chunk_proof::verify(root, &mut session, &fixtures.chunk_cases)?;
     Ok(
-        json!({"status":"passed","scope":"Rust frontend, ORT logits and minimal event synthetic parity only",
+        json!({"status":"passed","scope":"Rust frontend, ORT logits, bounded whole-piece chunks and minimal event synthetic parity only",
         "frontend_cases":frontend_cases,
         "checkpoint_sha256":CHECKPOINT,"model_sha256":fixtures.model_sha256,"cases":results,
-        "event_oracles":event_results,"provider":"CPU","open":["production decode/resample and chunk stitching","real audio/chunk parity","annotated accuracy","production integration"]}),
+        "event_oracles":event_results,"chunk_oracles":chunk_results,"provider":"CPU","open":["production decode/resample and chunk runtime integration","real audio/chunk parity","annotated accuracy","production integration"]}),
     )
 }
 

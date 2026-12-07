@@ -76,3 +76,15 @@ Copyright (c)2024 Institute of Computational Perception, JKU Linz, Austria.
 The full upstream copyright/permission notice is retained in
 `licenses/beat-this/LICENSE`. This does not qualify distribution rights for
 checkpoint weights or any future production model pack.
+
+The isolated Rust whole-piece chunk planner/merger follows the same pinned MIT
+`beat_this/inference.py` split/keep-first aggregation contract, with the upstream
+copyright/permission notice retained in `licenses/beat-this/LICENSE`.
+
+The developer-only Python oracle imports those upstream helpers directly. Their
+module import requires `soxr==0.5.0.post1` (python-soxr, LGPL-2.1-or-later;
+https://github.com/dofuuz/python-soxr/blob/v0.5.0.post1/LICENSE.txt). This package
+is installed only in the isolated export-proof environment; no python-soxr or
+libsoxr implementation/binary is copied into the base player, workers or release
+assets by this experiment. Its runtime import is not a production resampler
+implementation. The package includes libsoxr (LGPL2.1+) and PFFFT notices.

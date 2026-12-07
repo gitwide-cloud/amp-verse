@@ -55,6 +55,7 @@ def experiment(source, checkpoint, output):
     from beat_this.model.beat_tracker import BeatThis
     from beat_this.model.postprocessor import Postprocessor
     from beat_this.preprocessing import LogMelSpect
+    from beat_this.inference import split_piece, aggregate_prediction
 
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
@@ -185,15 +186,70 @@ def experiment(source, checkpoint, output):
             files[kind] = {"file": path.name, "sha256": fingerprint(path)}
         event_cases.append({"name": name, "frames": frames, "files": files,
                             "event_counts": [len(values[0]) for values in expected_events]})
-    (output / "rust-fixtures.json").write_text(json.dumps({"version": 3, "model_sha256": fingerprint(model_path),
+    # Whole-piece oracles call the actual pinned helpers, including their
+    # surprising 1488-frame threshold and keep-first final overlap behavior.
+    def store_chunk_values(prefix, kind, values, dtype="<f4"):
+        path = output / f"{prefix}.{kind}.bin"
+        path.write_bytes(np.asarray(values, dtype=dtype).tobytes(order="C"))
+        return {"file": path.name, "sha256": fingerprint(path)}
+
+    chunk_cases = []
+    for frames, use_model in [(n, False) for n in (1, 1487, 1488, 1489, 1500, 2976, 2977, 6001)] + [(3001, True)]:
+        name = ("model-whole-" if use_model else "helper-whole-") + str(frames)
+        spect = torch.rand(frames, 128) * 8 if use_model else (torch.arange(frames, dtype=torch.float32) + 1).unsqueeze(1).repeat(1, 128)
+        pieces, starts = split_piece(spect, 1500, border_size=6, avoid_short_end=True)
+        predictions, descriptors = [], []
+        for index, (piece, start) in enumerate(zip(pieces, starts)):
+            start, length = int(start), int(piece.shape[0])
+            with torch.inference_mode():
+                if use_model:
+                    output_heads = reference(piece.unsqueeze(0))
+                    prediction = {head: output_heads[head][0] for head in ("beat", "downbeat")}
+                else:
+                    local = torch.arange(length, dtype=torch.float32)
+                    beat = 10000 * (index + 1) + local
+                    downbeat = -20000 * (index + 1) - 2 * local
+                    # Context-dependent negative baselines still prove overlap
+                    # precedence while seam peaks exercise global event decoding.
+                    seam_patterns = {
+                        1489: ([(1487, 1.), (1488, 1.)], [(1486, 3.), (1488, 3.)]),
+                        2976: ([(n, 1.) for n in range(1486, 1490)], [(1485, 2.), (1490, 2.)]),
+                        2977: ([(1487, 1.), (1491, 2.)], [(1489, 1.)]),
+                        6001: ([], [(1488, 2.), (2976, 3.)]),
+                    }
+                    if frames in seam_patterns:
+                        beat.fill_(-100. * (index + 1))
+                        downbeat.fill_(-200. * (index + 1))
+                        global_frames = local + start
+                        for head, peaks in zip((beat, downbeat), seam_patterns[frames]):
+                            for position, value in peaks:
+                                head[global_frames == position] = value
+                    beat[:6] = beat[-6:] = 900000
+                    downbeat[:6] = downbeat[-6:] = 800000
+                    prediction = {"beat": beat, "downbeat": downbeat}
+            prefix = f"chunk-{name}-{index}"
+            files = {"input": store_chunk_values(prefix, "input", piece.numpy())}
+            files.update({head: store_chunk_values(prefix, head, prediction[head].numpy()) for head in ("beat", "downbeat")})
+            descriptors.append({"start": start, "input_start": max(start, 0), "input_end": min(start + 1500, frames),
+                "pad_left": max(0, -start), "pad_right": max(0, min(6, start + 1500 - frames)),
+                "chunk_frames": length, "dest_start": start + 6, "dest_end": min(frames, start + 1494), "files": files})
+            predictions.append(prediction)
+        merged = aggregate_prediction(predictions, starts, frames, 1500, 6, "keep_first", spect.device)
+        expected_events = post(*(head.unsqueeze(0) for head in merged))
+        files = {"input": store_chunk_values(name, "input", spect.numpy())}
+        files.update({head: store_chunk_values(name, head, values.numpy()) for head, values in zip(("beat", "downbeat"), merged)})
+        files.update({head: store_chunk_values(name, head, values[0], "<f8") for head, values in zip(("beat_events", "downbeat_events"), expected_events)})
+        chunk_cases.append({"name": name, "frames": frames, "model": use_model, "chunks": descriptors, "files": files,
+            "event_counts": [len(values[0]) for values in expected_events]})
+    (output / "rust-fixtures.json").write_text(json.dumps({"version": 4, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
-        "event_cases": event_cases}, indent=2) + "\n", encoding="utf-8")
+        "event_cases": event_cases, "chunk_cases": chunk_cases}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),
             "onnx_bytes": model_path.stat().st_size, "torch": torch.__version__,
             "torchaudio": torchaudio.__version__, "onnx": onnx.__version__, "onnxruntime": ort.__version__,
-            "adversarial_event_oracles": len(event_cases),
+            "adversarial_event_oracles": len(event_cases), "whole_piece_chunk_oracles": len(chunk_cases),
             "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
             "export_and_comparison_seconds": time.monotonic() - started,
             "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
