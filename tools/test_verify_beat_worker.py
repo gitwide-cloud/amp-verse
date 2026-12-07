@@ -1,9 +1,22 @@
 import sys
 import unittest
 from verify_beat_worker import controlled_rejection, execute
+from beat_this_worker_oracles import post_merged
 
 
 class WorkerHarnessTests(unittest.TestCase):
+    def test_upstream_aggregate_tuple_preserves_head_order(self):
+        class Head:
+            def __init__(self, value):
+                self.value = value
+
+            def unsqueeze(self, axis):
+                self_axis = axis
+                return (self.value, self_axis)
+
+        actual = post_merged((Head("beat"), Head("downbeat")), lambda *heads: heads)
+        self.assertEqual(actual, (("beat", 0), ("downbeat", 0)))
+
     def test_crashes_and_deadlines_are_not_validation_success(self):
         for code in (-11, 101, 124, 2, 0):
             with self.assertRaises(ValueError):

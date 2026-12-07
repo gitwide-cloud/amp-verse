@@ -4,6 +4,11 @@ import json
 import wave
 
 
+def post_merged(merged, post):
+    """Upstream aggregation returns ordered beat/downbeat tensors, not a map."""
+    return post(*(head.unsqueeze(0) for head in merged))
+
+
 def generate(output, encoded_cases, reference, torch, split_piece, aggregate_prediction, post, model_hash, checkpoint_hash, frontend, torchaudio, np):
     cases = []
     inputs = dict(encoded_cases)
@@ -34,7 +39,7 @@ def generate(output, encoded_cases, reference, torch, split_piece, aggregate_pre
                 result = reference(piece.unsqueeze(0))
                 predictions.append({head: result[head][0] for head in ("beat", "downbeat")})
         merged = aggregate_prediction(predictions, starts, spect.shape[0], 1500, 6, "keep_first", spect.device)
-        events = post(merged["beat"].unsqueeze(0), merged["downbeat"].unsqueeze(0))
+        events = post_merged(merged, post)
         values = [event[0].tolist() for event in events]
         if any(not value for value in values):
             raise ValueError("Worker reference must contain nonempty beat/downbeat events")
