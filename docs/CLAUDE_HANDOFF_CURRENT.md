@@ -1,37 +1,66 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
-## Current engine increment and release work
+## Current delivery — RC39 published, 2026-12-07
 
-PR103 `feature/beat-windows-model`, qualified source
-9d5fd9fe6a44357622a0dfac2ab12fdd0eda2a86, passed Windows/Linux model run47983566845.
-All5 Windows worker and9 WAV/MP3 host cases match at0ms, one protected proposal
-per host case, active preparation/audio unchanged. Nine local transfer/diagnostic
-tests pass; fresh Standards clear, two Spec evidence gaps fixed/cleared. Receipt:
-`benchmarks/beat-windows-model.json`; full private evidence under
-V:/AMPVerse/Build/beat-this-export/windows-model-evidence. No production optional
-pack/caller or annotated-song accuracy is claimed. Task0 still waits for Task32.
+[RC39 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.39)
+at2026-12-08T04:54:47Z (Dec7 8:54:47pmLosAngeles), release473209228; Android83.
+Source `4be03dffbdd59794e37c6c9f7f011d49eb7b3856`, tested merge
+`536b77d5c6ae46fa4bf643b213d0b27d96d32d65`, tree
+`8160fee1459ca320db21483df8a3a8f9e20660b4`. PR101 merged63ecdaeb.
+All37 public asset hashes/sizes,14 updater packages,7 historical-signer APKs and
+8 Android catalog keys verified without authentication. Public receipt/stage:
+`V:/AMPVerse/Build/rc39-delivery-r2/`, sealed `PUBLISHED_IMMUTABLE.txt`.
+Never rebuild/replace those assets. RC38 also stays immutable; RC40 is next.
 
-RC39 source PR101 merged63ecdaebfdf44fc860d9d19fd59f521d6d3590d0; published-source
-candidate4be03dffbdd59794e37c6c9f7f011d49eb7b3856/Android83 is still packaging in
-Build/rc39-delivery-r2. Full/platform builds pending, engines/beta/unsigned/UI pass.
-Native47982778535 passed17/18: initial nested-activity teardown is fixed, but
-ExternalAudioDeviceTest cold-open service retirement fails. It is explicitly
-retained in the release receipt/notes under the owner's non-critical beta rule;
-full native-suite acceptance is not claimed. RC39 is not public yet. Two codec-
-bearing fresh Windows installers are omitted; normal updates preserve tools.
-RC38 remains immutable. No household installation or owner music edit occurred.
+Passed: Windows/Linux workspace tests, strict Clippy, release builds and sustained
+packaged CPU stems (full47982778539); engines47982778516; Android beta47982778471,
+unsigned47982854489 and UI47982778348.132desktop images have verified dimensions/
+hashes; actual1080p/1440p fader/deck images inspected. This is not physical audio.
 
-Downloader0.1.4 is published and all3 public assets verified. Catalog PR5 merged
-1c0d644a26f78199093907203810311347b6d20f; the actual stable app catalog URL now
-returns0.1.4 after cache propagation. Build/downloader-014-release is sealed.
+**Known beta failure:** native47982778535 passed17/18. The initial nested AndroidX
+activity teardown is fixed; `ExternalAudioDeviceTest.repeatedColdOpenWithKeepsPlayingAfterInvalidRequests`
+fails because the playback service did not retire between cold-open cases. This
+failure is retained in the public verification receipt/release notes under the
+owner's non-critical beta rule. Full native-suite acceptance is NOT claimed.
 
-Library PR98 remains its lane's activation/rollback work. Backup verification
-found additional C:/Users/pfgpe/Music/AMP Downloads metadata as well as NAS root;
-activation is not enabled or claimed. All shared-root clients must be compatible
-before format3 activation. Later Library merges enter the next frozen RC cut;
-root alone publishes releases. PartB is not taken over.
+Windows portable/core updates preserve installed audio tools/settings; the two
+codec-bearing fresh installer bundles and setup sidecars are omitted (four assets)
+while exact historical decoder source provenance remains unresolved. New portable
+installs need separate compatible audio tools. No household install/music edit or
+unsolicited reanalysis was performed. Actual production updater resolver, compiled
+from release source, selectsRC39 from its public feed for Windows/Linux desktop
+and server fromRC36; currentRC39 is not reoffered. Evidence:
+`V:/AMPVerse/Build/rc39-updater-probe/RESULT.json` (no installation).
 
-## Current delivery — RC38 published, 2026-12-07
+[Downloader0.1.4 is published](https://github.com/gitwide-cloud/amp-downloader/releases/tag/v0.1.4),
+all3 public asset hashes verified. Catalog PR5 merged1c0d644a; the actual stable
+app URL returns0.1.4 after cache propagation. Its package supports reviewed ZIP
+provider import/update and embedded guide export. Build/downloader-014-release
+is sealed. Android Downloader distribution remains open.
+
+## Current engine work — after the RC39 cut
+
+PR103 mergeddbbf4d9e afterRC39; qualified source9d5fd9f passed Windows/Linux
+run47983566845. All5 Windows worker and9 WAV/MP3 host cases match at0ms, one
+protected proposal per host case, preparation/audio unchanged. Nine local
+transfer/diagnostic tests pass; fresh reviews cleared. Receipt:
+`benchmarks/beat-windows-model.json`. This developer increment belongs toRC40;
+no production optional pack/caller or annotated accuracy is claimed.
+
+Next preprocessing candidate: an own-source Windows SoXR build passed9upstream
+tests,12waveform cases and3generated MP3 cases with existing essentials decoder,
+all sample values/counts identical to the independent HQ reference. Full original
+source/build logs/proofs are private under `Build/beat-this-export/soxr-source-build`.
+It is neither installed nor redistributed. Next: replayable source-build recipe,
+shared native binding/full model probe, then production optional pack/caller and
+resource admission. Owner-annotated accuracy/listening remain open.
+
+Library changes merged after this frozen cut enterRC40. Owner permanent IDs are
+NOT activated; physical multi-source/group ownership work remains with Library
+Codex. Task32 is incomplete; Task0 still waits. Preserve dirty Source checkout.
+Older delivery paragraphs below are historical checkpoints.
+
+## Previous delivery — RC38 published, 2026-12-07
 
 Current engine increment: `feature/beat-hq-decoder-bridge`, from PR96 merge
 `9b54747b11d3165c63d79e1bb3b92017e8e1d288`, already including Library mainb405f499.
@@ -133,7 +162,7 @@ must not be copied unchanged. Decoder-bridge primary-source research is underway
 No owner-media changes or household installation occurred. No PartB implementation
 or Task0 split was started; Task0 still waits for Task32.
 
-Engine Codex owns publication; **RC39 is next**. Library Codex owns PartB and
+Engine Codex owns publication; **RC40 is next; RC39 is published and immutable**. Library Codex owns PartB and
 merges ready PRs only. Task0 still waits for Task32. Keep working after progress
 reports; no approval stop for authorized beta delivery. Preserve the independently
 dirty `V:/AMPVerse/Source` checkout. Optional old D: installer-fixture cleanup was
@@ -254,7 +283,7 @@ Active Task31 PR107 `library/source-reference-routing` at5ac0ef2 adds typed phys
 
 Merged-source qualification: PR98/102 passed Windows/Linux workspace tests, strict lint and release builds plus Android; PR102's entire Linux job47984573457 passed including UI/packaging. PR105 passed23local core tests and both native workspace tests/lint plus Linux release build. Remaining Windows/runtime/optional packaging jobs47983306829/47984573457/47985090633 are still running. No final release acceptance is inferred. Earlier failures and canceled redundant docs-only jobs are retained in PR notes/Build/library-identity logs.
 
-Engine Codex alone publishes RCs, with Downloader0.1.4 queued and acknowledged. No household installation, music reorganization or unsolicited analysis was performed. Private next-step detail: `Build/library-identity/MULTI_ROOT_ACTIVATION_NEXT.md`.
+Engine Codex alone publishes RCs. RC39 and Downloader0.1.4 are published/verified; RC40 is next. RC39 source4be03df includes PR97 rescan groundwork, but excludes later PR98/105/102 controls/search and PR103 developer model qualification; those ready main changes enter the next cut. Owner IDs are not activated. No household installation, music reorganization or unsolicited analysis was performed. Private next-step detail: `Build/library-identity/MULTI_ROOT_ACTIVATION_NEXT.md`.
 
 ## Library integration history
 
@@ -350,7 +379,7 @@ This is export/runtime feasibility, not an installed neural engine: Rust fronten
 
 ## Next work and releases
 
-Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC39 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
+Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC40 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
 
 Remaining acceptance: real-music/phone listening and strict±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.
 

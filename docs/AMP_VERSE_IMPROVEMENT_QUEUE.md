@@ -1,21 +1,20 @@
 # AMP Verse — improvement task list
 
-**Current delivery (2026-12-07): RC38 is published through the normal updater.**
-[Release](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38),
-Android82; exact source/receipt pointers are in `CLAUDE_HANDOFF_CURRENT.md`.
-Measured fader/pad reservations and the natural-height pitch fix shipped, along
-with Library staging/preparation routing merged before the cut. All platform,
-Android, UI, isolated installer and public catalog checks passed. This is not
-completion of the remaining queue. No music reorganization/reanalysis was run.
+**Current delivery (2026-12-07): RC39 is published through the normal updater.**
+[Release](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.39),
+Android83,37verified public assets/14updater packages. Windows/Linux, engines,
+Android beta/unsigned and UI checks pass. Native cold-open service retirement
+remains a documented beta failure (17/18 native tests passed); full native-suite
+acceptance is not claimed. Normal Windows updates preserve installed tools;
+codec-bearing fresh installer bundles are omitted. No owner music migration or
+reanalysis was run. Exact source/receipts: `CLAUDE_HANDOFF_CURRENT.md`.
 
-**Latest engine evidence:** PR103 source9d5fd9f passed dedicated run47983566845
-on Windows and Linux: five worker and nine WAV/MP3-to-proposal cases at0ms,
-reviewed preparation/audio unchanged. Receipt `benchmarks/beat-windows-model.json`.
-Production neural caller/model installation and annotated accuracy remain open.
-RC39 PR101 is merged and packaging with an explicitly noted native cold-open
-lifecycle failure (17/18 native tests passed); it is not yet published.
-Downloader0.1.4 and its catalog are published/verified. PartB stays with Library
-Codex; Task0 still waits for Task32. Earlier evidence paragraphs are historical.
+Downloader0.1.4 and its stable catalog are published/verified. PR103 Windows model
+qualification merged afterRC39:5worker/9host cases at0ms with preparation/audio
+unchanged (`benchmarks/beat-windows-model.json`). Production optional pack/caller
+and annotated accuracy remain open. These and later ready Library merges enter
+RC40. Owner permanent IDs are not activated. PartB stays with Library Codex;
+Task0 waits for full Task32. Earlier status paragraphs are historical checkpoints.
 
 **Continue:** Task6 production integration and variable-grid review/consumers.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
