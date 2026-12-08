@@ -1,0 +1,72 @@
+{
+  "status": "passed",
+  "source_commit": "3d70bddb56360f5c16127304f564c617f4295689",
+  "tested_merge": "d6de46f42e8c4260346b6087be4fdfa053d3a3a8",
+  "run": 47963223721,
+  "artifact": 16124982424,
+  "artifact_sha256": "160ddcd517f63ab22b0dde7fbe2aa762802b400a6c9c4efe668c6fb6b582699f",
+  "scope": "generated native PCM process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy",
+  "worker_sha256": "5eb6e42cb8d8483e7fde3612152ed9b16bc87a272a4756dd922b801c60a45e75",
+  "pack_sha256": "5eb52556eb1c2beeaac31775ee24ae77ba15890f55834cafe402eaac0ed2e7ea",
+  "windows_core_passed": 378,
+  "windows_core_ignored": 5,
+  "process_tests_passed": 6,
+  "process_fixture_ignored": 1,
+  "strict_clippy": "passed core and isolated host on Windows; isolated host also passed in native Linux CI",
+  "reviews": {
+    "spec": "cleanup concern confirmed and fixed; fixes-only no findings",
+    "standards": "no hard breaches; optional duplicated socket assertion helper in tests"
+  },
+  "cases": [
+    {
+      "name": "generated-pcm16-mono",
+      "event_counts": [
+        17,
+        16
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposals": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true,
+      "elapsed_seconds": 0.764724455,
+      "peak_rss_bytes": 332525568
+    },
+    {
+      "name": "generated-pcm16-stereo",
+      "event_counts": [
+        17,
+        16
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposals": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true,
+      "elapsed_seconds": 0.740415241,
+      "peak_rss_bytes": 339349504
+    },
+    {
+      "name": "generated-pcm16-whole",
+      "event_counts": [
+        236,
+        65
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposals": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true,
+      "elapsed_seconds": 3.879612733,
+      "peak_rss_bytes": 1123033088
+    }
+  ],
+  "owner_media_touched": false,
+  "production_caller": false
+}

@@ -8,18 +8,19 @@ with Library staging/preparation routing merged before the cut. All platform,
 Android, UI, isolated installer and public catalog checks passed. This is not
 completion of the remaining queue. No music reorganization/reanalysis was run.
 
-**Continue:** Task6 explicit local-pack worker, protected host proposals and
-variable-grid integration, then remaining engine work. PR84 source-rate proof
-and PR85 reviewed-grid publication guard are merged after the RC38 cut and are
-reserved for the next test build. PR87's isolated worker is merged:34 Windows /
-35 Linux tests, strict Clippy,6 harness checks and actual model-process run
-47949009127 passed, with0ms event timing error on all generated cases.
-PR88 proposal-only publication is merged (363 core checks/Clippy; Linux CI pending).
-The host response validator passed368 core checks/Clippy and fresh reviews locally;
-actual process/publication integration and installable neural packs remain open.
-Real-music loudness listening and annotated accuracy remain unmeasured. RC39 is
-next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37
-status paragraphs below are baseline history.
+**Continue:** Task6 production integration and variable-grid review/consumers.
+PR87 worker, PR88 proposal-only publication and PR89 typed validation are merged.
+PR92 joins them through the real model in generated private libraries: native
+47963223721 passed,0ms event differences, one proposal each, active preparation/
+audio unchanged. Core378pass/5ignored, host6pass/1ignored and strict Clippy pass.
+Parent-exit cleanup and late-commit cancellation have actual failing-then-passing
+regressions. PR93 fixes a module-order formatting miss on main. Current broader
+PR92 failures stopped at that formatting check; corrected reruns remain open.
+No production model queue/UI, installable neural pack, Windows model acceptance
+or real-song accuracy claim. Compressed-input/decoder research continues. PR84/85
+and Library PR82 are main-only after RC38's frozen source cut; RC39 is next.
+PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37 paragraphs
+below are baseline history. No music reorganization/reanalysis was run.
 
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
 available space; no arbitrary maximum display sizes. Reflow or scroll when the

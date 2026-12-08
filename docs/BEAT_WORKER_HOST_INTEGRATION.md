@@ -48,8 +48,13 @@ regression failed against the old host, then passed for both success/failure par
 exits after native-exit observation and unconditional namespace cleanup. Confirmed
 against process-wrap10.0.1 source; retain the wrapper/Job Object through cleanup.
 Late commit cancellation passed on both storage backends. Full core378pass/5ignored;
-strict Clippy also passed; real-model Linux host integration remains pending. Numerical
+strict Clippy also passed. Native Linux run47963223721 passed the real model ->
+host -> typed validator -> guarded proposal flow on all three generated cases,
+with0ms event differences, exactly one proposal each, and active preparation/audio
+unchanged. Worker elapsed0.76/0.74/3.88s and RSS317/324/1071MiB on that runner are
+fixture measurements, not production promises. Receipt: benchmarks/beat-host-integration.json.
+Artifact16124982424 SHA256160ddcd517f63ab22b0dde7fbe2aa762802b400a6c9c4efe668c6fb6b582699f. Numerical
 parity, physical audio, annotated beat/downbeat accuracy and production operation
-are separate acceptance claims. Open: real-model host receipt, abrupt-owner-death
+are separate acceptance claims. Open: abrupt-owner-death
 acceptance, production compressed input, resource scheduling, job cancellation/
 retry state, model installer/retention, variable-grid approval and consumers.
