@@ -749,3 +749,52 @@ fn smart_aliases_are_normalized_in_memory_without_rewriting_saved_rules() {
     assert_eq!(loaded.playlists[0].recognition_song.as_deref(), Some(id));
     assert_eq!(fs::read(path).unwrap(), raw);
 }
+
+#[test]
+fn missing_active_ledger_never_reenrolls_audio_or_changes_canonical_cues() {
+    for catalog in [false, true] {
+        let (_temp, plan, stage, _) = fixture(catalog, 2);
+        stage.activate(&plan, |_| Ok(())).unwrap();
+        let ledger = song_registry::load(plan.root()).unwrap();
+        let id = ledger.registry().id_at("song-0.wav").unwrap();
+        let target = prepared_song::document(plan.root(), id).unwrap();
+        let before = prepared_song::read_record(plan.root(), &target, catalog).unwrap();
+        fs::remove_file(registry_file(plan.root())).unwrap();
+        assert!(
+            crate::scan(plan.root())
+                .unwrap_err()
+                .to_string()
+                .contains("ledger is missing")
+        );
+        assert!(!registry_file(plan.root()).exists());
+        assert_eq!(
+            prepared_song::read_record(plan.root(), &target, catalog).unwrap(),
+            before
+        );
+    }
+}
+#[test]
+fn new_content_cannot_silently_replace_an_existing_preparation_id() {
+    let (_temp, plan, stage, _) = fixture(false, 1);
+    stage.activate(&plan, |_| Ok(())).unwrap();
+    let ledger = song_registry::load(plan.root()).unwrap();
+    let id = ledger.registry().id_at("song-0.wav").unwrap();
+    let audio = plan.root().join("fresh.wav");
+    fs::write(&audio, b"fresh content").unwrap();
+    let mut p = Preparation {
+        cue_in: 3.,
+        source_sha256: Some(preparation::fingerprint(&audio).unwrap()),
+        ..Default::default()
+    };
+    p.extensions
+        .insert(song_registry::ID_FIELD.into(), id.into());
+    fs::write(crate::sidecar(&audio), serde_json::to_vec(&p).unwrap()).unwrap();
+    let before = fs::read(registry_file(plan.root())).unwrap();
+    assert!(
+        crate::scan(plan.root())
+            .unwrap_err()
+            .to_string()
+            .contains("another permanent song ID")
+    );
+    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
+}

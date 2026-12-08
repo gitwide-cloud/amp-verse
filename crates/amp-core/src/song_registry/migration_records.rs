@@ -49,6 +49,9 @@ impl PreparationRecord {
                 "New song preparation belongs to another library; review before enrollment".into(),
             );
         }
+        if registered_id(&prepared).is_some_and(|saved| saved != id) {
+            return Err("New content carries another permanent song ID; review enrollment".into());
+        }
         prepared.source_sha256 = Some(sha256.into());
         prepared.extensions.insert(ID_FIELD.into(), id.into());
         prepared.extensions.remove("_amp_sync");
