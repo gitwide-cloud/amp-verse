@@ -7,8 +7,9 @@ Current engine increment: `feature/beat-hq-decoder-bridge`, from PR96 merge
 The SWR candidate is disqualified and manual-only. A separately selected external
 Windows HQ decoder passed all12 resampling and three MP3 waveform comparisons
 with identical values/counts; no existing app decoder was changed. The Rust
-process→decoded snapshot→worker→proposal check is now being extended to all nine
-mandatory WAV/MP3 cases. See `BEAT_HQ_DECODER_BRIDGE.md`. Tests are in progress;
+process→decoded snapshot→worker→proposal check passed all nine mandatory WAV/MP3
+cases at0ms in native47977112857. Windows10host tests/Clippy also passed.
+See `BEAT_HQ_DECODER_BRIDGE.md` and its receipt;
 no production neural caller/model pack or Windows model execution is claimed.
 PR95 compiler fix is merged; the shared-startup smoke remains failing onb405f499
 and is recorded under Library Codex status. RC38 is immutable; RC39 is next.

@@ -36,7 +36,15 @@ https://github.com/GyanD/codexffmpeg/releases/tag/9.1 . Production redistributio
 and source obligations are a separate decision; no GPL/LGPL implementation is
 copied into AMP. Existing household decoder selection is untouched.
 
-Current Rust/local and nine-case native model qualification is pending. The
+Qualification passed: Windows10 host tests (1 owned-process fixture ignored)
+and strict Clippy; Linux native run47977112857 passed41 checker,38 worker,
+10 host tests (1 fixture ignored), strict Clippy and15 Python checks. All nine
+actual host/worker cases matched pinned upstream events at0ms, with exactly
+one proposal each and active preparation/audio unchanged. The 60-second MP3
+crossed three model chunks. Receipt: `benchmarks/beat-hq-decoder-bridge.json`.
+Fresh Spec/Standards reviews found no issues. The first Windows large-output
+test counted an ASCII x in the test harness label; using a binary fixture byte
+removed that ambiguity, then all tests passed. The
 five WAV baseline cases remain available explicitly; decoded mode requires all
 four MP3 cases (including60seconds/three chunks) plus those five. Missing decoder arguments never reduce the
 decoded-mode requirement. Open: production caller/model pack, resource admission,
