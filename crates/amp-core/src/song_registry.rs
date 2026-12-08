@@ -23,6 +23,7 @@ mod playlist;
 mod prepared_song;
 #[cfg(test)]
 mod routing_tests;
+mod source_playlist;
 pub use migration_records::{PreparationMigration, PreparationRecord};
 pub(crate) use prepared_song::{active_target, has_registered_data, uses_registered_preparation};
 mod scan_plan;
@@ -78,6 +79,9 @@ impl<'a> Index<'a> {
         self.ids.get(reference).map(|(id, _)| *id)
     }
     pub fn resolve(&self, reference: &Reference) -> Result<Option<&'a str>, String> {
+        if reference.owner.is_some() {
+            return Err("A foreign song reference needs its owning Library".into());
+        }
         if !id(&reference.song_id) || !path(&reference.relative_path) {
             return Err("Invalid permanent song reference".into());
         }
@@ -111,8 +115,19 @@ pub struct Observation {
 
 /// Reference within a library-scoped playlist, sync envelope or log. The path is a hint;
 /// the registered ID owns the reference even when that path is later reused.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReferenceOwner {
+    pub library_id: String,
+    pub source_id: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reference {
+    #[serde(
+        default,
+        rename = "_amp_owner",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner: Option<ReferenceOwner>,
     pub song_id: String,
     pub relative_path: String,
 }
@@ -122,6 +137,7 @@ impl Reference {
             .id_at(current_path)
             .ok_or("Song is not registered at this path")?;
         Ok(Self {
+            owner: None,
             song_id: song_id.into(),
             relative_path: current_path.into(),
         })
@@ -355,6 +371,7 @@ impl Registry {
                     .get(legacy.as_str())
                     .ok_or_else(|| format!("Unregistered playlist song: {relative_path}"))?;
                 Ok(Reference {
+                    owner: None,
                     song_id: (*canonical).into(),
                     relative_path,
                 })
@@ -594,6 +611,7 @@ mod tests {
             .unwrap();
         assert_eq!(reference.resolve(&offline).unwrap(), None);
         let unknown = Reference {
+            owner: None,
             song_id: legacy_id("unknown.wav"),
             relative_path: "a.wav".into(),
         };

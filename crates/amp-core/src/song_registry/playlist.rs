@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const FIELD: &str = "_amp_song_refs";
 
-fn verify_origin(root: &Path, origin: &str) -> Result<(), String> {
+pub(super) fn verify_origin(root: &Path, origin: &str) -> Result<(), String> {
     let identity: Value = serde_json::from_slice(
         &std::fs::read(root.join("ampdj/library.json")).map_err(|e| e.to_string())?,
     )
@@ -21,7 +21,7 @@ fn verify_origin(root: &Path, origin: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bind_legacy_origin(root: &Path, value: &mut Value) -> Result<(), String> {
+pub(super) fn bind_legacy_origin(root: &Path, value: &mut Value) -> Result<(), String> {
     if let Some(origin) = value["_amp_sync"]["library_id"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -47,6 +47,12 @@ fn bind_legacy_origin(root: &Path, value: &mut Value) -> Result<(), String> {
 }
 
 pub(crate) fn resolve_document(root: &Path, value: &mut Value) -> Result<(), String> {
+    if super::source_playlist::apply(root, value, false)? {
+        return Ok(());
+    }
+    resolve_local(root, value)
+}
+pub(super) fn resolve_local(root: &Path, value: &mut Value) -> Result<(), String> {
     let snapshot = load(root)?;
     let registry = snapshot.registry();
     if value.get(FIELD).is_none() && registry.songs.is_empty() {
@@ -98,6 +104,12 @@ pub(crate) fn resolve_document(root: &Path, value: &mut Value) -> Result<(), Str
 }
 
 pub(crate) fn attach_document(root: &Path, value: &mut Value) -> Result<(), String> {
+    if super::source_playlist::apply(root, value, true)? {
+        return Ok(());
+    }
+    attach_local(root, value)
+}
+pub(super) fn attach_local(root: &Path, value: &mut Value) -> Result<(), String> {
     let snapshot = load(root)?;
     let registry = snapshot.registry();
     // Migration is not enabled by saving a playlist. Ordinary libraries retain
@@ -172,6 +184,7 @@ fn references_for_current(
                     .resolve(reference)?
                     .ok_or_else(|| format!("Playlist song is offline: {path}"))?;
                 return Ok(Reference {
+                    owner: None,
                     song_id: reference.song_id.clone(),
                     relative_path: current.into(),
                 });
@@ -180,6 +193,7 @@ fn references_for_current(
                 .get(path.as_str())
                 .ok_or("Song is not registered at this path")?;
             Ok(Reference {
+                owner: None,
                 song_id: (*song_id).into(),
                 relative_path: path,
             })
@@ -335,6 +349,7 @@ mod tests {
                 .contains("another library")
         );
         let wrong_hint = Reference {
+            owner: None,
             song_id: super::super::legacy_id("same.wav"),
             relative_path: "other.wav".into(),
         };
