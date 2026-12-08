@@ -1,6 +1,6 @@
 # One Rust server for every platform. Build on the native builder CPU, cross-link
 # ARM binaries, then package the target-platform runtime. No desktop GUI build.
-FROM --platform=$BUILDPLATFORM rust:1.89.0-bookworm AS build
+FROM --platform=$BUILDPLATFORM rust:1.91.0-bookworm AS build
 ARG TARGETARCH
 ARG TARGETVARIANT
 WORKDIR /src
