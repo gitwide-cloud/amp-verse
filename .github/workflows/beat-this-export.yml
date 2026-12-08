@@ -2,6 +2,11 @@ name: Experiment Beat This ONNX export
 on:
   workflow_dispatch:
     inputs:
+      windows_probe:
+        description: Run Windows CPU model/MP3 proposal qualification (licensed model fixture transfer only)
+        type: boolean
+        required: false
+        default: false
       swr_experiment:
         description: 'Explicitly retry the disqualified SWR preprocessing experiment'
         type: boolean
@@ -14,6 +19,9 @@ on:
       - 'tools/beat_this_swr_experiment.py'
       - 'tools/test_beat_this_swr_experiment.py'
       - 'tools/beat_this_native_probe.py'
+      - 'tools/beat_windows_candidate.py'
+      - 'tools/test_beat_windows_candidate.py'
+      - 'tools/verify_beat_windows.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
       - 'tools/beat_this_host_check/**'
@@ -77,6 +85,7 @@ jobs:
           python tools/beat_this_native_probe.py tools/beat_this_ort_check/soxr_abi_probe.c "$RUNNER_TEMP/soxr-abi" test-output/beat-this/soxr-abi.json
       - name: Check bounded process and resampling recipe regressions
         run: |
+          python -m unittest discover -s tools -p test_beat_windows_candidate.py
           python -m unittest discover -s tools -p test_verify_beat_worker.py
           python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
       - name: Export and compare reference CPU outputs
@@ -124,6 +133,16 @@ jobs:
               '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest()
           ],check=True,timeout=150)
           PY
+      - name: Stage licensed model and generated fixtures for explicit Windows probe
+        if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
+        run: python tools/beat_windows_candidate.py --source test-output/beat-this/parity --license upstream-beat-this/LICENSE --destination test-output/windows-candidate --commit "${{ github.sha }}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
+        with:
+          name: beat-windows-candidate-${{ github.sha }}
+          path: test-output/windows-candidate/
+          retention-days: 7
+          if-no-files-found: error
       - name: Save evidence only, never a distributable model
         if: always()
         uses: actions/upload-artifact@v4
@@ -138,4 +157,79 @@ jobs:
             test-output/beat-this/host-integration/host-report.json
             test-output/beat-this/parity/worker-fixtures.json
             test-output/beat-this/parity/decoded-host-fixtures.json
+          if-no-files-found: warn
+
+  windows-probe:
+    if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
+    needs: export
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          components: clippy
+      - uses: actions/download-artifact@v4
+        id: transfer
+        with:
+          name: beat-windows-candidate-${{ github.sha }}
+          path: test-output/windows-candidate
+      - name: Build and check isolated Windows worker and host
+        id: build
+        run: |
+          cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path tools/beat_this_host_check/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --manifest-path tools/beat_this_host_check/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path tools/beat_this_host_check/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Provision exact external developer runtime and HQ decoder
+        id: tools
+        run: |
+          New-Item -ItemType Directory -Path test-output/windows-tools -Force | Out-Null
+          curl.exe --fail --location --max-time 180 --max-filesize 80000000 --output test-output/windows-tools/runtime.zip https://github.com/microsoft/onnxruntime/releases/download/v1.22.1/onnxruntime-win-x64-1.22.1.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe --fail --location --max-time 180 --max-filesize 80000000 --output test-output/windows-tools/decoder.7z https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.7z
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $expected='1a86f2c8b51b4990ae9a0b0f8bd4f345f5c79389d293ac3fda128a58ec507b16'
+          if ((Get-FileHash test-output/windows-tools/decoder.7z -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Developer decoder archive differs' }
+          tar -xf test-output/windows-tools/decoder.7z -C test-output/windows-tools ffmpeg-9.1-full_build/bin/ffmpeg.exe ffmpeg-9.1-full_build/bin/ffprobe.exe ffmpeg-9.1-full_build/LICENSE ffmpeg-9.1-full_build/README.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Qualify actual Windows model inference and protected MP3 proposals
+        id: probe
+        run: python tools/verify_beat_windows.py --candidate "${{ github.workspace }}/test-output/windows-candidate" --commit "${{ github.sha }}" --runtime-zip "${{ github.workspace }}/test-output/windows-tools/runtime.zip" --decoder "${{ github.workspace }}/test-output/windows-tools/ffmpeg-9.1-full_build/bin/ffmpeg.exe" --probe "${{ github.workspace }}/test-output/windows-tools/ffmpeg-9.1-full_build/bin/ffprobe.exe" --worker tools/beat_this_worker/target/release/amp-beat-worker.exe --host tools/beat_this_host_check/target/release/amp-beat-host-check.exe --output "${{ github.workspace }}/test-output/windows-model-probe"
+      - name: Retain Windows job outcome even if preparation fails
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Path test-output -Force | Out-Null
+          $steps=[ordered]@{checkout='${{ steps.checkout.outcome }}';python='${{ steps.python.outcome }}';rust='${{ steps.rust.outcome }}';transfer='${{ steps.transfer.outcome }}';build='${{ steps.build.outcome }}';tools='${{ steps.tools.outcome }}';probe='${{ steps.probe.outcome }}'}
+          $failed=@($steps.Keys | Where-Object { $steps[$_] -eq 'failure' })
+          $receipt=[ordered]@{schema=1;source_commit='${{ github.sha }}';status='${{ job.status }}';steps=$steps;failed_stages=$failed;logs='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}';installed=$false;owner_media_touched=$false}
+          $receipt | ConvertTo-Json -Depth 5 | Set-Content test-output/windows-job.json -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beat-windows-model-evidence-${{ github.sha }}
+          path: |
+            test-output/windows-job.json
+            test-output/windows-model-probe/*.stdout.txt
+            test-output/windows-model-probe/*.stderr.txt
+            test-output/windows-model-probe/windows-probe.json
+            test-output/windows-model-probe/worker/worker-report.json
+            test-output/windows-model-probe/host/host-report.json
           if-no-files-found: warn

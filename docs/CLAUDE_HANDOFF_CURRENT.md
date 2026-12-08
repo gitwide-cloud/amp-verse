@@ -14,6 +14,29 @@ batch. No RC39 assets or Downloader0.1.4 are published yet. Details and remainin
 limits: `RC39_TEST_NOTES.md`. Library activation remains owned by its lane; all
 shared-root clients must be updated before activation. Part B is not taken over.
 
+## Current source and next release
+
+RC39 PR101 source4be03dffbdd59794e37c6c9f7f011d49eb7b3856 (Android83) is in
+fresh exact-source checks; private stage Build/rc39-delivery-r2. Initial native
+47980987897 passed17/18 and timed out closing nested AndroidX scenarios after
+assertions. The fixture teardown is now serialized; native47982778535 must prove
+it. RC38 remains immutable. RC39 portable/core updates preserve installed tools;
+two codec-bearing fresh Windows installers are omitted while source provenance
+is unresolved. Downloader0.1.4 draft assets are hash verified; catalog PR5 remains
+unmerged until public verification. Neither release is published yet.
+
+Engine branch feature/beat-windows-model adds explicit Windows CPU model/MP3
+proposal qualification. Transfer tests pass; actual inference is pending. The
+opt-in artifact includes only MIT model, generated fixtures and upstream license,
+no runtime/decoder/owner media. Production model pack/caller and annotated
+accuracy remain open; see BEAT_WINDOWS_MODEL.md. Task0 waits for Task32; PartB
+stays with Library Codex.
+
+Library reports PR98 head4978ab752d35bc2550d3d441076fa6a1eab04bd7 under fresh
+checks and owner backup hash verification; activation is not claimed enabled.
+It enters the next frozen release after merge. Shared-root older clients must
+be updated before format3 activation. Root retains sole RC publishing.
+
 ## Current delivery — RC38 published, 2026-12-07
 
 Current engine increment: `feature/beat-hq-decoder-bridge`, from PR96 merge
