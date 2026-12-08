@@ -1,0 +1,124 @@
+use super::*;
+use serde_json::{Value, json};
+fn fixtures() -> Vec<Value> {
+    serde_json::from_str(include_str!("generated-worker-responses.json")).unwrap()
+}
+fn expected(value: &Value) -> Expected {
+    Expected {
+        job: JobIdentity {
+            job_id: "a".repeat(32),
+            source_sha256: value["source_sha256"].as_str().unwrap().into(),
+            pack_sha256: "4a474f90f992e54142714b4a0a812d638bb0a8da48d26e99d438c5a9ba2c34f5".into(),
+            base_revision_sha256: value["base_revision_sha256"].as_str().unwrap().into(),
+        },
+        model: ModelIdentity {
+            model_sha256: "d8ead5140562ac243a090537a27df03564dcfed15293372bba3b276c0065cab2".into(),
+            runtime_sha256: "ad9665887025474170d3e71cd28021e7e811c5bf201bc365f953e34a2c4989cc"
+                .into(),
+        },
+        samples: value["samples"].as_u64().unwrap() as usize,
+        channels: value["channels"].as_u64().unwrap() as usize,
+        memory_limit: MemoryLimit::LinuxAddressSpace,
+    }
+}
+#[test]
+fn captured_actual_worker_outputs_validate_without_promoting_confidence() {
+    for value in fixtures() {
+        let context = expected(&value);
+        let result = validate(&serde_json::to_vec(&value).unwrap(), &context).unwrap();
+        assert_eq!(result.proposal().unwrap(), value);
+        assert!(!result.beats().is_empty());
+        assert!(!result.downbeats().is_empty());
+        assert_eq!(result.median_bpm(), value["median_bpm"].as_f64());
+    }
+}
+#[test]
+fn every_identity_component_is_bound_to_the_pending_job() {
+    let original = fixtures().remove(0);
+    let context = expected(&original);
+    for field in [
+        "job_id",
+        "source_sha256",
+        "pack_sha256",
+        "base_revision_sha256",
+        "model_sha256",
+        "runtime_sha256",
+        "engine",
+        "operation",
+    ] {
+        let mut value = original.clone();
+        value[field] = json!("f".repeat(if field == "job_id" { 32 } else { 64 }));
+        assert!(
+            validate(&serde_json::to_vec(&value).unwrap(), &context).is_err(),
+            "{field}"
+        );
+    }
+}
+#[test]
+fn invalid_geometry_telemetry_or_approval_never_validates() {
+    let original = fixtures().remove(0);
+    let context = expected(&original);
+    for (field, replacement) in [
+        ("protocol", json!(2)),
+        ("provider", json!("cuda")),
+        ("telemetry", json!(true)),
+        ("samples", json!(1)),
+        ("channels", json!(3)),
+        ("duration", json!(100.)),
+        ("frames", json!(1)),
+        ("chunks", json!(3)),
+        ("confidence", json!(0.95)),
+        ("meter", json!(4)),
+        ("reviewed", json!(true)),
+        ("median_bpm", json!(123.)),
+        ("memory_limit_mib", json!(0)),
+        ("deadline_seconds", json!(200)),
+        ("elapsed_seconds", json!(120.)),
+        ("peak_rss_bytes", json!(0)),
+        ("memory_limit_kind", json!("other")),
+        ("unexpected", json!(true)),
+        ("threads", json!({"intra":8,"inter":1})),
+    ] {
+        let mut value = original.clone();
+        value[field] = replacement;
+        assert!(
+            validate(&serde_json::to_vec(&value).unwrap(), &context).is_err(),
+            "{field}"
+        );
+    }
+}
+#[test]
+fn unordered_duplicate_and_out_of_source_events_are_rejected() {
+    let original = fixtures().remove(0);
+    let context = expected(&original);
+    for field in ["beats", "downbeats"] {
+        for events in [
+            json!([0.5, 0.5]),
+            json!([1., 0.5]),
+            json!([-0.1, 0.5]),
+            json!([0., 10000.]),
+            json!([null]),
+        ] {
+            let mut value = original.clone();
+            value[field] = events;
+            assert!(validate(&serde_json::to_vec(&value).unwrap(), &context).is_err());
+        }
+    }
+}
+#[test]
+fn response_and_pending_context_have_hard_bounds() {
+    let original = fixtures().remove(0);
+    let mut context = expected(&original);
+    assert!(validate(&vec![b' '; MAX_RESPONSE + 1], &context).is_err());
+    assert!(validate(b"", &context).is_err());
+    assert!(validate(br#"{"beats":[NaN]}"#, &context).is_err());
+    let bytes = serde_json::to_vec(&original).unwrap();
+    context.job.job_id = "a".repeat(31);
+    assert!(validate(&bytes, &context).is_err());
+    context = expected(&original);
+    context.model.runtime_sha256 = "x".repeat(64);
+    assert!(validate(&bytes, &context).is_err());
+    context = expected(&original);
+    context.samples = MAX_FRAMES * 441;
+    assert!(validate(&bytes, &context).is_err());
+}
