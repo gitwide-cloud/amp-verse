@@ -1,5 +1,33 @@
 # AMP Verse — improvement task list
 
+## Next delivery — RC42 candidate
+
+RC41 is published and immutable. RC42 is cut from main
+`1ead9ae90e15c51f44fc36ea8a10d5eb9ffbefed` and uses Android build86.
+It includes PR126 suggestion-tick Library preview, PR128 theme backing,
+PR129 variable bar timing groundwork and PR130 isolated section-frontend proof.
+All four PR126 workflows passed. PR128 complete Windows/Linux and Android
+checks passed;132 PNGs verified and three actual light/dark views inspected.
+PR129 complete desktop, engine and Android checks now pass. PR130 complete
+final-head desktop, Android and dedicated Windows/Linux frontend checks pass.
+These do not replace this combined candidate's qualification, which is pending.
+
+In Library grid review, select a cyan suggestion, enable Metronome and choose
+Audition suggestion ticks to hear its exact events in the independent preview.
+This does not apply the model grid or change live decks. Switch suggestion ticks
+off before approving the different current gold grid. Variable-grid approval,
+DJ consumers, meter/confidence calibration and annotated accuracy remain open.
+The section frontend is a developer proof only: no model runtime was added.
+
+Known limits: amber/cyan value contrast in the light theme, crowded waveform
+labels, real-music loudness/listening, physical LAN/device and endurance checks.
+Owner IDs remain unactivated/unqueued; PartB belongs to Library Codex and Task0
+waits for the shared Library. No owner media/cue/playlist writes, household
+installation or unsolicited analysis. Root alone publishes; Downloader0.1.4
+is unchanged. New section-model research remains outside this release cut.
+
+### Earlier delivery checkpoints
+
 ## Current delivery — RC41 published
 
 [RC41](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.41)
