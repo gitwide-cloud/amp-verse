@@ -51,22 +51,44 @@ Registered routing/missing-record acceptance passed. Final PR88 engine CI
 cancelled, not passed; desktop47951672078 remains pending. The source-only
 merge adds no production queue caller or model activation.
 
-Current branch `feature/beat-host-protocol` in
-`V:/AMPVerse/Worktrees/beat-proposal-publication` adds plain typed response validation
-against pending job, source/pack/revision/model/runtime identities, PCM geometry,
-CPU/telemetry/unreviewed settings, finite ordered events and resource receipts.
-Three generated replies captured from the real worker run validate. All368 core
-tests (5ignored) and strict Clippy passed before rebase; after Library PR82 merged
-as1358065, this branch was immediately rebased with identical task commits.
-All376 combined core tests (5ignored) and strict Clippy then passed on Windows.
-Fresh Spec and Standards reviews found no issues. Receipt: benchmarks/beat-worker-host-protocol.json.
-This contains no inference/process launcher/writer and has no production caller.
-Next: connect explicit process selection/cancellation and original-source identity
-to guarded proposals, then model installation, variable-grid approval/consumers and
-annotated musical accuracy. Windows model execution and compressed production
-input remain open. No owner-media changes or household installation occurred.
-Task7 primary-source research runs independently; source/model license rights must
-be verified separately. No PartB implementation or Task0 split was started.
+PR89 typed host response validation merged as
+`12dbde984e201a7a76d196f6d3010fe7471ddc67`, after rebase onto Library PR82.
+All376 combined core tests (5ignored), strict Clippy and fresh reviews passed.
+The module-list ordering was missed by the earlier targeted formatter invocation;
+broader CI caught it. PR93 merged the one-line canonical ordering correction as
+`ce87c28466ee01950f85855a895a7aa512f082a9`; corelib rustfmt check passed.
+
+**Current increment: PR92 `feature/beat-host-integration`**, worktree
+`V:/AMPVerse/Worktrees/beat-proposal-publication`. It joins the actual pinned worker,
+typed validator and guarded proposal writer in generated temporary libraries.
+Native run47963223721 passed all three cases at0ms event difference, exactly one
+proposal each, with reviewed preparation and source audio unchanged. Receipt:
+`benchmarks/beat-host-integration.json`; artifact16124982424 SHA256
+160ddcd517f63ab22b0dde7fbe2aa762802b400a6c9c4efe668c6fb6b582699f.
+No owner-library argument or production queue/UI/installer is added.
+
+The event-driven process owner uses push cancellation and one-shot deadlines,
+terminates the namespace on every parent outcome, then bounds tree cleanup/IO
+drain. Fresh Spec review found a parent-exit/live-descendant gap; an actual
+regression failed before the fix and now passes for success/failure parent exits.
+Windows host6tests pass (1ignored fixture), Linux host6pass/1ignored; strict Clippy
+passes. Core378pass/5ignored and Clippy pass. Cancellable publication checks the
+actual commit guard; late cancellation rolls back both file and SQLite storage
+without completing its lease. Fixes-only review cleared the concern; Standards
+has only an optional duplicate socket assertion helper note. First broader PR92
+CI47963223773/47963223812 failed solely at module-order formatting; the correction
+is on main and brought into this branch. They are not claimed passed. New broader
+checks will follow the corrected push.
+
+Next: production host/process selection, cancellation/retry ownership, resource
+budgeting, model installer/retention and variable-grid approval/consumers. Windows
+model execution, compressed production input and annotated real-song accuracy
+remain open. Task7 research is saved uncommitted in the old beat-this-whole-frontend
+worktree at `docs/STRUCTURE_MODEL_PACK_RESEARCH.md`; model/source MIT evidence is
+separate, four aligned stems are required, and ClubCraft's label/four-bar snapping
+must not be copied unchanged. Decoder-bridge primary-source research is underway.
+No owner-media changes or household installation occurred. No PartB implementation
+or Task0 split was started; Task0 still waits for Task32.
 
 Engine Codex owns publication; **RC39 is next**. Library Codex owns PartB and
 merges ready PRs only. Task0 still waits for Task32. Keep working after progress

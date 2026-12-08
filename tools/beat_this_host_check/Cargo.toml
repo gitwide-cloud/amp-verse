@@ -1,0 +1,24 @@
+[package]
+name = "amp-beat-host-check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Developer integration fixture only; never installed into the base player.
+[workspace]
+
+[dependencies]
+amp-core = { path = "../../crates/amp-core" }
+process-wrap = { version = "=10.0.1", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "process", "sync", "time", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

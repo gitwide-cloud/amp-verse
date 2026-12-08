@@ -8,6 +8,11 @@ on:
       - 'tools/beat_this_native_probe.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
+      - 'tools/beat_this_host_check/**'
+      - 'crates/amp-core/src/beat_worker_protocol.rs'
+      - 'crates/amp-core/src/beat_worker_protocol/**'
+      - 'crates/amp-core/src/preparation.rs'
+      - 'crates/amp-core/src/preparation/**'
       - 'tools/beat_this_worker_oracles.py'
       - 'tools/verify_beat_worker.py'
       - 'tools/test_verify_beat_worker.py'
@@ -87,6 +92,25 @@ jobs:
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
           package=$(python -c "import pathlib,onnxruntime; print(pathlib.Path(onnxruntime.__file__).parent)")
           python tools/verify_beat_worker.py --worker tools/beat_this_worker/target/release/amp-beat-worker --model test-output/beat-this/parity/beat-this-final0-experiment.onnx --runtime "$runtime" --fixtures test-output/beat-this/parity/worker-fixtures.json --output test-output/beat-this/worker-integration --notice upstream-beat-this/LICENSE --notice "$package/LICENSE" --notice "$package/ThirdPartyNotices.txt"
+      - name: Check event-driven host process ownership
+        run: |
+          cargo test --locked --manifest-path tools/beat_this_host_check/Cargo.toml
+          cargo clippy --locked --manifest-path tools/beat_this_host_check/Cargo.toml --all-targets -- -D warnings
+          cargo build --locked --release --manifest-path tools/beat_this_host_check/Cargo.toml
+      - name: Verify actual worker to typed response to protected proposal
+        run: |
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('test-output/beat-this').resolve()
+          manifest=root/'worker-integration/pack/manifest.json'
+          value=json.loads(manifest.read_text())
+          subprocess.run([
+              'tools/beat_this_host_check/target/release/amp-beat-host-check',
+              str(manifest.parent/value['worker']['file']),value['worker']['sha256'],
+              str(manifest),hashlib.sha256(manifest.read_bytes()).hexdigest(),
+              str(root/'parity/worker-fixtures.json'),str(root/'host-integration')
+          ],check=True,timeout=150)
+          PY
       - name: Save evidence only, never a distributable model
         if: always()
         uses: actions/upload-artifact@v4
@@ -97,5 +121,6 @@ jobs:
             test-output/beat-this/environment.txt
             test-output/beat-this/rust-report.json
             test-output/beat-this/worker-integration/worker-report.json
+            test-output/beat-this/host-integration/host-report.json
             test-output/beat-this/parity/worker-fixtures.json
           if-no-files-found: warn
