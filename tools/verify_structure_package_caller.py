@@ -78,7 +78,7 @@ def verify(archive, host, fixtures, ffmpeg, ffprobe, output, source_commit):
     receipt = dict(status="running", source_commit=source_commit, source_tree=tree, model_archive_sha256=sha(archive),
                    host_sha256=sha(host), ffmpeg_sha256=sha(ffmpeg), ffprobe_sha256=sha(ffprobe),
                    scope="Generated MP3 production-caller parity only; not musical accuracy or listening",
-                   preparation_written=False, household_installation=False, cases=[])
+                   preparation_written=None, household_installation=False, cases=[])
     try:
         with tempfile.TemporaryDirectory(prefix="generated-caller-", dir=output) as directory:
             scratch = Path(directory).resolve()
@@ -106,8 +106,12 @@ def verify(archive, host, fixtures, ffmpeg, ffprobe, output, source_commit):
                 if run.returncode:
                     raise ValueError("Production caller failed: " + case["name"])
                 value = json.loads(run.stdout)
+                if value.get("preparation_written") is True:
+                    receipt["preparation_written"] = True
                 if value["status"] != "passed" or value["preparation_written"] is not False:
                     raise ValueError("Caller did not return a proposal-only result")
+                if value["grid"]["source_sha256"] != before:
+                    raise ValueError("Caller proposal belongs to another audio identity")
                 errors = []
                 for key in ("beats", "downbeats"):
                     actual, expected = value["grid"][key], case[key]
@@ -126,6 +130,7 @@ def verify(archive, host, fixtures, ffmpeg, ffprobe, output, source_commit):
                 raise ValueError("Selected model, caller or decoder changed")
         if source_identity(source_commit) != tree:
             raise ValueError("Caller qualification source tree changed")
+        receipt["preparation_written"] = False
         receipt["status"] = "passed"
     except Exception as error:
         receipt["status"] = "failed"

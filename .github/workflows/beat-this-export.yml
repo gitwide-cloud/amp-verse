@@ -54,7 +54,7 @@ concurrency:
 jobs:
   export:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.linux_pack && 35 || 25 }}
     env:
       CARGO_BUILD_JOBS: '2'
       TORIO_USE_FFMPEG_VERSION: '6'
