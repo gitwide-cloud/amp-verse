@@ -344,17 +344,21 @@ mod tests {
             "No analysis, settings, source refs, or duplicate playlist members may be truncated"
         );
         assert!(load_at_with_limit(&file, &root, limit - 1).is_none());
-        assert!(save_at_with_limit(&file, &root, &snapshot, limit - 1)
-            .unwrap_err()
-            .contains("catalog size limit"));
+        assert!(
+            save_at_with_limit(&file, &root, &snapshot, limit - 1)
+                .unwrap_err()
+                .contains("catalog size limit")
+        );
         assert_eq!(std::fs::read(&file).unwrap(), serialized);
         snapshot.library.tracks[0]
             .preparation
             .extensions
             .insert("larger-analysis".into(), serde_json::json!("x".repeat(256)));
-        assert!(save_at_with_limit(&file, &root, &snapshot, limit)
-            .unwrap_err()
-            .contains("catalog size limit"));
+        assert!(
+            save_at_with_limit(&file, &root, &snapshot, limit)
+                .unwrap_err()
+                .contains("catalog size limit")
+        );
         assert_eq!(
             std::fs::read(&file).unwrap(),
             serialized,
