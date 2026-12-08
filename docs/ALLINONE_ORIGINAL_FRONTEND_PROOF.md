@@ -46,3 +46,27 @@ qualify a normal wheel installation, real decoded/separated stems, checkpoints,
 NATTEN, an exported model, short-track model behavior, worker limits or musical
 accuracy. No trained data, model execution, owner music, preparation, installed
 application or update feed is changed by this source increment.
+
+## Qualification result
+
+Final code `f607d6e` passed Linux workflow `48171416467`, including the real Git
+staged/unstaged regression test and all three original four-stem fixture sets
+(12 stem comparisons). Maximum absolute error was `9.834329830482602e-7`;
+maximum per-stem RMSE was `1.6144445666459903e-7`. Both are below the declared
+limits. The unmodified editable source imported with an empty model namespace;
+no payload, stub or alternate import path was used.
+
+The durable report, observed compiler and resolved environment are in
+`docs/benchmarks/allinone-original-frontend-{linux.json,compiler.txt,environment.txt}`.
+The observed compiler was Ubuntu GCC 13.3.0, Python 3.11, NumPy 2.1.3 and SciPy
+1.14.1. Process peak RSS was 877,128 KiB for these generated frontend fixtures,
+not for model inference. The report records the exact source/import/namespace
+paths and hashes. All WAVs remained unchanged; no model inference or owner
+preparation writes occurred.
+
+Earlier review found that a working-tree/index diff missed staged edits and that
+compiler/namespace receipts were incomplete. Both are corrected and the final
+source has independent Spec/Standards reviews with zero findings. The initial
+workflow command also needed a block scalar for its colon-containing pip option;
+that was fixed before this dedicated experiment ran. Earlier sources remain
+unqualified. Checkpoint/NATTEN/model and real-song acceptance remain open.
