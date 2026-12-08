@@ -2,8 +2,15 @@
 //! Runs before metadata lookup so external moves do not lose ID preparation.
 use super::{Observation, load, prepared_song};
 use crate::{coordination, preparation};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+fn validate_owners(root: &Path, audio: &[PathBuf]) -> Result<(), String> {
+    let mut ownership = super::scan_plan::Ownership::default();
+    for path in audio {
+        ownership.require(root, path)?;
+    }
+    Ok(())
+}
 pub(crate) fn refresh(root: &Path) -> Result<(), String> {
     if !super::uses_registered_preparation(root)? {
         return Ok(());
@@ -14,8 +21,12 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
     let base = load(root)?;
     let inputs = crate::scan_single(root, false).map_err(|e| e.to_string())?;
     let mut observations = Vec::with_capacity(inputs.tracks.len());
+    let mut observed_audio = Vec::with_capacity(inputs.tracks.len());
+    let mut ownership = super::scan_plan::Ownership::default();
     for track in &inputs.tracks {
         let audio = crate::resolve(root, &track.path).map_err(|e| e.to_string())?;
+        ownership.require(root, &audio)?;
+        observed_audio.push(audio.clone());
         observations.push(Observation {
             path: track
                 .path
@@ -35,6 +46,7 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
     // Fresh content receives preparation before its ledger entry is visible.
     // A reused filename must not inherit a former song's path-based cues.
     let mut records = Vec::new();
+    let mut record_ownership = super::scan_plan::Ownership::default();
     for (id, song) in next
         .songs
         .iter()
@@ -43,6 +55,7 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
         let mut proposed = None;
         for path in &song.present {
             let audio = crate::resolve(root, Path::new(path)).map_err(|e| e.to_string())?;
+            record_ownership.require(root, &audio)?;
             let prepared = if let Some(raw) = preparation::unregistered_record(&audio)? {
                 let prep: crate::Preparation =
                     serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
@@ -80,6 +93,7 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
         }
         records.push(proposed.ok_or("New registered song has no verified source")?);
     }
+    validate_owners(root, &observed_audio)?;
     if !records.is_empty() {
         if binding.catalog {
             crate::catalog_db::initialize_locked(
@@ -113,9 +127,13 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
         let bytes = prepared_song::read_record(root, &target, binding.catalog)?;
         prepared_song::decode(&bytes, id, &binding.library_id, &song.sha256)?;
     }
+    let mut final_audio = Vec::with_capacity(observations.len());
+    let mut final_ownership = super::scan_plan::Ownership::default();
     for observation in &observations {
         let audio =
             crate::resolve(root, Path::new(&observation.path)).map_err(|e| e.to_string())?;
+        final_ownership.require(root, &audio)?;
+        final_audio.push(audio.clone());
         if preparation::fingerprint(&audio)? != observation.sha256 {
             return Err("Audio changed during registered rescan".into());
         }
@@ -135,6 +153,7 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
     if super::bytes(&file)? != base.revision {
         return Err("Registry changed during rescan".into());
     }
+    validate_owners(root, &final_audio)?;
     base.registry().validate_successor(&next)?;
     if next != *base.registry() {
         coordination::atomic_write_under_migration_lock(&file, &next)?;
