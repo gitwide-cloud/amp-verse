@@ -1633,15 +1633,10 @@ mod structure_revision_tests {
         editor.poll(root.path(), None);
         assert_eq!(editor.editing_revision, old_revision);
         assert_ne!(editor.editing_revision, new_revision);
-        assert!(
-            preparation::save_if_unchanged(
-                root.path(),
-                relative,
-                &editor.draft,
-                editor.editing_revision.as_deref()
-            )
-            .is_err()
-        );
+        // A compatible stale draft may merge, but must retain the newer cue.
+        preparation::save_if_unchanged(
+            root.path(), relative, &editor.draft, editor.editing_revision.as_deref()
+        ).unwrap();
         assert_eq!(preparation::load(&audio).unwrap().cue_in, 9.);
         assert_eq!(std::fs::read(audio).unwrap(), b"generated identity fixture");
     }

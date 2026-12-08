@@ -149,11 +149,12 @@ pub fn run(
         );
     }
     let source_sha = fingerprint(&audio, 64 * 1024 * 1024)?;
+    let device = amp_core::coordination::device_id()?;
     let lease = match Lease::claim(
         root,
         relative,
         "structure-proposal-1",
-        "desktop-beat-model",
+        &device,
         Duration::from_secs(300),
     )? {
         Claimed::Owned(lease) => lease,
