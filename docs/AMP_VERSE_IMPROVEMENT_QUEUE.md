@@ -14,7 +14,9 @@ and PR85 reviewed-grid publication guard are merged after the RC38 cut and are
 reserved for the next test build. PR87's isolated worker is merged:34 Windows /
 35 Linux tests, strict Clippy,6 harness checks and actual model-process run
 47949009127 passed, with0ms event timing error on all generated cases.
-Proposal-only publication integration is in progress; no neural pack is installed.
+PR88 proposal-only publication is merged (363 core checks/Clippy; Linux CI pending).
+The host response validator passed368 core checks/Clippy and fresh reviews locally;
+actual process/publication integration and installable neural packs remain open.
 Real-music loudness listening and annotated accuracy remain unmeasured. RC39 is
 next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37
 status paragraphs below are baseline history.

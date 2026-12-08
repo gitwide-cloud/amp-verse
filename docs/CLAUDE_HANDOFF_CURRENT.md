@@ -41,20 +41,29 @@ failed before worker execution on tuple indexing; fixed with regression coverage
 This is numerical fixture parity, not annotated musical accuracy or an installed
 analyzer. RC38 assets remain unchanged; this work is for later integration.
 
-Current branch `feature/analysis-proposal-only` lives at
-`V:/AMPVerse/Worktrees/beat-proposal-publication`. It adds an explicit proposal-only
-mode to the existing guarded preparation transaction, including unreviewed songs.
-Initial tests reproduced promotion/missing-source/stale-revision gaps. All363 core
-tests passed (5ignored), including six new proposal tests and registered routing;
-strict all-target Clippy passed. Fresh Spec/Standards reviews found no issues.
-PR88 is ready; Linux workspace47951359593 and engine47951359765 CI remain pending,
-not claimed passed. No production queue calls this API yet. Next:
-validate the host's typed worker response and integrate explicit process selection,
-cancellation and proposal publication; then installable model packs and variable
-grid approval/consumers. Windows model execution, production compressed-source
-integration and annotated real-song accuracy remain open. No owner-media changes
-or household installation were performed. Rights/runtime audit evidence remains
-in `Build/beat-this-export/MODEL_PACK_RIGHTS.md` and `runtime-audit/`.
+PR88 proposal-only publication merged as
+`5b456cf720561ba9ea2262becc5e11185b162e56`: an explicit mode in the existing guarded
+preparation transaction, preserving all active values even on unreviewed songs.
+Initial promotion/missing-source/stale-snapshot failures were reproduced;363 core
+tests (5ignored), all-target Clippy and fresh Spec/Standards review passed locally.
+Registered routing/missing-record acceptance passed. Linux workspace47951359593
+and engine47951359765 are still pending; do not report them passed. The source-only
+merge adds no production queue caller or model activation.
+
+Current branch `feature/beat-host-protocol` in
+`V:/AMPVerse/Worktrees/beat-proposal-publication` adds plain typed response validation
+against pending job, source/pack/revision/model/runtime identities, PCM geometry,
+CPU/telemetry/unreviewed settings, finite ordered events and resource receipts.
+Three generated replies captured from the real worker run validate. All368 core
+tests (5ignored) and strict all-target Clippy passed on Windows; fresh Spec and
+Standards reviews found no issues. Receipt: benchmarks/beat-worker-host-protocol.json.
+This contains no inference/process launcher/writer and has no production caller.
+Next: connect explicit process selection/cancellation and original-source identity
+to guarded proposals, then model installation, variable-grid approval/consumers and
+annotated musical accuracy. Windows model execution and compressed production
+input remain open. No owner-media changes or household installation occurred.
+Task7 primary-source research runs independently; source/model license rights must
+be verified separately. No PartB implementation or Task0 split was started.
 
 Engine Codex owns publication; **RC39 is next**. Library Codex owns PartB and
 merges ready PRs only. Task0 still waits for Task32. Keep working after progress

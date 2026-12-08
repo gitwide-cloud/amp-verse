@@ -22,5 +22,8 @@ this parser nor fixture acceptance establishes that end-to-end integration.
 Tests use three captured generated worker responses from native run47949009127
 (evidence artifact16118372692), not owner music. Adversarial cases cover identity,
 shape/provider, status/telemetry, resource receipts, duplicate/decreasing/negative/
-out-of-duration events, unknown fields and size bounds. Checks are in progress.
-No production caller, default model selection, UI activation or installer is added.
+out-of-duration events, unknown fields and size bounds. All368 core tests passed
+(5ignored), including five new protocol tests, and strict all-target core Clippy
+passed on Windows. Fresh Spec and Standards reviews found no issues. First Clippy
+run rejected a redundant unit expression; it was removed before the passing run.
+Receipt: benchmarks/beat-worker-host-protocol.json. No production caller, default model selection, UI activation or installer is added.

@@ -1,0 +1,25 @@
+{
+  "status": "passed-local",
+  "source_commit": "39c388581e49fe3fb4438fec70a0a63aaaaf87ca",
+  "scope": "bounded typed host response validation; not process/publication integration",
+  "platform": "Windows x86_64",
+  "core_passed": 368,
+  "ignored": 5,
+  "protocol_tests": 5,
+  "strict_all_target_core_clippy": "passed",
+  "reviews": {
+    "spec": "no findings",
+    "standards": "no findings"
+  },
+  "fixture_source_run": 47949009127,
+  "fixture_source_artifact": 16118372692,
+  "fixture_sha256": "cd620798ef8ccb4202d89c69cde54e9a248bb332f08a9333e7b41229dec61fd3",
+  "logs": [
+    "Build/beat-this-export/beat-host-protocol-tests.log",
+    "Build/beat-this-export/beat-host-protocol-core.log",
+    "Build/beat-this-export/beat-host-protocol-clippy-green.log"
+  ],
+  "prior_clippy": "redundant unit expression rejected, removed before passing run",
+  "owner_media_touched": false,
+  "production_caller": false
+}
