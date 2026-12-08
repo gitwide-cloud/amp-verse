@@ -1,10 +1,11 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
 RC40 preparation: `release/rc40`, Android84. RC39 and Downloader0.1.4 stay
-immutable. PR118/119 are merged. PR120 fixes the Android cold-open fixture's
-request-observation race; two-fixture local type check and fresh reviews pass,
-native48034477976 is running. Do not call the prior17/18 failure resolved until
-that actual run passes. Only root publishes RCs. No owner identity activation,
+immutable. PR118/119/120 are merged. PR120 fixes the Android cold-open fixture's
+request-observation race; two-fixture type check, fresh reviews and native
+48034477976 pass (18/18 actual instrumentation tests, source907ca32). Original
+RC39 failure is retained. Final RC40 exact-source checks still run separately.
+Only root publishes RCs. No owner identity activation,
 music changes, household install or unsolicited analysis is part of this cut.
 
 ## Current delivery — RC39 published, 2026-12-07

@@ -31,8 +31,9 @@ Open acceptance: manual variable-grid approval and playback consumers, calibrate
 meter/confidence, the owner's hand-annotated song accuracy, physical listening,
 ten-transition loudness check, LAN device acceptance and the 24-hour soak. These
 are not claimed complete by a build or generated test. The previous RC39 native
-cold-open service-retirement failure remains an open regression until a fresh
-exact-source run proves it fixed; do not copy its waiver to a different failure.
+cold-open service-retirement failure was traced to a test observation race:
+PR120 now passes18/18 native instrumentation tests on source907ca32. Final RC40
+native acceptance still needs its own exact-source run; no old waiver is copied.
 
 All final platform, UI, native lifecycle and packaging results must be recorded
 against the actual candidate source before publication. No household installation,
