@@ -113,8 +113,8 @@ fn sequence(values: &[f64], duration: f64) -> bool {
             .all(|v| v.is_finite() && *v >= 0. && *v <= duration)
         && values.windows(2).all(|p| p[1] > p[0])
 }
-/// Bounded events for visual comparison only. This is deliberately a different
-/// type from `Validated`: saved metadata cannot authorize publication or playback.
+/// Bounded events for visual/metronome comparison only. This is deliberately a
+/// different type from `Validated`: it cannot authorize an active playback grid.
 pub struct Preview {
     duration: f64,
     beats: Vec<f64>,
@@ -165,6 +165,31 @@ impl Preview {
     }
     pub fn visible_downbeats(&self, start: f64, end: f64) -> &[f64] {
         window(&self.downbeats, start, end)
+    }
+    /// Audition exactly the observed events, without periodic extrapolation or
+    /// an assumed meter. Safe on the sample clock: no allocation, locks or IO.
+    pub fn click(&self, seconds: f64) -> f32 {
+        if !seconds.is_finite()
+            || !(0. ..=self.duration).contains(&seconds)
+            || self.beats.is_empty()
+        {
+            return 0.;
+        }
+        let previous = |events: &[f64]| {
+            events
+                .partition_point(|event| *event <= seconds)
+                .checked_sub(1)
+                .map(|index| events[index])
+        };
+        let beat = previous(&self.beats);
+        let downbeat = previous(&self.downbeats);
+        let (event, strong) = match (beat, downbeat) {
+            (Some(beat), Some(downbeat)) if downbeat >= beat => (downbeat, true),
+            (Some(beat), _) => (beat, false),
+            (None, Some(downbeat)) => (downbeat, true),
+            (None, None) => return 0.,
+        };
+        crate::grid_review::click_tone(seconds - event, strong)
     }
 }
 fn window(values: &[f64], start: f64, end: f64) -> &[f64] {

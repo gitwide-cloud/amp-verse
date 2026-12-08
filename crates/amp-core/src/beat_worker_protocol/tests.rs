@@ -171,4 +171,40 @@ fn silent_proposal_preview_does_not_invent_a_grid() {
     assert_eq!(preview.beat_count(), 0);
     assert_eq!(preview.downbeat_count(), 0);
     assert!(preview.visible_beats(0., 8.).is_empty());
+    assert_eq!(preview.click(1.), 0.);
+}
+
+#[test]
+fn suggestion_clicks_follow_irregular_events_without_an_invented_meter_or_tail() {
+    let beats = [0.125, 0.43, 0.96, 1.49];
+    let preview = Preview::from_proposal(&json!({
+        "duration":2., "beats":beats, "downbeats":[0.125,0.96]
+    }))
+    .unwrap();
+    for frame in 0..16000 {
+        let seconds = frame as f64 / 8000.;
+        let audible = beats
+            .iter()
+            .any(|beat| seconds >= *beat && seconds - beat < 0.02);
+        if !audible {
+            assert_eq!(preview.click(seconds), 0., "Unexpected click at {seconds}");
+        }
+    }
+    let crossings = |event: f64| {
+        let samples: Vec<_> = (1..159)
+            .map(|i| preview.click(event + i as f64 / 8000.))
+            .collect();
+        assert!(samples.iter().any(|v| v.abs() > 0.05));
+        samples
+            .windows(2)
+            .filter(|pair| pair[0].is_sign_positive() != pair[1].is_sign_positive())
+            .count()
+    };
+    assert!(
+        crossings(0.125) > crossings(0.43) + 15,
+        "Only reported downbeats get the high accent"
+    );
+    assert_eq!(preview.click(f64::NAN), 0.);
+    assert_eq!(preview.click(-1.), 0.);
+    assert_eq!(preview.click(2.1), 0.);
 }
