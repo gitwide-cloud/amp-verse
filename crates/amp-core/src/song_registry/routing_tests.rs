@@ -311,3 +311,57 @@ fn library_scan_uses_id_cues_instead_of_retained_path_catalog_rows() {
         Some(id.as_str())
     );
 }
+
+#[test]
+fn optional_proposals_preserve_registered_preparation_without_legacy_fallback() {
+    for missing in [false, true] {
+        let (temp, originals) = fixture(1);
+        let root = temp.path().canonicalize().unwrap();
+        let rel = Path::new("song-0.wav");
+        let audio = root.join(rel);
+        let (mut initial, bytes) = preparation::load_with_revision(&audio).unwrap();
+        initial.manual_override = false;
+        preparation::save_if_unchanged(&root, rel, &initial, bytes.as_deref()).unwrap();
+        let (base, bytes) = preparation::load_with_revision(&audio).unwrap();
+        let mut proposed = base.clone();
+        proposed.bpm = Some(128.);
+        let lease = match coordination::Lease::claim(
+            &root,
+            rel,
+            "structure-proposal-1",
+            "worker",
+            Duration::from_secs(30),
+        )
+        .unwrap()
+        {
+            coordination::Claimed::Owned(lease) => lease,
+            _ => panic!("expected optional lease"),
+        };
+        let record = preparation::document(&audio).unwrap();
+        if missing {
+            fs::remove_file(&record).unwrap();
+        }
+        let result =
+            preparation::publish_proposal_claimed(&root, rel, &proposed, bytes.as_deref(), &lease);
+        if missing {
+            assert!(result.is_err());
+            assert!(!record.exists());
+        } else {
+            result.unwrap();
+            let saved = preparation::load(&audio).unwrap();
+            assert_eq!(saved.bpm, base.bpm);
+            assert_eq!(registered_id(&saved), registered_id(&base));
+            assert_eq!(
+                saved.extensions["analysis_proposals"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+        for (path, original) in originals {
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
+        assert_eq!(fs::read(audio).unwrap(), [0]);
+    }
+}

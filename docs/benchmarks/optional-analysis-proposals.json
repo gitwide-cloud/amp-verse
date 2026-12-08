@@ -1,0 +1,37 @@
+{
+  "status": "passed-local",
+  "scope": "proposal-only publication in existing guarded writer; no production caller",
+  "source_commit": "e549765a216dc229ac3385e1f802520ccd252a2e",
+  "platform": "Windows x86_64",
+  "before": {
+    "tests": 3,
+    "passed": 0,
+    "failed": 3,
+    "log": "Build/beat-this-export/proposal-only-red.log"
+  },
+  "after": {
+    "core_passed": 363,
+    "ignored": 5,
+    "failed": 0,
+    "strict_all_target_core_clippy": "passed",
+    "log": "Build/beat-this-export/proposal-only-core.log",
+    "clippy_log": "Build/beat-this-export/proposal-only-clippy.log"
+  },
+  "reviews": {
+    "spec": "no findings",
+    "standards": "no findings",
+    "tests_independently_rerun": false
+  },
+  "pending_ci": [
+    47951359593,
+    47951359765
+  ],
+  "owner_media_touched": false,
+  "open": [
+    "typed worker response validation",
+    "process cancellation and explicit host selection",
+    "actual worker to library proposal acceptance",
+    "Windows model execution",
+    "annotated real-song accuracy"
+  ]
+}
