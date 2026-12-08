@@ -143,8 +143,8 @@ platform acceptance.
 PR118 merged726d4f5f from final sourcebe48f896. Android48027024351,
 model/shared-host48027024361 and engines48027024431 pass. Full48027024292:
 Linux completed successfully, Windows workspace tests, strict lint and release
-build pass; Windows live-stem packaging still running at this checkpoint.
-No complete Windows packaging acceptance is claimed yet.
+build pass; Windows live-stem packaging has now also completed successfully.
+The complete full-platform workflow48027024292 passes.
 
 The next slice adds a read-only variable-grid comparison in Library's grid review:
 cyan proposal ticks over the current gold grid, cached bounded metadata, exact

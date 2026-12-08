@@ -1127,7 +1127,7 @@ mod comparison_tests {
                 &serde_json::json!({"duration":8.,"beats":[0.5,1.03,1.61,2.25,2.96,4.5],"downbeats":[2.25]}),
             ).unwrap();
             let mut lane = Lane::default();
-            lane.path.insert((root.into(), track.path.clone()));
+            let _ = lane.path.insert((root.into(), track.path.clone()));
             lane.comparison_grid.replace(Arc::new(grid));
             let mut rect = egui::Rect::NOTHING;
             let mut output = context.run_ui(
