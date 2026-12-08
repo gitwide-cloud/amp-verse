@@ -1,0 +1,21 @@
+{
+  "scope": "isolated developer oracle, not installed in app or system",
+  "wheels": [
+    {
+      "name": "numpy",
+      "version": "2.1.3",
+      "filename": "numpy-2.1.3-cp312-cp312-win_amd64.whl",
+      "bytes": 12566858,
+      "sha256": "0d30c543f02e84e92c4b1f415b7c6b5326cbe45ee7882b6b77db7195fb971e3a",
+      "url": "https://files.pythonhosted.org/packages/a6/84/fa11dad3404b7634aaab50733581ce11e5350383311ea7a7010f464c0170/numpy-2.1.3-cp312-cp312-win_amd64.whl"
+    },
+    {
+      "name": "soxr",
+      "version": "0.5.0.post1",
+      "filename": "soxr-0.5.0.post1-cp312-abi3-win_amd64.whl",
+      "bytes": 164937,
+      "sha256": "b1be9fee90afb38546bdbd7bde714d1d9a8c5a45137f97478a83b65e7f3146f6",
+      "url": "https://files.pythonhosted.org/packages/bc/10/440f1ba3d4955e0dc740bbe4ce8968c254a3d644d013eb75eea729becdb8/soxr-0.5.0.post1-cp312-abi3-win_amd64.whl"
+    }
+  ]
+}

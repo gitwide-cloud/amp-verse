@@ -27,7 +27,7 @@ fn fixture_process() {
             std::process::exit(7);
         }
         "flood" => {
-            let _ = std::io::stdout().write_all(&vec![b'x'; 2 * 1024 * 1024]);
+            let _ = std::io::stdout().write_all(&vec![0xab; 2 * 1024 * 1024]);
         }
         "descendant" => {
             let mut socket =
@@ -257,4 +257,42 @@ async fn parent_exit_cannot_leave_a_detached_stdio_descendant() {
             assert!(result.unwrap_err().contains("Worker failed"));
         }
     }
+}
+
+#[tokio::test]
+async fn explicit_pcm_output_limit_does_not_relax_worker_json_limit() {
+    let (_control, mut stop) = cancellation();
+    let bytes = run_bounded(
+        command("flood"),
+        b"",
+        &mut stop,
+        Duration::from_secs(10),
+        3 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        bytes.iter().filter(|&&byte| byte == 0xab).count(),
+        2 * 1024 * 1024
+    );
+    for limit in [0, 30_000 * 441 * 4 + 1] {
+        assert!(
+            run_bounded(
+                Command::new("must-not-launch"),
+                b"",
+                &mut stop,
+                Duration::from_secs(1),
+                limit
+            )
+            .await
+            .unwrap_err()
+            .contains("bounds")
+        );
+    }
+    assert!(
+        run(command("flood"), b"", &mut stop, Duration::from_secs(10))
+            .await
+            .unwrap_err()
+            .contains("stream exceeds")
+    );
 }

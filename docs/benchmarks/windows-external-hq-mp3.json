@@ -1,0 +1,38 @@
+{
+  "scope": "Generated MP3 native f32 decode/f64 mean/HQ versus explicit single-filter conversion; not model/app activation",
+  "decoder_sha256": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf",
+  "cases": [
+    {
+      "rate": 22050,
+      "source_sha256": "2884a17e0c4904f5b2fb0b348f15f1352c0ef66958b84f6ebd78f541565bcd8c",
+      "decoded_frames": 176946,
+      "actual_samples": 176946,
+      "expected_samples": 176946,
+      "max_f32_error": 0.0,
+      "graph": "aformat=sample_fmts=flt,aformat=sample_fmts=dblp,pan=mono|c0=0.5*c0+0.5*c1",
+      "passed": true
+    },
+    {
+      "rate": 44100,
+      "source_sha256": "7cb8f501c99615b437cab29fb5490287bd3d819ad706b588bf951b4d1d270d77",
+      "decoded_frames": 352817,
+      "actual_samples": 176409,
+      "expected_samples": 176409,
+      "max_f32_error": 0.0,
+      "graph": "aformat=sample_fmts=flt,aformat=sample_fmts=dblp,pan=mono|c0=0.5*c0+0.5*c1,aresample=22050:resampler=soxr:precision=20:cheby=0:cutoff=0:tsf=dblp:osf=dbl:async=0:dither_method=0",
+      "passed": true
+    },
+    {
+      "rate": 48000,
+      "source_sha256": "f76ce01cebf07201694f2fc8b6a2818d91ab0931daff240b0d8f9cd77f019038",
+      "decoded_frames": 384017,
+      "actual_samples": 176408,
+      "expected_samples": 176408,
+      "max_f32_error": 0.0,
+      "graph": "aformat=sample_fmts=flt,aformat=sample_fmts=dblp,pan=mono|c0=0.5*c0+0.5*c1,aresample=22050:resampler=soxr:precision=20:cheby=0:cutoff=0:tsf=dblp:osf=dbl:async=0:dither_method=0",
+      "passed": true
+    }
+  ],
+  "owner_media_touched": false,
+  "status": "passed"
+}

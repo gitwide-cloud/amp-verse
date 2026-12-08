@@ -2,15 +2,17 @@
 
 ## Current delivery — RC38 published, 2026-12-07
 
-Current engine increment: `feature/beat-swr-qualification`, from PR94 merge
-`b480a0e5ec452d0bc616513e398a0073ba042f9c`. PR94 qualified bounded float input;
-see `BEAT_FLOAT_INPUT.md`. The explicitly named SWR candidate was disqualified at48kHz;
-see `BEAT_SWR_EXPERIMENT.md` and its retained failure receipt. The experiment
-is manual-only; production preprocessing remains open. PR95 merged as52343ecff67b430e4dbcb5e98fe47da7516fdb30, aligning
-headless CI/container Rust1.89→1.91. Run47969443452 passed core/server tests,
-release build, preparation/energy smokes, then failed concurrent startup; see
-the Library Codex status below. Container images remain unqualified.
-RC38 remains immutable; RC39 is next. No production neural caller/model pack.
+Current engine increment: `feature/beat-hq-decoder-bridge`, from PR96 merge
+`9b54747b11d3165c63d79e1bb3b92017e8e1d288`, already including Library mainb405f499.
+The SWR candidate is disqualified and manual-only. A separately selected external
+Windows HQ decoder passed all12 resampling and three MP3 waveform comparisons
+with identical values/counts; no existing app decoder was changed. The Rust
+process→decoded snapshot→worker→proposal check passed all nine mandatory WAV/MP3
+cases at0ms in native47977112857. Windows10host tests/Clippy also passed.
+See `BEAT_HQ_DECODER_BRIDGE.md` and its receipt;
+no production neural caller/model pack or Windows model execution is claimed.
+PR95 compiler fix is merged; the shared-startup smoke remains failing onb405f499
+and is recorded under Library Codex status. RC38 is immutable; RC39 is next.
 
 [RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
 at 23:24:34 UTC (3:24 p.m. Los Angeles). Release ID472990143; Android82.
@@ -225,6 +227,10 @@ main `b405f4993a707409537666a6bfa77187c92f067d`. Engine commits are identical
 except preservation of both handoff paragraphs. No household activation is
 claimed. Library lane is preparing full AMP-data backup/rollback-backed
 activation; wait for its activation handoff before saying it is switched on.
+Format3 deliberately fences older readers. Every desktop/server using the root
+(including OFFICECOMP/Sager) needs current routing before activation; no LAN
+acceptance claim while an older reader remains. Publisher has not activated the
+NAS or changed household installations. Library lane owns backup/rollback proof.
 
 Next RC delivery queue: Downloader0.1.4, merged source
 `702a4cf03b0a45cb766fdb1cd081d59bfc5c17b6` (amp-downloader PR4), ZIP provider

@@ -1,5 +1,6 @@
 //! Generated-fixture process -> typed response -> guarded proposal integration.
 //! Refuses existing output directories and never accepts an owner library path.
+mod decoder;
 mod process;
 use amp_core::{
     Preparation, beat_worker_protocol as wire,
@@ -59,6 +60,18 @@ struct Case {
     chunks: usize,
     beats: Vec<f64>,
     downbeats: Vec<f64>,
+    #[serde(default)]
+    native_rate: Option<u32>,
+    #[serde(default)]
+    native_channels: Option<usize>,
+    #[serde(default)]
+    reference: Option<Reference>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reference {
+    file: String,
+    sha256: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +88,7 @@ struct Arguments {
     pack_sha: String,
     oracles: PathBuf,
     output: PathBuf,
+    decoder: Option<decoder::Decoder>,
 }
 fn arguments() -> Result<Arguments> {
     let mut args = std::env::args_os().skip(1);
@@ -82,7 +96,7 @@ fn arguments() -> Result<Arguments> {
         args.next()
             .ok_or("Expected WORKER WORKER_SHA MANIFEST PACK_SHA ORACLES NEW_OUTPUT".to_string())
     };
-    let value = Arguments {
+    let mut value = Arguments {
         worker: get()?.into(),
         worker_sha: get()?
             .into_string()
@@ -93,7 +107,25 @@ fn arguments() -> Result<Arguments> {
             .map_err(|_| "Pack SHA is not Unicode")?,
         oracles: get()?.into(),
         output: get()?.into(),
+        decoder: None,
     };
+    if let Some(ffmpeg) = args.next() {
+        let mut get = || {
+            args.next()
+                .ok_or("Decoder requires FFMPEG FFMPEG_SHA FFPROBE FFPROBE_SHA".to_string())
+        };
+        let ffmpeg_sha = get()?
+            .into_string()
+            .map_err(|_| "Decoder SHA256 is not Unicode")?;
+        let ffprobe = get()?.into();
+        let ffprobe_sha = get()?
+            .into_string()
+            .map_err(|_| "Probe SHA256 is not Unicode")?;
+        value.decoder = Some(decoder::Decoder {
+            ffmpeg: decoder::Tool::selected(ffmpeg.into(), ffmpeg_sha)?,
+            ffprobe: decoder::Tool::selected(ffprobe, ffprobe_sha)?,
+        });
+    }
     if args.next().is_some() {
         return Err("Unexpected fixture argument".into());
     }
@@ -186,25 +218,35 @@ async fn verify(args: Arguments) -> Result<Value> {
     let oracles: Oracles =
         serde_json::from_slice(&read(&args.oracles, 65536)?).map_err(|e| e.to_string())?;
     let names: BTreeSet<_> = oracles.cases.iter().map(|v| v.name.as_str()).collect();
-    if oracles.protocol != 1
-        || names
-            != BTreeSet::from([
-                "generated-pcm16-mono",
-                "generated-pcm16-stereo",
-                "generated-pcm16-whole",
-                "generated-float32-mono",
-                "generated-float32-stereo",
-            ])
-        || oracles.cases.len() != 5
+    let mut mandatory = BTreeSet::from([
+        "generated-pcm16-mono",
+        "generated-pcm16-stereo",
+        "generated-pcm16-whole",
+        "generated-float32-mono",
+        "generated-float32-stereo",
+    ]);
+    if args.decoder.is_some() {
+        mandatory.extend([
+            "generated-mp3-stereo",
+            "generated-mp3-stereo-44100",
+            "generated-mp3-stereo-48000",
+            "generated-mp3-whole-48000",
+        ]);
+    }
+    if oracles.protocol != if args.decoder.is_some() { 2 } else { 1 }
+        || names != mandatory
+        || oracles.cases.len() != mandatory.len()
         || oracles.model_sha256 != field(&manifest["model"], "sha256")?
         || oracles.checkpoint_sha256 != field(&manifest, "checkpoint_sha256")?
     {
-        return Err("Mandatory pinned worker oracles differ".into());
+        return Err("Mandatory pinned worker/decoder oracles differ".into());
     }
     fs::create_dir(&args.output).map_err(|e| e.to_string())?;
     let mut reports = Vec::new();
     for case in oracles.cases {
-        if case.source != format!("{}.wav", case.name)
+        let compressed = case.name.starts_with("generated-mp3-");
+        let extension = if compressed { "mp3" } else { "wav" };
+        if case.source != format!("{}.{extension}", case.name)
             || !digest(&case.source_sha256)
             || !case.duration.is_finite()
             || !(0. ..600.).contains(&case.duration)
@@ -224,7 +266,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             .prefix("amp-beat-host-")
             .tempdir_in(&args.output)
             .map_err(|e| e.to_string())?;
-        let relative = Path::new("song.wav");
+        let relative = Path::new(if compressed { "song.mp3" } else { "song.wav" });
         let audio = root.path().join(relative);
         fs::write(&audio, &bytes).map_err(|e| e.to_string())?;
         drop(bytes);
@@ -257,23 +299,92 @@ async fn verify(args: Arguments) -> Result<Value> {
             relative,
             "structure-proposal-1",
             "beat-host-fixture",
-            Duration::from_secs(180),
+            Duration::from_secs(300),
         )? {
             Claimed::Owned(lease) => lease,
             _ => return Err("Owned fixture lease unavailable".into()),
         };
+        let (_control, mut stop) = process::cancellation();
+        let snapshot = if compressed {
+            let expected_rate = match case.name.as_str() {
+                "generated-mp3-stereo" => 22050,
+                "generated-mp3-stereo-44100" => 44100,
+                "generated-mp3-stereo-48000" | "generated-mp3-whole-48000" => 48000,
+                _ => return Err("Unknown compressed oracle".into()),
+            };
+            if case.native_rate != Some(expected_rate) || case.native_channels != Some(2) {
+                return Err("Independent compressed source geometry differs".into());
+            }
+            let decoder = args
+                .decoder
+                .as_ref()
+                .ok_or("Explicit decoder selection missing")?;
+            let value = decoder
+                .prepare(
+                    &audio.canonicalize().map_err(|e| e.to_string())?,
+                    &case.source_sha256,
+                    expected_rate,
+                    2,
+                    &args.output,
+                    &mut stop,
+                )
+                .await?;
+            let reference = case
+                .reference
+                .as_ref()
+                .ok_or("Independent decoded float reference missing")?;
+            if reference.file != format!("{}.host-reference.f32", case.name)
+                || !digest(&reference.sha256)
+            {
+                return Err("Decoded reference identity differs".into());
+            }
+            let expected = read(&source.with_file_name(&reference.file), 30_000 * 441 * 4)?;
+            if hash(&expected) != reference.sha256 || expected.len() != value.samples * 4 {
+                return Err("Decoded reference checksum or length differs".into());
+            }
+            let actual = read(value.file.path(), 30_000 * 441 * 4 + 44)?;
+            let actual = actual.get(44..).ok_or("Decoded snapshot header missing")?;
+            if actual.len() != expected.len()
+                || actual
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(expected.as_chunks::<4>().0)
+                    .any(|(a, b)| {
+                        let a = f32::from_le_bytes(*a);
+                        let b = f32::from_le_bytes(*b);
+                        !a.is_finite() || !b.is_finite() || (a - b).abs() > 1e-6
+                    })
+            {
+                return Err(
+                    "Rust decoder/model-input waveform differs from independent reference".into(),
+                );
+            }
+            Some(value)
+        } else {
+            if case.reference.is_some()
+                || case.native_rate.is_some()
+                || case.native_channels.is_some()
+            {
+                return Err("WAV fixture cannot substitute decoder metadata".into());
+            }
+            None
+        };
+        let worker_source = snapshot.as_ref().map_or(audio.as_path(), |v| v.file.path());
+        let worker_sha = snapshot
+            .as_ref()
+            .map_or(case.source_sha256.clone(), |v| v.sha256.clone());
         let job = amp_core::coordination::token().replace('-', "");
         let base_hash = hash(revision.as_deref().unwrap_or_default());
-        let request = json!({"protocol":1,"operation":"beat-events","job_id":job,"source_file":audio.canonicalize().map_err(|e|e.to_string())?,"source_sha256":case.source_sha256,"pack_sha256":args.pack_sha,"base_revision_sha256":base_hash});
+        let request = json!({"protocol":1,"operation":"beat-events","job_id":job,"source_file":worker_source.canonicalize().map_err(|e|e.to_string())?,"source_sha256":worker_sha,"pack_sha256":args.pack_sha,"base_revision_sha256":base_hash});
         let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-        let (_control, mut stop) = process::cancellation();
         let mut command = tokio::process::Command::new(&args.worker);
         command.arg(&args.manifest).arg(&args.pack_sha);
         let response = process::run(command, &input, &mut stop, Duration::from_secs(130)).await?;
         let expected = wire::Expected {
             job: wire::JobIdentity {
                 job_id: job.clone(),
-                source_sha256: case.source_sha256.clone(),
+                source_sha256: worker_sha,
                 pack_sha256: args.pack_sha.clone(),
                 base_revision_sha256: base_hash,
             },
@@ -282,7 +393,11 @@ async fn verify(args: Arguments) -> Result<Value> {
                 runtime_sha256: field(&manifest["runtime"], "sha256")?.into(),
             },
             samples: (case.duration * 22050.).round() as usize,
-            channels: if case.name.ends_with("-stereo") { 2 } else { 1 },
+            channels: if !compressed && case.name.ends_with("-stereo") {
+                2
+            } else {
+                1
+            },
             memory_limit: if cfg!(windows) {
                 wire::MemoryLimit::WindowsJobCommit
             } else {
@@ -306,6 +421,17 @@ async fn verify(args: Arguments) -> Result<Value> {
         candidate
             .extensions
             .insert("structure_grid".into(), proposal.clone());
+        if let Some(decoded) = &snapshot {
+            candidate.extensions.insert(
+                "structure_preprocessing".into(),
+                json!({
+                    "engine":decoder::IDENTITY,"original_source_sha256":case.source_sha256,
+                    "native_rate":decoded.native_rate,"native_channels":decoded.native_channels,
+                    "worker_input_sha256":decoded.sha256,"worker_samples":decoded.samples,"decoder":decoded.provenance
+                }),
+            );
+        }
+        let preprocessing = candidate.extensions.get("structure_preprocessing").cloned();
         amp_core::preparation::publish_proposal_claimed_cancellable(
             root.path(),
             relative,
@@ -333,17 +459,21 @@ async fn verify(args: Arguments) -> Result<Value> {
         let record = records.values().next().ok_or("Proposal record missing")?;
         if record["analysis_type"] != "structure-proposal-1"
             || record["proposal"]["structure_grid"] != proposal
+            || preprocessing
+                .as_ref()
+                .is_some_and(|value| record["proposal"]["structure_preprocessing"] != *value)
         {
             return Err("Published proposal attribution differs".into());
         }
-        reports.push(json!({"case":case.name,"job_id":job,"max_event_error_ms":errors,"active_preparation_unchanged":true,"audio_unchanged":true,"proposal_count":1,"result":proposal}));
+        reports.push(json!({"case":case.name,"job_id":job,"max_event_error_ms":errors,"active_preparation_unchanged":true,"audio_unchanged":true,"proposal_count":1,"preprocessing":preprocessing,"result":proposal}));
+        drop(snapshot);
         root.close()
             .map_err(|e| format!("Owned fixture cleanup failed: {e}"))?;
         if hash(&read(&source, 30_000 * 441 * 8 + 65536)?) != case.source_sha256 {
             return Err("Original generated source changed".into());
         }
     }
-    let report = json!({"status":"passed","scope":"generated native PCM16/float32 process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
+    let report = json!({"status":"passed","scope":"generated WAV and explicit HQ MP3 process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() > 1024 * 1024 {
         return Err("Host receipt exceeds its bound".into());
