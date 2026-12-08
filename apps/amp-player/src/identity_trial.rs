@@ -43,6 +43,17 @@ fn pointer(root: &Path) -> PathBuf {
 fn request(root: &Path) -> PathBuf {
     root.join(".amp-permanent-ids-request.json")
 }
+fn consume_request(root: &Path, rollback: bool) -> Result<(), String> {
+    if !rollback {
+        // Recheck after status inspection, before consuming queued intent or hashing.
+        amp_core::song_registry::validate_activation_scope(root)?;
+    }
+    match std::fs::remove_file(request(root)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
 fn read(root: &Path) -> Result<State, String> {
     let marker: serde_json::Value = serde_json::from_slice(
         &std::fs::read(root.join("ampdj/library.json")).map_err(|e| e.to_string())?,
@@ -128,9 +139,7 @@ impl Panel {
         std::thread::spawn(move || {
             let result = (|| {
                 // Consume a queued request once. Failure/cancel requires an explicit retry.
-                if request(&root).exists() {
-                    std::fs::remove_file(request(&root)).map_err(|e| e.to_string())?;
-                }
+                consume_request(&root, rollback)?;
                 if rollback {
                     let safety = amp_core::song_registry::rollback_library(
                         &root,
@@ -141,7 +150,6 @@ impl Panel {
                         safety.path.display()
                     ));
                 }
-                amp_core::song_registry::validate_activation_scope(&root)?;
                 let plan = amp_core::song_registry::prepare_scan(&root, |p| {
                     if cancel.load(Ordering::Relaxed) {
                         return Err("Canceled; backup retained".into());
@@ -340,6 +348,10 @@ mod tests {
         let song = extra.path().join("one.wav");
         std::fs::write(&song, b"source audio stays intact").unwrap();
         amp_core::music_sources::add_file(main.path(), &song).unwrap();
+        let queued = br#"{"version":1,"library_id":"fixture"}"#;
+        std::fs::write(request(main.path()), queued).unwrap();
+        assert!(consume_request(main.path(), false).is_err());
+        assert_eq!(std::fs::read(request(main.path())).unwrap(), queued);
         let state = read(main.path()).unwrap();
         assert!(!state.active);
         assert!(
