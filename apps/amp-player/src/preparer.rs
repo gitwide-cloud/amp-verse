@@ -204,9 +204,8 @@ impl Preparer {
             if ui.add_enabled(structure_enabled && !self.structure_models.busy(), egui::Button::new("Suggest beat grid"))
                 .on_hover_text("Run the explicitly installed optional model on this MP3; save an alternative without replacing the active grid or cues")
                 .clicked() { self.start_structure(ui.ctx()); }
-            if let Some(control) = &self.structure_stop {
-                if ui.button("Cancel beat suggestion").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
-            }
+            if let Some(control) = &self.structure_stop
+                && ui.button("Cancel beat suggestion").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
         });
         crate::structure_analysis::show_grid_proposals(ui, &self.draft);
         if self.structure_stop.is_some() {
@@ -1635,8 +1634,12 @@ mod structure_revision_tests {
         assert_ne!(editor.editing_revision, new_revision);
         // A compatible stale draft may merge, but must retain the newer cue.
         preparation::save_if_unchanged(
-            root.path(), relative, &editor.draft, editor.editing_revision.as_deref()
-        ).unwrap();
+            root.path(),
+            relative,
+            &editor.draft,
+            editor.editing_revision.as_deref(),
+        )
+        .unwrap();
         assert_eq!(preparation::load(&audio).unwrap().cue_in, 9.);
         assert_eq!(std::fs::read(audio).unwrap(), b"generated identity fixture");
     }

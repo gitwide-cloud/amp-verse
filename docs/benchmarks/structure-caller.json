@@ -8,7 +8,7 @@
     "strict_clippy": "passed"
   },
   "initial_app_check": "passed before final revision-pair fixes",
-  "final_app_regression_and_clippy": "running",
+  "final_app_regression_and_clippy": "initial regression expected rejection, but the guard safely merges compatible drafts; corrected test asserts cue preservation. Clippy found one collapsible if, fixed; reruns pending",
   "reviews": "clear after revision/modal/WindowsCI fixes",
   "private_model": {
     "source": "0c630127e6f74e8dcba3c4f834a77044cde73198",
@@ -20,7 +20,14 @@
     "max_event_error_ms": 0
   },
   "failed_evidence": "Build/beat-this-export/production-caller-proof-r1/receipt.json: old private worker canonical-path failure",
-  "corrected_production_replay": "pending",
+  "corrected_production_replay": {
+    "status": "passed",
+    "cases": 4,
+    "max_event_error_ms": 0,
+    "source_audio_unchanged": true,
+    "preparation_written": false,
+    "evidence": "Build/beat-this-export/production-caller-proof-r2/receipt.json"
+  },
   "household_install": false,
   "owner_media_touched": false,
   "remaining": [

@@ -119,8 +119,10 @@ Build/beat-this-export/production-caller-proof-r1. Frozen PR117 source0c630127
 rebuilt corrected worker9e59ae29; all5worker and9decoder/proposal cases pass at0ms.
 New private release-r2 archive is80,887,450bytes, SHA
 279a440cad4aefd1e8142a9e450d72533a1e4e23ee14c6a675edd00379571f60.
-It is NOT published or installed. Production-caller replay is still pending the
-new example build; do not claim app-enabled model acceptance yet.
+It is NOT published or installed. The rebuilt production caller60c3b524 passes all4generated MP3 cases at0ms;
+audio unchanged, no preparation written. Receipt:
+Build/beat-this-export/production-caller-proof-r2/receipt.json. App/visual acceptance
+is still pending; this does not claim real-song or complete Task6 acceptance.
 
 Next: finish exact-source app/caller/visual checks, then model distribution and
 waveform comparison/approval/variable-grid consumers. Task6 remains partial; no
