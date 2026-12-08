@@ -5177,7 +5177,8 @@ mod tests {
             (energy / 4000.).sqrt()
         };
         let flat = measure(0., 22000.);
-        assert!((flat - 0.1).abs() < 0.005);
+        // A unity-routed 0.2-amplitude sine has RMS 0.2 / sqrt(2).
+        assert!((flat - 0.2 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.005);
         let boosted = measure(6., 22000.);
         assert!((boosted / flat - 10f32.powf(6. / 20.)).abs() < 0.02);
         assert!(measure(0., 200.) < flat * 0.05);

@@ -14,7 +14,8 @@ fn normalized_music_reaches_master_and_player_tap_without_a_second_fixed_pad() {
         tx.send(Command::Load(0, input, true, 1)).unwrap();
         let mut m = Mixer::new(1000, rx, c.clone());
         let mut last = [0.; 2];
-        m.render(1000, |_, frame| last = frame);
+        // Existing per-sample gain/trim ramps must settle before measuring unity.
+        m.render(4000, |_, frame| last = frame);
         assert!((last[0] - 0.2).abs() < 0.0001);
         let mut broadcast = [0.; 2];
         while let Ok(frame) = captured.pop() {
