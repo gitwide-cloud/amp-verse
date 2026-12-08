@@ -261,6 +261,10 @@ The same failure remains on mainb405f499: run47971744327/job147159256652,
 `Build/beat-this-export/library-headless-b405.log`. Core/server unit tests passed
 first; the shared-startup scenario and container images still did not pass.
 
+Owner update (2026-12-07): next test RC should switch on permanent IDs for the owner's library only after a full AMP-data backup, retaining one-click path-ID rollback. Casing, tag-only identity and resource tuning are follow-ups, not activation blockers. Active branch `library/activation-backup` in `Worktrees/library-registered-rescan` implements metadata backup/restore recovery, native Library data & rollback controls, one-shot idle-only owner request, fresh-file enrollment and read-only ID alias normalization. Initial five backup tests passed; final expanded core/native/platform qualification and the owner's full backup are pending. No activation request has been written to the owner's library yet.
+
+Engine Codex was messaged directly (owner-authorized) to publish Downloader0.1.4 with the next RC, and warned that older shared-root clients must receive current ID routing before the queued NAS activation. Source amp-downloader PR4=702a4cf, candidate `Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin`. Engine Codex remains sole RC publisher.
+
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
 follow-ups. See Current delivery above for receipts and exact included changes.

@@ -154,6 +154,9 @@ impl Player {
                 {
                     self.library_page = 8;
                 }
+                if ui.button("Library data & rollback").clicked() {
+                    self.library_page = 13;
+                }
                 self.remote_access_button(ui);
             });
         } else {
@@ -198,7 +201,7 @@ impl Player {
         ui.horizontal_top(|ui| {
              cards::panel(ui, |ui| {ui.set_width(nav_width);ui.set_min_height((height-66.).max(220.));
                 egui::ScrollArea::vertical().id_salt("library-navigation").max_height((height-180.).max(160.)).show(ui,|ui|{
-                for (page,icon,title) in [(0,icons::Icon::Folder,"Library"),(1,icons::Icon::Layers,"Smart Playlists"),(2,icons::Icon::List,"Playlists"),(12,icons::Icon::Device,"Server playlists"),(3,icons::Icon::Device,"Devices"),(4,icons::Icon::History,"History"),(5,icons::Icon::Folder,"Sources"),(6,icons::Icon::Analyze,"Analyze Music"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(8,icons::Icon::Folder,"Organise library"),(9,icons::Icon::List,"Tags & artwork")] {
+                for (page,icon,title) in [(0,icons::Icon::Folder,"Library"),(1,icons::Icon::Layers,"Smart Playlists"),(2,icons::Icon::List,"Playlists"),(12,icons::Icon::Device,"Server playlists"),(3,icons::Icon::Device,"Devices"),(4,icons::Icon::History,"History"),(5,icons::Icon::Folder,"Sources"),(6,icons::Icon::Analyze,"Analyze Music"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(8,icons::Icon::Folder,"Organise library"),(9,icons::Icon::List,"Tags & artwork"),(13,icons::Icon::Folder,"Library data & rollback")] {
                     if cards::navigation(ui,icon,title,self.library_page==page,nav_width).clicked(){self.library_page=page;}
                 }
                 });
@@ -239,6 +242,7 @@ impl Player {
                         let audio=&mut self.audio;
                         if let Some(destination)=self.organizer.show(ui,&self.root,blocked,||{if let Some(audio)=audio {for d in 0..6 {audio.stop(d);}}}) {self.connect_music_root(destination);}
                     },
+                    13 => {let locked=self.identity_change_blocked();self.identity_trial.show(ui,locked);},
                     _ => self.organized_analysis(ui),
                 }
             });

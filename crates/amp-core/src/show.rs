@@ -314,6 +314,7 @@ impl Settings {
             s.normalize();
             s.validate()?;
             s.resolve_sources(root);
+            s.resolve_permanent_ids(root)?;
             return Ok(s);
         }
         match std::fs::read(root.join("ampdj/smart-playlists.json")).or_else(|e| {
@@ -331,11 +332,32 @@ impl Settings {
                 s.normalize();
                 s.validate()?;
                 s.resolve_sources(root);
+                s.resolve_permanent_ids(root)?;
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.to_string()),
         }
+    }
+    fn resolve_permanent_ids(&mut self, root: &Path) -> Result<(), String> {
+        if !crate::song_registry::uses_registered_preparation(root)? {
+            return Ok(());
+        }
+        let ledger = crate::song_registry::load(root)?;
+        for playlist in &mut self.playlists {
+            if playlist.source_unavailable {
+                continue;
+            }
+            playlist.allowed = ledger.registry().canonicalize_ids(&playlist.allowed);
+            playlist.excluded = ledger.registry().canonicalize_ids(&playlist.excluded);
+            playlist.preferred = ledger.registry().canonicalize_ids(&playlist.preferred);
+            if let Some(id) = &mut playlist.recognition_song
+                && let Some(canonical) = ledger.registry().canonical_id(id)
+            {
+                *id = canonical.into();
+            }
+        }
+        Ok(())
     }
     pub fn save(&self, root: &Path) -> Result<(), String> {
         let mut portable = self.clone();

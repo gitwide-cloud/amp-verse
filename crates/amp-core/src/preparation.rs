@@ -174,6 +174,29 @@ fn record(path: &Path) -> std::io::Result<Vec<u8>> {
     }
     Err(error.unwrap())
 }
+/// Initial enrollment only: inspect retained path metadata without selecting it
+/// as authority for any already registered song. No file is written here.
+pub(crate) fn unregistered_record(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    if let Some(bytes) = crate::catalog_db::read(&portable(path))? {
+        return Ok(Some(bytes));
+    }
+    for candidate in [portable(path), legacy(path), sidecar(path)] {
+        match fs::symlink_metadata(&candidate) {
+            Ok(stat) if !stat.is_file() || stat.file_type().is_symlink() => {
+                return Err("New song metadata must be a regular record".into());
+            }
+            Ok(_) => return fs::read(candidate).map(Some).map_err(|e| e.to_string()),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::NotADirectory =>
+            {
+                ()
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(None)
+}
 pub fn revision(path: &Path) -> Option<Vec<u8>> {
     record(path).ok()
 }

@@ -620,4 +620,4 @@ mod publication_retry_tests {
 
 #[path = "catalog_id_seed.rs"]
 mod id_seed;
-pub(crate) use id_seed::initialize;
+pub(crate) use id_seed::{initialize, initialize_locked};

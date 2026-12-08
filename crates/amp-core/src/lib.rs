@@ -152,6 +152,7 @@ fn scan_mode(root: &Path, metadata: bool) -> io::Result<Library> {
 }
 fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
     let root = root.canonicalize()?;
+    song_registry::recover_rollback(&root).map_err(io::Error::other)?;
     song_registry::recover_activation(&root).map_err(io::Error::other)?;
     storage::register(&root);
     if metadata {
@@ -262,6 +263,7 @@ fn scan_selected(
     metadata: bool,
 ) -> io::Result<Library> {
     let root = root.canonicalize()?;
+    song_registry::recover_rollback(&root).map_err(io::Error::other)?;
     song_registry::recover_activation(&root).map_err(io::Error::other)?;
     storage::register(&root);
     let mut tracks = Vec::new();
@@ -353,7 +355,28 @@ pub fn resolve(root: &Path, relative: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::other("Expected a relative library path"));
     }
     let (root, relative) = music_sources::owner(root, relative)?;
-    let file = root.join(relative).canonicalize()?;
+    let requested = root.join(&relative);
+    let file = match requested.canonicalize() {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && song_registry::uses_registered_preparation(&root)
+                    .map_err(io::Error::other)? =>
+        {
+            let ledger = song_registry::load(&root).map_err(io::Error::other)?;
+            let old = relative
+                .to_str()
+                .ok_or_else(|| io::Error::other("Non-UTF8 library reference"))?
+                .replace('\\', "/");
+            let current = ledger
+                .registry()
+                .resolve_path(&old)
+                .map_err(io::Error::other)?
+                .ok_or_else(|| io::Error::other("Registered song is offline"))?;
+            root.join(current).canonicalize()?
+        }
+        Err(error) => return Err(error),
+    };
     if !file.starts_with(root) || !file.is_file() {
         return Err(io::Error::other("Track outside library"));
     }

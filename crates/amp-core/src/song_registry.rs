@@ -9,6 +9,9 @@ use std::{
 };
 mod registered_rescan;
 pub(crate) use registered_rescan::refresh as refresh_registered_locations;
+mod library_backup;
+pub(crate) use library_backup::recover_rollback;
+pub use library_backup::{LibraryBackup, backup_library, rollback_library};
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod activation;

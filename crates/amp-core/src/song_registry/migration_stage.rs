@@ -176,6 +176,21 @@ impl StagedMigration {
         plan: &PreparationMigration,
         progress: impl FnMut(StagingProgress) -> Result<(), String>,
     ) -> Result<usize, String> {
+        self.initialize_catalog_mode(plan, progress, false)
+    }
+    pub(super) fn initialize_catalog_under_lock(
+        &self,
+        plan: &PreparationMigration,
+        progress: impl FnMut(StagingProgress) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        self.initialize_catalog_mode(plan, progress, true)
+    }
+    fn initialize_catalog_mode(
+        &self,
+        plan: &PreparationMigration,
+        progress: impl FnMut(StagingProgress) -> Result<(), String>,
+        locked: bool,
+    ) -> Result<usize, String> {
         if !plan.binding.catalog {
             return Err("This initialization step requires an existing catalog".into());
         }
@@ -190,15 +205,27 @@ impl StagedMigration {
                 total: plan.record_count(),
             })
         };
-        crate::catalog_db::initialize(
-            plan.root(),
-            plan.records(),
-            || self.verify_with_progress(plan, || notify(completed.get())),
-            |count| {
-                completed.set(count);
-                notify(count)
-            },
-        )
+        if locked {
+            crate::catalog_db::initialize_locked(
+                plan.root(),
+                plan.records(),
+                || self.verify_with_progress(plan, || notify(completed.get())),
+                |count| {
+                    completed.set(count);
+                    notify(count)
+                },
+            )
+        } else {
+            crate::catalog_db::initialize(
+                plan.root(),
+                plan.records(),
+                || self.verify_with_progress(plan, || notify(completed.get())),
+                |count| {
+                    completed.set(count);
+                    notify(count)
+                },
+            )
+        }
     }
 
     pub fn directory(&self) -> &Path {

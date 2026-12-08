@@ -199,10 +199,19 @@ impl Batch {
 pub(crate) fn initialize(
     root: &Path,
     records: impl IntoIterator<Item = Result<PreparationRecord, String>>,
+    verify: impl FnMut() -> Result<(), String>,
+    progress: impl FnMut(usize) -> Result<(), String>,
+) -> Result<usize, String> {
+    let _migration = coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
+    initialize_locked(root, records, verify, progress)
+}
+/// Caller holds the root metadata migration lock across backup and activation.
+pub(crate) fn initialize_locked(
+    root: &Path,
+    records: impl IntoIterator<Item = Result<PreparationRecord, String>>,
     mut verify: impl FnMut() -> Result<(), String>,
     mut progress: impl FnMut(usize) -> Result<(), String>,
 ) -> Result<usize, String> {
-    let _migration = coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
     verify()?;
     let publication = coordination::Lock::acquire(&root.join("ampdj/catalog-publication"))?;
     let mut batch = Batch::copy(root)?;
