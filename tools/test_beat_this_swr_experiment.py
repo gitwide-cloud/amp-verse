@@ -1,13 +1,27 @@
 import math
+import json
+import tempfile
 from pathlib import Path
 import struct
 import unittest
 from unittest.mock import patch
 
-from beat_this_swr_experiment import command, convert, FILTER, IDENTITY
+from beat_this_swr_experiment import command, convert, generate, FILTER, IDENTITY
 
 
 class SwrExperimentTests(unittest.TestCase):
+    def test_qualification_exception_still_writes_failure_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with patch("pathlib.Path.read_bytes", return_value=b"explicit decoder"), patch("beat_this_swr_experiment.generated_file", side_effect=ValueError("injected input failure")):
+                with self.assertRaises(ValueError):
+                    generate(output,[{"name":"generated-boundary","input":{}}],{},None,None,None,None,None,None,None,None,None)
+            receipt = output / "swr-experiment.json"
+            self.assertTrue(receipt.is_file(), "Failed qualification must retain its receipt")
+            result = json.loads(receipt.read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("injected input failure", " ".join(result["failures"]))
+
     def test_recipe_is_explicit_and_does_not_repair_length(self):
         executable = Path(__file__).resolve()
         argv = command(executable, 48000)
