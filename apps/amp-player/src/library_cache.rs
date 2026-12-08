@@ -118,7 +118,7 @@ pub fn scan(root: &Path) -> Result<Snapshot, String> {
     let library = amp_core::scan(root).map_err(|e| e.to_string())?;
     let sources = amp_core::music_sources::list(root)?;
     require_complete_sources(&library, &sources)?;
-    let settings = amp_core::show::Settings::load(root).ok();
+    let settings = Some(amp_core::show::Settings::load(root)?);
     let mut playlists = Vec::new();
     for path in amp_core::catalog_db::playlist_paths(root)? {
         if let Ok(list) = Playlist::load(&path, root) {

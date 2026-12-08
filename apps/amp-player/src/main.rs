@@ -4046,7 +4046,9 @@ impl eframe::App for Player {
             // mapping, but do not retain newer in-memory data over a rollback.
             if let Some(library) = &mut self.library {
                 for track in &mut library.tracks {
-                    track.preparation.extensions.remove("_amp_sync");
+                    if !self.server_library.owns(&track.path) {
+                        track.preparation.extensions.remove("_amp_sync");
+                    }
                 }
             }
             self.run.settings.sync = None;
