@@ -17,8 +17,10 @@ still writes only generated fixture proposals and checks source/preparation
 preservation. Every transferred/generated artifact is bounded; no PATH decoder
 selection or alternate preprocessing is introduced.
 
-Local transfer/error-receipt checks pass. Actual Windows model execution
-has not run yet. Native resources, production model-pack installation/caller,
+Local transfer/error-receipt checks pass. Actual Windows model execution passed in run47983566845: five worker cases
+and all nine WAV/MP3 host cases matched independent events at0ms; every host
+case kept active preparation/audio unchanged and wrote exactly one proposal.
+Receipt: `benchmarks/beat-windows-model.json`. Native resources, production model-pack installation/caller,
 owner-annotated accuracy and physical listening remain open. The explicit job
 retains failure stage/error in its JSON receipt; no failed run is reported passed.
 
@@ -29,5 +31,10 @@ workflow. This independently written harness adds no base-player dependency.
 
 Fresh Spec review found missing pre-probe failure receipts and child diagnostics.
 The job now always saves step outcomes/log URL, and model/host subprocess capture
-uses the existing bounded exchange helper with saved stdout/stderr. Qualification
-is still pending; this note does not count a dispatched job as a pass.
+uses the existing bounded exchange helper with saved stdout/stderr. Actual Windows qualification subsequently passed; dispatch alone was never
+counted as a pass.
+
+The previously open130-second suite-deadline question is qualified on this
+Windows CI machine by the successful run. This is not a hardware-wide latency
+claim. Full evidence artifact16134333061 SHA256
+1640a9678a40af786278f7d877fba7c905314057e600ebb3bf9ddfdbcae6efbb.

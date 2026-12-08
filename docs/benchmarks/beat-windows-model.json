@@ -1,0 +1,170 @@
+{
+  "status": "passed",
+  "source_commit": "9d5fd9fe6a44357622a0dfac2ab12fdd0eda2a86",
+  "run_id": 47983566845,
+  "run_url": "https://github.com/gitwide-cloud/amp-verse/actions/runs/47983566845",
+  "platform": "windows-x86_64",
+  "artifact_id": 16134333061,
+  "artifact_sha256": "1640a9678a40af786278f7d877fba7c905314057e600ebb3bf9ddfdbcae6efbb",
+  "private_evidence": "V:/AMPVerse/Build/beat-this-export/windows-model-evidence",
+  "installed": false,
+  "owner_media_touched": false,
+  "real_song_accuracy_qualified": false,
+  "model_sha256": "18eb3d1fbdd9c2732ff984d51c273d120f7642af9455bd991bbb6f6233f369ac",
+  "runtime_sha256": "7788f3f38e9a339003f7d7e1bf47f928287cf409bb5273273149e1282fbf503f",
+  "worker_sha256": "6b78fe41805dec6e72dbad41f84ae176c20bcb3c0e650adb73910cb23d40fc9c",
+  "worker_cases": [
+    {
+      "case": "generated-pcm16-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "chunks": 1,
+      "frames": 401,
+      "elapsed_seconds": 1.3587202,
+      "peak_rss_bytes": 257720320,
+      "memory_limit_kind": "windows-job-commit-bytes"
+    },
+    {
+      "case": "generated-pcm16-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "chunks": 1,
+      "frames": 401,
+      "elapsed_seconds": 1.3178146,
+      "peak_rss_bytes": 258854912,
+      "memory_limit_kind": "windows-job-commit-bytes"
+    },
+    {
+      "case": "generated-pcm16-whole",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "chunks": 3,
+      "frames": 3001,
+      "elapsed_seconds": 5.4856663,
+      "peak_rss_bytes": 861954048,
+      "memory_limit_kind": "windows-job-commit-bytes"
+    },
+    {
+      "case": "generated-float32-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "chunks": 1,
+      "frames": 401,
+      "elapsed_seconds": 1.2953811,
+      "peak_rss_bytes": 257437696,
+      "memory_limit_kind": "windows-job-commit-bytes"
+    },
+    {
+      "case": "generated-float32-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "chunks": 1,
+      "frames": 401,
+      "elapsed_seconds": 1.3123508,
+      "peak_rss_bytes": 258424832,
+      "memory_limit_kind": "windows-job-commit-bytes"
+    }
+  ],
+  "host_cases": [
+    {
+      "case": "generated-pcm16-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-pcm16-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-pcm16-whole",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-float32-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-float32-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-mp3-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-mp3-stereo-44100",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-mp3-stereo-48000",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    },
+    {
+      "case": "generated-mp3-whole-48000",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "active_preparation_unchanged": true,
+      "audio_unchanged": true
+    }
+  ]
+}

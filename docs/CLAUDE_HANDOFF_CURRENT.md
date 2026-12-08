@@ -1,41 +1,35 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
-## RC39 candidate — packaging in progress
+## Current engine increment and release work
 
-Release branch `release/rc39` starts at main `8c6ce3a67226168506c6b0255608b6b0ba21ffeb`.
-Versions: desktop/server1.1.0-rc.39, Android83. RC38 stays immutable.
-The codec-free updater preservation/rollback regression and strict updater Clippy
-passed locally; seven update-manifest and one engine-metadata checks passed.
-RC39 will omit the two codec-bearing fresh Windows installer bundles while
-matching codec source provenance is unresolved. Normal portable/core update
-packages retain installed tools/settings; no household install is claimed.
-Downloader0.1.4 is qualified and queued for publication/catalog update with this
-batch. No RC39 assets or Downloader0.1.4 are published yet. Details and remaining
-limits: `RC39_TEST_NOTES.md`. Library activation remains owned by its lane; all
-shared-root clients must be updated before activation. Part B is not taken over.
+PR103 `feature/beat-windows-model`, qualified source
+9d5fd9fe6a44357622a0dfac2ab12fdd0eda2a86, passed Windows/Linux model run47983566845.
+All5 Windows worker and9 WAV/MP3 host cases match at0ms, one protected proposal
+per host case, active preparation/audio unchanged. Nine local transfer/diagnostic
+tests pass; fresh Standards clear, two Spec evidence gaps fixed/cleared. Receipt:
+`benchmarks/beat-windows-model.json`; full private evidence under
+V:/AMPVerse/Build/beat-this-export/windows-model-evidence. No production optional
+pack/caller or annotated-song accuracy is claimed. Task0 still waits for Task32.
 
-## Current source and next release
+RC39 source PR101 merged63ecdaebfdf44fc860d9d19fd59f521d6d3590d0; published-source
+candidate4be03dffbdd59794e37c6c9f7f011d49eb7b3856/Android83 is still packaging in
+Build/rc39-delivery-r2. Full/platform builds pending, engines/beta/unsigned/UI pass.
+Native47982778535 passed17/18: initial nested-activity teardown is fixed, but
+ExternalAudioDeviceTest cold-open service retirement fails. It is explicitly
+retained in the release receipt/notes under the owner's non-critical beta rule;
+full native-suite acceptance is not claimed. RC39 is not public yet. Two codec-
+bearing fresh Windows installers are omitted; normal updates preserve tools.
+RC38 remains immutable. No household installation or owner music edit occurred.
 
-RC39 PR101 source4be03dffbdd59794e37c6c9f7f011d49eb7b3856 (Android83) is in
-fresh exact-source checks; private stage Build/rc39-delivery-r2. Initial native
-47980987897 passed17/18 and timed out closing nested AndroidX scenarios after
-assertions. The fixture teardown is now serialized; native47982778535 must prove
-it. RC38 remains immutable. RC39 portable/core updates preserve installed tools;
-two codec-bearing fresh Windows installers are omitted while source provenance
-is unresolved. Downloader0.1.4 draft assets are hash verified; catalog PR5 remains
-unmerged until public verification. Neither release is published yet.
+Downloader0.1.4 is published and all3 public assets verified. Catalog PR5 merged
+1c0d644a26f78199093907203810311347b6d20f; the actual stable app catalog URL now
+returns0.1.4 after cache propagation. Build/downloader-014-release is sealed.
 
-Engine branch feature/beat-windows-model adds explicit Windows CPU model/MP3
-proposal qualification. Transfer tests pass; actual inference is pending. The
-opt-in artifact includes only MIT model, generated fixtures and upstream license,
-no runtime/decoder/owner media. Production model pack/caller and annotated
-accuracy remain open; see BEAT_WINDOWS_MODEL.md. Task0 waits for Task32; PartB
-stays with Library Codex.
-
-Library reports PR98 head4978ab752d35bc2550d3d441076fa6a1eab04bd7 under fresh
-checks and owner backup hash verification; activation is not claimed enabled.
-It enters the next frozen release after merge. Shared-root older clients must
-be updated before format3 activation. Root retains sole RC publishing.
+Library PR98 remains its lane's activation/rollback work. Backup verification
+found additional C:/Users/pfgpe/Music/AMP Downloads metadata as well as NAS root;
+activation is not enabled or claimed. All shared-root clients must be compatible
+before format3 activation. Later Library merges enter the next frozen RC cut;
+root alone publishes releases. PartB is not taken over.
 
 ## Current delivery — RC38 published, 2026-12-07
 
