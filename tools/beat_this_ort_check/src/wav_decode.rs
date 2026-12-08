@@ -1,6 +1,6 @@
-//! Explicit generated-fixture PCM16 WAV subset, not a production decoder.
+//! Explicit generated-fixture PCM16/float32 WAV subset, not a production decoder.
 //! Preserve the upstream float32 decode -> float64 mean -> float32 mel input.
-const MAX_BYTES: usize = super::frontend::MAX_WHOLE_SAMPLES * 4 + 65536;
+pub(super) const MAX_BYTES: usize = super::frontend::MAX_WHOLE_SAMPLES * 8 + 65536;
 
 pub(super) struct Decoded {
     pub channels: usize,
@@ -24,7 +24,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, &'static str> {
         return Err("WAV container length differs");
     }
     let mut at = 12usize;
-    let mut channels = None;
+    let mut format = None;
     let mut data = None;
     while at < bytes.len() {
         if bytes.len() - at < 8 {
@@ -38,19 +38,41 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, &'static str> {
             .ok_or("Truncated WAV chunk")?;
         match &bytes[at..at + 4] {
             b"fmt " => {
-                if channels.is_some() || size != 16 || word(start) != 1 {
-                    return Err("Expected one PCM16 format chunk");
+                if format.is_some() || size < 16 {
+                    return Err("Expected one complete WAV format chunk");
                 }
                 let count = word(start + 2);
+                let encoding = word(start);
+                let width = match encoding {
+                    1 if size == 16 && word(start + 14) == 16 => 2,
+                    3 if (size == 16 || (size == 18 && word(start + 16) == 0))
+                        && word(start + 14) == 32 =>
+                    {
+                        4
+                    }
+                    65534
+                        if size == 40
+                            && word(start + 16) == 22
+                            && word(start + 14) == 32
+                            && word(start + 18) == 32
+                            && (dword(start + 20) == 0
+                                || (count == 1 && dword(start + 20) == 4)
+                                || (count == 2 && dword(start + 20) == 3))
+                            && bytes[start + 24..end]
+                                == [3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113] =>
+                    {
+                        4
+                    }
+                    _ => return Err("Only PCM16 or IEEE float32 WAV is qualified"),
+                };
                 if !(1..=2).contains(&count)
                     || dword(start + 4) != 22050
-                    || dword(start + 8) != 22050 * count * 2
-                    || word(start + 12) != count * 2
-                    || word(start + 14) != 16
+                    || dword(start + 8) != 22050 * count * width
+                    || word(start + 12) != count * width
                 {
-                    return Err("Only mono/stereo PCM16 at 22050 Hz is qualified");
+                    return Err("Only mono/stereo WAV at 22050 Hz is qualified");
                 }
-                channels = Some(count);
+                format = Some((count, width));
             }
             b"data" => {
                 if data.is_some() {
@@ -65,20 +87,30 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, &'static str> {
             .filter(|&n| n <= bytes.len())
             .ok_or("Missing odd chunk padding")?;
     }
-    let channels = channels.ok_or("WAV format missing")?;
+    let (channels, width) = format.ok_or("WAV format missing")?;
     let data = data.ok_or("WAV audio missing")?;
-    if data.len() % (channels * 2) != 0
-        || data.len() < channels * 4
-        || data.len() / (channels * 2) > super::frontend::MAX_WHOLE_SAMPLES
+    if data.len() % (channels * width) != 0
+        || data.len() < channels * width * 2
+        || data.len() / (channels * width) > super::frontend::MAX_WHOLE_SAMPLES
     {
         return Err("WAV frame count or alignment exceeds proof bounds");
     }
-    let interleaved: Vec<f32> = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| i16::from_le_bytes(*pair) as f32 / 32768.)
-        .collect();
+    let interleaved: Vec<f32> = if width == 2 {
+        data.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair) as f32 / 32768.)
+            .collect()
+    } else {
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|value| f32::from_le_bytes(*value))
+            .collect()
+    };
+    if interleaved.iter().any(|v| !v.is_finite()) {
+        return Err("Nonfinite float32 WAV sample");
+    }
     let mean = interleaved
         .chunks_exact(channels)
         .map(|frame| frame.iter().map(|&v| f64::from(v)).sum::<f64>() / channels as f64)
@@ -115,6 +147,62 @@ mod tests {
         let size = (bytes.len() - 8) as u32;
         bytes[4..8].copy_from_slice(&size.to_le_bytes());
         bytes
+    }
+    fn float_wav(channels: u16, samples: &[f32]) -> Vec<u8> {
+        let mut bytes = wav(channels, &[0, 0], false);
+        bytes.truncate(44);
+        bytes[20..22].copy_from_slice(&3u16.to_le_bytes());
+        bytes[28..32].copy_from_slice(&(22050u32 * u32::from(channels) * 4).to_le_bytes());
+        bytes[32..34].copy_from_slice(&(channels * 4).to_le_bytes());
+        bytes[34..36].copy_from_slice(&32u16.to_le_bytes());
+        bytes[40..44].copy_from_slice(&(samples.len() as u32 * 4).to_le_bytes());
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+        bytes
+    }
+    #[test]
+    fn float_input_preserves_precision_headroom_and_double_precision_mean() {
+        let samples = [1.2345678, -0.000012345, -1.456789, 0.12345678];
+        let decoded = decode(&float_wav(2, &samples)).expect("finite float32 stereo");
+        assert_eq!(decoded.interleaved, samples);
+        assert_eq!(
+            decoded.mean,
+            samples
+                .chunks_exact(2)
+                .map(|v| (f64::from(v[0]) + f64::from(v[1])) / 2.)
+                .collect::<Vec<_>>()
+        );
+    }
+    #[test]
+    fn extensible_float_requires_exact_guid_valid_bits_and_channel_layout() {
+        let plain = float_wav(2, &[0.12345678, 1.25, -1.5, -0.3210987]);
+        let mut extended = plain[..36].to_vec();
+        extended[16..20].copy_from_slice(&40u32.to_le_bytes());
+        extended[20..22].copy_from_slice(&65534u16.to_le_bytes());
+        extended.extend_from_slice(&[22, 0, 32, 0, 3, 0, 0, 0]);
+        extended.extend_from_slice(&[3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+        extended.extend_from_slice(&plain[36..]);
+        let length = (extended.len() - 8) as u32;
+        extended[4..8].copy_from_slice(&length.to_le_bytes());
+        assert_eq!(
+            decode(&extended).expect("extensible float").interleaved,
+            decode(&plain).expect("plain float").interleaved
+        );
+        for index in [34, 36, 38, 40, 44, 59] {
+            let mut invalid = extended.clone();
+            invalid[index] ^= 1;
+            assert!(decode(&invalid).is_err(), "invalid format byte {index}");
+        }
+    }
+    #[test]
+    fn float_input_rejects_nonfinite_and_partial_frames() {
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(decode(&float_wav(1, &[0., invalid])).is_err());
+        }
+        assert!(decode(&float_wav(2, &[0., 1., 2.])).is_err());
     }
     #[test]
     fn signed_endpoints_and_odd_metadata_are_decoded_exactly() {

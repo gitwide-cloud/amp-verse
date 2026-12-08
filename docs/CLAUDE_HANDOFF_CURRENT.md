@@ -2,6 +2,12 @@
 
 ## Current delivery — RC38 published, 2026-12-07
 
+Current engine increment: `feature/beat-float-input`, from PR92 merge
+`21f07bd3a4875cbcbe65f59c6db85167bfe3bf21`. Bounded float32 WAV input
+qualification is in progress; see `BEAT_FLOAT_INPUT.md`. RC38 remains immutable;
+RC39 is next. The retained Windows decoder lacks SoXR support, confirmed by a
+generated-silence probe; production preprocessing remains open.
+
 [RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
 at 23:24:34 UTC (3:24 p.m. Los Angeles). Release ID472990143; Android82.
 Published source: `5c9da7a0d346183ca33324da82404de5916cf3e8`; tested merge:
@@ -58,7 +64,7 @@ The module-list ordering was missed by the earlier targeted formatter invocation
 broader CI caught it. PR93 merged the one-line canonical ordering correction as
 `ce87c28466ee01950f85855a895a7aa512f082a9`; corelib rustfmt check passed.
 
-**Current increment: PR92 `feature/beat-host-integration`**, worktree
+**Merged: PR92 `feature/beat-host-integration`**, worktree
 `V:/AMPVerse/Worktrees/beat-proposal-publication`. It joins the actual pinned worker,
 typed validator and guarded proposal writer in generated temporary libraries.
 Native run47963223721 passed all three cases at0ms event difference, exactly one
