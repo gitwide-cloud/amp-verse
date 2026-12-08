@@ -8,6 +8,14 @@ use std::{
 };
 
 const FIELD: &str = "_amp_song_refs";
+struct SourceBinding {
+    owner: Owner,
+    root: PathBuf,
+    hint: PathBuf,
+    selected: Option<std::collections::BTreeSet<PathBuf>>,
+    binding: super::prepared_song::Binding,
+    revision: Option<Vec<u8>>,
+}
 struct Group {
     root: PathBuf,
     tracks: Vec<PathBuf>,
@@ -58,7 +66,8 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
     {
         return Ok(false);
     }
-    if saved.is_none() && load(root)?.registry().songs.is_empty() {
+    let main_snapshot = load(root)?;
+    if saved.is_none() && main_snapshot.registry().songs.is_empty() {
         // No identity migration is started by opening/saving an ordinary playlist.
         return Ok(true);
     }
@@ -69,6 +78,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
     {
         return Err("Playlist song references do not match its entries".into());
     }
+    let main_binding = super::prepared_song::library_binding(root)?;
     let mut proposed = value.clone();
     if saved.as_ref().is_some_and(|refs| !refs.is_empty()) {
         let origin = value["_amp_sync"]["library_id"]
@@ -77,6 +87,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
             .ok_or("Playlist references need their originating library identity")?;
         playlist::verify_origin(root, origin)?;
     } else {
+        crate::coordination::adopt_legacy(&mut proposed)?;
         playlist::bind_legacy_origin(root, &mut proposed)?;
     }
     let sources = crate::music_sources::list(root)?;
@@ -91,6 +102,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
             }
         }
     }
+    let mut source_bindings = BTreeMap::<String, SourceBinding>::new();
     let mut groups = BTreeMap::<Option<Owner>, Group>::new();
     for (row, path) in tracks.iter().enumerate() {
         let hint = path.to_string_lossy().replace('\\', "/");
@@ -104,21 +116,47 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
         }
         let (owner, physical, relative) = match source_path(path)? {
             Some((source_id, relative)) => {
-                let (physical, resolved_tail) =
-                    crate::music_sources::owner(root, path).map_err(|e| e.to_string())?;
-                if resolved_tail != relative {
-                    return Err("Playlist source path changed".into());
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    source_bindings.entry(source_id.clone())
+                {
+                    let config = sources
+                        .iter()
+                        .find(|source| source.id == source_id)
+                        .ok_or("Playlist source is no longer connected")?;
+                    let (physical, resolved_tail) =
+                        crate::music_sources::owner(root, path).map_err(|e| e.to_string())?;
+                    if resolved_tail != relative {
+                        return Err("Playlist source path changed".into());
+                    }
+                    let binding = super::prepared_song::library_binding(&physical)?;
+                    let owner = Owner {
+                        library_id: binding.library_id.clone(),
+                        source_id: source_id.clone(),
+                    };
+                    let revision = load(&physical)?.revision;
+                    entry.insert(SourceBinding {
+                        owner,
+                        root: physical,
+                        hint: path.clone(),
+                        selected: config.selected_files.clone(),
+                        binding,
+                        revision,
+                    });
                 }
-                let owner = Owner {
-                    library_id: library_id(&physical)?,
-                    source_id,
-                };
-                if existing.is_some_and(|entry| entry.owner.as_ref() != Some(&owner)) {
+                let source = &source_bindings[&source_id];
+                if source
+                    .selected
+                    .as_ref()
+                    .is_some_and(|selected| !selected.contains(&relative))
+                {
+                    return Err("Playlist song is outside the selected-file source".into());
+                }
+                if existing.is_some_and(|entry| entry.owner.as_ref() != Some(&source.owner)) {
                     return Err(
                         "Playlist source identity changed; review its saved reference".into(),
                     );
                 }
-                (Some(owner), physical, relative)
+                (Some(source.owner.clone()), source.root.clone(), relative)
             }
             None => {
                 if existing.is_some_and(|entry| entry.owner.is_some()) {
@@ -162,6 +200,17 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
             return Err("Playlist source returned an incomplete identity projection".into());
         }
         for (row, mut reference) in group.rows.into_iter().zip(references) {
+            if let Some(owner) = &owner
+                && source_bindings[&owner.source_id]
+                    .selected
+                    .as_ref()
+                    .is_some_and(|selected| !selected.contains(Path::new(&reference.relative_path)))
+            {
+                return Err(
+                    "Playlist song moved outside the selected-file source; review its selection"
+                        .into(),
+                );
+            }
             let relative = match &owner {
                 Some(owner) => PathBuf::from(crate::music_sources::PREFIX)
                     .join(&owner.source_id)
@@ -179,6 +228,21 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
     {
         return Err("Library sources changed; reload the playlist before continuing".into());
     }
+    if load(root)?.revision != main_snapshot.revision
+        || super::prepared_song::library_binding(root)? != main_binding
+    {
+        return Err("Main Library identity snapshot changed; reload the playlist".into());
+    }
+    for source in source_bindings.values() {
+        let (current, _) =
+            crate::music_sources::owner(root, &source.hint).map_err(|e| e.to_string())?;
+        if current != source.root
+            || super::prepared_song::library_binding(&current)? != source.binding
+            || load(&current)?.revision != source.revision
+        {
+            return Err("Playlist source identity snapshot changed; reload the playlist".into());
+        }
+    }
     let references = result_refs
         .into_iter()
         .collect::<Option<Vec<_>>>()
@@ -192,7 +256,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song_registry::{Observation, Registry, publish};
+    use crate::song_registry::{Observation, publish};
     fn enroll(root: &Path, paths: &[String]) {
         let observed = paths
             .iter()
@@ -341,6 +405,74 @@ mod tests {
             list.song_references
                 .iter()
                 .all(|entry| entry.owner.is_none())
+        );
+    }
+    #[test]
+    fn selected_file_source_rejects_siblings_and_projection_outside_its_selection() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(main.path().join("local.wav"), b"local").unwrap();
+        std::fs::write(source.path().join("chosen.wav"), b"chosen").unwrap();
+        std::fs::write(source.path().join("sibling.wav"), b"private sibling").unwrap();
+        crate::music_sources::add_file(main.path(), &source.path().join("chosen.wav")).unwrap();
+        let id = crate::music_sources::list(main.path()).unwrap()[0]
+            .id
+            .clone();
+        enroll(main.path(), &["local.wav".into()]);
+        enroll(source.path(), &["chosen.wav".into(), "sibling.wav".into()]);
+        let mut sibling = json!({"version":1,"name":"Private","tracks":[format!("__amp_sources/{id}/sibling.wav")]});
+        let before = sibling.clone();
+        assert!(
+            apply(main.path(), &mut sibling, true)
+                .unwrap_err()
+                .contains("outside the selected-file source")
+        );
+        assert_eq!(sibling, before);
+        let mut chosen = json!({"version":1,"name":"Chosen","tracks":[format!("__amp_sources/{id}/chosen.wav")]});
+        assert!(apply(main.path(), &mut chosen, true).unwrap());
+        std::fs::rename(
+            source.path().join("chosen.wav"),
+            source.path().join("moved.wav"),
+        )
+        .unwrap();
+        enroll(source.path(), &["moved.wav".into(), "sibling.wav".into()]);
+        let before = chosen.clone();
+        assert!(
+            apply(main.path(), &mut chosen, false)
+                .unwrap_err()
+                .contains("moved outside the selected-file source")
+        );
+        assert_eq!(chosen, before);
+    }
+    #[test]
+    fn mixed_adoption_is_explicit_and_never_starts_a_migration_or_substitutes_paths() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(main.path().join("local.wav"), b"local").unwrap();
+        std::fs::write(source.path().join("foreign.wav"), b"foreign").unwrap();
+        crate::music_sources::add(main.path(), source.path()).unwrap();
+        let id = crate::music_sources::list(main.path()).unwrap()[0]
+            .id
+            .clone();
+        enroll(source.path(), &["foreign.wav".into()]);
+        let mut legacy = json!({"version":1,"name":"Before activation","tracks":["local.wav",format!("__amp_sources/{id}/foreign.wav")]});
+        let before = legacy.clone();
+        assert!(apply(main.path(), &mut legacy, true).unwrap());
+        assert_eq!(
+            legacy, before,
+            "An unregistered main Library remains path-only until explicit adoption"
+        );
+        assert!(!main.path().join("ampdj/song-registry.json").exists());
+        enroll(main.path(), &["local.wav".into()]);
+        std::fs::remove_file(source.path().join("ampdj/song-registry.json")).unwrap();
+        assert!(
+            apply(main.path(), &mut legacy, true)
+                .unwrap_err()
+                .contains("requires its own registered identities")
+        );
+        assert_eq!(
+            legacy, before,
+            "A registered main Library cannot pretend its foreign source has IDs"
         );
     }
 }
