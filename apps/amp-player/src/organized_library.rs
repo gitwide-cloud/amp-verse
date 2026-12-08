@@ -42,24 +42,7 @@ struct LibraryResults {
     refreshed: std::time::Instant,
     indices: Vec<usize>,
 }
-fn matches_track(track: &amp_core::Track, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let text = format!(
-        "{} {} {}",
-        track.title,
-        track.path.display(),
-        track_columns::FIELDS
-            .iter()
-            .map(|(key, _, _, _)| track_columns::cell(track, key))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
-    .to_lowercase();
-    query.split_whitespace().all(|word| text.contains(word))
-}
+use crate::library_search::Query;
 fn folder_matches(folder: &Folder, path: &Path, query: &str) -> bool {
     path.to_string_lossy().to_lowercase().contains(query)
         || folder
@@ -1921,8 +1904,8 @@ mod tests {
             .preparation
             .extensions
             .insert("album".into(), serde_json::json!("Greatest Hits"));
-        assert!(matches_track(track, "wind great"));
-        assert!(!matches_track(track, "other artist"));
+        assert!(Query::new("wind great").matches(track));
+        assert!(!Query::new("other artist").matches(track));
     }
     #[test]
     fn blank_playlist_does_not_capture_or_replace_the_playback_queue() {

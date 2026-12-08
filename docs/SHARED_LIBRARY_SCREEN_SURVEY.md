@@ -13,7 +13,7 @@ backup-backed permanent-ID activation first. No engine refactor is included.
 | Desktop DJ Library | `apps/amp-player/src/dj_browser.rs` | Source selection, Smart/regular lists, folders, search, columns, deck destination, cached membership | Starting interaction model; separate source/query/selection state from DJ load actions |
 | Source cards/artwork | `apps/amp-player/src/library_cards.rs` | Navigation cards, artwork and playlist presentation | Starting card renderer; Sources and later Crates use this visual language |
 | Track columns | `apps/amp-player/src/track_columns.rs` | Metadata cells and saved DJ column layout | One field/sort/column contract; settings shared rather than copied for Player and Library |
-| Player queue and playlists | `apps/amp-player/src/main.rs`, `playlist_builder.rs` | Play/queue, selected-song controls, saved regular playlists | Shared chooser adds Player Play/Queue actions; browsing alone never starts audio |
+| Player queue and playlists | `apps/amp-player/src/main.rs`, `playlist_builder.rs`, `dj_browser.rs::player_library_ui` | Play/queue, selected-song controls, saved regular playlists | Shared chooser adds Player Play/Queue actions; browsing alone never starts audio |
 | Smart builder | `apps/amp-player/src/show_editor.rs` | Rules, source choice, saved decisions and preview | Retain editor; its source/song chooser embeds the shared browser and stable IDs |
 | Lab arrangement | `apps/amp-player/src/lab.rs` | Independent add-from-Library combo, arrangements | Replace combo with shared chooser whose only module action is Add/Open in Lab |
 | Lab editor/local files | `apps/amp-player/src/lab_editor.rs` | File opening, waveform/trim/edit/export | Retain editor and direct file import; Library chooser resolves an existing source, not an imported copy |
@@ -75,3 +75,19 @@ podcasts and audiobooks never become deck candidates.
 Open dependencies: Task31 trial backup and activation qualification, additional
 source ID ownership, existing legacy reference consumers and saved preferences.
 No module is retired until its working actions are represented by this map.
+
+## First native slice (in qualification)
+
+`library/shared-browser` extracts the existing Library text matcher and DJ search
+cache into `library_search.rs`. The normal Library, Player source picker and DJ
+source picker now share case-insensitive, whitespace-token search across the same
+metadata columns and file path. Source order and duplicate playlist members remain
+intact. The DJ adapter filters speech/podcast/audiobook rows using the existing
+media-kind classifier; the Player adapter retains them. Explicit snapshot capture
+invalidates search results; no timed background task or filesystem access is added.
+
+This is the first implementation slice, not Task32 completion. Source cards,
+shared selection/columns/actions, Lab, Remote and mobile renderer adoption remain.
+The existing Player source picker already embeds DJ Browser state; it is not a
+separate source registry. Preserve its working queue/replace/play controls when
+consolidating renderers.
