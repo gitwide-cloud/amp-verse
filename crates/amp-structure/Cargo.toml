@@ -6,11 +6,18 @@ license.workspace = true
 publish = false
 
 # Metadata and integrity only. Neural inference stays in the optional worker.
+[features]
+installation = ["dep:zip", "dep:tempfile", "dep:fs2"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 same-file = "=1.0.6"
+
+zip = { version = "4", default-features = false, features = ["deflate"], optional = true }
+tempfile = { version = "3", optional = true }
+fs2 = { version = "0.4", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -50,17 +50,23 @@ fn regular(path: &Path) -> Result<fs::Metadata> {
     }
     Ok(metadata)
 }
-fn original_path(path: &Path) -> Result<()> {
+pub(crate) fn original_path(path: &Path) -> Result<()> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
         std::env::current_dir()?.join(path)
     };
+    if !absolute.is_absolute() {
+        return Err("Pack path could not be resolved absolutely".into());
+    }
     let mut cursor = PathBuf::new();
     for component in absolute.components() {
         match component {
             Component::ParentDir => return Err("Pack parent traversal is not allowed".into()),
             Component::CurDir => (),
+            // A verbatim drive prefix is not itself a filesystem path. Check it
+            // together with RootDir, then check every actual ancestor as before.
+            Component::Prefix(_) => cursor.push(component),
             _ => {
                 cursor.push(component);
                 regular(&cursor)?;
@@ -117,7 +123,7 @@ fn asset_path(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
     }
     Ok(absolute.canonicalize()?)
 }
-fn asset(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
+pub(crate) fn asset(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
     let path = asset_path(root, entry, maximum)?;
     let (bytes, actual) = fingerprint(&path, entry.bytes)?;
     if bytes != entry.bytes || actual != entry.sha256 {
@@ -126,13 +132,23 @@ fn asset(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn inventory(
+#[derive(Clone, Copy)]
+pub(crate) struct InventoryLimits {
+    pub files: usize,
+    pub entries: usize,
+}
+const WORKER_LIMITS: InventoryLimits = InventoryLimits {
+    files: 32,
+    entries: 128,
+};
+pub(crate) fn inventory(
     root: &Path,
     folder: &Path,
     expected: &HashSet<String>,
     depth: usize,
     visited: &mut usize,
     identities: &mut HashSet<same_file::Handle>,
+    limits: InventoryLimits,
 ) -> Result<usize> {
     if depth > 8 {
         return Err("Pack directory nesting exceeds its bound".into());
@@ -141,7 +157,7 @@ fn inventory(
     for item in fs::read_dir(folder)? {
         let path = item?.path();
         *visited += 1;
-        if *visited > 128 {
+        if *visited > limits.entries {
             return Err("Pack directory entry count exceeds its bound".into());
         }
         let metadata = regular(&path)?;
@@ -156,7 +172,15 @@ fn inventory(
             if !expected.iter().any(|name| name.starts_with(&prefix)) {
                 return Err("Unexpected pack directory".into());
             }
-            count += inventory(root, &path, expected, depth + 1, visited, identities)?;
+            count += inventory(
+                root,
+                &path,
+                expected,
+                depth + 1,
+                visited,
+                identities,
+                limits,
+            )?;
         } else if metadata.is_file() {
             if !identities.insert(same_file::Handle::from_path(&path)?) {
                 return Err("Pack physical file aliases are not allowed".into());
@@ -174,7 +198,7 @@ fn inventory(
         } else {
             return Err("Pack contains a nonregular member".into());
         }
-        if count > 32 {
+        if count > limits.files {
             return Err("Pack member count exceeds its bound".into());
         }
     }
@@ -222,7 +246,16 @@ fn open_index(path: &Path, expected: &str) -> Result<Index> {
     if !names.insert(manifest_name) {
         return Err("Manifest overlaps a declared asset".into());
     }
-    if inventory(&root, &root, &names, 0, &mut 0, &mut HashSet::new())? != names.len() {
+    if inventory(
+        &root,
+        &root,
+        &names,
+        0,
+        &mut 0,
+        &mut HashSet::new(),
+        WORKER_LIMITS,
+    )? != names.len()
+    {
         return Err("Pack inventory differs".into());
     }
     let worker = asset(&root, &manifest.worker, 32 * 1024 * 1024)?;
@@ -358,6 +391,15 @@ mod tests {
         assert!(index.read_model().is_err());
         assert!(inspect(&path, &sha).is_err());
     }
+    #[cfg(windows)]
+    #[test]
+    fn canonical_verbatim_paths_preserve_validation() {
+        let (root, path, sha) = fixture();
+        let path = path.canonicalize().unwrap();
+        assert!(inspect(&path, &sha).is_ok());
+        fs::write(root.path().join("model.onnx"), b"changed bytes").unwrap();
+        assert!(inspect(&path, &sha).is_err());
+    }
     #[test]
     fn inspection_requires_the_manifest_pin_and_exact_inventory() {
         let (root, path, sha) = fixture();
@@ -421,7 +463,8 @@ mod tests {
                 &expected,
                 0,
                 &mut 0,
-                &mut HashSet::new()
+                &mut HashSet::new(),
+                WORKER_LIMITS
             )
             .is_err()
         );
