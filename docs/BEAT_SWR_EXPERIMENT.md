@@ -68,3 +68,9 @@ the receipt; an injected-error regression failed, then passed after the finally
 writer was added. Six recipe/failure-receipt and nine binary-process tests pass
 locally. The retained Windows decoder accepts the recipe on generated input,
 but that probe does not qualify HQ equivalence or model inference.
+
+Regular HQ qualification after rebase onto Library mainb405f499 passed native
+run47973352960:41 checker,38 worker,6 host tests (1 fixture ignored), strict
+Clippy and15 Python checks. All five actual worker/host cases matched events
+at0ms and preserved preparation/audio. Receipt:
+`benchmarks/beat-swr-reference-baseline.json`. This does not qualify SWR.

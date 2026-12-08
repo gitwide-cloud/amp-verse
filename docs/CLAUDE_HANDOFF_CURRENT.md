@@ -224,9 +224,12 @@ Next RC delivery queue: Downloader0.1.4, merged source
 import and embedded Save provider guide. Candidate:
 `Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin`,
 12134472bytes, SHA256bc5a7c0473a05f5b299c712541bdaf8324ab3e11b9c821d6dd60f6ec62068299.
-Source/ZIP identity checked; originating seven Rust tests/five package checks
-are recorded in that build directory. Publisher qualification/catalog/release
-are pending; do not claim0.1.4 published. Sole RC publisher remains Engine Codex.
+Source/ZIP identity checked; originating seven Rust tests passed. Publisher
+reran all five package checks successfully with the normal local temporary
+install path (log: `Build/downloader-014-publisher-check/local-temp-package-checks.log`).
+The same verifier exceeded60s with its installation fixture on NAS; retained
+in `package-checks.log`, not counted as passed. No descendant processes remained.
+Catalog/release remain pending; do not claim0.1.4 published. Sole RC publisher remains Engine Codex.
 
 Location-only registered rescan is in `library/registered-rescan` / `Worktrees/library-registered-rescan`:390core tests passed, strictClippy passed. Content reconciliation precedes metadata lookup and verifies all canonical records including offline IDs. Unknown new files explicitly require enrollment; no incomplete default preparation is published. Task31 remains incomplete. Activation PR90 head225f89d has387core+Clippy PASS; Android CI passed, Windows/Linux/engine integration in progress. No release or household data/installation changes.
 
@@ -241,6 +244,9 @@ claim or a passed acceptance. Evidence: run47969443452/job147151490362 and
 `Build/beat-this-export/headless-toolchain-47969443452.log`. Library owner should
 qualify simultaneous first initialization; engine lane has not edited Part B or
 weakened the smoke. PR95 changes only the two compiler pins.
+The same failure remains on mainb405f499: run47971744327/job147159256652,
+`Build/beat-this-export/library-headless-b405.log`. Core/server unit tests passed
+first; the shared-startup scenario and container images still did not pass.
 
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
