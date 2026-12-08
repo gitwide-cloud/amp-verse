@@ -30,16 +30,29 @@ error at44.1/48kHz. PR85 reproduced a reviewed120→128BPM overwrite, then passe
 356 core tests (5 ignored) and strict Clippy; automatic results now use the
 existing proposal path when only grid_reviewed:true protects the song.
 
-Engine work continues on `feature/beat-worker-local-pack` in the historical
-`V:/AMPVerse/Worktrees/beat-this-whole-frontend` worktree. The isolated local-pack
-worker has34 passing Windows unit tests and strict Clippy; real-model process
-qualification is pending. Fresh review added a60-second/three-chunk independent
-oracle, physical alias/root-link checks and controlled-error validation. It
-writes no library data and is not installed. Next: qualify the actual worker,
-then integrate explicit host selection and protected proposals. Research/evidence:
-`Build/beat-this-export/WORKER_INTEGRATION_NEXT.md`, `MODEL_PACK_RIGHTS.md` and
-`runtime-audit/`. Published Beat This weights are explicitly MIT; exact CPU
-runtime archives/notices were audited. Preserve actual source/notice obligations.
+**Engine progress after RC38:** PR87 merged as
+`5fb645f856dccf7261adcf41f53c7005c2e7c6cc`. The explicit local-pack beat worker
+passed34 Windows /35 Linux unit tests, both strict Clippy checks and6 harness
+tests. Real-process run47949009127 matched all three independent generated
+inputs at0ms event error, including3001frames/three chunks (236beats/65downbeats).
+Peak RSS was322/319/1135MiB;13 malformed invocations returned controlled errors.
+Receipt: `benchmarks/beat-this-worker-process.json`. The first oracle attempt
+failed before worker execution on tuple indexing; fixed with regression coverage.
+This is numerical fixture parity, not annotated musical accuracy or an installed
+analyzer. RC38 assets remain unchanged; this work is for later integration.
+
+Current branch `feature/analysis-proposal-only` lives at
+`V:/AMPVerse/Worktrees/beat-proposal-publication`. It adds an explicit proposal-only
+mode to the existing guarded preparation transaction, including unreviewed songs.
+Initial tests reproduced promotion/missing-source/stale-revision gaps; four focused
+checks pass after the fix. Full core checks, registered-routing acceptance and
+fresh review are in progress. No production queue calls this API yet. Next:
+validate the host's typed worker response and integrate explicit process selection,
+cancellation and proposal publication; then installable model packs and variable
+grid approval/consumers. Windows model execution, production compressed-source
+integration and annotated real-song accuracy remain open. No owner-media changes
+or household installation were performed. Rights/runtime audit evidence remains
+in `Build/beat-this-export/MODEL_PACK_RIGHTS.md` and `runtime-audit/`.
 
 Engine Codex owns publication; **RC39 is next**. Library Codex owns PartB and
 merges ready PRs only. Task0 still waits for Task32. Keep working after progress

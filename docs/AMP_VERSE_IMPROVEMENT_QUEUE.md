@@ -11,8 +11,10 @@ completion of the remaining queue. No music reorganization/reanalysis was run.
 **Continue:** Task6 explicit local-pack worker, protected host proposals and
 variable-grid integration, then remaining engine work. PR84 source-rate proof
 and PR85 reviewed-grid publication guard are merged after the RC38 cut and are
-reserved for the next test build. The worker's initial local34 tests/Clippy
-passed; actual model-process qualification and the installable pack remain open.
+reserved for the next test build. PR87's isolated worker is merged:34 Windows /
+35 Linux tests, strict Clippy,6 harness checks and actual model-process run
+47949009127 passed, with0ms event timing error on all generated cases.
+Proposal-only publication integration is in progress; no neural pack is installed.
 Real-music loudness listening and annotated accuracy remain unmeasured. RC39 is
 next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37
 status paragraphs below are baseline history.

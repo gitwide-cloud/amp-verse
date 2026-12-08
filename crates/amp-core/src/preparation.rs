@@ -199,7 +199,7 @@ pub fn load_with_revision(path: &Path) -> Result<(Preparation, Option<Vec<u8>>),
     }
 }
 pub fn save(root: &Path, relative: &Path, p: &Preparation) -> Result<(), String> {
-    save_record(root, relative, p, None, None, false)
+    save_record(root, relative, p, None, None, Publication::Normal)
 }
 pub fn save_if_unchanged(
     root: &Path,
@@ -207,7 +207,7 @@ pub fn save_if_unchanged(
     p: &Preparation,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), None, false)
+    save_record(root, relative, p, Some(expected), None, Publication::Normal)
 }
 /// Grid phase, tempo and anchors are one correction. Check them together under
 /// the publication lock; unrelated cue/tag edits still use the normal merge.
@@ -217,7 +217,7 @@ pub fn save_grid_if_unchanged(
     p: &Preparation,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), None, true)
+    save_record(root, relative, p, Some(expected), None, Publication::Grid)
 }
 pub fn publish_claimed(
     root: &Path,
@@ -226,7 +226,47 @@ pub fn publish_claimed(
     expected: Option<&[u8]>,
     lease: &crate::coordination::Lease,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), Some(lease), false)
+    save_record(
+        root,
+        relative,
+        p,
+        Some(expected),
+        Some(lease),
+        Publication::Normal,
+    )
+}
+/// Publish an optional analyzer result as a proposal, including on unreviewed songs.
+/// The active preparation must remain unchanged until a separate review action.
+pub fn publish_proposal_claimed(
+    root: &Path,
+    relative: &Path,
+    p: &Preparation,
+    expected: Option<&[u8]>,
+    lease: &crate::coordination::Lease,
+) -> Result<(), String> {
+    if p.source_sha256.is_none() {
+        return Err("An optional analysis proposal requires a source fingerprint".into());
+    }
+    if lease.primary_analysis() {
+        return Err("Optional proposals require a distinct analysis job identity".into());
+    }
+    save_record(
+        root,
+        relative,
+        p,
+        Some(expected),
+        Some(lease),
+        Publication::Proposal,
+    )
+}
+#[cfg(test)]
+#[path = "preparation/proposal_tests.rs"]
+mod proposal_tests;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Publication {
+    Normal,
+    Grid,
+    Proposal,
 }
 fn save_record(
     root: &Path,
@@ -234,11 +274,11 @@ fn save_record(
     p: &Preparation,
     expected: Option<Option<&[u8]>>,
     lease: Option<&crate::coordination::Lease>,
-    grid_guard: bool,
+    publication: Publication,
 ) -> Result<(), String> {
     let (owner, path) = crate::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
     if owner != root.canonicalize().map_err(|e| e.to_string())? {
-        return save_record(&owner, &path, p, expected, lease, grid_guard);
+        return save_record(&owner, &path, p, expected, lease, publication);
     }
     crate::storage::enroll(root)?;
     let _migration = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
@@ -279,6 +319,11 @@ fn save_record(
         lease.verify_record_locked(&target, &library)?;
     }
     let (current, current_bytes) = load_with_revision(&audio)?;
+    if publication == Publication::Proposal && current_bytes.as_deref() != expected.flatten() {
+        return Err(
+            "Preparation changed while optional analysis ran; reload before proposing".into(),
+        );
+    }
     let current_json = serde_json::to_value(&current).map_err(|e| e.to_string())?;
     let mut proposed = serde_json::to_value(p).map_err(|e| e.to_string())?;
     if expected.is_none()
@@ -332,15 +377,16 @@ fn save_record(
         .iter()
         .any(|key| !automatic_fields.contains(&key.as_str()) && proposed.get(key) != base.get(key));
     if let Some(lease) = lease
-        && (current.manual_override
-            || !current.manual_cues.is_empty()
-            || current.analysis.as_ref().is_some_and(|a| a.reviewed)
-            || current
-                .extensions
-                .get("grid_reviewed")
-                .and_then(|v| v.as_bool())
-                == Some(true))
-        && changes_protected
+        && (publication == Publication::Proposal
+            || ((current.manual_override
+                || !current.manual_cues.is_empty()
+                || current.analysis.as_ref().is_some_and(|a| a.reviewed)
+                || current
+                    .extensions
+                    .get("grid_reviewed")
+                    .and_then(|v| v.as_bool())
+                    == Some(true))
+                && changes_protected))
     {
         let original = proposed.clone();
         let mut candidate = current_json.clone();
@@ -392,7 +438,8 @@ fn save_record(
                 "_amp_sync" | "analysis_recommendation" | "analysis_proposals"
             )
         }) {
-            if original.get(*key) != base.get(*key)
+            if publication != Publication::Proposal
+                && original.get(*key) != base.get(*key)
                 && (current_json.get(*key) == base.get(*key)
                     || current_json.get(*key) == original.get(*key))
                 && let Some(value) = original.get(*key)
@@ -423,7 +470,7 @@ fn save_record(
         }
         base = current_json.clone();
     }
-    if grid_guard
+    if publication == Publication::Grid
         && [
             "bpm",
             "beat_offset",
@@ -458,17 +505,24 @@ fn save_record(
             .as_nanos()
     ));
     let temp = std::path::PathBuf::from(temp);
+    let verify_before_commit = || {
+        if let Some(lease) = lease {
+            lease.verify_record_locked(&target, &library)?;
+        }
+        if publication == Publication::Proposal
+            && p.source_sha256
+                .as_ref()
+                .is_none_or(|expected| fingerprint(&audio).as_ref() != Ok(expected))
+        {
+            return Err("Audio changed before optional proposal publication".into());
+        }
+        Ok(())
+    };
     let result = (|| {
         if crate::catalog_db::write_guarded(
             &target,
             &serde_json::to_vec(&checked).map_err(|e| e.to_string())?,
-            || {
-                if let Some(lease) = lease {
-                    lease.verify_record_locked(&target, &library)
-                } else {
-                    Ok(())
-                }
-            },
+            verify_before_commit,
         )? {
             if let Some(lease) = lease {
                 lease.finish_locked()?;
@@ -483,9 +537,7 @@ fn save_record(
         f.write_all(&serde_json::to_vec_pretty(&checked).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
-        if let Some(lease) = lease {
-            lease.verify_record_locked(&target, &library)?;
-        }
+        verify_before_commit()?;
         fs::rename(&temp, &target).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         fs::File::open(target.parent().unwrap())
