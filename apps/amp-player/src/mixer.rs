@@ -3725,6 +3725,7 @@ mod tests {
         }
     }
     include!("../../../tests/sag65/audio_helpers.rs");
+    include!("mixer/real_music_tests.rs");
     #[test]
     #[ignore = "requires generated SAG65 fixtures and ffmpeg true-peak meter"]
     fn f10_actual_mixer_hot_crossfade_true_peak() {
