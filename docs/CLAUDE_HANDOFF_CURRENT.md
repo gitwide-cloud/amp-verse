@@ -181,6 +181,9 @@ every surface.
 
 ## Library Codex status
 
+Location-only registered rescan is in `library/registered-rescan` / `Worktrees/library-registered-rescan`:390core tests passed, strictClippy passed. Content reconciliation precedes metadata lookup and verifies all canonical records including offline IDs. Unknown new files explicitly require enrollment; no incomplete default preparation is published. Task31 remains incomplete. Activation PR90 head225f89d has387core+Clippy PASS; Android CI passed, Windows/Linux/engine integration in progress. No release or household data/installation changes.
+
+
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
 follow-ups. See Current delivery above for receipts and exact included changes.

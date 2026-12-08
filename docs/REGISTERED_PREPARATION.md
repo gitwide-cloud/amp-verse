@@ -279,3 +279,10 @@ resolution; full application playlist/smart/log/Companion/offline consumers,
 path reuse, casing, multi-source ownership and tag-only identity remain open.
 Review identified that offline retained IDs must also have canonical records
 validated; the draft now validates all retained records and the real-directory authority before publication. Qualification pending.
+
+Location-refresh qualification:390 core tests passed (5existing ignored), including
+twenty normal-scan moves with cues/retained references, unknown new audio,
+missing online preparation and missing offline preparation. Strict all-target Clippy passed. Earlier preliminary compilation was canceled deliberately to incorporate
+the offline-record review fix; it is not a failed-test receipt. Independent
+scoped spec and standards reviews are clear. This does not qualify actual
+playlist/smart/log consumers or new-file enrollment.
