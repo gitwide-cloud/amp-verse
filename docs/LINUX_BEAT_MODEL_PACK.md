@@ -42,5 +42,14 @@ acceptance, speaker output or listening quality. Ubuntu 24.04 x86_64 is the inte
 qualification runner; other Linux environments are not claimed qualified.
 
 Local Windows preflight checks: five source-build tests passed, one Unix-alias
-test skipped; five caller-preservation/archive checks passed. Actual Linux source
+test skipped; six caller-preservation/archive checks and two explicit-native-choice checks passed. Actual Linux source
 build, model execution, archive and production caller checks are still pending.
+
+
+The first source review caught two wiring errors before qualification: oracle
+identity still rediscovered a system library, and the nine-case host command did
+not select native HQ. Both now carry the explicit source-built library and ABI
+through every stage; the independent Python wheel remains unchanged. The caller
+also distinguishes original MP3 identity from decoded worker-input identity,
+matching the production protocol. Failed or unknown preparation-write status is
+not reported as a successful no-write result. Runtime checks remain pending.

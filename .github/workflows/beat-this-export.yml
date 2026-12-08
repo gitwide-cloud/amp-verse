@@ -21,6 +21,7 @@ on:
     paths:
       - 'tools/experiment_beat_this_export.py'
       - 'tools/beat_this_resample_oracles.py'
+      - 'tools/test_beat_this_resample_oracles.py'
       - 'tools/beat_this_swr_experiment.py'
       - 'tools/test_beat_this_swr_experiment.py'
       - 'tools/beat_this_native_probe.py'
@@ -96,6 +97,7 @@ jobs:
       - name: Build the pinned native resampler from complete source and run its tests
         run: |
           curl --fail --location --max-time 120 --output test-output/beat-this/soxr-source.zip https://codeload.github.com/chirlu/soxr/zip/945b592b70470e29f917f4de89b4281fbbd540c0
+          python -m unittest discover -s tools -p test_beat_this_resample_oracles.py
           python -m unittest discover -s tools -p test_build_linux_structure_soxr.py
           python -m unittest discover -s tools -p test_verify_structure_package_caller.py
           python tools/build_linux_structure_soxr.py --archive test-output/beat-this/soxr-source.zip --output test-output/beat-this/native-source --probe-source tools/beat_this_ort_check/soxr_abi_probe.c
@@ -117,7 +119,7 @@ jobs:
       - name: Verify Rust ORT reads and runs the same exported model
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
-          resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['system_path'])")
+          resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['native_path'])")
           cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg "$resampler" > test-output/beat-this/rust-report.json
       - name: Check the isolated local-pack beat worker
         run: |
@@ -154,7 +156,9 @@ jobs:
               str(manifest),hashlib.sha256(manifest.read_bytes()).hexdigest(),
               str(root/'parity/decoded-host-fixtures.json'),str(root/'host-integration'),
               '/usr/bin/ffmpeg',hashlib.sha256(pathlib.Path('/usr/bin/ffmpeg').read_bytes()).hexdigest(),
-              '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest()
+              '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest(),
+              '--native-hq',str(pathlib.Path(json.load(open(root/'soxr-abi.json'))['native_library_path'])),
+              json.load(open(root/'soxr-abi.json'))['native_library_sha256'],str(root/'soxr-abi.json')
           ],check=True,timeout=150)
           PY
       - name: Qualify an explicit Linux model archive with the production caller

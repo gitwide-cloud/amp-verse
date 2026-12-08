@@ -16,6 +16,16 @@ class CallerProofTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
+    def test_original_mp3_and_decoded_worker_identities_remain_distinct(self):
+        value = {"grid": {"source_sha256": "b" * 64}, "preprocessing": {
+            "original_source_sha256": "a" * 64, "worker_input_sha256": "b" * 64}}
+        module.proposal_identity(value, "a" * 64)
+        with self.assertRaisesRegex(ValueError, "identities differ"):
+            module.proposal_identity(value, "c" * 64)
+        value["grid"]["source_sha256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "identities differ"):
+            module.proposal_identity(value, "a" * 64)
+
     def archive(self, entries):
         path = self.root / "candidate.ampmodel"
         with zipfile.ZipFile(path, "x") as zipped:

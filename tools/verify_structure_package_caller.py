@@ -37,6 +37,16 @@ def source_identity(expected):
     return subprocess.check_output(git + ["rev-parse", "HEAD^{tree}"], text=True).strip()
 
 
+def proposal_identity(value, original_sha256):
+    preprocessing = value["preprocessing"]
+    decoded = preprocessing["worker_input_sha256"]
+    if (preprocessing["original_source_sha256"] != original_sha256
+            or not isinstance(decoded, str) or len(decoded) != 64
+            or any(c not in "0123456789abcdef" for c in decoded)
+            or value["grid"]["source_sha256"] != decoded):
+        raise ValueError("Caller original/decoded audio identities differ")
+
+
 def extract(archive, target):
     if archive.stat().st_size > 256 * 1024 * 1024:
         raise ValueError("Model archive exceeds bound")
@@ -110,8 +120,7 @@ def verify(archive, host, fixtures, ffmpeg, ffprobe, output, source_commit):
                     receipt["preparation_written"] = True
                 if value["status"] != "passed" or value["preparation_written"] is not False:
                     raise ValueError("Caller did not return a proposal-only result")
-                if value["grid"]["source_sha256"] != before:
-                    raise ValueError("Caller proposal belongs to another audio identity")
+                proposal_identity(value, before)
                 errors = []
                 for key in ("beats", "downbeats"):
                     actual, expected = value["grid"][key], case[key]
