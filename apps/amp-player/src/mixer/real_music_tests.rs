@@ -233,7 +233,7 @@ fn real_music_ten_handoffs_measure_master_loudness() {
         .iter()
         .all(|w| (w["lufs"].as_f64().unwrap() + 14.).abs() <= 1.);
     let peak_pass = whole.1 <= -1.;
-    let report = serde_json::json!({"schema":1,"scope":"Actual desktop Source gains/master limiter; four private EDM copies, deterministic handoffs; not AutoMix selection, server/Android, listening or broad-genre acceptance","analysis_source":manifest["analysis_source"],"target_lufs":-14,"master_gain":1,"transitions":handoffs,"windows":windows,"whole_true_peak_dbtp":whole.1,"underruns":underruns,"inputs_and_preparations_unchanged":unchanged,"loudness_within_one_lu":loudness_pass,"peak_pass":peak_pass,"physical_audio":false,"owner_library_written":false});
+    let report = serde_json::json!({"schema":1,"scope":"Actual desktop Source gains/master limiter; private copies, deterministic handoffs; not AutoMix selection, server/Android, listening or broad-genre acceptance","fixture_count":songs.len(),"initial_fixture":songs[0]["id"],"decoder_sha256":manifest["decoder_sha256"],"analysis_source":manifest["analysis_source"],"target_lufs":-14,"master_gain":1,"transitions":handoffs,"windows":windows,"whole_true_peak_dbtp":whole.1,"underruns":underruns,"inputs_and_preparations_unchanged":unchanged,"loudness_within_one_lu":loudness_pass,"peak_pass":peak_pass,"physical_audio":false,"owner_library_written":false});
     fs::write(
         output.join("report.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

@@ -27,8 +27,9 @@ These are gated integrated measurements per window, not a continuous short-term
 loudness trace. Audio and preparation hashes must remain unchanged.
 
 A fresh `render-r1` directory holds raw F32 master output and `report.json`.
-Existing output is never overwritten. A failure retains the report before the
-assertion; do not loosen thresholds to hide it. Private files/paths stay out of Git.
+Existing output is never overwritten. Final acceptance failures retain the report before the assertion; setup, render
+or meter failures retain the test log but may occur before a report exists.
+Do not loosen thresholds to hide a failure. Private files/paths stay out of Git.
 
 This checks neither Auto Mix selection/scheduling nor server/Android/stream
 paths, asynchronous on-load probing, physical output or subjective sound.
