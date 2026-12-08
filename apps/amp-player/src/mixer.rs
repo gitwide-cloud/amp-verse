@@ -6224,10 +6224,7 @@ mod prepared_playback_tests {
                             } else {
                                 1.
                             };
-                            stereo_frame(*frame, true, levels, false)[0]
-                                * 0.1
-                                * weight
-                                * 0.5
+                            stereo_frame(*frame, true, levels, false)[0] * 0.1 * weight * 0.5
                         })
                         .sum::<f32>();
                     f64::from(sum).powi(2)
