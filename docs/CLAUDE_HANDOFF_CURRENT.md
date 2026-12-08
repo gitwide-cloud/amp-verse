@@ -46,8 +46,9 @@ PR88 proposal-only publication merged as
 preparation transaction, preserving all active values even on unreviewed songs.
 Initial promotion/missing-source/stale-snapshot failures were reproduced;363 core
 tests (5ignored), all-target Clippy and fresh Spec/Standards review passed locally.
-Registered routing/missing-record acceptance passed. Linux workspace47951359593
-and engine47951359765 are still pending; do not report them passed. The source-only
+Registered routing/missing-record acceptance passed. Final PR88 engine CI
+47951672057 and Android47951671997 passed. Earlier engine47951359765 was superseded/
+cancelled, not passed; desktop47951672078 remains pending. The source-only
 merge adds no production queue caller or model activation.
 
 Current branch `feature/beat-host-protocol` in
@@ -55,8 +56,10 @@ Current branch `feature/beat-host-protocol` in
 against pending job, source/pack/revision/model/runtime identities, PCM geometry,
 CPU/telemetry/unreviewed settings, finite ordered events and resource receipts.
 Three generated replies captured from the real worker run validate. All368 core
-tests (5ignored) and strict all-target Clippy passed on Windows; fresh Spec and
-Standards reviews found no issues. Receipt: benchmarks/beat-worker-host-protocol.json.
+tests (5ignored) and strict Clippy passed before rebase; after Library PR82 merged
+as1358065, this branch was immediately rebased with identical task commits.
+All376 combined core tests (5ignored) and strict Clippy then passed on Windows.
+Fresh Spec and Standards reviews found no issues. Receipt: benchmarks/beat-worker-host-protocol.json.
 This contains no inference/process launcher/writer and has no production caller.
 Next: connect explicit process selection/cancellation and original-source identity
 to guarded proposals, then model installation, variable-grid approval/consumers and

@@ -26,4 +26,7 @@ out-of-duration events, unknown fields and size bounds. All368 core tests passed
 (5ignored), including five new protocol tests, and strict all-target core Clippy
 passed on Windows. Fresh Spec and Standards reviews found no issues. First Clippy
 run rejected a redundant unit expression; it was removed before the passing run.
-Receipt: benchmarks/beat-worker-host-protocol.json. No production caller, default model selection, UI activation or installer is added.
+Rebased immediately onto PR82 registered-catalog initialization, with the three
+task commits unchanged by range-diff; all376 combined core tests (5ignored) and
+strict Clippy then passed. Receipt: benchmarks/beat-worker-host-protocol.json.
+No production caller, default model selection, UI activation or installer is added.
