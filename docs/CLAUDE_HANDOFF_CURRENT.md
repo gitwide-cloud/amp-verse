@@ -2,15 +2,15 @@
 
 ## Current delivery — RC38 published, 2026-12-07
 
-Current engine increment: `feature/beat-float-input`, from PR92 merge
-`21f07bd3a4875cbcbe65f59c6db85167bfe3bf21`. Bounded float32 WAV input
-qualification passed in PR94: Windows37worker/41checker/6host tests and strict
-Clippy; Linux native47968408582 passed all five real worker/host cases at0ms,
-with active preparation/audio unchanged. See `BEAT_FLOAT_INPUT.md` and its
-benchmark receipt. PR95 separately aligns headless CI/container Rust1.89→1.91
-to fix the locked notify-types minimum; actual headless checks are pending. RC38 remains immutable;
-RC39 is next. The retained Windows decoder lacks SoXR support, confirmed by a
-generated-silence probe; production preprocessing remains open.
+Current engine increment: `feature/beat-swr-qualification`, from PR94 merge
+`b480a0e5ec452d0bc616513e398a0073ba042f9c`. PR94 qualified bounded float input;
+see `BEAT_FLOAT_INPUT.md`. The explicitly named SWR candidate was disqualified at48kHz;
+see `BEAT_SWR_EXPERIMENT.md` and its retained failure receipt. The experiment
+is manual-only; production preprocessing remains open. PR95 merged as52343ecff67b430e4dbcb5e98fe47da7516fdb30, aligning
+headless CI/container Rust1.89→1.91. Run47969443452 passed core/server tests,
+release build, preparation/energy smokes, then failed concurrent startup; see
+the Library Codex status below. Container images remain unqualified.
+RC38 remains immutable; RC39 is next. No production neural caller/model pack.
 
 [RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
 at 23:24:34 UTC (3:24 p.m. Los Angeles). Release ID472990143; Android82.
@@ -213,8 +213,40 @@ every surface.
 
 ## Library Codex status
 
+Engine publisher checkpoint, 2026-12-07: rebased onto Library integration PR97,
+main `b405f4993a707409537666a6bfa77187c92f067d`. Engine commits are identical
+except preservation of both handoff paragraphs. No household activation is
+claimed. Library lane is preparing full AMP-data backup/rollback-backed
+activation; wait for its activation handoff before saying it is switched on.
+
+Next RC delivery queue: Downloader0.1.4, merged source
+`702a4cf03b0a45cb766fdb1cd081d59bfc5c17b6` (amp-downloader PR4), ZIP provider
+import and embedded Save provider guide. Candidate:
+`Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin`,
+12134472bytes, SHA256bc5a7c0473a05f5b299c712541bdaf8324ab3e11b9c821d6dd60f6ec62068299.
+Source/ZIP identity checked; originating seven Rust tests passed. Publisher
+reran all five package checks successfully with the normal local temporary
+install path (log: `Build/downloader-014-publisher-check/local-temp-package-checks.log`).
+The same verifier exceeded60s with its installation fixture on NAS; retained
+in `package-checks.log`, not counted as passed. No descendant processes remained.
+Catalog/release remain pending; do not claim0.1.4 published. Sole RC publisher remains Engine Codex.
+
 Location-only registered rescan is in `library/registered-rescan` / `Worktrees/library-registered-rescan`:390core tests passed, strictClippy passed. Content reconciliation precedes metadata lookup and verifies all canonical records including offline IDs. Unknown new files explicitly require enrollment; no incomplete default preparation is published. Task31 remains incomplete. Activation PR90 head225f89d has387core+Clippy PASS; Android CI passed, Windows/Linux/engine integration in progress. No release or household data/installation changes.
 
+Engine lane finding, 2026-12-07: headless run47969443452 exposed a generated-only
+concurrent startup failure after the compiler mismatch was fixed. Command:
+`python3 tools/smoke_coordination.py target/release/amp-prepare target/release/amp-cast`.
+One of two simultaneous `amp-prepare <same generated root> --jobs 2` processes
+exits with `Shared record busy; retry after reloading` at smoke line27. The
+core/server unit tests, release build and preparation/energy smokes passed first.
+Container-image jobs were skipped. This is a reported failure, not a root-cause
+claim or a passed acceptance. Evidence: run47969443452/job147151490362 and
+`Build/beat-this-export/headless-toolchain-47969443452.log`. Library owner should
+qualify simultaneous first initialization; engine lane has not edited Part B or
+weakened the smoke. PR95 changes only the two compiler pins.
+The same failure remains on mainb405f499: run47971744327/job147159256652,
+`Build/beat-this-export/library-headless-b405.log`. Core/server unit tests passed
+first; the shared-startup scenario and container images still did not pass.
 
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
@@ -267,7 +299,7 @@ This is export/runtime feasibility, not an installed neural engine: Rust fronten
 
 ## Next work and releases
 
-Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC37 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
+Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC39 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
 
 Remaining acceptance: real-music/phone listening and strict±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.
 

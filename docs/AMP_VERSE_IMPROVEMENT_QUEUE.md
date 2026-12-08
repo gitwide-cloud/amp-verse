@@ -9,18 +9,24 @@ Android, UI, isolated installer and public catalog checks passed. This is not
 completion of the remaining queue. No music reorganization/reanalysis was run.
 
 **Continue:** Task6 production integration and variable-grid review/consumers.
-PR87 worker, PR88 proposal-only publication and PR89 typed validation are merged.
-PR92 joins them through the real model in generated private libraries: native
-47963223721 passed,0ms event differences, one proposal each, active preparation/
-audio unchanged. Core378pass/5ignored, host6pass/1ignored and strict Clippy pass.
-Parent-exit cleanup and late-commit cancellation have actual failing-then-passing
-regressions. PR93 fixes a module-order formatting miss on main. Current broader
-PR92 failures stopped at that formatting check; corrected reruns remain open.
-No production model queue/UI, installable neural pack, Windows model acceptance
-or real-song accuracy claim. Compressed-input/decoder research continues. PR84/85
-and Library PR82 are main-only after RC38's frozen source cut; RC39 is next.
-PartB belongs to Library Codex; Task0 waits for Task32. Earlier RC35–37 paragraphs
-below are baseline history. No music reorganization/reanalysis was run.
+PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
+worker-to-proposal integration are merged. Native47963223721 passed all three
+generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed
+the formatting miss; corrected native/Android/engine checks passed. PR94 added
+bounded float input: native47968408582 passed all five PCM16/float worker+host
+cases at0ms with reviewed preparation/audio unchanged; local Windows tests and
+strict Clippy passed. Receipts: `benchmarks/beat-host-integration.json` and
+`benchmarks/beat-float-input.json`. PR95 aligns headless compiler pins with the
+locked dependency minimum; its later concurrent-start smoke exposed `Shared
+record busy`, recorded for Library Codex in the handoff. Container images remain
+unqualified. PR96 records a deliberately different SWR recipe, disqualified at48kHz by
+unequal beat/downbeat counts; the reproducible experiment is manual-only and
+its failure evidence is retained. Production preprocessing remains open. No production
+model queue/UI, installable neural pack, Windows model acceptance or real-song
+accuracy claim. PR84/85 and Library PR82 are main-only after RC38's frozen cut;
+RC39 is next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier
+RC35–37 paragraphs below are baseline history. No music reorganization or
+unsolicited reanalysis was run.
 
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
 available space; no arbitrary maximum display sizes. Reflow or scroll when the

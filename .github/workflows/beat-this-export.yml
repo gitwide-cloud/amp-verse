@@ -1,10 +1,18 @@
 name: Experiment Beat This ONNX export
 on:
   workflow_dispatch:
+    inputs:
+      swr_experiment:
+        description: 'Explicitly retry the disqualified SWR preprocessing experiment'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'tools/experiment_beat_this_export.py'
       - 'tools/beat_this_resample_oracles.py'
+      - 'tools/beat_this_swr_experiment.py'
+      - 'tools/test_beat_this_swr_experiment.py'
       - 'tools/beat_this_native_probe.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
@@ -67,8 +75,12 @@ jobs:
       - name: Check native resampler C header ABI
         run: |
           python tools/beat_this_native_probe.py tools/beat_this_ort_check/soxr_abi_probe.c "$RUNNER_TEMP/soxr-abi" test-output/beat-this/soxr-abi.json
+      - name: Check bounded process and resampling recipe regressions
+        run: |
+          python -m unittest discover -s tools -p test_verify_beat_worker.py
+          python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
       - name: Export and compare reference CPU outputs
-        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json
+        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json ${{ inputs.swr_experiment == true && '--swr-experiment' || '' }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -83,7 +95,6 @@ jobs:
           cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg "$resampler" > test-output/beat-this/rust-report.json
       - name: Check the isolated local-pack beat worker
         run: |
-          python -m unittest discover -s tools -p test_verify_beat_worker.py
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
@@ -117,6 +128,7 @@ jobs:
         with:
           name: beat-this-export-evidence-${{ github.sha }}
           path: |
+            test-output/beat-this/parity/swr-experiment.json
             test-output/beat-this/parity/report.json
             test-output/beat-this/environment.txt
             test-output/beat-this/rust-report.json

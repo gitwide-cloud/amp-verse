@@ -1,0 +1,71 @@
+{
+  "scope": "Regular HQ baseline after isolating the disqualified manual SWR experiment",
+  "source_sha": "b8a07356ab5c2ed46a58e6c9d75f855de2d18534",
+  "library_base_sha": "b405f4993a707409537666a6bfa77187c92f067d",
+  "tested_merge_sha": "4c3d0d5563e1d8acbd7256775f0107cded2953b7",
+  "run": 47973352960,
+  "artifact": 16129721098,
+  "artifact_sha256": "0a4edf51e6df1b6e31440ca48bdf20264578802b671924809397a75bc7878756",
+  "status": "passed",
+  "checker_tests": 41,
+  "worker_tests": 38,
+  "host_tests": 6,
+  "host_fixture_ignored": 1,
+  "python_process_tests": 9,
+  "python_recipe_tests": 6,
+  "strict_clippy": "passed",
+  "host_cases": [
+    {
+      "name": "generated-pcm16-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "audio_unchanged": true,
+      "active_preparation_unchanged": true
+    },
+    {
+      "name": "generated-pcm16-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "audio_unchanged": true,
+      "active_preparation_unchanged": true
+    },
+    {
+      "name": "generated-pcm16-whole",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "audio_unchanged": true,
+      "active_preparation_unchanged": true
+    },
+    {
+      "name": "generated-float32-mono",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "audio_unchanged": true,
+      "active_preparation_unchanged": true
+    },
+    {
+      "name": "generated-float32-stereo",
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "proposal_count": 1,
+      "audio_unchanged": true,
+      "active_preparation_unchanged": true
+    }
+  ],
+  "rejected_swr_receipt": "beat-swr-disqualified.json",
+  "owner_media_touched": false
+}

@@ -148,7 +148,7 @@ def native_decoder_identity():
             "libraries": libraries}
 
 
-def experiment(source, checkpoint, output, resample_abi):
+def experiment(source, checkpoint, output, resample_abi, swr_experiment=False):
     verify_source(source)
     verify_checkpoint(checkpoint)
     if sys.platform != "linux":
@@ -385,6 +385,10 @@ def experiment(source, checkpoint, output, resample_abi):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
+    if swr_experiment:
+        from beat_this_swr_experiment import generate as generate_swr_experiment
+        generate_swr_experiment(output, resample_cases, encoded_cases, reference, session,
+                                frontend, torch, np, soxr, split_piece, aggregate_prediction, post)
     from beat_this_worker_oracles import generate as generate_worker_oracles
     generate_worker_oracles(output, encoded_cases, reference, torch, split_piece,
                             aggregate_prediction, post, fingerprint(model_path), CHECKPOINT_SHA256, frontend, torchaudio, np)
@@ -403,9 +407,9 @@ def experiment(source, checkpoint, output, resample_abi):
             "ffmpeg_cli_version": subprocess.check_output(["/usr/bin/ffmpeg", "-version"], text=True, timeout=10),
             "ffmpeg_cli_buildconf": subprocess.check_output(["/usr/bin/ffmpeg", "-buildconf"], text=True, stderr=subprocess.STDOUT, timeout=10),
             "ffmpeg_cli_sha256": fingerprint(Path("/usr/bin/ffmpeg")),
-            "wav_backend": "torchaudio.ffmpeg", "ffmpeg_libraries": ffmpeg_utils.get_versions(), "wav_decoder": "independent bounded Rust PCM16 RIFF reader", "mp3_decoder": "explicit external FFmpeg, same recorded default codec build",
+            "wav_backend": "torchaudio.ffmpeg", "ffmpeg_libraries": ffmpeg_utils.get_versions(), "wav_decoder": "independent bounded Rust PCM16/IEEE float32 RIFF reader", "mp3_decoder": "explicit external FFmpeg, same recorded default codec build",
             "adversarial_event_oracles": len(event_cases), "whole_piece_chunk_oracles": len(chunk_cases),
-            "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
+            "swr_experiment_requested": swr_experiment, "export_rotary_cache_disabled": True, "reference_rotary_cache_unchanged": True,
             "export_and_comparison_seconds": time.monotonic() - started,
             "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
             "cases": cases,
@@ -419,6 +423,7 @@ def main(argv=None):
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="Must be a new directory")
     parser.add_argument("--resample-abi", type=Path, required=True, help="Native C header ABI probe JSON")
+    parser.add_argument("--swr-experiment", action="store_true", help="Explicitly evaluate the disqualified SWR variant; failure is retained and exits nonzero")
     args = parser.parse_args(argv)
     # Never replace an existing experiment, source checkout or checkpoint.
     args.output.mkdir(parents=True, exist_ok=False)
@@ -426,7 +431,7 @@ def main(argv=None):
         if args.resample_abi.stat().st_size > 16384:
             raise ValueError("Native ABI probe exceeds bounds")
         resample_abi = json.loads(args.resample_abi.read_text(encoding="utf-8"))
-        report = experiment(args.source.resolve(), args.checkpoint.resolve(), args.output, resample_abi)
+        report = experiment(args.source.resolve(), args.checkpoint.resolve(), args.output, resample_abi, args.swr_experiment)
     except Exception as error:
         report = {"status": "failed", "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
                   "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc()}
