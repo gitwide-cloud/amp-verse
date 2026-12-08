@@ -171,7 +171,9 @@ mod tests {
         assert_eq!(
             decoded.mean,
             samples
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|v| (f64::from(v[0]) + f64::from(v[1])) / 2.)
                 .collect::<Vec<_>>()
         );
