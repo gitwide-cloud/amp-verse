@@ -8,7 +8,7 @@ Put on an album while you work. Make a playlist for a road trip. Mix music for a
 
 Ordinary local playback needs no cloud account or music subscription. Your music can stay on your computer, shared storage, or home server.
 
-**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Current published beta: RC36](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36)** · **[All releases](https://github.com/gitwide-cloud/amp-verse/releases)**
+**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Test updates & releases](https://github.com/gitwide-cloud/amp-verse/releases)**
 
 ## Find your way in
 

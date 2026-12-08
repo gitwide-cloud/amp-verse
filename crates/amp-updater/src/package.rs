@@ -269,6 +269,45 @@ mod tests {
         assert!(install(stage.path(), destination.path(), &["../escape".into()]).is_err());
     }
     #[test]
+    fn codec_free_updates_preserve_existing_tools_and_settings() {
+        let stage = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        std::fs::write(stage.path().join("player"), b"new player").unwrap();
+        std::fs::write(destination.path().join("player"), b"old player").unwrap();
+        let kept = [
+            ("ffmpeg.exe", b"externally installed decoder".as_slice()),
+            ("ffprobe.exe", b"externally installed probe".as_slice()),
+            ("ffplay.exe", b"externally installed preview".as_slice()),
+            ("settings.json", b"saved pairing and library".as_slice()),
+        ];
+        for (name, bytes) in kept {
+            std::fs::write(destination.path().join(name), bytes).unwrap();
+        }
+        assert!(
+            install(
+                stage.path(),
+                destination.path(),
+                &["player".into(), "missing".into()]
+            )
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read(destination.path().join("player")).unwrap(),
+            b"old player"
+        );
+        for (name, bytes) in kept {
+            assert_eq!(std::fs::read(destination.path().join(name)).unwrap(), bytes);
+        }
+        install(stage.path(), destination.path(), &["player".into()]).unwrap();
+        assert_eq!(
+            std::fs::read(destination.path().join("player")).unwrap(),
+            b"new player"
+        );
+        for (name, bytes) in kept {
+            assert_eq!(std::fs::read(destination.path().join(name)).unwrap(), bytes);
+        }
+    }
+    #[test]
     fn archive_cannot_escape_or_replace_case_alias() {
         for entries in [vec!["../outside"], vec!["Player", "player"]] {
             let dir = tempfile::tempdir().unwrap();

@@ -1,5 +1,19 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## RC39 candidate — packaging in progress
+
+Release branch `release/rc39` starts at main `8c6ce3a67226168506c6b0255608b6b0ba21ffeb`.
+Versions: desktop/server1.1.0-rc.39, Android83. RC38 stays immutable.
+The codec-free updater preservation/rollback regression and strict updater Clippy
+passed locally; seven update-manifest and one engine-metadata checks passed.
+RC39 will omit the two codec-bearing fresh Windows installer bundles while
+matching codec source provenance is unresolved. Normal portable/core update
+packages retain installed tools/settings; no household install is claimed.
+Downloader0.1.4 is qualified and queued for publication/catalog update with this
+batch. No RC39 assets or Downloader0.1.4 are published yet. Details and remaining
+limits: `RC39_TEST_NOTES.md`. Library activation remains owned by its lane; all
+shared-root clients must be updated before activation. Part B is not taken over.
+
 ## Current delivery — RC38 published, 2026-12-07
 
 Current engine increment: `feature/beat-hq-decoder-bridge`, from PR96 merge
