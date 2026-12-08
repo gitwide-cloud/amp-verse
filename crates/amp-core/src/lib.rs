@@ -152,6 +152,7 @@ fn scan_mode(root: &Path, metadata: bool) -> io::Result<Library> {
 }
 fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
     let root = root.canonicalize()?;
+    song_registry::recover_activation(&root).map_err(io::Error::other)?;
     storage::register(&root);
     let mut tracks = Vec::new();
     // The legacy path-keyed cache cannot be an authority after ID adoption.
@@ -258,6 +259,7 @@ fn scan_selected(
     metadata: bool,
 ) -> io::Result<Library> {
     let root = root.canonicalize()?;
+    song_registry::recover_activation(&root).map_err(io::Error::other)?;
     storage::register(&root);
     let mut tracks = Vec::new();
     for relative in files {

@@ -166,6 +166,9 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
             "The reserved folder {PREFIX} already exists in the main library."
         ));
     }
+    if crate::song_registry::uses_registered_preparation(&root)? {
+        return Err("Additional-source enrollment requires identity ownership migration".into());
+    }
     let mut sources = read(&root)?;
     let device = coordination::device_id()?;
     if let Some(source) = sources.sources.iter_mut().find(|source| {
@@ -240,6 +243,11 @@ pub fn add_files(root: &Path, files: &[PathBuf]) -> Result<Vec<Source>, String> 
             Ok(file)
         })
         .collect::<Result<std::collections::BTreeSet<_>, String>>()?;
+    if files.iter().any(|file| !file.starts_with(&root))
+        && crate::song_registry::uses_registered_preparation(&root)?
+    {
+        return Err("Additional-source enrollment requires identity ownership migration".into());
+    }
     let device = coordination::device_id()?;
     let mut sources = read(&root)?;
     for file in files {

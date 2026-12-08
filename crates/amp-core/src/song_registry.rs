@@ -9,6 +9,8 @@ use std::{
 };
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
+mod activation;
+pub use activation::{ActivationRecovery, recover_activation};
 mod migration_records;
 mod migration_stage;
 pub use migration_stage::{StagedMigration, StagingProgress};
@@ -170,6 +172,23 @@ impl Registry {
             })
             .collect();
         Ok(Index { ids })
+    }
+
+    pub(crate) fn validate_successor(&self, next: &Registry) -> Result<(), String> {
+        next.validate()?;
+        for (id, previous) in &self.songs {
+            let retained = next
+                .songs
+                .get(id)
+                .ok_or("Song registry cannot discard existing identities")?;
+            if previous.sha256 != retained.sha256
+                || !previous.paths.is_subset(&retained.paths)
+                || !previous.aliases.is_subset(&retained.aliases)
+            {
+                return Err("Song registry cannot discard existing content or aliases".into());
+            }
+        }
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -403,19 +422,7 @@ pub fn load(root: &Path) -> Result<Snapshot, String> {
     Ok(snapshot)
 }
 pub fn publish(root: &Path, base: &Snapshot, next: &Registry) -> Result<(), String> {
-    next.validate()?;
-    for (id, previous) in &base.registry.songs {
-        let retained = next
-            .songs
-            .get(id)
-            .ok_or("Song registry cannot discard existing identities")?;
-        if previous.sha256 != retained.sha256
-            || !previous.paths.is_subset(&retained.paths)
-            || !previous.aliases.is_subset(&retained.aliases)
-        {
-            return Err("Song registry cannot discard existing content or aliases".into());
-        }
-    }
+    base.registry.validate_successor(next)?;
     // Establish the library identity before the first durable registry. Once a
     // registry exists, losing that marker must fail rather than enroll a new ID.
     crate::coordination::library_id(root)?;

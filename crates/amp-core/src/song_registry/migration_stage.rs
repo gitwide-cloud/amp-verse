@@ -212,7 +212,7 @@ impl StagedMigration {
     pub fn verify(&self, plan: &PreparationMigration) -> Result<(), String> {
         self.verify_with_progress(plan, || Ok(()))
     }
-    fn verify_with_progress(
+    pub(super) fn verify_with_progress(
         &self,
         plan: &PreparationMigration,
         advanced: impl FnMut() -> Result<(), String>,
