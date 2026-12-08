@@ -75,3 +75,13 @@ RMS expectation still included the removed pad; the new unity test sampled befor
 existing gain/trim ramps settled. The expectations now use unity sine RMS and a
 settled control state; tolerances and production ramps are unchanged. Current
 unit/platform checks remain pending. RC42 is published and unchanged.
+
+
+Final-source follow-up: Linux workspace source01ec2ed confirmed the unity/manual/
+broadcast and updated sine-RMS tests pass. Its app suite had668passes/2failures/
+77ignored: two six-deck reference equations also still multiplied the old fixed
+music pad. Those references now preserve the real crossfader weights while
+removing only the obsolete master pad; tolerances and filter/cancel checks remain
+unchanged. Full final-source checks are pending, not claimed passed. The local
+unit retry stopped at compiler startup again (Windows193), before executing tests;
+its log is retained. A local strict-lint run is separate evidence, not a unit pass.

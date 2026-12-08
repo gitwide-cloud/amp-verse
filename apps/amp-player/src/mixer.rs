@@ -6227,7 +6227,6 @@ mod prepared_playback_tests {
                             stereo_frame(*frame, true, levels, false)[0]
                                 * 0.1
                                 * weight
-                                * std::f32::consts::FRAC_1_SQRT_2
                                 * 0.5
                         })
                         .sum::<f32>();
