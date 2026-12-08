@@ -7,6 +7,8 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
+mod registered_rescan;
+pub(crate) use registered_rescan::refresh as refresh_registered_locations;
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod activation;

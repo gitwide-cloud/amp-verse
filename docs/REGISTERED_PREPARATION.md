@@ -266,3 +266,23 @@ other source locations. Prove twenty external moves, old-path reuse, fresh files
 missing canonical records, duplicate content and cancellation through scan(),
 not only the pure ledger reconciler. Additional-source ownership is the next
 separate dependency; do not silently route its preparation to a physical root.
+
+## Registered location rescan (in progress)
+
+The location-only refresh enumerates audio before metadata lookup, hashes it,
+reconciles registered content, validates canonical records and publishes the
+updated registry under migration/document locks with a revision check. New IDs
+are rejected before publication until registered new-file enrollment is wired.
+This preserves existing IDs for external moves but does not complete Task31.
+The new twenty-move fixture checks normal scan cues and retained Reference
+resolution; full application playlist/smart/log/Companion/offline consumers,
+path reuse, casing, multi-source ownership and tag-only identity remain open.
+Review identified that offline retained IDs must also have canonical records
+validated; the draft now validates all retained records and the real-directory authority before publication. Qualification pending.
+
+Location-refresh qualification:390 core tests passed (5existing ignored), including
+twenty normal-scan moves with cues/retained references, unknown new audio,
+missing online preparation and missing offline preparation. Strict all-target Clippy passed. Earlier preliminary compilation was canceled deliberately to incorporate
+the offline-record review fix; it is not a failed-test receipt. Independent
+scoped spec and standards reviews are clear. This does not qualify actual
+playlist/smart/log consumers or new-file enrollment.

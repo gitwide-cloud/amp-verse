@@ -154,6 +154,9 @@ fn scan_single(root: &Path, metadata: bool) -> io::Result<Library> {
     let root = root.canonicalize()?;
     song_registry::recover_activation(&root).map_err(io::Error::other)?;
     storage::register(&root);
+    if metadata {
+        song_registry::refresh_registered_locations(&root).map_err(io::Error::other)?;
+    }
     let mut tracks = Vec::new();
     // The legacy path-keyed cache cannot be an authority after ID adoption.
     // Registered reads must use the same validated route as editors and leases.
