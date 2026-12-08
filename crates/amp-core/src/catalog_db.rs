@@ -617,3 +617,7 @@ mod publication_retry_tests {
         assert_eq!(fs::read(&target).unwrap(), b"new");
     }
 }
+
+#[path = "catalog_id_seed.rs"]
+mod id_seed;
+pub(crate) use id_seed::initialize;

@@ -7,11 +7,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-const LIMIT: i64 = 500;
+pub(super) const LIMIT: i64 = 500;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn read_db(file: &Path) -> Result<Connection, String> {
+pub(super) fn read_db(file: &Path) -> Result<Connection, String> {
     if fs::symlink_metadata(file)
         .map_err(err)?
         .file_type()
@@ -32,7 +32,7 @@ pub fn active(root: &Path) -> Result<bool, String> {
         _ => Err("Unsupported catalog version".into()),
     }
 }
-fn snapshot(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(super) fn snapshot(root: &Path, name: &str) -> Result<PathBuf, String> {
     if !name.starts_with("songs-")
         || !name.ends_with(".ampdb")
         || Path::new(name).components().count() != 1
@@ -41,7 +41,7 @@ fn snapshot(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     Ok(root.join("ampdj/catalogs").join(name))
 }
-fn publish(local: &Path, target: &Path) -> Result<(), String> {
+pub(super) fn publish(local: &Path, target: &Path) -> Result<(), String> {
     let db = read_db(local)?;
     let check: String = db
         .query_row("PRAGMA quick_check", [], |r| r.get(0))
@@ -66,7 +66,7 @@ fn publish(local: &Path, target: &Path) -> Result<(), String> {
     }
     result
 }
-fn records(file: &Path) -> Result<Connection, String> {
+pub(super) fn records(file: &Path) -> Result<Connection, String> {
     let db = Connection::open(file).map_err(err)?;
     db.execute_batch("PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,document TEXT NOT NULL); PRAGMA user_version=1;").map_err(err)?;
     Ok(db)
