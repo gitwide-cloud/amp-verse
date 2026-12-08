@@ -64,3 +64,33 @@ optional distribution must carry the full applicable notices, exact source and
 rebuild/relink information; this document alone is not distribution acceptance.
 Production packaging/caller, resource admission, real-song accuracy and listening
 remain open.
+
+## Rust and model qualification
+
+PR112 source `8d8009f` passed 44 checker tests and 17 host tests with strict
+Clippy. Fresh Spec and Standards reviews are clear after fixes for same-runtime
+cancellation, absolute tool selection and a shared WAV header. The cancellation
+regression drives the actual conversion loop on a single-thread runtime.
+
+Linux run47995897702 passed all thirteen native resampling oracles with identical
+counts and zero float32/float64 error, plus all nine default host/model cases at
+0 ms event error. Its tested merge `54c6520` and rebased source `f6ff1a0` have the
+identical tree `032294b6470e5cb78749b0d5d102c8e6db30d6bf`. Android47995897671
+also passed. This does not claim the still-running full packaging workflow passed.
+
+On Windows, the existing essentials decoder plus the source-built DLL passed all
+nine host/model cases, including the 60-second MP3: 0 ms beat/downbeat error,
+one proposal per case, original audio and active preparation unchanged. The worker
+separately passed its five cases. The suite retained its 130-second deadline. Repeating after the Library rebase
+also passed all nine cases at 0 ms.
+The first NAS-only run failed that deadline on the final long MP3; repeating the
+same fixtures/binary on disposable fast local scratch passed. NAS latency is an
+open performance issue, not a passed check. No owner files were copied into scratch.
+The five worker runs measured approximately 258–263 MB peak RSS for short fixtures
+and 863 MB for the 60-second fixture; these are not real-song or whole-library
+resource requirements. Production admission remains necessary.
+
+Committed summary: `benchmarks/beat-native-hq.json`. Private raw receipts:
+`Build/beat-this-export/native-hq-model-local-rebased/`,
+`native-hq-model-proof-r1/` (retained failed NAS run), and
+`native-hq-linux-evidence.zip`. No app model pack or DLL was published.

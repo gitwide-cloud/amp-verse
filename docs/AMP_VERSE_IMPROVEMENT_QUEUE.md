@@ -17,6 +17,11 @@ RC40. Owner permanent IDs are not activated. PartB stays with Library Codex;
 Task0 waits for full Task32. Earlier status paragraphs are historical checkpoints.
 
 **Continue:** Task6 production integration and variable-grid review/consumers.
+PR112 native HQ continuation:44checker/17host tests and strict Clippy pass;
+Windows5worker/9host cases at0ms and Linux13native oracles at zero waveform error
+plus9host cases pass. The NAS-only130s suite failed; identical fast-scratch replay
+passes without changing the deadline. `BEAT_NATIVE_HQ.md` records exact evidence
+and remaining pack/caller/resource/accuracy work. No production model activation.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
 generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed

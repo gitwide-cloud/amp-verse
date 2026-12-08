@@ -47,13 +47,24 @@ transfer/diagnostic tests pass; fresh reviews cleared. Receipt:
 `benchmarks/beat-windows-model.json`. This developer increment belongs toRC40;
 no production optional pack/caller or annotated accuracy is claimed.
 
-Next preprocessing candidate: an own-source Windows SoXR build passed9upstream
-tests,12waveform cases and3generated MP3 cases with existing essentials decoder,
-all sample values/counts identical to the independent HQ reference. Full original
-source/build logs/proofs are private under `Build/beat-this-export/soxr-source-build`.
-It is neither installed nor redistributed. Next: replayable source-build recipe,
-shared native binding/full model probe, then production optional pack/caller and
-resource admission. Owner-annotated accuracy/listening remain open.
+PR112 merged c93d3a9f and implements the explicit standalone native HQ path using the existing
+essentials decoder and a separately source-built DLL; shared ABI-verified streaming
+binding, natural EOF draining, bounded scratch and push cancellation.44checker
+and17host tests/strict Clippy pass; fresh Spec/Standards reviews clear. Windows
+5worker/9host cases pass at0ms, one proposal each, audio/active preparation unchanged.
+Linux47995897702 passes13native resampling oracles with zero f32/f64 error plus
+9default host cases; Android47995897671 passes. Full47995897673 remains running.
+The tested CI merge54c6520 and rebasef6ff1a0 onto Library7603bf8 have identical
+tree032294b6470e5cb78749b0d5d102c8e6db30d6bf. Rebased Windows replay also passes all9cases at0ms.
+
+The NAS-only9case run failed its130s deadline on the final long MP3; the identical
+suite/deadline passed using disposable local generated-fixture scratch. Keep that
+failure; NAS latency/resource admission is unqualified. Largest60s worker fixture
+measured863MB peak RSS. Source recipe and measured summary: `BEAT_NATIVE_HQ.md`,
+`benchmarks/beat-native-hq.json`; raw private receipts under Build/beat-this-export.
+No DLL/model pack/app caller was installed or redistributed. Next: optional pack
+build attestation/distribution and production queue caller/resource admission,
+then variable-grid review/consumers. Annotated accuracy and listening remain open.
 
 Library changes merged after this frozen cut enterRC40. Owner permanent IDs are
 NOT activated; physical multi-source/group ownership work remains with Library

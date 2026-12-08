@@ -1,0 +1,254 @@
+{
+  "schema": 1,
+  "scope": "Developer fixtures only; no production model activation or real-song accuracy claim",
+  "source": "8d8009f025f3331b153dcb7d2000c08cb0b42ba3",
+  "rebased_source": "f6ff1a0213744b39b94addfd44760c676f80aa37",
+  "linux": {
+    "run": 47995897702,
+    "tested_merge": "54c6520063405030c124eb0d1cecd7dc4fc6309d",
+    "tree_identical_to_rebased_source": "032294b6470e5cb78749b0d5d102c8e6db30d6bf",
+    "evidence_artifact": 16139592443,
+    "evidence_sha256": "b2a9381a8d1f5cd4913b3fce28ab3fb8aa98909df50e1ec0ca69b68334663263",
+    "resample_cases": 13,
+    "max_f32_error": 0,
+    "max_f64_error": 0,
+    "host_cases": 9,
+    "max_event_error_ms": 0
+  },
+  "windows": {
+    "worker_cases": 5,
+    "host_cases": 9,
+    "max_event_error_ms": 0,
+    "deadline_seconds": 130,
+    "scratch": "disposable fast local fixtures",
+    "cases": [
+      {
+        "case": "generated-pcm16-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": null
+      },
+      {
+        "case": "generated-pcm16-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": null
+      },
+      {
+        "case": "generated-pcm16-whole",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": null
+      },
+      {
+        "case": "generated-float32-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": null
+      },
+      {
+        "case": "generated-float32-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": null
+      },
+      {
+        "case": "generated-mp3-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": {
+          "decoder": {
+            "engine": "matching-rate bypass",
+            "ffmpeg_sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+            "ffprobe_sha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+            "flushed": 0,
+            "library_sha256": "d289bc4830b067ce9f660587aa0320dc41e570e1bdb5e11dc931f2fb02f190b0",
+            "recipe": "amp-native-f32-mean-f64-external-hq-1",
+            "settings": {
+              "bypass": true
+            },
+            "version": "libsoxr-0.1.3"
+          },
+          "engine": "amp-native-f32-mean-f64-external-hq-1",
+          "native_channels": 2,
+          "native_rate": 22050,
+          "original_source_sha256": "0e793e101cd1b688f4cf29a28c72a892bf6c6e3553968d31ec07ad59fea3de5d",
+          "worker_input_sha256": "3fb4abd775c2ab72f952fd30259b9df0ee51255c8b1d0c9a72d467543d02b99d",
+          "worker_samples": 176417
+        }
+      },
+      {
+        "case": "generated-mp3-stereo-44100",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": {
+          "decoder": {
+            "engine": "cr32s",
+            "ffmpeg_sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+            "ffprobe_sha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+            "flushed": 449,
+            "library_sha256": "d289bc4830b067ce9f660587aa0320dc41e570e1bdb5e11dc931f2fb02f190b0",
+            "recipe": "amp-native-f32-mean-f64-external-hq-1",
+            "settings": {
+              "io_flags": 0,
+              "io_type_in": 5,
+              "io_type_out": 5,
+              "passband_end": 0.9137436532733066,
+              "phase_response": 50.0,
+              "quality_flags": 2147483648,
+              "quality_precision": 20.0,
+              "runtime_spec": "null (native default)",
+              "scale": 1.0,
+              "stopband_begin": 1.0
+            },
+            "version": "libsoxr-0.1.3"
+          },
+          "engine": "amp-native-f32-mean-f64-external-hq-1",
+          "native_channels": 2,
+          "native_rate": 44100,
+          "original_source_sha256": "2cd9bf04697126ac3e053b810709e6092a4020bfacfa7b3fbf10ac67a98f1efc",
+          "worker_input_sha256": "d3968e4fe26e3654806a8ce02a584c33e495629d1c264d309e8a3619c9194795",
+          "worker_samples": 176409
+        }
+      },
+      {
+        "case": "generated-mp3-stereo-48000",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": {
+          "decoder": {
+            "engine": "cr32s",
+            "ffmpeg_sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+            "ffprobe_sha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+            "flushed": 307,
+            "library_sha256": "d289bc4830b067ce9f660587aa0320dc41e570e1bdb5e11dc931f2fb02f190b0",
+            "recipe": "amp-native-f32-mean-f64-external-hq-1",
+            "settings": {
+              "io_flags": 0,
+              "io_type_in": 5,
+              "io_type_out": 5,
+              "passband_end": 0.9137436532733066,
+              "phase_response": 50.0,
+              "quality_flags": 2147483648,
+              "quality_precision": 20.0,
+              "runtime_spec": "null (native default)",
+              "scale": 1.0,
+              "stopband_begin": 1.0
+            },
+            "version": "libsoxr-0.1.3"
+          },
+          "engine": "amp-native-f32-mean-f64-external-hq-1",
+          "native_channels": 2,
+          "native_rate": 48000,
+          "original_source_sha256": "4148103a4b1c97cdabd602a6ec051c80bc6d7552a9efe6299b1196b2604e2966",
+          "worker_input_sha256": "1471727545f20d2a908319a03a2480b2715a0832e4946855a34e111113cf20c6",
+          "worker_samples": 176408
+        }
+      },
+      {
+        "case": "generated-mp3-whole-48000",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true,
+        "proposal_count": 1,
+        "preprocessing": {
+          "decoder": {
+            "engine": "cr32s",
+            "ffmpeg_sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+            "ffprobe_sha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+            "flushed": 514,
+            "library_sha256": "d289bc4830b067ce9f660587aa0320dc41e570e1bdb5e11dc931f2fb02f190b0",
+            "recipe": "amp-native-f32-mean-f64-external-hq-1",
+            "settings": {
+              "io_flags": 0,
+              "io_type_in": 5,
+              "io_type_out": 5,
+              "passband_end": 0.9137436532733066,
+              "phase_response": 50.0,
+              "quality_flags": 2147483648,
+              "quality_precision": 20.0,
+              "runtime_spec": "null (native default)",
+              "scale": 1.0,
+              "stopband_begin": 1.0
+            },
+            "version": "libsoxr-0.1.3"
+          },
+          "engine": "amp-native-f32-mean-f64-external-hq-1",
+          "native_channels": 2,
+          "native_rate": 48000,
+          "original_source_sha256": "1e424e2f1d0b94150bde48de56738fb1a23bcb583f1c652f3f646e06640f6134",
+          "worker_input_sha256": "eb17ae55bbe10c1f18d48d6bef206dbb661711bf4b2cb415ea494ed1389c9e62",
+          "worker_samples": 1323135
+        }
+      }
+    ],
+    "qualified_rebased_source": "f6ff1a0213744b39b94addfd44760c676f80aa37",
+    "host_sha256": "2ea313febf4a496ec1d0481a7686f289a6c52ad0cc25ff70055b6931655bfa27"
+  },
+  "checks": {
+    "checker_tests": 44,
+    "host_tests": 17,
+    "strict_clippy": "passed",
+    "spec_review": "clear after cancellation fix",
+    "standards_review": "clear after shared header fix"
+  },
+  "nas_only_run": {
+    "status": "failed",
+    "reason": "130-second suite deadline on final long MP3; fast-scratch repetition passed without changing deadline",
+    "latency_qualified": false
+  },
+  "native_source_commit": "945b592b70470e29f917f4de89b4281fbbd540c0",
+  "native_library_sha256": "d289bc4830b067ce9f660587aa0320dc41e570e1bdb5e11dc931f2fb02f190b0",
+  "installed": false,
+  "redistributed": false,
+  "owner_media_touched": false,
+  "open": [
+    "production model pack and queue caller",
+    "end-user build attestation replacing physical compiler requirement",
+    "resource admission and NAS latency",
+    "annotated musical accuracy and physical listening"
+  ]
+}
