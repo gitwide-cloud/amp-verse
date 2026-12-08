@@ -1,0 +1,261 @@
+{
+  "analysis_source": "1df33e548c66a6b751787c5d6e4b5b4448a38918",
+  "decoder_sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+  "fixture_count": 4,
+  "initial_fixture": "real-01",
+  "inputs_and_preparations_unchanged": true,
+  "loudness_within_one_lu": false,
+  "master_gain": 1,
+  "owner_library_written": false,
+  "peak_pass": true,
+  "physical_audio": false,
+  "schema": 1,
+  "scope": "Actual desktop Source gains/master limiter; private copies, deterministic handoffs; not AutoMix selection, server/Android, listening or broad-genre acceptance",
+  "target_lufs": -14,
+  "transitions": [
+    {
+      "blend_seconds": 8,
+      "deck": 1,
+      "gain_db": -7.199999809265137,
+      "incoming_fixture": "real-02",
+      "index": 1
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 0,
+      "gain_db": -5.800000190734863,
+      "incoming_fixture": "real-03",
+      "index": 2
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 1,
+      "gain_db": -7.099999904632568,
+      "incoming_fixture": "real-04",
+      "index": 3
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 0,
+      "gain_db": -6.699999809265137,
+      "incoming_fixture": "real-01",
+      "index": 4
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 1,
+      "gain_db": -7.199999809265137,
+      "incoming_fixture": "real-02",
+      "index": 5
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 0,
+      "gain_db": -5.800000190734863,
+      "incoming_fixture": "real-03",
+      "index": 6
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 1,
+      "gain_db": -7.099999904632568,
+      "incoming_fixture": "real-04",
+      "index": 7
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 0,
+      "gain_db": -6.699999809265137,
+      "incoming_fixture": "real-01",
+      "index": 8
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 1,
+      "gain_db": -7.199999809265137,
+      "incoming_fixture": "real-02",
+      "index": 9
+    },
+    {
+      "blend_seconds": 8,
+      "deck": 0,
+      "gain_db": -5.800000190734863,
+      "incoming_fixture": "real-03",
+      "index": 10
+    }
+  ],
+  "underruns": 0,
+  "whole_true_peak_dbtp": -6.1,
+  "windows": [
+    {
+      "kind": "initial_solo",
+      "lufs": -23.5,
+      "seconds": 16,
+      "start": 2,
+      "true_peak_dbtp": -9.3
+    },
+    {
+      "kind": "blend",
+      "lufs": -19.1,
+      "seconds": 8,
+      "start": 20,
+      "transition": 1,
+      "true_peak_dbtp": -7.6
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.7,
+      "seconds": 10,
+      "start": 30,
+      "transition": 1,
+      "true_peak_dbtp": -8.9
+    },
+    {
+      "kind": "blend",
+      "lufs": -16.8,
+      "seconds": 8,
+      "start": 40,
+      "transition": 2,
+      "true_peak_dbtp": -6.1
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.9,
+      "seconds": 10,
+      "start": 50,
+      "transition": 2,
+      "true_peak_dbtp": -7.2
+    },
+    {
+      "kind": "blend",
+      "lufs": -16.4,
+      "seconds": 8,
+      "start": 60,
+      "transition": 3,
+      "true_peak_dbtp": -6.4
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.5,
+      "seconds": 10,
+      "start": 70,
+      "transition": 3,
+      "true_peak_dbtp": -9.6
+    },
+    {
+      "kind": "blend",
+      "lufs": -19.4,
+      "seconds": 8,
+      "start": 80,
+      "transition": 4,
+      "true_peak_dbtp": -7.5
+    },
+    {
+      "kind": "solo",
+      "lufs": -23.1,
+      "seconds": 10,
+      "start": 90,
+      "transition": 4,
+      "true_peak_dbtp": -9.4
+    },
+    {
+      "kind": "blend",
+      "lufs": -19.1,
+      "seconds": 8,
+      "start": 100,
+      "transition": 5,
+      "true_peak_dbtp": -7.6
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.7,
+      "seconds": 10,
+      "start": 110,
+      "transition": 5,
+      "true_peak_dbtp": -8.9
+    },
+    {
+      "kind": "blend",
+      "lufs": -16.8,
+      "seconds": 8,
+      "start": 120,
+      "transition": 6,
+      "true_peak_dbtp": -6.1
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.9,
+      "seconds": 10,
+      "start": 130,
+      "transition": 6,
+      "true_peak_dbtp": -7.2
+    },
+    {
+      "kind": "blend",
+      "lufs": -16.4,
+      "seconds": 8,
+      "start": 140,
+      "transition": 7,
+      "true_peak_dbtp": -6.4
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.5,
+      "seconds": 10,
+      "start": 150,
+      "transition": 7,
+      "true_peak_dbtp": -9.6
+    },
+    {
+      "kind": "blend",
+      "lufs": -19.4,
+      "seconds": 8,
+      "start": 160,
+      "transition": 8,
+      "true_peak_dbtp": -7.5
+    },
+    {
+      "kind": "solo",
+      "lufs": -23.1,
+      "seconds": 10,
+      "start": 170,
+      "transition": 8,
+      "true_peak_dbtp": -9.4
+    },
+    {
+      "kind": "blend",
+      "lufs": -19.1,
+      "seconds": 8,
+      "start": 180,
+      "transition": 9,
+      "true_peak_dbtp": -7.6
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.7,
+      "seconds": 10,
+      "start": 190,
+      "transition": 9,
+      "true_peak_dbtp": -8.9
+    },
+    {
+      "kind": "blend",
+      "lufs": -16.8,
+      "seconds": 8,
+      "start": 200,
+      "transition": 10,
+      "true_peak_dbtp": -6.1
+    },
+    {
+      "kind": "solo",
+      "lufs": -16.9,
+      "seconds": 10,
+      "start": 210,
+      "transition": 10,
+      "true_peak_dbtp": -7.2
+    }
+  ],
+  "test_source": "14a37d4f79d5ce86e79d2f1d6fcb9fbe029aae9d",
+  "status": "failed",
+  "diagnosis": "Music/master and Player-only broadcast have a fixed 1/sqrt(2) pad after normalization. First chronological main interval also includes an independently measured quiet passage. Neither original result nor thresholds were changed."
+}

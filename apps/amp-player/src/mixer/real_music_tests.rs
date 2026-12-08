@@ -1,5 +1,44 @@
 // Explicit private-fixture acceptance. Never opens a device or library store.
 #[test]
+fn normalized_music_reaches_master_and_player_tap_without_a_second_fixed_pad() {
+    for player_only in [false, true] {
+        let c = Arc::new(Controls::default());
+        set(&c.master, 1.);
+        c.broadcast_player_only.store(player_only, Relaxed);
+        let (tx, rx) = mpsc::channel();
+        let (tap, mut captured) = RingBuffer::new(10000);
+        let mut input = source(0.1, 10000);
+        input.normalization_gain = Arc::new(atom(2.));
+        input.normalization_controls = Some((0, c.clone()));
+        tx.send(Command::Broadcast(Some(tap))).unwrap();
+        tx.send(Command::Load(0, input, true, 1)).unwrap();
+        let mut m = Mixer::new(1000, rx, c.clone());
+        let mut last = [0.; 2];
+        m.render(1000, |_, frame| last = frame);
+        assert!((last[0] - 0.2).abs() < 0.0001);
+        let mut broadcast = [0.; 2];
+        while let Ok(frame) = captured.pop() {
+            broadcast = frame;
+        }
+        assert_eq!(broadcast, last);
+        assert!((get(&c.auto_gain_db[0]) - 20f32 * 2f32.log10()).abs() < 0.0001);
+        set(&c.trim_db[0], -20f32 * 2f32.log10());
+        set(&c.gain[0], 0.5);
+        set(&c.master, 0.8);
+        m.render(4000, |_, frame| last = frame);
+        assert!(
+            (last[0] - 0.04).abs() < 0.0001,
+            "Manual trim/channel/master remain multiplicative"
+        );
+        while let Ok(frame) = captured.pop() {
+            broadcast = frame;
+        }
+        assert_eq!(broadcast, last);
+        assert_eq!(c.underruns[0].load(Relaxed), 0);
+    }
+}
+
+#[test]
 #[ignore = "requires explicitly staged, hash-verified private music copies and ffmpeg"]
 fn real_music_ten_handoffs_measure_master_loudness() {
     use std::{
@@ -60,11 +99,21 @@ fn real_music_ten_handoffs_measure_master_loudness() {
         let measured: amp_core::loudness::MixLoudness =
             serde_json::from_value(prep.extensions["mix_loudness"].clone()).unwrap();
         assert!(measured.valid());
-        let start = measured
-            .ranges
+        let profile =
+            amp_core::energy_profile::mixing_profile(&prep).expect("Normalized profile required");
+        let start = profile
+            .sections
             .iter()
-            .find(|r| r[1] - r[0] >= 32.)
-            .expect("32-second contiguous main section required")[0];
+            .flat_map(|section| {
+                measured.ranges.iter().filter_map(move |range| {
+                    let start = section.start.max(range[0]);
+                    let end = section.end.min(range[1]);
+                    (end - start >= 32.).then_some((section.energy, start))
+                })
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
+            .expect("32-second measured main section required")
+            .1;
         let decoded = Process::new(&decoder)
             .args([
                 "-nostdin",
@@ -98,10 +147,20 @@ fn real_music_ten_handoffs_measure_master_loudness() {
                 frame
             })
             .collect();
-        prepared.push((pcm, gain_db));
+        prepared.push((pcm, gain_db, start));
         identities.push((path, before, prep_path, prep_hash));
     }
-    let output = root.join("render-r1");
+    let render_name = manifest["render_directory"]
+        .as_str()
+        .expect("Choose a fresh render directory");
+    assert!(matches!(
+        Path::new(render_name)
+            .components()
+            .collect::<Vec<_>>()
+            .as_slice(),
+        [Component::Normal(_)]
+    ));
+    let output = root.join(render_name);
     fs::create_dir(&output)
         .expect("Keep prior render evidence; choose a fresh fixture root for another run");
     let raw = output.join("master.f32");
@@ -117,7 +176,7 @@ fn real_music_ten_handoffs_measure_master_loudness() {
     let (tx, rx) = mpsc::channel();
     let mut mixer = Mixer::new(RATE as u32, rx, c.clone());
     let make = |song: usize, deck: usize| {
-        let (pcm, db) = &prepared[song];
+        let (pcm, db, _) = &prepared[song];
         let mut s = source(0., 1);
         let (mut producer, consumer) = RingBuffer::new(pcm.len() + 1);
         for frame in pcm {
@@ -163,7 +222,7 @@ fn real_music_ten_handoffs_measure_master_loudness() {
         })
         .unwrap();
         render(&mut mixer, 20, &mut file);
-        handoffs.push(serde_json::json!({"index":turn+1,"incoming_fixture":songs[song]["id"],"deck":incoming,"gain_db":get(&c.auto_gain_db[incoming]),"blend_seconds":8}));
+        handoffs.push(serde_json::json!({"index":turn+1,"incoming_fixture":songs[song]["id"],"entry_seconds":prepared[song].2,"deck":incoming,"gain_db":get(&c.auto_gain_db[incoming]),"blend_seconds":8}));
     }
     file.flush().unwrap();
     drop(file);
@@ -235,7 +294,7 @@ fn real_music_ten_handoffs_measure_master_loudness() {
         .iter()
         .all(|w| (w["lufs"].as_f64().unwrap() + 14.).abs() <= 1.);
     let peak_pass = whole.1 <= -1.;
-    let report = serde_json::json!({"schema":1,"scope":"Actual desktop Source gains/master limiter; private copies, deterministic handoffs; not AutoMix selection, server/Android, listening or broad-genre acceptance","fixture_count":songs.len(),"initial_fixture":songs[0]["id"],"decoder_sha256":manifest["decoder_sha256"],"analysis_source":manifest["analysis_source"],"target_lufs":-14,"master_gain":1,"transitions":handoffs,"windows":windows,"whole_true_peak_dbtp":whole.1,"underruns":underruns,"inputs_and_preparations_unchanged":unchanged,"loudness_within_one_lu":loudness_pass,"peak_pass":peak_pass,"physical_audio":false,"owner_library_written":false});
+    let report = serde_json::json!({"schema":1,"scope":"Actual desktop Source gains/master limiter; private copies, deterministic handoffs; not AutoMix selection, server/Android, listening or broad-genre acceptance","fixture_count":songs.len(),"initial_fixture":songs[0]["id"],"initial_entry_seconds":prepared[0].2,"decoder_sha256":manifest["decoder_sha256"],"analysis_source":manifest["analysis_source"],"target_lufs":-14,"master_gain":1,"transitions":handoffs,"windows":windows,"whole_true_peak_dbtp":whole.1,"underruns":underruns,"inputs_and_preparations_unchanged":unchanged,"loudness_within_one_lu":loudness_pass,"peak_pass":peak_pass,"physical_audio":false,"owner_library_written":false});
     fs::write(
         output.join("report.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

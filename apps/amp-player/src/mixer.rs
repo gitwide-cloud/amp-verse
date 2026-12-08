@@ -1749,10 +1749,12 @@ impl Mixer {
                         frame[ch] *= self.player_envelope;
                     }
                     if d == 0 {
-                        player_mix[ch] = frame[ch] * std::f32::consts::FRAC_1_SQRT_2;
+                        player_mix[ch] = frame[ch];
                     }
                     peaks[d] = peaks[d].max(frame[ch].abs());
-                    mix[ch] += frame[ch] * self.route_weights[d] * std::f32::consts::FRAC_1_SQRT_2;
+                    // Source normalization already targets playback loudness; the master
+                    // limiter supplies peak headroom without a second fixed music pad.
+                    mix[ch] += frame[ch] * self.route_weights[d];
                 }
                 let bin = i * 96 / frames.max(1);
                 waves[d][bin] = waves[d][bin].max((frame[0] + frame[1]).abs() * 0.5);
@@ -4149,7 +4151,7 @@ mod tests {
         m.render(2050, |_, _| {});
         let mut sum = 0.;
         m.render(100, |_, f| sum += f[0]);
-        let expected = (0.40 + 0.20 + 0.30) * std::f32::consts::FRAC_1_SQRT_2 * 0.75;
+        let expected = (0.40 + 0.20 + 0.30) * 0.75;
         assert!(
             (sum / 100. - expected).abs() < 0.002,
             "hold {} expected {}",
@@ -4832,7 +4834,7 @@ mod tests {
         let mut mixer = Mixer::new(1000, rx, controls.clone());
         let mut frame = [0.; 2];
         mixer.render(1500, |_, value| frame = value);
-        assert!((frame[0] / std::f32::consts::FRAC_1_SQRT_2 - 0.2).abs() < 0.001);
+        assert!((frame[0] - 0.2).abs() < 0.001);
         assert!(!controls.stems_loaded[0].load(Relaxed));
         assert_eq!(
             get(&controls.stem_knobs[0][0]),
@@ -4899,7 +4901,7 @@ mod tests {
         mixer.render(1500, |_, _| {});
         let mut frame = [0.; 2];
         mixer.render(1, |_, f| frame = f);
-        assert!((frame[0] / std::f32::consts::FRAC_1_SQRT_2 - 0.15).abs() < 0.001);
+        assert!((frame[0] - 0.15).abs() < 0.001);
         assert_eq!(get(&controls.stem_level[0][0]), 0.);
         assert_eq!(get(&controls.stem_knobs[0][0]), -1.);
         tx.send(Command::Load(0, source(0.2, 2), true, 2)).unwrap();
@@ -4926,26 +4928,26 @@ mod tests {
         mixer.render(2000, |_, _| {});
         let mut sum = [0.; 2];
         mixer.render(1, |_, f| sum = f);
-        assert!((sum[0] / std::f32::consts::FRAC_1_SQRT_2 - 0.18).abs() < 0.001);
-        assert!((sum[1] / std::f32::consts::FRAC_1_SQRT_2 - 0.18).abs() < 0.001);
+        assert!((sum[0] - 0.18).abs() < 0.001);
+        assert!((sum[1] - 0.18).abs() < 0.001);
         set(&c.stem_level[0][0], 0.);
         mixer.render(2000, |_, _| {});
         let mut instrumental = [0.; 2];
         mixer.render(1, |_, f| instrumental = f);
-        assert!((instrumental[0] / std::f32::consts::FRAC_1_SQRT_2 + 0.02).abs() < 0.001);
+        assert!((instrumental[0] + 0.02).abs() < 0.001);
         set(&c.stem_level[0][0], 1.);
         set(&c.stem_level[0][1], 0.);
         set(&c.stem_level[0][2], 0.);
         mixer.render(2000, |_, _| {});
         let mut vocals = [0.; 2];
         mixer.render(1, |_, f| vocals = f);
-        assert!((vocals[0] / std::f32::consts::FRAC_1_SQRT_2 - 0.2).abs() < 0.001);
+        assert!((vocals[0] - 0.2).abs() < 0.001);
         set(&c.stem_level[0][0], 0.);
         set(&c.stem_level[0][2], 1.);
         mixer.render(2000, |_, _| {});
         let mut drums = [0.; 2];
         mixer.render(1, |_, f| drums = f);
-        assert!((drums[0] / std::f32::consts::FRAC_1_SQRT_2 - 0.03).abs() < 0.001);
+        assert!((drums[0] - 0.03).abs() < 0.001);
         assert!(c.play[0].load(Relaxed));
         assert!(c.stems_loaded[0].load(Relaxed));
         assert_eq!(c.position[0].load(Relaxed), 8004);
