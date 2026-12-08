@@ -62,6 +62,7 @@ pub struct Editor {
     overview: crate::waveform::Lane,
     audio: Option<crate::mixer::Engine>,
     metronome: bool,
+    suggestion_click: bool,
     taps: Vec<Instant>,
     status: String,
     dirty: bool,
@@ -111,6 +112,7 @@ impl Editor {
                 }
                 self.comparisons = comparisons(&original);
                 self.comparison = None;
+                self.suggestion_click = false;
                 self.wave.comparison_grid = None;
                 self.overview.comparison_grid = None;
                 self.original = original;
@@ -142,10 +144,72 @@ impl Editor {
             ),
             None => None,
         };
+        if self.suggestion_click && grid.as_ref().is_some_and(|grid| grid.beat_count() == 0) {
+            return Err("Turn off suggestion ticks before selecting a grid with no beats".into());
+        }
+        if self.suggestion_click
+            && let Some(audio) = &mut self.audio
+        {
+            audio.set_grid_click_preview(grid.clone())?;
+        }
+        self.suggestion_click &= grid.is_some();
         self.comparison = index;
         self.wave.comparison_grid = grid.clone();
         self.overview.comparison_grid = grid;
         Ok(())
+    }
+    fn suggestion_for_click(
+        &self,
+    ) -> Result<std::sync::Arc<amp_core::beat_worker_protocol::Preview>, String> {
+        self.wave
+            .comparison_grid
+            .as_ref()
+            .filter(|grid| grid.beat_count() > 0)
+            .cloned()
+            .ok_or_else(|| "Choose a suggestion with beats before auditioning its ticks".into())
+    }
+    fn set_suggestion_click(&mut self, enabled: bool) -> Result<(), String> {
+        let grid = if enabled {
+            Some(self.suggestion_for_click()?)
+        } else {
+            None
+        };
+        if let Some(audio) = &mut self.audio {
+            audio.set_grid_click_preview(grid)?;
+        }
+        self.suggestion_click = enabled;
+        self.sync_click_controls();
+        Ok(())
+    }
+    fn sync_click_controls(&self) {
+        if let Some(audio) = &self.audio {
+            audio
+                .controls
+                .grid_click_bpm
+                .store(self.draft.bpm.unwrap_or(120.).to_bits(), Relaxed);
+            audio.controls.grid_click_anchor.store(
+                self.draft
+                    .extensions
+                    .get("mix_bar_anchor")
+                    .and_then(|v| v.as_f64())
+                    .or(self.draft.beat_offset)
+                    .unwrap_or(0.)
+                    .to_bits(),
+                Relaxed,
+            );
+            let valid = if self.suggestion_click {
+                self.wave
+                    .comparison_grid
+                    .as_ref()
+                    .is_some_and(|grid| grid.beat_count() > 0)
+            } else {
+                grid_review::valid(&self.draft)
+            };
+            audio
+                .controls
+                .grid_click
+                .store(self.metronome && valid, Relaxed);
+        }
     }
     pub fn stop(&mut self) {
         self.audio = None;
@@ -177,6 +241,11 @@ impl Editor {
             .unwrap_or(300.)
     }
     fn audition(&mut self) -> Result<(), String> {
+        let grid = if self.suggestion_click {
+            Some(self.suggestion_for_click()?)
+        } else {
+            None
+        };
         let mut track = Track {
             path: self.relative.clone(),
             title: self.title.clone(),
@@ -189,13 +258,18 @@ impl Editor {
         if self.audio.is_none() {
             self.audio = Some(crate::mixer::Engine::new()?);
         }
+        self.sync_click_controls();
         if let Some(audio) = &mut self.audio {
+            audio.set_grid_click_preview(grid)?;
             audio.load_original(0, &self.owner, &track, true)?;
             audio.set_fader(0.);
         }
         Ok(())
     }
     fn save(&mut self, root: &Path, library: &mut Library) -> Result<(), String> {
+        if self.suggestion_click {
+            return Err("Switch the metronome to the current gold grid before reviewing it".into());
+        }
         if root != self.root {
             return Err("Return to this song's Library before saving its grid".into());
         }
@@ -354,7 +428,17 @@ impl Editor {
                     });
                     if next_comparison != self.comparison && let Err(error) = self.compare(next_comparison) {self.status=error;}
                     if self.comparison.is_some() {
-                        ui.weak("Cyan ticks = model estimates; longer ticks = estimated downbeats. Current grid and metronome stay active.");
+                        let mut enabled = self.suggestion_click;
+                        if ui.add_enabled(
+                            self.wave.comparison_grid.as_ref().is_some_and(|grid| grid.beat_count() > 0),
+                            egui::Checkbox::new(&mut enabled, "Audition suggestion ticks"),
+                        ).on_hover_text("With Metronome enabled, hear the cyan beat estimates; stronger clicks are estimated downbeats. This does not apply the suggestion or change live decks.")
+                            .changed() && let Err(error) = self.set_suggestion_click(enabled) { self.status = error; }
+                        ui.weak(if self.suggestion_click {
+                            "Metronome follows cyan suggestion ticks only; the saved gold grid is unchanged."
+                        } else {
+                            "Cyan ticks = model estimates; longer ticks = estimated downbeats. Metronome follows the current gold grid."
+                        });
                     }
                 }
                 self.overview.overview = true;
@@ -483,15 +567,19 @@ impl Editor {
                 ui.horizontal_wrapped(|ui| {
                     save = ui
                         .add_enabled(
-                            grid_review::valid(&self.draft),
+                            grid_review::valid(&self.draft) && !self.suggestion_click,
                             egui::Button::new(if self.comparison.is_some() {"Mark current gold grid reviewed"} else {"Grid looks right → mark reviewed"}),
                         )
                         .on_hover_text("Save only the current gold grid. Cyan model estimates remain an unreviewed comparison.")
+                        .on_disabled_hover_text("Switch off suggestion ticks and review the current gold grid before saving it")
                         .clicked();
                     discard = ui
                         .add_enabled(self.dirty, egui::Button::new("Discard grid changes"))
                         .clicked();
                 });
+                if self.suggestion_click {
+                    ui.weak("Switch off suggestion ticks to review and save the current gold grid.");
+                }
                 ui.label(&self.status);
             });
         if discard {
@@ -511,26 +599,7 @@ impl Editor {
                 }
             }
         }
-        if let Some(audio) = &self.audio {
-            audio
-                .controls
-                .grid_click_bpm
-                .store(self.draft.bpm.unwrap_or(120.).to_bits(), Relaxed);
-            audio.controls.grid_click_anchor.store(
-                self.draft
-                    .extensions
-                    .get("mix_bar_anchor")
-                    .and_then(|v| v.as_f64())
-                    .or(self.draft.beat_offset)
-                    .unwrap_or(0.)
-                    .to_bits(),
-                Relaxed,
-            );
-            audio
-                .controls
-                .grid_click
-                .store(self.metronome && grid_review::valid(&self.draft), Relaxed);
-        }
+        self.sync_click_controls();
         // A close never discards edits: they remain available on reopening.
         self.open = open;
         if !open {
@@ -773,6 +842,20 @@ mod comparison_tests {
         editor.select(root.path(), &track, vec![]);
         assert_eq!(editor.comparisons.len(), 1);
         editor.compare(Some(0)).unwrap();
+        editor.set_suggestion_click(true).unwrap();
+        assert!(editor.suggestion_click);
+        assert!(!editor.metronome, "Choosing ticks must not enable sound");
+        assert!(
+            editor.audio.is_none(),
+            "Choosing ticks must not open an output"
+        );
+        let mut library = amp_core::scan(root.path()).unwrap();
+        assert!(
+            editor.save(root.path(), &mut library).is_err(),
+            "Listening to a suggestion must not mark the different gold grid reviewed"
+        );
+        assert_eq!(preparation::load_with_revision(&audio).unwrap(), before);
+        assert!(!editor.dirty);
         assert_eq!(
             editor
                 .wave
@@ -797,6 +880,8 @@ mod comparison_tests {
         assert!(editor.compare(Some(99)).is_err());
         assert_eq!(editor.comparison, Some(0));
         editor.compare(None).unwrap();
+        assert!(!editor.suggestion_click);
+        assert!(editor.set_suggestion_click(true).is_err());
         assert!(editor.wave.comparison_grid.is_none());
         assert!(editor.overview.comparison_grid.is_none());
         assert_eq!(preparation::load_with_revision(&audio).unwrap(), before);

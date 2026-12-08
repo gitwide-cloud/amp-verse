@@ -133,11 +133,14 @@ pub fn click(seconds: f64, bpm: f64, anchor: f64) -> f32 {
         return 0.;
     }
     let beat = ((seconds - anchor) / period).floor() as i64;
-    let frequency = if beat.rem_euclid(4) == 0 {
-        1800.
-    } else {
-        1200.
-    };
+    click_tone(elapsed, beat.rem_euclid(4) == 0)
+}
+/// Shared sample-clock pulse for constant grids and optional suggestion audition.
+pub(crate) fn click_tone(elapsed: f64, downbeat: bool) -> f32 {
+    if !elapsed.is_finite() || !(0. ..0.02).contains(&elapsed) {
+        return 0.;
+    }
+    let frequency = if downbeat { 1800. } else { 1200. };
     ((elapsed * frequency * std::f64::consts::TAU).sin() * (1. - elapsed / 0.02) * 0.18) as f32
 }
 

@@ -1,4 +1,6 @@
 //! DJ Engine: device rendering and stem preparation. Musical decisions live in DJ Logic.
+#[path = "mixer/grid_click.rs"]
+mod grid_click;
 #[path = "stems.rs"]
 pub(crate) mod stems;
 #[path = "mixer/vinyl_follow.rs"]
@@ -423,6 +425,7 @@ struct SampleVoice {
 }
 enum Command {
     Admitted(u64, Box<Command>),
+    GridClickPreview(Option<Arc<amp_core::beat_worker_protocol::Preview>>),
     HandoffMode(u32),
     StemLevels(usize, [f32; 3]),
     RestoreSync(usize, bool),
@@ -538,6 +541,7 @@ struct SectionChange {
     old: Option<Source>,
 }
 struct Mixer {
+    grid_click_preview: Option<Arc<amp_core::beat_worker_protocol::Preview>>,
     pending_handoff: u32,
     master_limiter: amp_core::limiter::LookaheadLimiter,
     player_limiter: amp_core::limiter::LookaheadLimiter,
@@ -562,6 +566,7 @@ struct Mixer {
 impl Mixer {
     fn new(rate: u32, commands: mpsc::Receiver<Command>, controls: Arc<Controls>) -> Self {
         Self {
+            grid_click_preview: None,
             master_limiter: amp_core::limiter::LookaheadLimiter::new(rate),
             player_limiter: amp_core::limiter::LookaheadLimiter::new(rate),
             cue_limiter: amp_core::limiter::LookaheadLimiter::new(rate),
@@ -612,6 +617,7 @@ impl Mixer {
                 }
                 Command::Admitted(..) => unreachable!("command envelope already removed"),
                 Command::HandoffMode(mode) => self.pending_handoff = mode,
+                Command::GridClickPreview(grid) => self.grid_click_preview = grid,
                 Command::RestoreSync(d, enabled) => {
                     let bpm = get(&self.controls.bpm[d]);
                     let ratio = get(&self.controls.master_bpm) / bpm;
@@ -1692,10 +1698,15 @@ impl Mixer {
                 if d == 0 && c.grid_click.load(Relaxed) {
                     let seconds = source.position / self.rate as f64
                         + f64::from_bits(c.source_origin[d].load(Relaxed));
-                    let click = amp_core::grid_review::click(
-                        seconds,
-                        f64::from_bits(c.grid_click_bpm.load(Relaxed)),
-                        f64::from_bits(c.grid_click_anchor.load(Relaxed)),
+                    let click = self.grid_click_preview.as_ref().map_or_else(
+                        || {
+                            amp_core::grid_review::click(
+                                seconds,
+                                f64::from_bits(c.grid_click_bpm.load(Relaxed)),
+                                f64::from_bits(c.grid_click_anchor.load(Relaxed)),
+                            )
+                        },
+                        |grid| grid.click(seconds),
                     );
                     for sample in &mut frame {
                         *sample += click;
@@ -2117,6 +2128,9 @@ pub struct Engine {
     sample_buffers: [Option<Arc<[Frame]>>; 9],
     sample_retired: Vec<(usize, u64, Arc<[Frame]>)>,
     sample_generation: u64,
+    // Retain preview buffers until after _stream is dropped. Replacing a mode
+    // on the render thread must never free the last event buffer there.
+    click_previews: grid_click::Previews,
 }
 fn reset_library_stem_modes(loaded: &mut [bool; 6], controls: &Controls) {
     loaded.fill(false);
@@ -2197,7 +2211,14 @@ impl Engine {
             sample_buffers: Default::default(),
             sample_retired: Vec::new(),
             sample_generation: 0,
+            click_previews: Default::default(),
         })
+    }
+    pub(super) fn set_grid_click_preview(
+        &mut self,
+        grid: Option<Arc<amp_core::beat_worker_protocol::Preview>>,
+    ) -> Result<(), String> {
+        self.click_previews.queue(&self.commands, grid)
     }
     pub fn restore_stems(&self, deck: usize, levels: [f32; 3]) -> Result<(), String> {
         if deck >= DECKS
@@ -3544,6 +3565,77 @@ mod tests {
         for frames in [run(false, true, 100), run(true, false, 100)] {
             assert!(frames.iter().all(|f| *f == [0.; 2]));
         }
+    }
+    #[test]
+    fn suggestion_metronome_uses_source_events_at_any_render_block_size() {
+        let preview = Arc::new(amp_core::beat_worker_protocol::Preview::from_proposal(
+            &serde_json::json!({"duration":2.,"beats":[0.125,0.43,0.96,1.49],"downbeats":[0.125,0.96]})
+        ).unwrap());
+        let run = |grid: Option<Arc<amp_core::beat_worker_protocol::Preview>>,
+                   enabled,
+                   playing,
+                   block,
+                   clear| {
+            let controls = Arc::new(Controls::default());
+            controls.grid_click.store(enabled, Relaxed);
+            controls.grid_click_bpm.store(120f64.to_bits(), Relaxed);
+            controls
+                .grid_click_anchor
+                .store(0.125f64.to_bits(), Relaxed);
+            let (tx, rx) = mpsc::sync_channel(32);
+            let mut mixer = Mixer::new(8000, rx, controls);
+            tx.send(Command::GridClickPreview(grid)).unwrap();
+            tx.send(Command::Load(0, source(0., 32000), playing, 1))
+                .unwrap();
+            let mut result = Vec::new();
+            for frame in (0..16000).step_by(block) {
+                if clear && frame == 2400 {
+                    tx.send(Command::GridClickPreview(None)).unwrap();
+                }
+                mixer.render(block, |_, value| result.push(value));
+            }
+            result
+        };
+        let onsets = |frames: &[Frame]| {
+            let mut result = Vec::new();
+            let mut previous = None;
+            for (index, _) in frames
+                .iter()
+                .enumerate()
+                .filter(|(_, frame)| frame[0].abs() > 1e-6)
+            {
+                if previous.is_none_or(|last| index - last > 32) {
+                    result.push(index);
+                }
+                previous = Some(index);
+            }
+            result
+        };
+        let legacy = onsets(&run(None, true, true, 100, false));
+        let delay = legacy[0] as i64 - 1000;
+        let one = run(Some(preview.clone()), true, true, 1, false);
+        assert_eq!(one, run(Some(preview.clone()), true, true, 100, false));
+        let heard = onsets(&one);
+        assert_eq!(
+            heard.len(),
+            4,
+            "No periodic continuation after the observed grid"
+        );
+        for (actual, time) in heard.into_iter().zip([0.125, 0.43, 0.96, 1.49]) {
+            assert!((actual as i64 - delay - (time * 8000.) as i64).abs() <= 1);
+        }
+        for (enabled, playing) in [(false, true), (true, false)] {
+            assert!(
+                run(Some(preview.clone()), enabled, playing, 100, false)
+                    .iter()
+                    .all(|frame| *frame == [0.; 2])
+            );
+        }
+        assert_eq!(
+            onsets(&run(Some(preview.clone()), true, true, 100, true)),
+            legacy,
+            "Explicitly clearing comparison restores the current grid"
+        );
     }
     #[test]
     fn buildup_handoff_reaches_the_new_drop_on_the_audio_clock() {
