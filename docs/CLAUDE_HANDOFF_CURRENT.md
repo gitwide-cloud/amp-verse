@@ -1,5 +1,39 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Current delivery — RC40 published
+
+[RC40](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.40)
+is published and publicly verified: release473604523, source73b87e354b890c8f89621708b48f3565bab401f7,
+tested merge2f02ce177e11fd70a78f3037eecb04dc14206d06, identical tree
+d5e758a8648c64c2e60955df83529cd2182d3da1. Android84;39assets/14updaterpackages/7signedAPKs.
+All six final gates pass, including actual18/18 native instrumentation tests.
+Public unauthenticated asset hashes/catalog/download checks pass. Production
+updater offers40 from39 for Windows/Linux desktop/server and does not reoffer40.
+Receipts: V:/AMPVerse/Build/rc40-delivery-r1/ and rc40-updater-probe/RESULT.json.
+Assets are immutable. RC41 is next; root alone publishes. Downloader0.1.4 unchanged.
+
+Ships PR118 optional Windows model install/caller/rollback, PR119 read-only Library
+beat comparison, PR120 cold-open fixture fix, and ready Library groundwork on main.
+Owner permanent IDs remain unactivated/unqueued; no household installation,
+owner music changes or unsolicited analysis. Library Codex owns PartB;
+Task32 remains partial and Task0 waits for the shared Library.
+
+Known beta limits: compact1280x720 at150% clips faders even on EQ/Stems pages;
+large-window faders are visible. Crowded waveform labels and Linux reset glyph
+remain open. Compact visual acceptance is NOT claimed. A new direct dj_ui test
+reproduces the clipping; the old group_ui test fitted a larger virtual scene.
+fix/compact-dj-viewport is active. Task6 remains partial: approval/runtime consumers,
+meter/confidence calibration and hand-annotated accuracy/listening are unfinished.
+Task24 real ten-transition listening, physical LAN/device checks and24-hour soak
+remain open. Codec-bearing fresh Windows installers are omitted; ordinary core
+updates preserve installed tools/settings. See the public release verification.
+
+Next: qualify compact faders, continue Task6 then7–10/27. Protected timeline Core
+work in feature/variable-beat-grid is uncommitted and not shipped/enabled;
+5Core tests and strict Core Clippy pass. No musical accuracy acceptance claimed.
+
+### Earlier delivery history
+
 RC40 preparation: `release/rc40`, Android84. RC39 and Downloader0.1.4 stay
 immutable. PR118/119/120 are merged. PR120 fixes the Android cold-open fixture's
 request-observation race; two-fixture type check, fresh reviews and native
