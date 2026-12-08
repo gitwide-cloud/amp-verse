@@ -12,6 +12,8 @@ const MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 pub struct Snapshot {
     version: u32,
+    #[serde(default)]
+    preparation_authority: Option<String>,
     root: PathBuf,
     pub library: Library,
     #[serde(default)]
@@ -64,7 +66,31 @@ fn path(root: &Path) -> Option<PathBuf> {
             .join(format!("{key:x}.json")),
     )
 }
+fn authority(root: &Path) -> Result<Option<(String, u64)>, String> {
+    match std::fs::read(root.join("ampdj/library.json")) {
+        Ok(bytes) => {
+            let marker: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let version = marker["version"]
+                .as_u64()
+                .ok_or("Library authority version missing")?;
+            Ok(Some((format!("{:x}", Sha256::digest(bytes)), version)))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+fn authority_matches(snapshot: &Snapshot, root: &Path) -> bool {
+    let Ok(current) = authority(root) else {
+        return false;
+    };
+    match &snapshot.preparation_authority {
+        Some(saved) => current.as_ref().is_some_and(|(hash, _)| hash == saved),
+        None => current.is_none_or(|(_, version)| version < 3),
+    }
+}
 pub fn scan(root: &Path) -> Result<Snapshot, String> {
+    let before = authority(root)?;
     let library = amp_core::scan(root).map_err(|e| e.to_string())?;
     let sources = amp_core::music_sources::list(root)?;
     require_complete_sources(&library, &sources)?;
@@ -75,8 +101,16 @@ pub fn scan(root: &Path) -> Result<Snapshot, String> {
             playlists.push((path, list));
         }
     }
+    let after = authority(root)?;
+    if before != after && !before.as_ref().is_some_and(|(_, version)| *version >= 4) {
+        return Err(
+            "Library preparation authority changed during scan; reload before using the snapshot"
+                .into(),
+        );
+    }
     Ok(Snapshot {
         version: 1,
+        preparation_authority: after.map(|(hash, _)| hash),
         root: root.into(),
         library,
         sources,
@@ -116,6 +150,7 @@ fn relative(path: &Path) -> bool {
 }
 fn valid(snapshot: &Snapshot, root: &Path) -> bool {
     snapshot.version == 1
+        && authority_matches(snapshot, root)
         && snapshot.root == root
         && snapshot
             .library
@@ -238,6 +273,7 @@ mod tests {
         );
         let mut snapshot = Snapshot {
             version: 1,
+            preparation_authority: None,
             root: root.clone(),
             library: Library {
                 tracks: vec![amp_core::Track {
@@ -431,5 +467,32 @@ mod tests {
         assert!(load_at(&file, &dir.path().join("other")).is_none());
         std::fs::write(&file, b"partial").unwrap();
         assert!(load_at(&file, &root).is_none());
+    }
+}
+
+#[cfg(test)]
+mod identity_authority_tests {
+    use super::*;
+    #[test]
+    fn a_pre_switch_startup_snapshot_cannot_reenter_id_or_rolled_back_authority() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        amp_core::coordination::library_id(root).unwrap();
+        let mut snapshot = scan(root).unwrap();
+        assert!(valid(&snapshot, root));
+        let marker = root.join("ampdj/library.json");
+        let original = std::fs::read(&marker).unwrap();
+        let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        changed["version"] = 3.into();
+        changed["preparation"] = "song-id".into();
+        changed["store"] = "json".into();
+        std::fs::write(&marker, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(!valid(&snapshot, root));
+        snapshot.preparation_authority = authority(root).unwrap().map(|(hash, _)| hash);
+        assert!(valid(&snapshot, root));
+        std::fs::write(&marker, original).unwrap();
+        assert!(!valid(&snapshot, root));
+        snapshot.preparation_authority = None;
+        assert!(valid(&snapshot, root));
     }
 }

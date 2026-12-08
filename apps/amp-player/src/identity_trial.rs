@@ -188,7 +188,13 @@ impl Panel {
                 ))
             })()
             .and_then(|message| {
-                crate::library_cache::scan(&root).map(|snapshot| (message, Box::new(snapshot)))
+                crate::library_cache::scan(&root).map(|snapshot| {
+                    let message = match crate::library_cache::save(&root, &snapshot) {
+                        Ok(()) => message,
+                        Err(error) => format!("{message}. Startup cache not saved: {error}"),
+                    };
+                    (message, Box::new(snapshot))
+                })
             });
             let _ = tx.send(Event::Done(result));
             ctx.request_repaint();
