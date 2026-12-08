@@ -310,7 +310,7 @@ pub(super) fn document(root: &Path, id: &str) -> Result<PathBuf, String> {
     }
     Ok(root.join("ampdj/tracks/song-id").join(format!("{id}.json")))
 }
-fn validate_directories(root: &Path) -> Result<(), String> {
+pub(super) fn validate_directories(root: &Path) -> Result<(), String> {
     let mut path = root.to_path_buf();
     for part in ["ampdj", "tracks", "song-id"] {
         path.push(part);
@@ -339,7 +339,7 @@ pub(super) fn read_record(root: &Path, target: &Path, catalog: bool) -> Result<V
     }
     std::fs::read(target).map_err(|e| e.to_string())
 }
-fn decode(bytes: &[u8], id: &str, library: &str, sha256: &str) -> Result<Preparation, String> {
+pub(super) fn decode(bytes: &[u8], id: &str, library: &str, sha256: &str) -> Result<Preparation, String> {
     let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     coordination::checked_revision(&value)
         .map_err(|e| format!("Invalid ID preparation revision: {e}"))?;
