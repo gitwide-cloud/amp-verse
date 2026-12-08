@@ -7,6 +7,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import platform
 from pathlib import Path
 import resource
 import subprocess
@@ -26,6 +27,12 @@ RATE = 44100
 
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def require_pristine_source(root):
+    # Compare both the index and working tree with the actual pinned commit.
+    subprocess.run(["git", "-C", str(root), "diff", "--exit-code", "--no-ext-diff",
+                    "--no-textconv", "HEAD", "--"], check=True, capture_output=True, text=True)
 
 
 def original_extractor(work):
@@ -111,15 +118,19 @@ def main():
         raise ValueError("Use new fixture and report paths")
     if git(source, "rev-parse", "HEAD") != MADMOM:
         raise ValueError("Original madmom checkout revision differs")
-    subprocess.run(["git", "-C", str(source), "diff", "--exit-code"], check=True)
+    require_pristine_source(source)
     models = source / "madmom" / "models"
     if not models.is_dir() or any(path.is_file() for path in models.rglob("*")):
         raise ValueError("Require the untouched, uninitialized model namespace with no payloads")
     if importlib.util.find_spec("pyfftw") is not None:
         raise ValueError("This reference run requires the documented SciPy FFT path")
     import madmom
-    if Path(madmom.__file__).resolve().parent != source / "madmom":
+    import_path = Path(madmom.__file__).resolve()
+    model_paths = [Path(path).resolve() for path in madmom.models.__path__]
+    if import_path.parent != source / "madmom":
         raise ValueError("Installed madmom did not resolve to the pinned editable source")
+    if model_paths != [models.resolve()]:
+        raise ValueError("Original model namespace resolves outside its pinned source")
     args.work_dir.mkdir(parents=False, exist_ok=False)
     extractor = original_extractor(args.work_dir)
     cases = []
@@ -127,17 +138,22 @@ def main():
                         ("long-103-seconds", RATE * 103 + 13)]:
         cases.append(qualify(binary, extractor, args.work_dir, name, count))
         print("Original extractor parity passed:", name, flush=True)
-    subprocess.run(["git", "-C", str(source), "diff", "--exit-code"], check=True)
+    require_pristine_source(source)
     if any(path.is_file() for path in models.rglob("*")):
         raise ValueError("Unrelated model payload appeared during frontend qualification")
     report = dict(schema=1, status="passed", source_head=os.environ.get("AMP_PROOF_SOURCE_HEAD"),
                   tested_merge=os.environ.get("GITHUB_SHA"), madmom_source=MADMOM,
                   aio_source=AIO, original_extractor_sha256=EXTRACTOR_SHA,
                   binary_sha256=digest(binary.read_bytes()), fft_path="scipy.fftpack; pyfftw absent",
+                  madmom_import_path=str(import_path),
+                  model_namespace_paths=[str(path) for path in model_paths],
+                  python_version=platform.python_version(),
+                  python_build_compiler=platform.python_compiler(),
                   sample_contract="Generated mono44100Hz PCM16 normalized by dtype maximum",
                   stem_order=STEMS, cases=cases,
                   versions={name: importlib.metadata.version(name) for name in
-                            ["numpy", "scipy", "Cython", "mido", "tqdm", "madmom"]},
+                            ["numpy", "scipy", "Cython", "mido", "tqdm", "madmom",
+                             "setuptools", "wheel", "packaging", "pytest-runner"]},
                   peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                   model_payloads_present=False, inference_run=False,
                   owner_media_touched=False, preparation_written=False)

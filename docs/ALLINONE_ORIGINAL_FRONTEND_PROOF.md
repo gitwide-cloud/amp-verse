@@ -14,6 +14,10 @@ namespace. The actual import path, untouched tracked source and absence of all
 model payloads are checked. No namespace stub, import bypass, monkey patch or
 alternate extraction path is introduced. If that installation or import fails,
 the experiment fails and retains the CI log; it does not try another method.
+Tracked-source checks compare against HEAD both before and after execution,
+including staged changes. A generated temporary Git repository tests rejection
+of both unstaged and staged edits. Receipts retain the resolved import/namespace
+paths, package versions and the explicitly selected native compiler details.
 
 The original AIO `spectrogram.py` is fetched at
 `18e78903c0365147a2c5d4e5e57ebf88cb7d800e`; its complete SHA-256 must be
