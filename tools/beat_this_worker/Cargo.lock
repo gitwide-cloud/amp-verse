@@ -6,15 +6,25 @@ version = 4
 name = "amp-beat-worker"
 version = "0.1.0"
 dependencies = [
+ "amp-structure",
  "libc",
  "ort",
  "realfft",
- "same-file",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "windows",
+]
+
+[[package]]
+name = "amp-structure"
+version = "0.1.0"
+dependencies = [
+ "same-file",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

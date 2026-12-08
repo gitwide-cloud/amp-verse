@@ -25,6 +25,7 @@ on:
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
       - 'tools/beat_this_host_check/**'
+      - 'crates/amp-structure/**'
       - 'crates/amp-core/src/beat_worker_protocol.rs'
       - 'crates/amp-core/src/beat_worker_protocol/**'
       - 'crates/amp-core/src/preparation.rs'
@@ -107,6 +108,10 @@ jobs:
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
+      - name: Check shared model-pack inspection without inference dependencies
+        run: |
+          cargo test --locked -p amp-structure
+          cargo clippy --locked -p amp-structure --all-targets -- -D warnings
       - name: Verify real worker identity and event parity without library writes
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
@@ -186,6 +191,10 @@ jobs:
       - name: Build and check isolated Windows worker and host
         id: build
         run: |
+          cargo test --locked -p amp-structure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked -p amp-structure --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
