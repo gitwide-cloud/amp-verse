@@ -1,5 +1,31 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Next delivery — RC41 candidate
+
+RC40 remains published and immutable. RC41 combines merged PR123 compact fader
+visibility (mainfdf01bc) with PR124 reviewed-timeline protection (mainb223d97).
+Android85. No model approval/playback consumers or new audition feature are enabled
+by this candidate. Downloader0.1.4 remains unchanged; root alone publishes RCs.
+
+PR123 b4acf99 passed complete Windows/Linux workflow48050521426, Android48050521420,
+19local card tests, one Lab fader test and strict app Clippy.132PNG inventory and
+four actual views confirm faders at1280x720/150%, larger faders and cue/sampler banks.
+Final7aef422 only narrows Reset horizontal padding after inspection caught wrapping;
+combined RC41 final-source capture/qualification remains pending before publication.
+
+PR1243941eb2 passed complete Windows/Linux48049637050, engines48049636979,
+Android48049637001 and model/shared-host48049637143. Five focused Core tests and
+strict Core Clippy pass. Variable approval/runtime consumers, meter/confidence
+calibration and annotated musical accuracy remain unfinished. New metronome
+suggestion audition is separate WIP in feature/variable-grid-timing, not included.
+
+Owner IDs stay unactivated/unqueued; Library Codex owns PartB and Task0 waits for
+full Task32. No owner music/cue/playlist change, household install or unsolicited
+analysis. Real ten-transition loudness/listening, physical LAN/device acceptance
+and24-hour soak remain open. Earlier failures and receipts are retained.
+
+### Earlier delivery checkpoints
+
 ## Current delivery — RC40 published
 
 [RC40](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.40)
