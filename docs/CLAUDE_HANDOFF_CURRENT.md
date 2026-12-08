@@ -44,9 +44,11 @@ analyzer. RC38 assets remain unchanged; this work is for later integration.
 Current branch `feature/analysis-proposal-only` lives at
 `V:/AMPVerse/Worktrees/beat-proposal-publication`. It adds an explicit proposal-only
 mode to the existing guarded preparation transaction, including unreviewed songs.
-Initial tests reproduced promotion/missing-source/stale-revision gaps; four focused
-checks pass after the fix. Full core checks, registered-routing acceptance and
-fresh review are in progress. No production queue calls this API yet. Next:
+Initial tests reproduced promotion/missing-source/stale-revision gaps. All363 core
+tests passed (5ignored), including six new proposal tests and registered routing;
+strict all-target Clippy passed. Fresh Spec/Standards reviews found no issues.
+PR88 is ready; Linux workspace47951359593 and engine47951359765 CI remain pending,
+not claimed passed. No production queue calls this API yet. Next:
 validate the host's typed worker response and integrate explicit process selection,
 cancellation and proposal publication; then installable model packs and variable
 grid approval/consumers. Windows model execution, production compressed-source

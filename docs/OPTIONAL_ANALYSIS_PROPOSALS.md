@@ -22,8 +22,11 @@ is enabled, and no second writer is introduced.
 Initial tests against the ordinary automatic path reproduced three gaps: active
 unreviewed values were promoted, a missing fingerprint was accepted, and a stale
 snapshot could publish after a manual edit. The proposal-only implementation passed
-the first four focused tests. Expanded tests and full core/Clippy checks are in
-progress; final qualification will be recorded before merge.
+all363 core tests (5ignored), including six proposal tests and the registered
+routing/missing-record acceptance test. Strict all-target core Clippy passed on
+Windows. Fresh independent Spec and Standards reviews found no issues. Linux
+workspace CI47951359593 and engine CI47951359765 are pending, not reported passed.
+Receipt: benchmarks/optional-analysis-proposals.json.
 
 This API does not launch a process, download/install a model or validate the
 worker wire response. Host identity/bounds validation, cancellation immediately
