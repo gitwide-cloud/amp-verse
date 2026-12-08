@@ -58,36 +58,51 @@ impl Timeline {
     /// Fractional beat index from the actual surrounding events. No extrapolated
     /// beats before/after the observed grid, and no assumed meter or bar phase.
     pub fn beat_position(&self, seconds: f64) -> Option<f64> {
-        if !seconds.is_finite() {
-            return None;
-        }
-        let beats = self.beats();
-        let right = beats.partition_point(|v| *v <= seconds);
-        if right == 0 {
-            return None;
-        }
-        let left = right - 1;
-        if beats[left] == seconds {
-            return Some(left as f64);
-        }
-        let end = *beats.get(right)?;
-        Some(left as f64 + (seconds - beats[left]) / (end - beats[left]))
+        position(self.beats(), seconds)
     }
     pub fn time_at_beat(&self, beat: f64) -> Option<f64> {
-        let beats = self.beats();
-        if !beat.is_finite() || beat < 0. || beat > (beats.len() - 1) as f64 {
-            return None;
-        }
-        let left = beat.floor() as usize;
-        let fraction = beat.fract();
-        if fraction == 0. {
-            Some(beats[left])
-        } else {
-            Some(beats[left] + fraction * (beats[left + 1] - beats[left]))
-        }
+        event_time(self.beats(), beat)
     }
     pub fn advance_beats(&self, seconds: f64, beats: f64) -> Option<f64> {
         self.time_at_beat(self.beat_position(seconds)? + beats)
+    }
+    /// Zero-based position between supplied downbeats, not an inferred song bar
+    /// number. A bar may contain any number of beats; fewer than two downbeats
+    /// cannot establish an interval. Unobserved intros/tails remain unknown.
+    pub fn bar_position(&self, seconds: f64) -> Option<f64> {
+        position(self.downbeats(), seconds)
+    }
+    /// Source time within the supplied downbeat intervals. This does not infer
+    /// meter, confidence, missing bars or the absolute position of song bar one.
+    pub fn time_at_bar(&self, bar: f64) -> Option<f64> {
+        event_time(self.downbeats(), bar)
+    }
+    pub fn advance_bars(&self, seconds: f64, bars: f64) -> Option<f64> {
+        self.time_at_bar(self.bar_position(seconds)? + bars)
+    }
+}
+fn position(events: &[f64], seconds: f64) -> Option<f64> {
+    if events.len() < 2 || !seconds.is_finite() {
+        return None;
+    }
+    let right = events.partition_point(|v| *v <= seconds);
+    let left = right.checked_sub(1)?;
+    if events[left] == seconds {
+        return Some(left as f64);
+    }
+    let end = *events.get(right)?;
+    Some(left as f64 + (seconds - events[left]) / (end - events[left]))
+}
+fn event_time(events: &[f64], index: f64) -> Option<f64> {
+    if events.len() < 2 || !index.is_finite() || index < 0. || index > (events.len() - 1) as f64 {
+        return None;
+    }
+    let left = index.floor() as usize;
+    let fraction = index.fract();
+    if fraction == 0. {
+        Some(events[left])
+    } else {
+        Some(events[left] + fraction * (events[left + 1] - events[left]))
     }
 }
 fn nearest(events: &[f64], seconds: f64) -> Option<f64> {
@@ -209,6 +224,59 @@ mod tests {
                     .abs()
                     < 1e-10
             );
+        }
+    }
+    #[test]
+    fn bar_timing_preserves_a_nine_bar_phrase_with_changing_meter_and_tempo() {
+        let mut beats = vec![0.2];
+        let mut downbeats = beats.clone();
+        for bar in 0..9 {
+            let count = if bar % 2 == 0 { 3 } else { 5 };
+            for _ in 0..count {
+                beats.push(beats.last().unwrap() + 0.4 + bar as f64 * 0.02);
+            }
+            downbeats.push(*beats.last().unwrap());
+        }
+        let mut preparation = reviewed();
+        preparation.extensions.get_mut(FIELD).unwrap()["grid"] = json!({
+            "duration":downbeats.last().unwrap()+2.,"beats":beats,"downbeats":downbeats
+        });
+        let timeline = Timeline::read(&preparation).unwrap().unwrap();
+        let first = timeline.downbeats()[0];
+        let last = *timeline.downbeats().last().unwrap();
+        assert_eq!(timeline.bar_position(first), Some(0.));
+        assert_eq!(timeline.bar_position(last), Some(9.));
+        assert_eq!(timeline.advance_bars(first, 9.), Some(last));
+        // Nine bars are not nine groups of four beats (this fixture has35 beats).
+        assert_eq!(timeline.beat_position(last), Some(35.));
+        for (index, time) in timeline.downbeats().iter().enumerate() {
+            assert_eq!(timeline.time_at_bar(index as f64), Some(*time));
+        }
+        for index in 0..90 {
+            let bar = index as f64 / 10.;
+            let time = timeline.time_at_bar(bar).unwrap();
+            assert!((timeline.bar_position(time).unwrap() - bar).abs() < 1e-10);
+        }
+        assert_eq!(timeline.advance_bars(last, -9.), Some(first));
+        assert!(timeline.bar_position(first - 0.001).is_none());
+        assert!(timeline.bar_position(last + 0.001).is_none());
+        assert!(timeline.advance_bars(last, 1.).is_none());
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(timeline.bar_position(invalid).is_none());
+            assert!(timeline.time_at_bar(invalid).is_none());
+            assert!(timeline.advance_bars(first, invalid).is_none());
+        }
+    }
+    #[test]
+    fn absent_or_single_downbeats_never_invent_a_four_beat_bar() {
+        for downbeats in [json!([]), json!([0.2])] {
+            let mut preparation = reviewed();
+            preparation.extensions.get_mut(FIELD).unwrap()["grid"]["downbeats"] = downbeats;
+            let timeline = Timeline::read(&preparation).unwrap().unwrap();
+            assert_eq!(timeline.beat_position(0.2), Some(0.));
+            assert!(timeline.bar_position(0.2).is_none());
+            assert!(timeline.time_at_bar(0.).is_none());
+            assert!(timeline.advance_bars(0.2, 0.).is_none());
         }
     }
     #[test]
