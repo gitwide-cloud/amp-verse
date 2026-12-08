@@ -113,8 +113,8 @@ jobs:
       - name: Check shared model-pack inspection without inference dependencies
         run: |
           python -m unittest discover -s tools -p test_package_structure_model.py
-          cargo test --locked -p amp-structure
-          cargo clippy --locked -p amp-structure --all-targets -- -D warnings
+          cargo test --locked -p amp-structure --all-features
+          cargo clippy --locked -p amp-structure --all-features --all-targets -- -D warnings
       - name: Verify real worker identity and event parity without library writes
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
@@ -196,9 +196,9 @@ jobs:
         run: |
           python -m unittest discover -s tools -p test_package_structure_model.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p amp-structure
+          cargo test --locked -p amp-structure --all-features
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo clippy --locked -p amp-structure --all-targets -- -D warnings
+          cargo clippy --locked -p amp-structure --all-features --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

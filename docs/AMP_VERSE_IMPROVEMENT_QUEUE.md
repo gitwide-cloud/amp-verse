@@ -27,7 +27,11 @@ Seven reader/34worker tests,12packaging tests and targeted Linux/engine/Android
 checks pass. Private optimized model archive is built and payload-verified;
 installer/caller/UI/resource admission remain unfinished. No model is installed,
 activated or published. Exact receipts/open acceptance are in the current handoff
-and `benchmarks/structure-model-package.json`. Continue that code work next.
+and `benchmarks/structure-model-package.json`. Full bundle reader and opt-in model
+storage now pass 22 Windows tests and strict Clippy, with cleared reviews. Desktop
+caller/UI and resource admission are still unfinished. Model storage alone does
+not enable analysis. Continue that integration; `STRUCTURE_MODEL_STORE.md` records
+the installation/rollback contract.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
 generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed

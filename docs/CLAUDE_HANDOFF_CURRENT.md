@@ -79,7 +79,7 @@ MIT license and rebuild inputs are pinned; build evidence binds probe source and
 binary, original archive and actual DLL. All137original regular native source
 files were compared unchanged; nine upstream tests pass. Linux model/package
 48005690233, engines48005690236 and Android48005690269 pass; broad48005690506
-was still running at the checkpoint and is not claimed complete.
+has now passed, completing the source-builder platform checks.
 
 Private debug archive `Build/structure-pack-private-r1` is83,728,995bytes,
 SHA5b7117591ba6462b038729da035621238fa59f285bb0a5c69e614f439767a2bd;
@@ -92,9 +92,22 @@ all18payloads verified. Neither archive is installed, activated or published.
 Measured summary: `benchmarks/structure-model-package.json`; contracts/rebuild:
 `STRUCTURE_MODEL_PACKAGE.md`, `STRUCTURE_PACK_REBUILD.md`.
 
-Next CODE work: verified versioned model installation/rollback and desktop
-single-track proposal caller/UI, with explicit selected preprocessing and resource
-admission. These are unfinished engineering, not approval blockers. Keep default
+Current source increment (`feature/structure-app`) adds the full bundle reader
+and opt-in versioned model storage. Windows: 22 tests and strict Clippy pass;
+Spec and Standards reviews are clear after fixing rollback identity and pre-parser
+ZIP allocation limits. An identical model in a repacked ZIP keeps its real previous
+version. Invalid archives never replace the active selection. The optimized
+80,887,059-byte archive passes the complete bundle reader, including nested worker
+and native source/ABI evidence. Actual debug → optimized archive installation,
+restart inspection and rollback both ways pass in disposable storage; no code
+was loaded. Private receipt: Build/structure-pack-release-r1/STORE-ROUNDTRIP.json.
+This is source/storage qualification, not app
+installation or enabled analysis. Contract: `STRUCTURE_MODEL_STORE.md`.
+
+Next CODE work: desktop single-track proposal caller/UI and resource admission,
+using the verified model store. Production native loading must consume the shipped
+attestation without requiring build-machine compiler paths. Keep the qualified
+preprocessing recipe and push cancellation; no automatic model installation. These are unfinished engineering, not approval blockers. Keep default
 metadata inspection free of inference/native-load dependencies; never use a
 per-frame model scan. Preserve proposals-only publication and manual/reviewed data.
 The owner's10–20hand-annotated songs are still missing, so report no real-song
