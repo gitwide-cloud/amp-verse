@@ -222,6 +222,9 @@ impl Player {
         if compact_wave_captions && !self.rack.six {
             wave_height = wave_height.min(28.);
         }
+        if native_height < 560. {
+            wave_height = wave_height.min(16.);
+        }
         ui.spacing_mut().item_spacing.y = if compact { 3. } else { 5. };
         let scope = self
             .audio

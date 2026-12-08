@@ -150,7 +150,15 @@ pub(super) fn fader(
         egui::Stroke::new(1., accent.gamma_multiply(0.45)),
     );
     let reset = ui
-        .small_button("Reset")
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = 20.;
+            ui.spacing_mut().button_padding.y = 1.;
+            ui.add_sized(
+                [ui.available_width().min(42.), 20.],
+                egui::Button::new(egui::RichText::new("Reset").small()),
+            )
+        })
+        .inner
         .on_hover_text(format!("Reset {label}"));
     if reset.clicked()
         || response.hovered()

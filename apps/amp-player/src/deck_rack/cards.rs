@@ -440,13 +440,7 @@ impl Player {
         #[cfg(test)]
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("native-dj-card-layout"), true));
-        // On a short viewport put the shared mixer after the live controls.
-        // It remains reachable in the rack scroll area even when the user
-        // explicitly keeps the waveform lanes open.
-        let mixer_below = ui.clip_rect().height() < 280.;
-        if !mixer_below {
-            self.card_narrow_crossfader(ui, width);
-        }
+        self.card_narrow_crossfader(ui, width);
         ui.horizontal_top(|ui| {
             for d in self.rack.live {
                 ui.push_id(("live-jog", d), |ui| {
@@ -454,9 +448,6 @@ impl Player {
                 });
             }
         });
-        if mixer_below {
-            self.card_narrow_crossfader(ui, width);
-        }
         if self.rack.six {
             ui.horizontal_top(|ui| {
                 self.card_auxiliary_row(ui, main, 0);

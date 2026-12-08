@@ -166,8 +166,15 @@ impl crate::Player {
                 )
             },
         );
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.), egui::Sense::hover());
+        let height = if ui.clip_rect().height() < 560. {
+            20.
+        } else {
+            26.
+        };
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
         let painter = ui.painter_at(rect);
         painter.text(
             rect.center_top(),
