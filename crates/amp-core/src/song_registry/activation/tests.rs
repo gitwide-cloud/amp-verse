@@ -541,3 +541,126 @@ fn queued_source_writer_is_rejected_after_activation_commits() {
         assert_eq!(crate::scan(plan.root()).unwrap().tracks.len(), 2);
     }
 }
+
+#[test]
+fn ordinary_rescan_relinks_twenty_external_moves_and_retained_references() {
+    for catalog in [false, true] {
+        let (_temp, plan, staged, originals) = fixture(catalog, 20);
+        staged.activate(&plan, |_| Ok(())).unwrap();
+        let initial = crate::scan(plan.root()).unwrap();
+        let ids: Vec<_> = initial
+            .tracks
+            .iter()
+            .map(|t| {
+                song_registry::registered_id(&t.preparation)
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        fs::create_dir(plan.root().join("moved")).unwrap();
+        for i in 0..20 {
+            fs::rename(
+                plan.root().join(format!("song-{i}.wav")),
+                plan.root().join(format!("moved/renamed-{i}.wav")),
+            )
+            .unwrap();
+        }
+        let after = crate::scan(plan.root()).unwrap();
+        assert_eq!(after.tracks.len(), 20);
+        for track in &after.tracks {
+            let id = song_registry::registered_id(&track.preparation).unwrap();
+            assert!(ids.iter().any(|old| old == id));
+            let i: usize = track
+                .path
+                .file_stem()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .strip_prefix("renamed-")
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(track.preparation.cue_in, i as f64 + 1.);
+            let reference = song_registry::Reference {
+                song_id: id.into(),
+                relative_path: format!("song-{i}.wav"),
+            };
+            assert_eq!(
+                reference
+                    .resolve(song_registry::load(plan.root()).unwrap().registry())
+                    .unwrap(),
+                Some(track.path.to_str().unwrap().replace('\\', "/").as_str())
+            );
+        }
+        assert_eq!(
+            song_registry::load(plan.root())
+                .unwrap()
+                .registry()
+                .songs
+                .len(),
+            20
+        );
+        for (path, bytes) in originals
+            .iter()
+            .filter(|(path, _)| path.extension().is_some_and(|x| x == "json"))
+        {
+            if !catalog {
+                assert_eq!(fs::read(path).unwrap(), *bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn registered_rescan_does_not_publish_unknown_audio_or_hide_missing_preparation() {
+    let (_temp, plan, staged, _) = fixture(false, 2);
+    staged.activate(&plan, |_| Ok(())).unwrap();
+    let registry = fs::read(registry_file(plan.root())).unwrap();
+    fs::write(plan.root().join("new.wav"), b"new audio").unwrap();
+    assert!(
+        crate::scan(plan.root())
+            .unwrap_err()
+            .to_string()
+            .contains("enrollment")
+    );
+    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), registry);
+    fs::remove_file(plan.root().join("new.wav")).unwrap();
+    let ledger = song_registry::load(plan.root()).unwrap();
+    let id = ledger.registry().id_at("song-0.wav").unwrap();
+    fs::remove_file(prepared_song::document(plan.root(), id).unwrap()).unwrap();
+    fs::rename(
+        plan.root().join("song-0.wav"),
+        plan.root().join("renamed.wav"),
+    )
+    .unwrap();
+    assert!(
+        crate::scan(plan.root())
+            .unwrap_err()
+            .to_string()
+            .contains("Missing ID preparation")
+    );
+    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), registry);
+}
+
+#[test]
+fn registered_rescan_checks_offline_canonical_preparation_before_publishing() {
+    let (_temp, plan, staged, _) = fixture(false, 2);
+    staged.activate(&plan, |_| Ok(())).unwrap();
+    let before = fs::read(registry_file(plan.root())).unwrap();
+    let registry = song_registry::load(plan.root()).unwrap();
+    let id = registry.registry().id_at("song-0.wav").unwrap();
+    fs::remove_file(plan.root().join("song-0.wav")).unwrap();
+    fs::remove_file(prepared_song::document(plan.root(), id).unwrap()).unwrap();
+    fs::rename(
+        plan.root().join("song-1.wav"),
+        plan.root().join("moved.wav"),
+    )
+    .unwrap();
+    assert!(
+        crate::scan(plan.root())
+            .unwrap_err()
+            .to_string()
+            .contains("Missing ID preparation")
+    );
+    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
+}
