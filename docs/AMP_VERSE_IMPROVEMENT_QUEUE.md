@@ -27,11 +27,22 @@ this is not hand-annotated musical accuracy or physical listening.
 
 Task6 remains partial: variable-grid approval/runtime consumers, meter/confidence
 calibration and annotated real-song accuracy remain open. PR126 suggestion-tick
-audition is separate source work, NOT included inRC41. Final sourced3d2f8b has
-Android48062853979, model48062853746 and engines48062853631 PASS;
-full desktop48062853507 still running. Two final read-only reviews:0findings.
-Local source-event render, bounded queue/ownership and grid-review checks pass;
-final gold-save guard is included in the platform workspace tests.
+audition mergedc842282 after Windows/Linux workspace tests, strict lint,
+transition renders and release builds passed. Complete final-source workflows
+48062853507(desktop),48062853979(Android),48062853631(engines) and
+48062853746(model/host) now all PASS on sourced3d2f8b. Two final read-only reviews:
+0findings. NOT included in immutableRC41; intended for the next test batch.
+
+Next Task6 Core increment: variable bar positions/source-time lookup/advancement
+from supplied downbeats, preserving a9bar phrase despite changing3/5beat meter
+and tempo. No inferred songbar1, missing bars, confidence or consumer activation.
+Source57475c6:7focused Core tests and strict Core Clippy PASS,
+Spec0/Standards0findings; platform qualification pending in its PR.
+No owner data changes. PR128a04fbf6 is a separate four-line theme-clear correction:
+normal workspaces already paint theme backgrounds, while direct captures exposed
+the framework's dark default. Native app check/format PASS, Spec0/Standards0;
+platform capture confirmation pending. Do not claim the owner's normal workspace
+was reproduced with that contrast problem. Neither increment changes RC41 assets.
 
 Owner permanent IDs stay unactivated/unqueued; Library Codex owns PartB,
 Task32 remains partial and Task0 waits. No owner media/cue/playlist changes,

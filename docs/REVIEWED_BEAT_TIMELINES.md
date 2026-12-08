@@ -22,6 +22,14 @@ Missing downbeats remain unknown. Tests cover tempo drift, fractional round trip
 invalid/stale/empty proposals, field preservation and the real primary publisher's
 protection against overwriting reviewed preparation. Generated fixtures only.
 
+Bar position, source time at a bar and bar advancement use the actual supplied
+downbeat intervals. Positions are zero-based from the first observed downbeat;
+they do not establish where song bar one falls. A nine-bar span stays nine bars
+even when beat counts and tempo vary. With fewer than two downbeats, bar timing
+is unknown; there is no four-beat substitution or extrapolation into the intro
+or tail. These Core operations do not certify meter or model confidence and do
+not enable model approval, change saved preparation or activate DJ consumers.
+
 Remaining before enabling approval: grid editor ownership/revision handling,
 manual scalar-edit semantics, all relevant snapping/scheduling/audition readers,
 confidence/meter calibration and annotated real-song accuracy/listening checks.
