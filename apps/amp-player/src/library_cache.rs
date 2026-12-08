@@ -80,14 +80,38 @@ fn authority(root: &Path) -> Result<Option<(String, u64)>, String> {
         Err(error) => Err(error.to_string()),
     }
 }
-fn authority_matches(snapshot: &Snapshot, root: &Path) -> bool {
-    let Ok(current) = authority(root) else {
-        return false;
-    };
-    match &snapshot.preparation_authority {
-        Some(saved) => current.as_ref().is_some_and(|(hash, _)| hash == saved),
-        None => current.is_none_or(|(_, version)| version < 3),
+fn authority_stamp(file: &Path) -> PathBuf {
+    file.with_extension("authority.json")
+}
+fn authority_matches(snapshot: &Snapshot, file: &Path) -> bool {
+    // Local admission only: no NAS request may run on the paint/startup thread.
+    let stamp = authority_stamp(file);
+    match std::fs::metadata(&stamp) {
+        Ok(stat) if stat.len() <= 256 => std::fs::read(stamp)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
+            .is_some_and(|saved| saved == snapshot.preparation_authority),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            snapshot.preparation_authority.is_none()
+        }
+        _ => false,
     }
+}
+fn save_authority(file: &Path, authority: &Option<String>) -> Result<(), String> {
+    let parent = file.parent().ok_or("Startup cache parent missing")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut temp, authority).map_err(|e| e.to_string())?;
+    temp.flush().map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(authority_stamp(file))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+/// Worker-only: pin a known authority switch before a potentially long rescan.
+pub(super) fn remember_authority(root: &Path) -> Result<(), String> {
+    let digest = authority(root)?.map(|(hash, _)| hash);
+    save_authority(&path(root).ok_or("Startup cache unavailable")?, &digest)
 }
 pub fn scan(root: &Path) -> Result<Snapshot, String> {
     let before = authority(root)?;
@@ -150,7 +174,6 @@ fn relative(path: &Path) -> bool {
 }
 fn valid(snapshot: &Snapshot, root: &Path) -> bool {
     snapshot.version == 1
-        && authority_matches(snapshot, root)
         && snapshot.root == root
         && snapshot
             .library
@@ -185,7 +208,7 @@ fn load_at_with_limit(file: &Path, root: &Path, limit: u64) -> Option<Snapshot> 
             *path = root.join("ampdj/playlists").join(relative);
         }
     }
-    valid(&snapshot, root).then_some(snapshot)
+    (valid(&snapshot, root) && authority_matches(&snapshot, file)).then_some(snapshot)
 }
 pub fn load(root: &Path) -> Option<Snapshot> {
     load_at(&path(root)?, root)
@@ -236,7 +259,7 @@ fn save_at_with_limit(
     temp.flush().map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     temp.persist(file).map_err(|e| e.to_string())?;
-    Ok(())
+    save_authority(file, &snapshot.preparation_authority)
 }
 pub fn save(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
     save_at(
@@ -474,12 +497,15 @@ mod tests {
 mod identity_authority_tests {
     use super::*;
     #[test]
-    fn a_pre_switch_startup_snapshot_cannot_reenter_id_or_rolled_back_authority() {
+    fn local_authority_stamp_rejects_old_mode_but_preserves_offline_catalog() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        amp_core::coordination::library_id(root).unwrap();
-        let mut snapshot = scan(root).unwrap();
-        assert!(valid(&snapshot, root));
+        let root = temp.path().join("music");
+        std::fs::create_dir(&root).unwrap();
+        amp_core::coordination::library_id(&root).unwrap();
+        let mut snapshot = scan(&root).unwrap();
+        let file = temp.path().join("cache.json");
+        save_at(&file, &root, &snapshot).unwrap();
+        assert!(load_at(&file, &root).is_some());
         let marker = root.join("ampdj/library.json");
         let original = std::fs::read(&marker).unwrap();
         let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
@@ -487,12 +513,20 @@ mod identity_authority_tests {
         changed["preparation"] = "song-id".into();
         changed["store"] = "json".into();
         std::fs::write(&marker, serde_json::to_vec(&changed).unwrap()).unwrap();
-        assert!(!valid(&snapshot, root));
-        snapshot.preparation_authority = authority(root).unwrap().map(|(hash, _)| hash);
-        assert!(valid(&snapshot, root));
+        let active = authority(&root).unwrap().map(|(hash, _)| hash);
+        save_authority(&file, &active).unwrap();
+        assert!(load_at(&file, &root).is_none());
+        snapshot.preparation_authority = active;
+        save_at(&file, &root, &snapshot).unwrap();
+        let offline = temp.path().join("offline");
+        std::fs::rename(&root, &offline).unwrap();
+        assert!(
+            load_at(&file, &root).is_some(),
+            "offline display must not read NAS authority"
+        );
+        std::fs::rename(&offline, &root).unwrap();
         std::fs::write(&marker, original).unwrap();
-        assert!(!valid(&snapshot, root));
-        snapshot.preparation_authority = None;
-        assert!(valid(&snapshot, root));
+        save_authority(&file, &authority(&root).unwrap().map(|(hash, _)| hash)).unwrap();
+        assert!(load_at(&file, &root).is_none());
     }
 }

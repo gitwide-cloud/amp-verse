@@ -188,6 +188,7 @@ impl Panel {
                 ))
             })()
             .and_then(|message| {
+                crate::library_cache::remember_authority(&root)?;
                 crate::library_cache::scan(&root).map(|snapshot| {
                     let message = match crate::library_cache::save(&root, &snapshot) {
                         Ok(()) => message,
