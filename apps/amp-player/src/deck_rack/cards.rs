@@ -14,6 +14,23 @@ fn tool_key(deck: usize) -> egui::Id {
     egui::Id::unique(("card-deck-tools-open", deck))
 }
 
+fn remember_compact_mixer_minimum(ui: &egui::Ui, deck: usize, strip: egui::Rect, height: f32) {
+    let rack_top = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(egui::Id::unique("rack-content-top")))
+        .unwrap_or(strip.top());
+    // Keep actual label/reset rows plus usable thumb travel. The browser
+    // divider must reserve this on EQ/Stems pages as well as the Deck page.
+    let travel = (height - 48.).max(24.);
+    let required = strip.bottom() - rack_top - travel + 24. + 12.;
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique(("compact-mixer-required-height", deck)),
+            required,
+        );
+    });
+}
+
 struct ControlsBudget {
     key: egui::Id,
     deck: usize,
@@ -312,12 +329,12 @@ impl Player {
         let rack_top = ui.next_widget_position().y;
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique("rack-content-top"), rack_top));
-        if self.rack.six && ui.available_width() < 900. {
+        if self.rack.six && ui.available_width() < 600. {
             egui::ScrollArea::horizontal()
                 .id_salt("quick-slots-rack-overflow")
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.set_min_width(900.);
+                    ui.set_min_width(600.);
                     self.card_narrow_rack(ui, height);
                 });
             return;
@@ -1193,7 +1210,6 @@ impl Player {
                         ui.set_width(width - 24.);
                         ui.set_min_height(height - 24.);
                         ui.spacing_mut().item_spacing.y = 3.;
-                        let card_top = ui.min_rect().top();
                         let compact_card = width < 1000.;
                         let short_controls = height < 280.;
                         let inline_page = ui
@@ -1314,7 +1330,6 @@ impl Player {
                             // the next frame without briefly drawing new controls over the platter.
                             let rendered_page = if height < 480. { inline_page } else { page };
                             {
-                                let controls_top = ui.cursor().top();
                                 egui::ScrollArea::vertical()
                                     .id_salt(("deck-inline-controls", d))
                                     .max_height(
@@ -1330,20 +1345,15 @@ impl Player {
                                                 self.card_fader_strip(ui, d, true, strip_height);
                                             });
                                             if mixer_first {
-                                                // Measure real rows, including labels and reset, rather
-                                                // than estimating from requested slider dimensions.
-                                                let rack_top = ui.ctx().data(|data| data.get_temp::<f32>(egui::Id::unique("rack-content-top"))).unwrap_or(card_top);
-                                                let slider_travel = (strip_height - 48.).max(24.);
-                                                let minimum_strip = strip.response.rect.height() - slider_travel + 24.;
-                                                let required = controls_top - rack_top + minimum_strip + 12.;
-                                                ui.ctx().data_mut(|data| data.insert_temp(
-                                                    egui::Id::unique(("compact-mixer-required-height", d)), required,
-                                                ));
+                                                remember_compact_mixer_minimum(ui, d, strip.response.rect, strip_height);
                                             }
                                             let pads = ui.scope(|ui| self.card_pad_bank(ui, d, false));
                                             budget.record(ui, strip.response.rect.height(), pads.response.rect.height());
                                         } else if rendered_page == 0 || rendered_page == 1 {
-                                            self.card_fader_strip(ui, d, true, controls_height);
+                                            let strip = ui.scope(|ui| self.card_fader_strip(ui, d, true, controls_height));
+                                            if focused_controls {
+                                                remember_compact_mixer_minimum(ui, d, strip.response.rect, controls_height);
+                                            }
                                         } else {
                                             self.card_pad_bank(ui, d, true);
                                         }
@@ -1679,8 +1689,11 @@ mod tests {
             }
         }
     }
-    #[test]
-    fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
+    fn assert_initial_mixer_visibility(
+        render: fn(&mut Player, &mut egui::Ui),
+        pages: [u8; 2],
+        waveforms: Option<bool>,
+    ) {
         for (physical, scale, maximum_library) in [
             (egui::vec2(1280., 720.), 1.5, false),
             (egui::vec2(1280., 720.), 1.5, true),
@@ -1689,7 +1702,13 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             crate::skin::configure(&ctx);
+            crate::theme::apply(&ctx, crate::theme::Theme::ModernDark);
             ctx.set_zoom_factor(scale);
+            if let Some(visible) = waveforms {
+                ctx.data_mut(|data| {
+                    data.insert_persisted(egui::Id::unique("dj-waveforms-visible"), visible)
+                });
+            }
             if maximum_library {
                 ctx.data_mut(|data| {
                     data.insert_persisted(egui::Id::unique("dj-library-height"), 10000f32)
@@ -1717,14 +1736,23 @@ mod tests {
             });
             ctx.data_mut(|data| {
                 for deck in 0usize..6 {
-                    data.insert_temp(egui::Id::unique(("card-inline-controls", deck)), 4u8);
-                    data.insert_temp(egui::Id::unique(("card-knob-mode-stems", deck)), false);
+                    data.insert_temp(
+                        egui::Id::unique(("card-inline-controls", deck)),
+                        pages[deck % 2],
+                    );
+                    data.insert_temp(
+                        egui::Id::unique(("card-knob-mode-stems", deck)),
+                        pages[deck % 2] == 1,
+                    );
                 }
             });
             for frame in 0..6 {
                 ctx.data_mut(|data| {
                     for deck in [0usize, 1] {
-                        for label in ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"] {
+                        for label in [
+                            "LOW", "MID", "HIGH", "VOC", "BEAT", "INST", "FILTER", "VOLUME",
+                            "PHONES",
+                        ] {
                             data.remove::<(egui::Rect, egui::Rect, egui::LayerId)>(
                                 egui::Id::unique(("startup-deck-fader", deck, label)),
                             );
@@ -1737,12 +1765,17 @@ mod tests {
                         time: Some(frame as f64 / 30.),
                         ..Default::default()
                     },
-                    |ui| player.group_ui(ui, 2),
+                    |ui| render(&mut player, ui),
                 );
                 output.textures_delta.clear();
             }
             for deck in [0usize, 1] {
-                for label in ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"] {
+                let labels = if pages[deck] == 1 {
+                    ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
+                } else {
+                    ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"]
+                };
+                for label in labels {
                     let (rect, clip, layer) = ctx
                         .data(|data| {
                             data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(
@@ -1764,6 +1797,20 @@ mod tests {
                 }
             }
             assert!(player.audio.is_none());
+        }
+    }
+    #[test]
+    fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
+        assert_initial_mixer_visibility(|player, ui| player.group_ui(ui, 2), [4, 4], None);
+    }
+    #[test]
+    fn direct_dj_view_initially_shows_each_live_mixer_at_large_display_scaling() {
+        // The ordinary workspace and native capture call dj_ui directly. The
+        // magnetic group can scale a larger virtual scene and hide this defect.
+        for pages in [[4, 4], [0, 1]] {
+            for waveforms in [None, Some(true), Some(false)] {
+                assert_initial_mixer_visibility(Player::dj_ui, pages, waveforms);
+            }
         }
     }
     #[test]
