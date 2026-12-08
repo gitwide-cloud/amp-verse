@@ -121,3 +121,12 @@ winapi-util0.1.11 (Andrew Gallant, Unlicense OR MIT; the MIT option is used).
 Full notices are retained in `licenses/same-file/LICENSE-MIT` and
 `licenses/winapi-util/LICENSE-MIT`. Sources: https://github.com/BurntSushi/same-file
 and https://github.com/BurntSushi/winapi-util .
+
+The isolated developer-only All-In-One frontend proof adapts ClubCraft's Rust
+and NumPy filterbank/spectrogram code under MIT (copyright2026 The ClubCraft
+contributors), pinned at9672620d024ff7010e2a043b81b1c49341cdcb12.
+Its full notice is retained in
+`tools/allinone_frontend_check/LICENSE-CLUBCRAFT-MIT`. References:
+https://github.com/beneaze/ClubCraft/blob/9672620d024ff7010e2a043b81b1c49341cdcb12/crates/analysis/src/allinone.rs
+and tools/model-export/export_allin1.py at that same revision. This proof ships
+no model, inference runtime, stem separator or madmom dependency in AMP's base.
