@@ -11,6 +11,7 @@ type SavedStatsResult = (
 );
 
 struct Update {
+    saved_revision: Option<Vec<u8>>,
     root: PathBuf,
     path: PathBuf,
     result: Result<Preparation, String>,
@@ -19,6 +20,8 @@ struct Update {
 }
 #[derive(Default)]
 pub struct Preparer {
+    structure_models: crate::structure_analysis::Models,
+    structure_stop: Option<amp_structure_host::process::Control>,
     pub revision: u64,
     pub grid: crate::grid_editor::Editor,
     analysis_summary: Option<(PathBuf, std::time::Instant, usize, usize, usize)>,
@@ -112,7 +115,10 @@ impl Preparer {
             ui.weak("Select a song below to prepare its waveform and energy sections.");
             return;
         };
-        if ui.button("Review beat grid…").clicked() {
+        if ui
+            .add_enabled(!self.busy(), egui::Button::new("Review beat grid…"))
+            .clicked()
+        {
             let batch = library
                 .as_ref()
                 .map(|l| l.tracks.iter().map(|t| t.path.clone()).collect())
@@ -192,6 +198,20 @@ impl Preparer {
                 self.save_inline(library);
             }
         });
+        let structure_enabled = !self.busy() && !self.dirty();
+        self.structure_models.show(ui, structure_enabled);
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(structure_enabled && !self.structure_models.busy(), egui::Button::new("Suggest beat grid"))
+                .on_hover_text("Run the explicitly installed optional model on this MP3; save an alternative without replacing the active grid or cues")
+                .clicked() { self.start_structure(ui.ctx()); }
+            if let Some(control) = &self.structure_stop
+                && ui.button("Cancel beat suggestion").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
+        });
+        crate::structure_analysis::show_grid_proposals(ui, &self.draft);
+        if self.structure_stop.is_some() {
+            ui.label(&self.status);
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Content type:");
             let selected = amp_core::media_kind::kind(&self.path, &self.draft);
@@ -821,6 +841,9 @@ impl Preparer {
         });
     }
     pub fn stop_queue(&mut self) {
+        if let Some(control) = &self.structure_stop {
+            control.cancel();
+        }
         self.queue_retry_at = None;
         self.queue_enabled = false;
         self.stop_queue
@@ -868,6 +891,7 @@ impl Preparer {
                                 Ok(None) => break,
                                 Err(e) => {
                                     let _ = tx.send(Update {
+                                        saved_revision: None,
                                         root: root.clone(),
                                         path: PathBuf::new(),
                                         result: Err(e),
@@ -925,6 +949,7 @@ impl Preparer {
                             };
                             if tx
                                 .send(Update {
+                                    saved_revision: None,
                                     root: root.clone(),
                                     path: if queue_failed {
                                         PathBuf::new()
@@ -984,6 +1009,7 @@ impl Preparer {
                     Err(e) => Err(e),
                 };
                 tx.send(Update {
+                    saved_revision: None,
                     root: root.clone(),
                     path: track.path.clone(),
                     result,
@@ -994,7 +1020,43 @@ impl Preparer {
             });
         });
     }
+    fn start_structure(&mut self, ctx: &egui::Context) {
+        let (control, mut stop) = amp_structure_host::process::cancellation();
+        let (tx, rx) = mpsc::channel();
+        let root = self.root.clone();
+        let path = self.path.clone();
+        let revision = self.editing_revision.clone();
+        let ctx = ctx.clone();
+        self.structure_stop = Some(control);
+        self.job = Some(rx);
+        self.total = 1;
+        self.done = 0;
+        self.failures = 0;
+        self.skipped = 0;
+        self.status = "Preparing an optional beat-grid suggestion…".into();
+        std::thread::spawn(move || {
+            let (result, saved_revision) = match crate::structure_analysis::run(
+                &root,
+                &path,
+                revision.as_deref(),
+                &mut stop,
+            ) {
+                Ok((preparation, revision)) => (Ok(preparation), revision),
+                Err(error) => (Err(error), None),
+            };
+            let _ = tx.send(Update {
+                saved_revision,
+                root,
+                path,
+                result,
+                selected: true,
+                skipped: false,
+            });
+            ctx.request_repaint();
+        });
+    }
     pub fn poll(&mut self, root: &std::path::Path, library: Option<&mut Library>) {
+        let structure_job = self.structure_stop.is_some();
         let initialized = self.queue_init.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(value) => Some(value),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -1106,6 +1168,21 @@ impl Preparer {
                 Ok(p) => {
                     if update.selected {
                         self.draft = p;
+                        if structure_job {
+                            self.editing_revision = update.saved_revision;
+                            self.revision = self.revision.wrapping_add(1);
+                            if self.selection_root == root
+                                && let Some(lib) = library.as_mut()
+                                && let Some(track) = lib
+                                    .tracks
+                                    .iter_mut()
+                                    .find(|t| t.path == self.selection_path)
+                            {
+                                track.preparation = self.draft.clone();
+                            }
+                            self.status = "Beat suggestion saved as an alternative. Current grid, cues and preparation remain active.".into();
+                            continue;
+                        }
                         self.status =
                             "Analysis ready for review. Save to publish metadata beside the song."
                                 .into();
@@ -1137,6 +1214,11 @@ impl Preparer {
             }
         }
         if finished {
+            if structure_job {
+                self.job = None;
+                self.structure_stop = None;
+                return;
+            }
             if self.total > 1 {
                 self.status = format!(
                     "Finished: {} prepared, {} reused/claimed, {} failed ({} tracks)",
@@ -1190,6 +1272,7 @@ impl Preparer {
         let mut open = true;
         let mut library = library;
         egui::Window::new("AMP Preparation / key, tempo and cues").open(&mut open).default_width(700.).default_height(650.).vscroll(true).show(ctx,|ui|{
+        if self.structure_stop.is_some(){ui.label(&self.status);ui.label("Cancel the beat suggestion before editing preparation.");if ui.button("Cancel beat suggestion").on_hover_text("Stop the optional job without changing the active grid").clicked()&&let Some(control)=&self.structure_stop{control.cancel();}return;}
         ui.strong(&self.title);ui.label("Independent heuristic analyzer: review estimates before using them in a DJ set.");
         ui.add_enabled_ui(!self.busy(),|ui|{ui.horizontal(|ui|{
             if ui.button("Analyze track").clicked(){self.total=1;self.done=0;self.failures=0;let track=Track{path:self.path.clone(),title:self.title.clone(),preparation:self.draft.clone()};self.status="Analyzing decoded audio...".into();self.start(self.root.clone(),vec![track],true);}
@@ -1485,6 +1568,7 @@ mod queue_progress_tests {
         let (tx, rx) = mpsc::channel();
         preparer.job = Some(rx);
         tx.send(Update {
+            saved_revision: None,
             root: PathBuf::from("unused"),
             path,
             result: Err(error.into()),
@@ -1512,6 +1596,56 @@ mod queue_progress_tests {
 }
 
 #[cfg(test)]
+mod structure_revision_tests {
+    use super::*;
+    #[test]
+    fn late_suggestion_keeps_its_own_revision_and_cannot_overwrite_newer_cues() {
+        let root = tempfile::tempdir().unwrap();
+        let relative = std::path::Path::new("song.mp3");
+        let audio = root.path().join(relative);
+        std::fs::write(&audio, b"generated identity fixture").unwrap();
+        let original = Preparation {
+            cue_in: 1.,
+            ..Default::default()
+        };
+        preparation::save(root.path(), relative, &original).unwrap();
+        let (old, old_revision) = preparation::load_with_revision(&audio).unwrap();
+        let mut newer = old.clone();
+        newer.cue_in = 9.;
+        preparation::save_if_unchanged(root.path(), relative, &newer, old_revision.as_deref())
+            .unwrap();
+        let new_revision = preparation::revision(&audio);
+        let mut editor = Preparer::default();
+        let (control, _stop) = amp_structure_host::process::cancellation();
+        editor.structure_stop = Some(control);
+        let (tx, rx) = mpsc::channel();
+        editor.job = Some(rx);
+        tx.send(Update {
+            root: root.path().into(),
+            path: relative.into(),
+            result: Ok(old),
+            saved_revision: old_revision.clone(),
+            selected: true,
+            skipped: false,
+        })
+        .unwrap();
+        editor.poll(root.path(), None);
+        assert_eq!(editor.editing_revision, old_revision);
+        assert_ne!(editor.editing_revision, new_revision);
+        // A compatible stale draft may merge, but must retain the newer cue.
+        preparation::save_if_unchanged(
+            root.path(),
+            relative,
+            &editor.draft,
+            editor.editing_revision.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(preparation::load(&audio).unwrap().cue_in, 9.);
+        assert_eq!(std::fs::read(audio).unwrap(), b"generated identity fixture");
+    }
+}
+
+#[cfg(test)]
 mod deferred_progress_regressions {
     use super::*;
     #[test]
@@ -1525,6 +1659,7 @@ mod deferred_progress_regressions {
         let (tx, rx) = mpsc::channel();
         p.job = Some(rx);
         tx.send(Update {
+            saved_revision: None,
             root: "unused".into(),
             path: "waiting.mp3".into(),
             result: Ok(Preparation::default()),

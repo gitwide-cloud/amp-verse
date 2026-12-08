@@ -111,6 +111,7 @@ mod smart_filter_ui;
 mod smart_preview;
 #[cfg(test)]
 mod station_download;
+mod structure_analysis;
 mod transcription;
 mod ui_capture_fixture;
 use dj_engine::stems;

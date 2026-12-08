@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 amp-core = { path = "../../crates/amp-core" }
+amp-structure-host = { path = "../../crates/amp-structure-host" }
 process-wrap = { version = "=10.0.1", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
 tokio = { version = "1", features = ["rt", "macros", "io-util", "process", "sync", "time", "net"] }
 serde = { version = "1", features = ["derive"] }

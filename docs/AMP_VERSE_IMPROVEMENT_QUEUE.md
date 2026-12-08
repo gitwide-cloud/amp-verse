@@ -30,8 +30,10 @@ activated or published. Exact receipts/open acceptance are in the current handof
 and `benchmarks/structure-model-package.json`. Full bundle reader and opt-in model
 storage now pass 22 Windows tests and strict Clippy, with cleared reviews. Desktop
 caller/UI and resource admission are still unfinished. Model storage alone does
-not enable analysis. Continue that integration; `STRUCTURE_MODEL_STORE.md` records
-the installation/rollback contract.
+not enable analysis. PR117 is merged. The next source increment adds shared host
+orchestration and desktop proposal controls; app/production replay checks are in
+progress, not claimed passed. `STRUCTURE_ANALYSIS.md` records the current contract
+and remaining variable-grid review/consumer work. Task6 is still partial.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
 generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed
@@ -685,6 +687,12 @@ through a whole song with a tempo drift (live drummer track).
 ---
 
 ## Task 7 — Labeled sections with bar counts
+
+**Verified reference update (2026-12-08):** `beneaze/ClubCraft` and the AIO hosted
+weights have explicit permissive licenses. The AIO frontend is 100 fps / 81 bins,
+not Beat This's 50 fps / 128 bins. Do not adopt ClubCraft's four-bar boundary
+rounding: it would alter the owner's odd-length sections. Exact pins, notices,
+stem-dependency caveats and the next experiment are in `STRUCTURE_MODEL_REFERENCES.md`.
 
 **Reference (open-source):** Start from ClubCraft `crates/analysis/src/allinone.rs` + `structure.rs` (All-In-One via ONNX from Rust, sections snapped to bars/4-bar lines, functional labels; MIT/Apache). Cost: ~15–30 s and ~2 GB RAM per track with stems → background, optional add-on. Ship models as separate checksum-verified **model packs** kept across app updates (ClubCraft `models/README.md` pattern).
 

@@ -598,6 +598,25 @@ impl Lease {
         let _lock = Lock::acquire(&self.record)?;
         self.finish_locked()
     }
+    /// Relinquish a failed/cancelled attempt. Already-completed identical claims
+    /// are harmless; a newer owner's generation must never be released.
+    pub fn release(&self) -> Result<(), String> {
+        let _lock = Lock::acquire(&self.record)?;
+        let claim: Claim = read(&self.path)?.ok_or("Analysis claim disappeared")?;
+        if claim.token != self.token
+            || claim.generation != self.generation
+            || claim.device_id != self.device
+            || claim.library_id != self.library
+            || claim.analysis_type != self.analysis_type
+        {
+            return Err("Analysis claim ownership changed; newer work was kept".into());
+        }
+        match claim.state.as_str() {
+            "complete" => Ok(()),
+            "active" => self.write(now()?, "complete"),
+            _ => Err("Analysis claim state is invalid".into()),
+        }
+    }
     #[cfg(feature = "analysis")]
     fn stamp(&self, p: &mut crate::Preparation) {
         if p.source_sha256.is_none() {

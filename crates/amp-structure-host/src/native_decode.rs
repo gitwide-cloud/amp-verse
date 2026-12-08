@@ -16,10 +16,42 @@ use std::{
 };
 
 pub struct Selected {
-    pub library: PathBuf,
-    pub sha: String,
-    pub abi: Value,
-    pub native: native_hq::Native,
+    library: PathBuf,
+    sha: String,
+    evidence: Evidence,
+    native: native_hq::Native,
+}
+enum Evidence {
+    Probe(Value),
+    Bundle(amp_structure::bundle::NativeSpec),
+}
+impl Selected {
+    pub fn from_probe(library: PathBuf, sha: String, abi: Value) -> Result<Self> {
+        let native = native_hq::Native::load(&library, &sha, &abi).map_err(|e| e.to_string())?;
+        Ok(Self {
+            library,
+            sha,
+            evidence: Evidence::Probe(abi),
+            native,
+        })
+    }
+    pub fn from_bundle(bundle: &amp_structure::bundle::Bundle) -> Result<Self> {
+        let spec = bundle.native().clone();
+        let native = native_hq::Native::load_attested(&spec).map_err(|e| e.to_string())?;
+        Ok(Self {
+            library: spec.path().to_owned(),
+            sha: spec.sha256().to_owned(),
+            evidence: Evidence::Bundle(spec),
+            native,
+        })
+    }
+    fn verify(&self) -> Result<native_hq::Native> {
+        match &self.evidence {
+            Evidence::Probe(abi) => native_hq::Native::load(&self.library, &self.sha, abi),
+            Evidence::Bundle(spec) => native_hq::Native::load_attested(spec),
+        }
+        .map_err(|e| e.to_string())
+    }
 }
 pub(crate) fn header(samples: usize) -> Vec<u8> {
     let bytes = (samples * 4) as u32;
@@ -92,8 +124,7 @@ impl Selected {
         stop: &mut Stop,
     ) -> Result<Snapshot> {
         // A fresh load verifies the selected library and ABI provenance before each job.
-        let _verified = native_hq::Native::load(&self.library, &self.sha, &self.abi)
-            .map_err(|e| e.to_string())?;
+        let _verified = self.verify()?;
         let maximum =
             (native_hq::MAX_SAMPLES as u64 * rate as u64 / native_hq::RATE as u64 + 2) * 8;
         let raw = tempfile::Builder::new()
@@ -146,8 +177,7 @@ impl Selected {
         }
         decoder.ffmpeg.verify()?;
         decoder.ffprobe.verify()?;
-        let _verified = native_hq::Native::load(&self.library, &self.sha, &self.abi)
-            .map_err(|e| e.to_string())?;
+        let _verified = self.verify()?;
         if stop.flag.load(Ordering::Acquire) {
             return Err("Native decode cancelled before snapshot publication".into());
         }
