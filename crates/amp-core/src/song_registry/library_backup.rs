@@ -42,6 +42,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 fn valid(path: &Path) -> bool {
     !path.as_os_str().is_empty()
+        && !crate::supported(path)
         && path.components().all(|c| matches!(c, Component::Normal(_)))
         && (path
             .components()
@@ -102,6 +103,7 @@ fn inventory(root: &Path) -> Result<BTreeMap<PathBuf, File>, String> {
                     out,
                 )?;
             } else if ty.is_file()
+                && !crate::supported(&path)
                 && (metadata || name.ends_with(".amp.json"))
                 && !name.ends_with(".lock")
                 && !name.ends_with(".tmp")
@@ -529,5 +531,22 @@ mod tests {
         assert!(rollback_library(&root, &saved.path).is_err());
         assert!(!outside.join("song.wav.amp.json").exists());
         assert_eq!(fs::read(root.join("ampdj/library.json")).unwrap(), before);
+    }
+    #[test]
+    fn audio_inside_a_metadata_folder_is_never_backed_up_or_replaced() {
+        let (_temp, root, parent) = fixture();
+        let audio = root.join("ampdj/misplaced.mp3");
+        fs::write(&audio, b"original audio").unwrap();
+        let saved = backup_library(&root, &parent, |_, _| Ok(())).unwrap();
+        let manifest = read_manifest(&saved.path, &root.canonicalize().unwrap()).unwrap();
+        assert!(
+            !manifest
+                .files
+                .contains_key(Path::new("ampdj/misplaced.mp3"))
+        );
+        fs::write(&audio, b"new audio stays").unwrap();
+        rollback_library(&root, &saved.path).unwrap();
+        assert_eq!(fs::read(audio).unwrap(), b"new audio stays");
+        assert!(!valid(Path::new("ampdj/misplaced.mp3")));
     }
 }
