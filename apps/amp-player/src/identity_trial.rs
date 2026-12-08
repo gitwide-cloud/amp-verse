@@ -262,13 +262,43 @@ impl Panel {
         None
     }
     pub fn show(&mut self, ui: &mut egui::Ui, blocked: bool) {
-        ui.group(|ui|{ui.strong("Permanent song IDs · beta");
-            ui.label(if self.state.active{"Songs stay linked when files move or are renamed."}else{"Keep playlists and cues linked when files move. A complete library-data backup is saved first."});
-            if self.working {ui.spinner();ui.label(&self.status);if ui.button("Cancel preparation").clicked(){self.cancel.store(true,Ordering::Relaxed);}}
-            else {if !self.ready && self.rx.is_none() && ui.button("Retry library status").clicked(){self.inspect(ui.ctx(),&self.root.clone());}ui.horizontal_wrapped(|ui|{
-                if !self.state.active && ui.add_enabled(!blocked && self.ready && self.rx.is_none(),egui::Button::new("Back up and enable permanent IDs")).clicked(){self.start(ui.ctx(),false);}
-                if self.state.backup.is_some() && ui.add_enabled(!blocked && self.ready && self.rx.is_none(),egui::Button::new("Roll back to path IDs")).clicked(){self.start(ui.ctx(),true);}
-            });if blocked{ui.weak("Available when playback, analysis and library loading are idle.");}if let Some(path)=&self.state.backup{ui.weak(format!("Pre-activation backup: {}",path.display()));ui.weak("Rollback restores that snapshot. Later library edits are saved separately first.");}if !self.status.is_empty(){ui.label(&self.status);}}
+        let admitted = !blocked && self.ready && self.rx.is_none();
+        ui.group(|ui| {
+            ui.strong("Permanent song IDs · beta");
+            ui.label(if self.state.active {
+                "Songs stay linked when files move or are renamed."
+            } else {
+                "Keep playlists and cues linked when files move. A complete library-data backup is saved first."
+            });
+            if self.working {
+                ui.spinner();
+                ui.label(&self.status);
+                if ui.button("Cancel after current step").clicked() {
+                    self.cancel.store(true, Ordering::Relaxed);
+                }
+            } else {
+                if !self.ready && self.rx.is_none() && ui.button("Retry library status").clicked() {
+                    self.inspect(ui.ctx(), &self.root.clone());
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if !self.state.active && ui.add_enabled(admitted,egui::Button::new("Back up and enable permanent IDs")).clicked() {
+                        self.start(ui.ctx(), false);
+                    }
+                    if self.state.backup.is_some() && ui.add_enabled(admitted,egui::Button::new("Roll back to path IDs")).clicked() {
+                        self.start(ui.ctx(), true);
+                    }
+                });
+                if blocked {
+                    ui.weak("Available when playback, analysis and library loading are idle.");
+                }
+                if let Some(path) = &self.state.backup {
+                    ui.weak(format!("Pre-activation backup: {}",path.display()));
+                    ui.weak("Rollback restores that snapshot. Later library edits are saved separately first.");
+                }
+                if !self.status.is_empty() {
+                    ui.label(&self.status);
+                }
+            }
         });
     }
 }
