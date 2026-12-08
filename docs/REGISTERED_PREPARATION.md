@@ -251,3 +251,18 @@ external filesystem writes and old clients are not claimed to obey this fence.
 Activation qualification checkpoint: 385 core tests passed (5 existing ignored).
 Strict Clippy and final recovery-evidence review are still in progress. These
 are temporary-fixture results, not household-library adoption or power-loss proof.
+
+### Registered rescan follow-through
+
+The next change must enumerate audio without preparation first: normal metadata
+lookup cannot resolve a moved path against the old ledger. Hash the complete
+source snapshot on a worker, reconcile paths by content, verify existing ID
+records, and publish the location ledger before producing the normal Library
+snapshot. A new file must receive an initialized ID record before its new ledger
+entry becomes visible; a replacement at an old path cannot inherit old cues.
+Keep registry publication in migration → document lock order. Revalidate source
+and registry evidence at publication; incomplete/offline scans cannot clear
+other source locations. Prove twenty external moves, old-path reuse, fresh files,
+missing canonical records, duplicate content and cancellation through scan(),
+not only the pure ledger reconciler. Additional-source ownership is the next
+separate dependency; do not silently route its preparation to a physical root.
