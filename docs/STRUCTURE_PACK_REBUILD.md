@@ -48,7 +48,7 @@ an optional pack is separate from ordinary base-app updates.
 ## Linux source qualification
 
 The developer-only `tools/build_linux_structure_soxr.py` uses the same pinned
-source and build configuration on Linux x86_64, with CMake 3.31.8 in CI. It creates
+source and build configuration on Linux x86_64, with CMake 3.31.10 in CI. It creates
 a new output directory, verifies nine successful upstream tests and the actual
 loaded-library ABI, and records compiler/tool identities without editing source.
 No alternative system resampler is substituted on failure. See

@@ -53,3 +53,12 @@ through every stage; the independent Python wheel remains unchanged. The caller
 also distinguishes original MP3 identity from decoded worker-input identity,
 matching the production protocol. Failed or unknown preparation-write status is
 not reported as a successful no-write result. Runtime checks remain pending.
+
+
+The first corrected dispatch48189309755 stopped during tool provisioning: the
+Windows-qualified CMake3.31.8 version has no matching PyPI distribution. No native
+or model check ran in that attempt. Linux CI now explicitly pins
+[CMake3.31.10](https://pypi.org/pypi/cmake/3.31.10/json), whose published metadata
+admits Python3.12 and provides Linux x86_64 wheels. This changes the declared build
+tool; it does not substitute a runtime library or inherit earlier qualification.
+The actual compiler/tool versions and hashes still have to appear in the receipt.
