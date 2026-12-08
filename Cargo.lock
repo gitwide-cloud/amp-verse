@@ -272,6 +272,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "amp-structure"
+version = "0.1.0"
+dependencies = [
+ "same-file",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
