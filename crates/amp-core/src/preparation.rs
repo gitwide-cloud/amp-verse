@@ -451,6 +451,7 @@ fn save_record(
     if let Some(lease) = lease
         && (publication == Publication::Proposal
             || ((current.manual_override
+                || crate::beat_timeline::protected(&current)
                 || !current.manual_cues.is_empty()
                 || current.analysis.as_ref().is_some_and(|a| a.reviewed)
                 || current
