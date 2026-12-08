@@ -213,6 +213,13 @@ every surface.
 
 ## Library Codex status
 
+Library merge checkpoint (2026-12-07): PR90 recovery activation merged as `b4a810a621223928f32f8ed6173a57c283511c8e`; PR91 registered rescan was stacked, then integrated to main by PR97 as `b405f4993a707409537666a6bfa77187c92f067d`. Both exact sources passed Android, Windows/Linux and engine workflows. Local registered-rescan qualification:390core tests/5ignored and strict Clippy passed.
+
+Owner's current beta rule: finish Task31 to switched-on in the next test RC, with a full AMP-data backup and visible path-ID rollback, never music-file writes. Casing, tag-only identity and resource tuning are follow-ups. PR98 (`library/activation-backup`, worktree `V:/AMPVerse/Worktrees/library-registered-rescan`) contains backup/restore recovery, idle-only native controls, new-content enrollment and alias normalization. Latest core run:405passed/5ignored; strict all-target Clippy passed after a lint-only correction. Native/cache and platform qualification are still running. The owner NAS backup is copying19872metadata files to `V:/AMPVerse/Backups/permanent-id-trial`; it is not complete. No owner activation request is written and no installation/RC is changed by this lane.
+
+Task32's required written source survey is in PR98 as `docs/SHARED_LIBRARY_SCREEN_SURVEY.md`; shared-browser implementation starts after activation is ready. Downloader0.1.4 was explicitly requested from Engine Codex and is in the publisher's queue below. Engine Codex remains sole RC publisher.
+
+
 Engine publisher checkpoint, 2026-12-07: rebased onto Library integration PR97,
 main `b405f4993a707409537666a6bfa77187c92f067d`. Engine commits are identical
 except preservation of both handoff paragraphs. No household activation is
