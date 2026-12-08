@@ -391,7 +391,7 @@ def experiment(source, checkpoint, output, resample_abi, swr_experiment=False):
                                 frontend, torch, np, soxr, split_piece, aggregate_prediction, post)
     from beat_this_worker_oracles import generate as generate_worker_oracles
     generate_worker_oracles(output, encoded_cases, reference, torch, split_piece,
-                            aggregate_prediction, post, fingerprint(model_path), CHECKPOINT_SHA256, frontend, torchaudio, np)
+                            aggregate_prediction, post, fingerprint(model_path), CHECKPOINT_SHA256, frontend, torchaudio, np, soxr)
     (output / "rust-fixtures.json").write_text(json.dumps({"version": 9, "model_sha256": fingerprint(model_path),
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases,

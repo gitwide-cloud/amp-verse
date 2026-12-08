@@ -27,7 +27,7 @@ fn fixture_process() {
             std::process::exit(7);
         }
         "flood" => {
-            let _ = std::io::stdout().write_all(&vec![b'x'; 2 * 1024 * 1024]);
+            let _ = std::io::stdout().write_all(&vec![0xab; 2 * 1024 * 1024]);
         }
         "descendant" => {
             let mut socket =
@@ -272,7 +272,7 @@ async fn explicit_pcm_output_limit_does_not_relax_worker_json_limit() {
     .await
     .unwrap();
     assert_eq!(
-        bytes.iter().filter(|&&byte| byte == b'x').count(),
+        bytes.iter().filter(|&&byte| byte == 0xab).count(),
         2 * 1024 * 1024
     );
     for limit in [0, 30_000 * 441 * 4 + 1] {

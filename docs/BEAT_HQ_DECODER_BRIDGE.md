@@ -36,9 +36,9 @@ https://github.com/GyanD/codexffmpeg/releases/tag/9.1 . Production redistributio
 and source obligations are a separate decision; no GPL/LGPL implementation is
 copied into AMP. Existing household decoder selection is untouched.
 
-Current Rust/local and eight-case native model qualification is pending. The
+Current Rust/local and nine-case native model qualification is pending. The
 five WAV baseline cases remain available explicitly; decoded mode requires all
-three MP3 cases plus those five. Missing decoder arguments never reduce the
+four MP3 cases (including60seconds/three chunks) plus those five. Missing decoder arguments never reduce the
 decoded-mode requirement. Open: production caller/model pack, resource admission,
 Windows inference, abrupt Linux parent-death acceptance and hand-annotated
 musical accuracy. Synchronous bounded file hashing is not a prompt-cancel I/O

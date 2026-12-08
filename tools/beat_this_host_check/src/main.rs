@@ -230,6 +230,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             "generated-mp3-stereo",
             "generated-mp3-stereo-44100",
             "generated-mp3-stereo-48000",
+            "generated-mp3-whole-48000",
         ]);
     }
     if oracles.protocol != if args.decoder.is_some() { 2 } else { 1 }
@@ -308,7 +309,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             let expected_rate = match case.name.as_str() {
                 "generated-mp3-stereo" => 22050,
                 "generated-mp3-stereo-44100" => 44100,
-                "generated-mp3-stereo-48000" => 48000,
+                "generated-mp3-stereo-48000" | "generated-mp3-whole-48000" => 48000,
                 _ => return Err("Unknown compressed oracle".into()),
             };
             if case.native_rate != Some(expected_rate) || case.native_channels != Some(2) {
@@ -430,6 +431,7 @@ async fn verify(args: Arguments) -> Result<Value> {
                 }),
             );
         }
+        let preprocessing = candidate.extensions.get("structure_preprocessing").cloned();
         amp_core::preparation::publish_proposal_claimed_cancellable(
             root.path(),
             relative,
@@ -457,10 +459,13 @@ async fn verify(args: Arguments) -> Result<Value> {
         let record = records.values().next().ok_or("Proposal record missing")?;
         if record["analysis_type"] != "structure-proposal-1"
             || record["proposal"]["structure_grid"] != proposal
+            || preprocessing
+                .as_ref()
+                .is_some_and(|value| record["proposal"]["structure_preprocessing"] != *value)
         {
             return Err("Published proposal attribution differs".into());
         }
-        reports.push(json!({"case":case.name,"job_id":job,"max_event_error_ms":errors,"active_preparation_unchanged":true,"audio_unchanged":true,"proposal_count":1,"result":proposal}));
+        reports.push(json!({"case":case.name,"job_id":job,"max_event_error_ms":errors,"active_preparation_unchanged":true,"audio_unchanged":true,"proposal_count":1,"preprocessing":preprocessing,"result":proposal}));
         drop(snapshot);
         root.close()
             .map_err(|e| format!("Owned fixture cleanup failed: {e}"))?;
@@ -468,7 +473,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             return Err("Original generated source changed".into());
         }
     }
-    let report = json!({"status":"passed","scope":"generated native PCM16/float32 process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
+    let report = json!({"status":"passed","scope":"generated WAV and explicit HQ MP3 process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() > 1024 * 1024 {
         return Err("Host receipt exceeds its bound".into());
