@@ -142,8 +142,11 @@ pub(crate) fn uses_registered_preparation(root: &Path) -> Result<bool, String> {
         Ok(_) => {
             let bytes =
                 std::fs::read(root.join("ampdj/library.json")).map_err(|e| e.to_string())?;
-            let declares_id =
-                serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| value["version"] == 3);
+            let declares_id = serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| {
+                value["version"]
+                    .as_u64()
+                    .is_some_and(|version| version >= 3)
+            });
             if !declares_id && !has_registered_data(root)? {
                 // Unadopted audio exports keep their existing read-only behavior
                 // even when a metadata write failed. Saves still validate the
@@ -321,7 +324,7 @@ fn validate_directories(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-fn read_record(root: &Path, target: &Path, catalog: bool) -> Result<Vec<u8>, String> {
+pub(super) fn read_record(root: &Path, target: &Path, catalog: bool) -> Result<Vec<u8>, String> {
     if !target.starts_with(root.join("ampdj/tracks/song-id")) {
         return Err("Invalid ID preparation location".into());
     }

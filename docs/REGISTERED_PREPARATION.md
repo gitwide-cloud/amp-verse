@@ -105,8 +105,8 @@ Format3 declares `preparation: "song-id"` and an explicit `store` of `json` or
 `catalog.ampdb`. Normal preparation reads, guarded editor/analysis writes and
 analysis leases then address the same registered ID document. Formats1/2 retain
 their existing route. Catalog conversion must preserve format3 rather than
-resetting the library to format2. No production API publishes this marker yet;
-only isolated fixtures activate it in this increment.
+resetting the library to format2. The explicit activation transaction below publishes the marker only after
+reviewed verification; normal scans do not invoke it automatically.
 
 The existing writer still performs three-way merges, grid guards, lease checks
 and protected automatic-analysis proposals. Identity/source/library validation
@@ -213,3 +213,41 @@ fixed and re-reviewed, including cancellation during initial/final audio hashes
 and the final checkpoint. Platform CI is pending. Receipts:
 `catalog-initialization-qualified-tests.log` and
 `catalog-initialization-qualified-clippy.log` in the NAS identity build directory.
+
+## Explicit activation and interruption recovery (in progress)
+
+`StagedMigration::activate(plan, progress)` is an explicit reviewed operation.
+It initializes verified ID records (catalog batch or insert-only JSON records),
+rechecks source/preparation evidence under metadata locks, and writes a bounded
+activation journal containing the exact previous marker/registry bytes. A short
+format4 fence rejects ordinary preparation reads/writes while the proposed
+registry is published. The final format3 marker is the authority commit point.
+The fence binds the immutable journal payload by SHA256. Original audio and
+legacy preparation remain unchanged.
+
+`recover_activation(root)` restores exact old registry/marker bytes if interrupted
+before commit. If the format3 token already committed, recovery completes the
+journal and does not revert newer cue edits. Unexpected registry/marker state is
+retained for review. Cancellation is honored during pre-commit verification;
+the short authority commit is non-cancellable. The journal byte budget is128MiB;
+exceeding it fails before fencing rather than allocating without a bound.
+
+This first transaction handles one physical root. Additional sources are rejected
+explicitly until their ownership/reference migration is implemented; no other
+source is silently enrolled. Normal scan/adoption UI is not enabled, and live
+playback/analysis handoff and real-NAS durability are not yet qualified. Unit
+checkpoint unwinding simulates interruption after atomic writes; it is not a
+claim of completed abrupt-process-kill or power-loss acceptance.
+
+Recovery is invoked by normal scan entry points. With no pending journal it is
+read-only. Completed journals are archived under
+`ampdj/identity-activation-history/<token>.json` and removed from the live path.
+A terminal rollback record must match the exact restored bytes before cleanup.
+Current clients reject late additional-source publication under the same root
+migration lock; activation also rechecks source enrollment before commit.
+Migration requires exclusive maintenance with older clients closed: arbitrary
+external filesystem writes and old clients are not claimed to obey this fence.
+
+Activation qualification checkpoint: 385 core tests passed (5 existing ignored).
+Strict Clippy and final recovery-evidence review are still in progress. These
+are temporary-fixture results, not household-library adoption or power-loss proof.

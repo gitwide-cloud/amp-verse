@@ -129,9 +129,37 @@ pub(crate) fn atomic_write_under_migration_lock(
     path: &Path,
     value: &impl Serialize,
 ) -> Result<(), String> {
+    if let Some((root, key)) = crate::catalog_db::location(path)
+        && key == "music-sources.json"
+        && crate::song_registry::uses_registered_preparation(&root)?
+    {
+        let proposed = serde_json::to_value(value).map_err(|e| e.to_string())?;
+        if !proposed["sources"]
+            .as_array()
+            .is_some_and(|sources| sources.is_empty())
+        {
+            return Err(
+                "Additional-source enrollment requires identity ownership migration".into(),
+            );
+        }
+    }
     if crate::catalog_db::write(path, &serde_json::to_vec(value).map_err(|e| e.to_string())?)? {
         return Ok(());
     }
+    atomic_file_bytes(
+        path,
+        &serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
+    )
+}
+/// Exact filesystem-record publication for identity transaction journals and
+/// rollback. Catalog-addressed callers must use the normal catalog writer.
+pub(crate) fn atomic_identity_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if crate::catalog_db::location(path).is_some() {
+        return Err("Raw identity publication cannot bypass catalog authority".into());
+    }
+    atomic_file_bytes(path, bytes)
+}
+fn atomic_file_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     regular(path)?;
     let temp = PathBuf::from(format!("{}.{}.tmp", path.display(), token()));
     let result = (|| {
@@ -140,8 +168,7 @@ pub(crate) fn atomic_write_under_migration_lock(
             .create_new(true)
             .open(&temp)
             .map_err(|e| e.to_string())?;
-        file.write_all(&serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         fs::rename(&temp, path).map_err(|e| e.to_string())?;
         #[cfg(unix)]
