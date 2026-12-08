@@ -131,12 +131,28 @@ async fn drain(jobs: &mut JoinSet<Result<Pipe>>) -> Result<(Vec<u8>, Vec<u8>)> {
     ))
 }
 pub async fn run(
-    mut command: Command,
+    command: Command,
     input: &[u8],
     stop: &mut Stop,
     deadline: Duration,
 ) -> Result<Vec<u8>> {
-    if input.len() > 65536 || deadline.is_zero() || deadline > Duration::from_secs(130) {
+    run_bounded(command, input, stop, deadline, 1024 * 1024).await
+}
+
+/// Decoder output has a distinct explicit cap; worker JSON keeps its 1 MiB cap.
+pub async fn run_bounded(
+    mut command: Command,
+    input: &[u8],
+    stop: &mut Stop,
+    deadline: Duration,
+    stdout_limit: usize,
+) -> Result<Vec<u8>> {
+    if input.len() > 65536
+        || deadline.is_zero()
+        || deadline > Duration::from_secs(130)
+        || stdout_limit == 0
+        || stdout_limit > (30_000 * 441 - 1) * 4
+    {
         return Err("Invalid worker process bounds".into());
     }
     if stop.flag.load(Ordering::Acquire) {
@@ -189,7 +205,7 @@ pub async fn run(
         notify(result, &tx)
     });
     let tx = signal.clone();
-    jobs.spawn(async move { notify(bounded(stdout, 1024 * 1024).await.map(Pipe::Output), &tx) });
+    jobs.spawn(async move { notify(bounded(stdout, stdout_limit).await.map(Pipe::Output), &tx) });
     jobs.spawn(async move { notify(bounded(stderr, 65536).await.map(Pipe::Error), &signal) });
     let outcome = tokio::select! {
         biased;

@@ -50,10 +50,11 @@ def generate(output, encoded_cases, reference, torch, split_piece, aggregate_pre
             mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
         inputs[name] = (mel, mono, source, rate, len(mono))
     for name in ("generated-pcm16-mono", "generated-pcm16-stereo", "generated-pcm16-whole",
-                 "generated-float32-mono", "generated-float32-stereo"):
+                 "generated-float32-mono", "generated-float32-stereo",
+                 "generated-mp3-stereo", "generated-mp3-stereo-44100", "generated-mp3-stereo-48000"):
         mel, mono, source, rate, _ = inputs[name]
-        if rate != 22050:
-            raise ValueError("Worker fixture must use the native model rate")
+        if rate != 22050 and not name.startswith("generated-mp3-"):
+            raise ValueError("Worker WAV fixture must use the native model rate")
         spect = mel[0]
         pieces, starts = split_piece(spect, 1500, border_size=6, avoid_short_end=True)
         predictions = []
@@ -69,6 +70,16 @@ def generate(output, encoded_cases, reference, torch, split_piece, aggregate_pre
         cases.append({"name": name, "source": source.name,
                       "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                       "duration": len(mono) / 22050, "frames": int(spect.shape[0]), "chunks": len(pieces), "beats": values[0], "downbeats": values[1]})
-    value = {"protocol": 1, "model_sha256": model_hash, "checkpoint_sha256": checkpoint_hash, "cases": cases}
+    wav_cases = [case for case in cases if not case["name"].startswith("generated-mp3-")]
+    value = {"protocol": 1, "model_sha256": model_hash, "checkpoint_sha256": checkpoint_hash, "cases": wav_cases}
     (output / "worker-fixtures.json").write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-    return len(cases)
+    for case in cases:
+        if case["name"].startswith("generated-mp3-"):
+            _, mono, _, rate, _ = inputs[case["name"]]
+            path = output / (case["name"] + ".host-reference.f32")
+            path.write_bytes(mono.astype("<f4").tobytes())
+            case.update({"native_rate":rate, "native_channels":2,
+                         "reference":{"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}})
+    value = {"protocol": 2, "model_sha256": model_hash, "checkpoint_sha256": checkpoint_hash, "cases": cases}
+    (output / "decoded-host-fixtures.json").write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    return len(wav_cases)
