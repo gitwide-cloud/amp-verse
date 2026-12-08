@@ -344,21 +344,17 @@ mod tests {
             "No analysis, settings, source refs, or duplicate playlist members may be truncated"
         );
         assert!(load_at_with_limit(&file, &root, limit - 1).is_none());
-        assert!(
-            save_at_with_limit(&file, &root, &snapshot, limit - 1)
-                .unwrap_err()
-                .contains("catalog size limit")
-        );
+        assert!(save_at_with_limit(&file, &root, &snapshot, limit - 1)
+            .unwrap_err()
+            .contains("catalog size limit"));
         assert_eq!(std::fs::read(&file).unwrap(), serialized);
         snapshot.library.tracks[0]
             .preparation
             .extensions
             .insert("larger-analysis".into(), serde_json::json!("x".repeat(256)));
-        assert!(
-            save_at_with_limit(&file, &root, &snapshot, limit)
-                .unwrap_err()
-                .contains("catalog size limit")
-        );
+        assert!(save_at_with_limit(&file, &root, &snapshot, limit)
+            .unwrap_err()
+            .contains("catalog size limit"));
         assert_eq!(
             std::fs::read(&file).unwrap(),
             serialized,
@@ -374,10 +370,19 @@ mod tests {
             !absent.exists(),
             "An oversize first save must not publish a partial cache"
         );
+        let actual: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        let expected = [
+            file.file_name().unwrap().to_owned(),
+            authority_stamp(&file).file_name().unwrap().to_owned(),
+        ]
+        .into_iter()
+        .collect();
         assert_eq!(
-            std::fs::read_dir(dir.path()).unwrap().count(),
-            1,
-            "Failed temp writes clean up without leaving partial catalog files"
+            actual, expected,
+            "Failed temp writes leave only the complete catalog and authority stamp"
         );
     }
     #[test]
