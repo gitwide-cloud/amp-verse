@@ -67,7 +67,10 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
         return Ok(false);
     }
     let main_snapshot = load(root)?;
-    if saved.is_none() && main_snapshot.registry().songs.is_empty() {
+    if saved.is_none()
+        && main_snapshot.registry().songs.is_empty()
+        && !super::prepared_song::uses_registered_preparation(root)?
+    {
         // No identity migration is started by opening/saving an ordinary playlist.
         return Ok(true);
     }
@@ -473,6 +476,35 @@ mod tests {
         assert_eq!(
             legacy, before,
             "A registered main Library cannot pretend its foreign source has IDs"
+        );
+    }
+    #[test]
+    fn enabled_empty_main_library_still_attaches_foreign_song_identities() {
+        let main = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("foreign.wav"), b"foreign").unwrap();
+        crate::music_sources::add(main.path(), source.path()).unwrap();
+        let id = crate::music_sources::list(main.path()).unwrap()[0]
+            .id
+            .clone();
+        enroll(source.path(), &["foreign.wav".into()]);
+        let base = load(main.path()).unwrap();
+        publish(main.path(), &base, &super::super::Registry::default()).unwrap();
+        let marker_path = main.path().join("ampdj/library.json");
+        let mut marker: Value =
+            serde_json::from_slice(&std::fs::read(&marker_path).unwrap()).unwrap();
+        marker["version"] = 3.into();
+        marker["preparation"] = "song-id".into();
+        marker["store"] = "json".into();
+        std::fs::write(marker_path, serde_json::to_vec(&marker).unwrap()).unwrap();
+        let list:crate::Playlist=serde_json::from_value(json!({"version":1,"name":"All foreign","tracks":[format!("__amp_sources/{id}/foreign.wav")]})).unwrap();
+        let file = main.path().join("foreign-list.json");
+        list.save_in_library(&file, main.path()).unwrap();
+        let loaded = crate::Playlist::load(&file, main.path()).unwrap();
+        assert_eq!(loaded.song_references.len(), 1);
+        assert_eq!(
+            loaded.song_references[0].owner.as_ref().unwrap().library_id,
+            library_id(source.path()).unwrap()
         );
     }
 }
