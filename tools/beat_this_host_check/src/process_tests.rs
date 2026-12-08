@@ -37,6 +37,51 @@ fn fixture_process() {
             std::thread::sleep(Duration::from_secs(30));
             drop(socket);
         }
+        "parent-success" | "parent-fail" => {
+            let ready = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "process::tests::fixture_process",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("AMP_BEAT_HOST_TEST_MODE", "notifying-descendant")
+                .env(
+                    "AMP_BEAT_HOST_PARENT_READY",
+                    ready.local_addr().unwrap().to_string(),
+                )
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                child.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+            }
+            let mut child = child.spawn().unwrap();
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            let (mut socket, _) = ready.accept().unwrap();
+            let mut bytes = [0; 5];
+            std::io::Read::read_exact(&mut socket, &mut bytes).unwrap();
+            assert_eq!(&bytes, b"ready");
+            println!("owned parent exit");
+            std::process::exit(if mode == "parent-fail" { 7 } else { 0 });
+        }
+        "notifying-descendant" => {
+            let mut socket =
+                std::net::TcpStream::connect(std::env::var("AMP_BEAT_HOST_TEST_READY").unwrap())
+                    .unwrap();
+            socket.write_all(b"ready").unwrap();
+            let mut parent =
+                std::net::TcpStream::connect(std::env::var("AMP_BEAT_HOST_PARENT_READY").unwrap())
+                    .unwrap();
+            parent.write_all(b"ready").unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            drop(socket);
+        }
         "parent" => {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
             child
@@ -171,4 +216,45 @@ async fn cancelled_or_invalid_jobs_never_launch_an_executable() {
         .unwrap_err()
         .contains("bounds")
     );
+}
+
+#[tokio::test]
+async fn parent_exit_cannot_leave_a_detached_stdio_descendant() {
+    for mode in ["parent-success", "parent-fail"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut cmd = command(mode);
+        cmd.env(
+            "AMP_BEAT_HOST_TEST_READY",
+            listener.local_addr().unwrap().to_string(),
+        );
+        let (_control, mut stop) = cancellation();
+        let observe = async {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut ready = [0; 5];
+            socket.read_exact(&mut ready).await.unwrap();
+            assert_eq!(&ready, b"ready");
+            let mut eof = [0; 1];
+            match tokio::time::timeout(Duration::from_secs(2), socket.read(&mut eof))
+                .await
+                .unwrap()
+            {
+                Ok(0) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => (),
+                other => panic!("Exited parent left a live descendant: {other:?}"),
+            }
+        };
+        let (result, ()) = tokio::join!(run(cmd, b"", &mut stop, Duration::from_secs(10)), observe);
+        if mode == "parent-success" {
+            assert!(
+                String::from_utf8(result.unwrap())
+                    .unwrap()
+                    .contains("owned parent exit")
+            );
+        } else {
+            assert!(result.unwrap_err().contains("Worker failed"));
+        }
+    }
 }

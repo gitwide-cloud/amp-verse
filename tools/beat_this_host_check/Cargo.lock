@@ -13,6 +13,7 @@ name = "amp-beat-host-check"
 version = "0.1.0"
 dependencies = [
  "amp-core",
+ "libc",
  "process-wrap",
  "serde",
  "serde_json",

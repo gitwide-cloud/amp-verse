@@ -22,8 +22,11 @@ Process control uses Tokio exit/IO events, a watch notification for cancellation
 and a one-shot deadline. There is no periodic process-status or server-query loop.
 Input<=64KiB, stdout<=1MiB, stderr<=64KiB; the parent deadline is at most130s.
 Windows creates a hidden process in a kill-on-close Job Object before it runs;
-Unix owns a process group. Cancel/error/deadline terminates the owned tree and
-waits at most1.5s for cleanup, reporting cleanup failure explicitly. Losing the
+Unix owns a process group. Observe the native parent without consuming the tree
+wrapper, terminate remaining namespace members on every parent outcome (including
+success), then wait at most1.5s for tree cleanup and IO drain. Reporting parent exit
+through whole-tree wait alone can hide failure or miss reparented grandchildren.
+Cleanup failure is reported explicitly. Losing the
 controller pushes cancellation. Process tests use a descendant-held loopback socket
 as an event witness; only EOF or ConnectionReset is accepted after cancellation,
 never arbitrary IO errors/timeouts. Arbitrary host-process death on Linux remains
@@ -37,9 +40,13 @@ completing the lease. No callback, allocation or polling is added to the audio p
 The initial cancelled-result test failed against the non-cancellable path, then
 passed with the new guard. Full core378pass/5ignored and strict all-target core Clippy passed on Windows.
 
-Current qualification: process tests5pass/1ignored fixture on Windows; the first
+Current qualification: process tests6pass/1ignored fixture on Windows; the first
 attempt had3pass/2fail because Windows reset the terminated descendant socket
 rather than sending graceful EOF. Corrected to the two explicit terminal cases.
+Fresh review found a parent-exits/live-detached-descendant gap. A new real-process
+regression failed against the old host, then passed for both success/failure parent
+exits after native-exit observation and unconditional namespace cleanup. Confirmed
+against process-wrap10.0.1 source; retain the wrapper/Job Object through cleanup.
 Late commit cancellation passed on both storage backends. Full core378pass/5ignored;
 strict Clippy also passed; real-model Linux host integration remains pending. Numerical
 parity, physical audio, annotated beat/downbeat accuracy and production operation
