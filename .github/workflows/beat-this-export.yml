@@ -7,6 +7,11 @@ on:
         type: boolean
         required: false
         default: false
+      linux_pack:
+        description: Qualify and export an optional Linux x64 model candidate (no installation)
+        type: boolean
+        required: false
+        default: false
       swr_experiment:
         description: 'Explicitly retry the disqualified SWR preprocessing experiment'
         type: boolean
@@ -22,6 +27,10 @@ on:
       - 'tools/beat_windows_candidate.py'
       - 'tools/test_beat_windows_candidate.py'
       - 'tools/verify_beat_windows.py'
+      - 'tools/build_linux_structure_soxr.py'
+      - 'tools/test_build_linux_structure_soxr.py'
+      - 'tools/verify_structure_package_caller.py'
+      - 'tools/test_verify_structure_package_caller.py'
       - 'tools/package_structure_model.py'
       - 'tools/test_package_structure_model.py'
       - 'tools/beat_this_ort_check/**'
@@ -66,7 +75,7 @@ jobs:
       - name: Provision isolated developer CPU tools
         run: |
           python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy==2.1.3 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1
+          python -m pip install numpy==2.1.3 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1 cmake==3.31.8
       - name: Provision exact independent resampling oracle wheel
         run: |
           oracle_wheel="$RUNNER_TEMP/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
@@ -77,16 +86,20 @@ jobs:
       - name: Provision explicit developer-only audio decoder
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg libsoxr-dev
+          sudo apt-get install --yes --no-install-recommends ffmpeg
           python -c "import torchaudio; from torchaudio.utils import ffmpeg_utils; print(ffmpeg_utils.get_versions()); assert 'ffmpeg' in torchaudio.list_audio_backends()"
       - name: Fetch the explicitly pinned upstream checkpoint
         run: |
           mkdir -p test-output/beat-this
           curl --fail --location --max-time 120 --output test-output/beat-this/final0.ckpt https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt
           python -m pip freeze > test-output/beat-this/environment.txt
-      - name: Check native resampler C header ABI
+      - name: Build the pinned native resampler from complete source and run its tests
         run: |
-          python tools/beat_this_native_probe.py tools/beat_this_ort_check/soxr_abi_probe.c "$RUNNER_TEMP/soxr-abi" test-output/beat-this/soxr-abi.json
+          curl --fail --location --max-time 120 --output test-output/beat-this/soxr-source.zip https://codeload.github.com/chirlu/soxr/zip/945b592b70470e29f917f4de89b4281fbbd540c0
+          python -m unittest discover -s tools -p test_build_linux_structure_soxr.py
+          python -m unittest discover -s tools -p test_verify_structure_package_caller.py
+          python tools/build_linux_structure_soxr.py --archive test-output/beat-this/soxr-source.zip --output test-output/beat-this/native-source --probe-source tools/beat_this_ort_check/soxr_abi_probe.c
+          cp test-output/beat-this/native-source/abi.json test-output/beat-this/soxr-abi.json
       - name: Check bounded process and resampling recipe regressions
         run: |
           python -m unittest discover -s tools -p test_beat_windows_candidate.py
@@ -144,6 +157,47 @@ jobs:
               '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest()
           ],check=True,timeout=150)
           PY
+      - name: Qualify an explicit Linux model archive with the production caller
+        if: ${{ inputs.linux_pack && !inputs.swr_experiment }}
+        run: |
+          cargo build --release --locked -p amp-structure --example inspect
+          cargo build --release --locked -p amp-structure-host --example proposal
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('test-output/beat-this').resolve()
+          manifest=root/'worker-integration/pack/manifest.json'
+          abi=json.loads((root/'native-source/abi.json').read_text())
+          inspector=pathlib.Path('target/release/examples/inspect').resolve()
+          def sha(path):
+              with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+          output=root/'amp-structure-0.1.0-linux-x64.ampmodel'
+          subprocess.run(['python','tools/package_structure_model.py',
+              '--manifest',str(manifest),'--manifest-sha256',sha(manifest),
+              '--inspector',str(inspector),'--inspector-sha256',sha(inspector),
+              '--host-report',str(root/'host-integration/host-report.json'),
+              '--resampler',abi['native_library_path'],'--abi',str(root/'native-source/abi.json'),
+              '--build-receipt',str(root/'native-source/source-build.json'),
+              '--source-archive',str(root/'soxr-source.zip'),
+              '--probe-source','tools/beat_this_ort_check/soxr_abi_probe.c',
+              '--amp-license','LICENSE','--rebuild','docs/STRUCTURE_PACK_REBUILD.md',
+              '--source-commit','${{ github.sha }}','--version','0.1.0','--output',str(output)],check=True,timeout=90)
+          subprocess.run(['python','tools/verify_structure_package_caller.py',
+              '--archive',str(output),'--host','target/release/examples/proposal',
+              '--fixtures',str(root/'parity/decoded-host-fixtures.json'),
+              '--ffmpeg','/usr/bin/ffmpeg','--ffprobe','/usr/bin/ffprobe',
+              '--source-commit','${{ github.sha }}','--output',str(root/'production-caller')],check=True,timeout=720)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.linux_pack && !inputs.swr_experiment }}
+        with:
+          name: amp-structure-linux-candidate-${{ github.sha }}
+          path: |
+            test-output/beat-this/amp-structure-0.1.0-linux-x64.ampmodel
+            test-output/beat-this/production-caller/receipt.json
+            test-output/beat-this/native-source/source-build.json
+            test-output/beat-this/native-source/abi.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Stage licensed model and generated fixtures for explicit Windows probe
         if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
         run: python tools/beat_windows_candidate.py --source test-output/beat-this/parity --license upstream-beat-this/LICENSE --destination test-output/windows-candidate --commit "${{ github.sha }}"
@@ -163,6 +217,12 @@ jobs:
             test-output/beat-this/parity/swr-experiment.json
             test-output/beat-this/parity/report.json
             test-output/beat-this/environment.txt
+            test-output/beat-this/native-source/*.log
+            test-output/beat-this/native-source/tests.xml
+            test-output/beat-this/native-source/abi.json
+            test-output/beat-this/native-source/source-build.json
+            test-output/beat-this/production-caller/*.json
+            test-output/beat-this/production-caller/*.txt
             test-output/beat-this/rust-report.json
             test-output/beat-this/worker-integration/worker-report.json
             test-output/beat-this/host-integration/host-report.json
