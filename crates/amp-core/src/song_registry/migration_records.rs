@@ -179,6 +179,9 @@ impl ScanPlan {
     }
 }
 impl PreparationMigration {
+    pub(super) fn validate_single_owner(&self) -> Result<(), String> {
+        self.source.validate_single_owner()
+    }
     pub fn root(&self) -> &Path {
         self.source.root()
     }
