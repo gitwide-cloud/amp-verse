@@ -1,5 +1,47 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Current delivery — RC41 published
+
+[RC41](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.41)
+is published and publicly verified: release473737008, source
+`ce20932e953fc578a80ad584568735c7d7589699`, tested merge
+`bd94dea72bb3e0b74cc4fd8b2c4aaeff7de6d5e0`, identical tree
+`9f06283bb6615ba2f9ae69ed988cd3ad68d3b972`. PR125 merged
+`34c7373377c1aee685f98347147c420c716a6feb` with that same tree.
+Android85;39assets/14updaterpackages/7historical-signerAPKs.
+All six final gates pass, including actual18/18 native emulator tests.
+Public unauthenticated asset/catalog checks pass. The production updater,
+compiled from this source, offers41 from40 for Windows/Linux desktop/server;
+current41 is not reoffered. Receipts: `V:/AMPVerse/Build/rc41-delivery-r1/`
+and `rc41-updater-probe/RESULT.json`. Published assets are immutable.
+Root alone publishes; next RC42. Downloader0.1.4 remains unchanged.
+
+Ships PR123 compact faders/one-line Reset labels and PR124 protected reviewed
+variable-timeline Core groundwork.132candidate images verified; six actually
+inspected across three themes,1280x720/150%,1080p and1440p. Compact faders pass;
+short windows use tabs/local scrolling, not all controls simultaneously.
+Large cue1–4/5–8 and sampler controls remain visible. Known UI limits:
+light-theme header/status contrast and crowded waveform/cue labels.
+All four current-caller generated MP3 cases match reference events at0ms;
+this is not hand-annotated musical accuracy or physical listening.
+
+Task6 remains partial: variable-grid approval/runtime consumers, meter/confidence
+calibration and annotated real-song accuracy remain open. PR126 suggestion-tick
+audition is separate source work, NOT included inRC41. Final sourced3d2f8b has
+Android48062853979, model48062853746 and engines48062853631 PASS;
+full desktop48062853507 still running. Two final read-only reviews:0findings.
+Local source-event render, bounded queue/ownership and grid-review checks pass;
+final gold-save guard is included in the platform workspace tests.
+
+Owner permanent IDs stay unactivated/unqueued; Library Codex owns PartB,
+Task32 remains partial and Task0 waits. No owner media/cue/playlist changes,
+household install or unsolicited reanalysis. Task24 real ten-transition
+loudness/listening, physical LAN/device acceptance and24-hour soak remain open.
+Codec-bearing fresh Windows installers remain omitted; ordinary core updates
+preserve existing tools/settings. Earlier failed receipts remain retained.
+
+### Earlier delivery checkpoints
+
 ## Next delivery — RC41 candidate
 
 RC40 remains published and immutable. RC41 combines merged PR123 compact fader
