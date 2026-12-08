@@ -10,6 +10,7 @@ pub mod vocal_profile;
 pub use library_engine::analysis;
 pub mod arrangement;
 pub mod background;
+pub mod beat_worker_protocol;
 pub mod batch;
 pub mod lab_processing;
 pub(crate) use library_engine::catalog_shards;
