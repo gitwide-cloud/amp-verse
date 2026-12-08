@@ -29,8 +29,9 @@ engines48027024431 pass. Full48027024292 Linux passes; Windows workspace tests,
 strict lint, release build and final stem packaging pass: the complete platform
 workflow48027024292 passes. PR117's complete build48014899604 also passes.
 PR119 adds read-only cyan variable-grid comparison alongside the active gold grid
-in Library; protocol8tests/strict Clippy and independent reviews pass. Actual app
-state/geometry checks and platform qualification are in progress. No proposal
+in Library; protocol8tests/strict Clippy and independent reviews pass. All3actual
+app state/egui-paint checks at320/1280/1920px and strict app Clippy pass; exact-source
+platform qualification is running. No proposal
 approval, downstream variable-grid playback, calibrated meter/confidence or real-
 song accuracy acceptance is claimed. See STRUCTURE_ANALYSIS.md and the current
 handoff for exact receipts. Task6 remains partial.

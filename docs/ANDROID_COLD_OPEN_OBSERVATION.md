@@ -24,5 +24,9 @@ The original artifact is SHA-256
 `0beeee34de7a030609777ad7ddd406df4e3b01defd2580cd89b33b93aa08de0c`.
 Private evidence: `Build/native-retirement-investigation/rc39`, from GitHub
 artifact16133102621. Independent Spec/Standards reviews found no defects.
-Local type checking and the new exact-source native emulator run must still be
-recorded; code inspection alone does not prove the race fixed.
+Both fixtures type-check locally against cached Android/test APIs (not an APK
+test). Exact-source native emulator run48034477976 on source907ca32 passes all18
+instrumentation tests, including the delayed missing-file request and three cold
+cycles. Full/lite Gradle compile, unit tests and lint also pass in that run.
+The original failure is retained; a release candidate still requires its own
+source-bound qualification. PR120 is mergedc07617eb.
