@@ -153,6 +153,7 @@ pub(super) fn fader(
         .scope(|ui| {
             ui.spacing_mut().interact_size.y = 20.;
             ui.spacing_mut().button_padding.y = 1.;
+            ui.spacing_mut().button_padding.x = 2.;
             ui.add_sized(
                 [ui.available_width().min(42.), 20.],
                 egui::Button::new(egui::RichText::new("Reset").small()),
