@@ -3998,6 +3998,10 @@ impl Player {
     }
 }
 impl eframe::App for Player {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        // Direct views and uncovered window areas share the active theme backing.
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stem_panel.shutdown_playlist_preparation();
         if let Some(lab) = self.lab.get_mut() {
