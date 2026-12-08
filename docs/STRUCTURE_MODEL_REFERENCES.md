@@ -1,5 +1,14 @@
 # Task 7 structure-model references
 
+Later input qualification: the isolated Rust frontend now matches the pinned
+ClubCraft NumPy path on ten generated fixtures per Windows/Linux, with maximum
+absolute error about `4.92e-7`; see [the durable reports](ALLINONE_FRONTEND_PROOF.md).
+The original AIO/madmom check is a separate, still pending
+[experiment](ALLINONE_ORIGINAL_FRONTEND_PROOF.md). Exact official checkpoint
+metadata and environment findings are in
+[the input research](research/ALLINONE_MODEL_INPUTS_20261208.md). These later
+receipts do not imply model execution or real-song accuracy.
+
 Reviewed **2026-12-08**. Research only: source/card/API text inspected; no checkpoint, model pack, audio, installation, export, inference or runtime benchmark performed. AMP worktree observed at `1bd1c315d2695bbcc474fd32404f2fb6e973489b`. This updates the December 2 research note: upstream still supplies no ONNX exporter, but independently maintained exports now provide concrete references. Owner constraints remain: neural models optional and absent from base; no GPL/AGPL/LGPL code copied into the MIT application.
 
 ## Verified identities and terms
