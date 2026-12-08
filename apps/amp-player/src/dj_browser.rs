@@ -1068,7 +1068,6 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library_search::Search;
     #[test]
     fn playlist_aliases_do_not_merge_distinct_case_sensitive_files() {
         assert_ne!(
@@ -1780,7 +1779,6 @@ impl Player {
 #[cfg(test)]
 mod player_queue_tests {
     use super::*;
-    use crate::library_search::Search;
     fn player() -> Player {
         let mut library = Library {
             tracks: Vec::new(),
@@ -1829,7 +1827,6 @@ mod player_queue_tests {
 #[cfg(test)]
 mod identity_inventory_tests {
     use super::*;
-    use crate::library_search::Search;
     #[test]
     fn rollback_inventory_removes_later_playlists_and_stale_selection() {
         let playlist = |name: &str| {
