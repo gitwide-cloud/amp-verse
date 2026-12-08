@@ -26,6 +26,8 @@ lease and optimistic revision guard. The returned preparation and exact revision
 travel together to the UI; a later manual cue edit cannot acquire an older draft
 with a newer revision. Inline and modal preparation editing pause during the job.
 Current cues, scalar tempo/grid, reviewed preparation and audio remain active.
+A failed/cancelled attempt releases its own shared claim for immediate retry;
+cleanup cannot release a newer owner's claim and does not hide the original error.
 Alternative event counts and beat times are inspectable after the suggestion.
 
 Still open: waveform comparison/approval for the variable grid, its downstream

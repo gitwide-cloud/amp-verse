@@ -160,38 +160,54 @@ pub fn run(
         Claimed::Owned(lease) => lease,
         _ => return Err("Another device is already preparing this song".into()),
     };
-    let decoder = Decoder {
-        ffmpeg: tool("ffmpeg")?,
-        ffprobe: tool("ffprobe")?,
-        native: None,
-    };
-    let scratch = tempfile::Builder::new()
-        .prefix("amp-beat-job-")
-        .tempdir()
-        .map_err(|e| e.to_string())?;
-    let job = Job {
-        source: audio.clone(),
-        source_sha256: source_sha.clone(),
-        base_revision_sha256: format!("{:x}", Sha256::digest(expected.unwrap_or_default())),
-        job_id: amp_core::coordination::token().replace('-', ""),
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    let result = runtime.block_on(job::analyze(&bundle, decoder, &job, scratch.path(), stop))?;
-    let mut candidate = base;
-    candidate.source_sha256 = Some(source_sha);
-    candidate
-        .extensions
-        .insert("structure_grid".into(), result.grid.proposal()?);
-    candidate
-        .extensions
-        .insert("structure_preprocessing".into(), result.preprocessing);
-    preparation::publish_proposal_claimed_cancellable(
-        root, relative, &candidate, expected, &lease, &stop.flag,
-    )?;
+    let attempt = (|| -> Result<()> {
+        let decoder = Decoder {
+            ffmpeg: tool("ffmpeg")?,
+            ffprobe: tool("ffprobe")?,
+            native: None,
+        };
+        let scratch = tempfile::Builder::new()
+            .prefix("amp-beat-job-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let job = Job {
+            source: audio.clone(),
+            source_sha256: source_sha.clone(),
+            base_revision_sha256: format!("{:x}", Sha256::digest(expected.unwrap_or_default())),
+            job_id: amp_core::coordination::token().replace('-', ""),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let result =
+            runtime.block_on(job::analyze(&bundle, decoder, &job, scratch.path(), stop))?;
+        let mut candidate = base;
+        candidate.source_sha256 = Some(source_sha);
+        candidate
+            .extensions
+            .insert("structure_grid".into(), result.grid.proposal()?);
+        candidate
+            .extensions
+            .insert("structure_preprocessing".into(), result.preprocessing);
+        preparation::publish_proposal_claimed_cancellable(
+            root, relative, &candidate, expected, &lease, &stop.flag,
+        )
+    })();
+    finish_attempt(&lease, attempt)?;
     preparation::load_with_revision(&audio)
+}
+
+// Successful publication already completes the lease under the commit lock.
+// Failed/cancelled work must release only its own still-current claim for retry.
+fn finish_attempt(lease: &Lease, result: Result<()>) -> Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(failure) => match lease.release() {
+            Ok(()) => Err(failure),
+            Err(cleanup) => Err(format!("{failure}; analysis claim cleanup: {cleanup}")),
+        },
+    }
 }
 
 pub fn show_grid_proposals(ui: &mut egui::Ui, preparation: &Preparation) {
@@ -234,5 +250,80 @@ pub fn show_grid_proposals(ui: &mut egui::Ui, preparation: &Preparation) {
                 },
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+    fn fixture() -> (tempfile::TempDir, Lease) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("song.mp3"), b"generated claim identity").unwrap();
+        let lease = claim(root.path(), "one");
+        (root, lease)
+    }
+    fn claim(root: &Path, device: &str) -> Lease {
+        match Lease::claim(
+            root,
+            Path::new("song.mp3"),
+            "structure-proposal-1",
+            device,
+            Duration::from_secs(300),
+        )
+        .unwrap()
+        {
+            Claimed::Owned(lease) => lease,
+            _ => panic!("claim must be immediately available"),
+        }
+    }
+    #[test]
+    fn failure_or_cancellation_allows_immediate_retry() {
+        for failure in ["Beat suggestion cancelled", "Decoder failed"] {
+            let (root, lease) = fixture();
+            assert_eq!(
+                finish_attempt(&lease, Err(failure.into())).unwrap_err(),
+                failure
+            );
+            let retry = claim(root.path(), "retry");
+            retry.renew().unwrap();
+            assert_eq!(
+                std::fs::read(root.path().join("song.mp3")).unwrap(),
+                b"generated claim identity"
+            );
+        }
+    }
+    #[test]
+    fn stale_cleanup_does_not_release_another_devices_new_claim() {
+        let (root, first) = fixture();
+        first.finish().unwrap();
+        let current = claim(root.path(), "second");
+        assert!(
+            finish_attempt(&first, Err("cancelled".into()))
+                .unwrap_err()
+                .starts_with("cancelled;")
+        );
+        current.renew().unwrap();
+        assert!(matches!(
+            Lease::claim(
+                root.path(),
+                Path::new("song.mp3"),
+                "structure-proposal-1",
+                "third",
+                Duration::from_secs(300)
+            )
+            .unwrap(),
+            Claimed::Skipped(_)
+        ));
+    }
+    #[test]
+    fn completed_claim_cleanup_is_idempotent() {
+        let (root, lease) = fixture();
+        lease.finish().unwrap();
+        assert_eq!(
+            finish_attempt(&lease, Err("read interrupted".into())).unwrap_err(),
+            "read interrupted"
+        );
+        let retry = claim(root.path(), "retry");
+        retry.renew().unwrap();
     }
 }

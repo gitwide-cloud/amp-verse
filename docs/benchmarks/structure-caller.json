@@ -38,8 +38,7 @@
   "household_install": false,
   "owner_media_touched": false,
   "remaining": [
-    "format correction and remaining platform checks",
-    "offscreen model-controls verification",
+    "remaining platform checks",
     "model distribution",
     "variable-grid waveform review/approval and consumers",
     "meter/confidence and annotated accuracy"
@@ -48,5 +47,18 @@
     "android": "passed:48021263872",
     "model_and_shared_host_linux": "passed:48021263845",
     "workspace_and_engines": "stopped at formatting:48021263852/48021263905; suite checks did not run"
-  }
+  },
+  "offscreen_controls_and_claim_cleanup": {
+    "status": "passed",
+    "tests": 4,
+    "widths": [
+      320,
+      640,
+      1280,
+      1920
+    ],
+    "scope": "production module copies; actual egui paint/text geometry and generated shared-claim metadata; no native screenshot or physical playback",
+    "evidence": "Build/structure-ui-check/RESULT-r3.json"
+  },
+  "failed_job_retry": "claim is released on error/cancel; idempotent completed cleanup; stale owner cannot release a newer claim"
 }

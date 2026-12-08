@@ -128,8 +128,17 @@ is still pending; this does not claim real-song or complete Task6 acceptance.
 PR118 source1bd1c31 is pushed. Android48021263872 and Linux model/shared-host
 48021263845 pass. Workspace48021263852 and engines48021263905 stopped at formatting
 (main module order and the job-ID guard); their downstream suites did not run.
-Correction with the complete Rust1.100.1 formatter is in progress, along with
-explicit offscreen controls verification. Do not mark full platform acceptance.
+The complete Rust1.100.1 formatter now passes the workspace check; corrected
+sourcef9f84945 is in CI. Offscreen production-control rendering passes at320/640/
+1280/1920px. This is egui paint/geometry verification, not a native screenshot.
+Found and fixed failed/cancelled attempts retaining their300s shared claim:
+`Lease::release` verifies exact ownership under the record lock and is idempotent
+for the same completed claim. Three generated-metadata tests pass (immediate
+retry, stale cleanup cannot release newer work, completed cleanup). All4 copied-
+module UI/claim checks pass; receipt Build/structure-ui-check/RESULT-r3.json.
+Focused Spec/Standards reviews clear; updated strict app Clippy and formatting
+pass. This final cleanup source still needs the platform CI run; do not mark full
+platform acceptance.
 
 Next: finish the formatting/platform/visual checks, then model distribution and
 waveform comparison/approval/variable-grid consumers. Task6 remains partial; no
