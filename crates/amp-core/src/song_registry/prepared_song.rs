@@ -339,7 +339,12 @@ pub(super) fn read_record(root: &Path, target: &Path, catalog: bool) -> Result<V
     }
     std::fs::read(target).map_err(|e| e.to_string())
 }
-pub(super) fn decode(bytes: &[u8], id: &str, library: &str, sha256: &str) -> Result<Preparation, String> {
+pub(super) fn decode(
+    bytes: &[u8],
+    id: &str,
+    library: &str,
+    sha256: &str,
+) -> Result<Preparation, String> {
     let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     coordination::checked_revision(&value)
         .map_err(|e| format!("Invalid ID preparation revision: {e}"))?;
