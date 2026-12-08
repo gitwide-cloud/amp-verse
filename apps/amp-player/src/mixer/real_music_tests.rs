@@ -86,7 +86,9 @@ fn real_music_ten_handoffs_measure_master_loudness() {
         assert_eq!(decoded.stdout.len(), RATE * 32 * 8);
         let pcm: Vec<[f32; 2]> = decoded
             .stdout
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|b| {
                 let frame = [
                     f32::from_le_bytes(b[..4].try_into().unwrap()),
