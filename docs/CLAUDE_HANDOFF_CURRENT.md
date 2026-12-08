@@ -53,7 +53,7 @@ binding, natural EOF draining, bounded scratch and push cancellation.44checker
 and17host tests/strict Clippy pass; fresh Spec/Standards reviews clear. Windows
 5worker/9host cases pass at0ms, one proposal each, audio/active preparation unchanged.
 Linux47995897702 passes13native resampling oracles with zero f32/f64 error plus
-9default host cases; Android47995897671 passes. Full47995897673 remains running.
+9default host cases; Android47995897671 and full47995897673 pass.
 The tested CI merge54c6520 and rebasef6ff1a0 onto Library7603bf8 have identical
 tree032294b6470e5cb78749b0d5d102c8e6db30d6bf. Rebased Windows replay also passes all9cases at0ms.
 
@@ -65,6 +65,41 @@ measured863MB peak RSS. Source recipe and measured summary: `BEAT_NATIVE_HQ.md`,
 No DLL/model pack/app caller was installed or redistributed. Next: optional pack
 build attestation/distribution and production queue caller/resource admission,
 then variable-grid review/consumers. Annotated accuracy and listening remain open.
+
+PR114 shared pack reader merged aa22cdcb, source49dd802: metadata-only
+`amp-structure`, seven Windows reader tests,34worker tests and strict Clippy;
+five actual worker/nine host cases at0ms, original audio/preparation unchanged.
+Linux48000165755, full48000165483, engines48000165481 and Android48000165572 pass.
+Host-facing inspection streams hashes and retains no model; worker self-identity
+and one owned model read remain mandatory. App caller is still unwired.
+
+PR115 source-bound pack builder merged acee1a76, sourcec2e2230:12packaging tests,
+strict inspector Clippy/build and fresh Spec/Standards clear. Repository probe,
+MIT license and rebuild inputs are pinned; build evidence binds probe source and
+binary, original archive and actual DLL. All137original regular native source
+files were compared unchanged; nine upstream tests pass. Linux model/package
+48005690233, engines48005690236 and Android48005690269 pass; broad48005690506
+was still running at the checkpoint and is not claimed complete.
+
+Private debug archive `Build/structure-pack-private-r1` is83,728,995bytes,
+SHA5b7117591ba6462b038729da035621238fa59f285bb0a5c69e614f439767a2bd;
+19members/18payloads verified and shared-reader ZIP roundtrip passes. Do NOT
+publish that debug-worker prototype. Optimized worker99b8864d also passes all
+five worker/nine host cases at0ms. Its private release archive under
+`Build/structure-pack-release-r1` is80,887,059bytes, SHA
+282b868f3b7afb0d0cbaeccf734b24dac452322ef6d67854c358a953ebce9dde;
+all18payloads verified. Neither archive is installed, activated or published.
+Measured summary: `benchmarks/structure-model-package.json`; contracts/rebuild:
+`STRUCTURE_MODEL_PACKAGE.md`, `STRUCTURE_PACK_REBUILD.md`.
+
+Next CODE work: verified versioned model installation/rollback and desktop
+single-track proposal caller/UI, with explicit selected preprocessing and resource
+admission. These are unfinished engineering, not approval blockers. Keep default
+metadata inspection free of inference/native-load dependencies; never use a
+per-frame model scan. Preserve proposals-only publication and manual/reviewed data.
+The owner's10–20hand-annotated songs are still missing, so report no real-song
+bar/downbeat accuracy. Listening and the24h soak remain separate open acceptance.
+Task0 still waits for full Task32. No owner music/household install changed.
 
 Library changes merged after this frozen cut enterRC40. Owner permanent IDs are
 NOT activated; physical multi-source/group ownership work remains with Library
