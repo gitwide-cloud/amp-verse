@@ -99,14 +99,12 @@ fn run() -> Result<serde_json::Value> {
     let request: Request = serde_json::from_slice(&request_bytes)?;
     request.validate(expected_pack)?;
     let selected = pack::load(&PathBuf::from(&args[0]), expected_pack)?;
-    let bytes = pack::bounded(
-        &request.source_file,
-        frontend::MAX_WHOLE_SAMPLES * 4 + 65536,
-    )?;
+    let bytes = pack::bounded(&request.source_file, wav_decode::MAX_BYTES)?;
     if hash(&bytes) != request.source_sha256 {
         return Err("Selected audio checksum changed".into());
     }
     let decoded = wav_decode::decode(&bytes)?;
+    drop(bytes);
     let channels = decoded.channels;
     let sample_count = decoded.interleaved.len() / channels;
     drop(decoded.interleaved);

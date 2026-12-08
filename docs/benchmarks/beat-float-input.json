@@ -1,0 +1,130 @@
+{
+  "scope": "Generated PCM16/float32 numerical parity; not installed or musical accuracy",
+  "source_sha": "bcf42a05bcbbf8b594d6f32088b1da942577c17e",
+  "tested_merge_sha": "2f5b308e7bb97ce63d3a2cfee1a32e815ce39311",
+  "native_run": 47968408582,
+  "artifact": 16126609959,
+  "artifact_sha256": "7c08d5bac0c86cb91b34be663dac046b10387b6072f08572c99255e3243a692f",
+  "windows": {
+    "worker_tests": 37,
+    "checker_tests": 41,
+    "host_tests": 6,
+    "host_fixture_ignored": 1,
+    "strict_clippy": "passed",
+    "python_tests": 6,
+    "retained_ffmpeg_generated_float_wav": "mono/stereo decoded, 2205 frames each; no resampling"
+  },
+  "linux": {
+    "worker_tests": 38,
+    "checker_tests": 41,
+    "host_tests": 6,
+    "host_fixture_ignored": 1,
+    "strict_clippy": "passed",
+    "worker_cases": [
+      {
+        "name": "generated-pcm16-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "elapsed_seconds": 0.763758379,
+        "peak_rss_bytes": 339443712
+      },
+      {
+        "name": "generated-pcm16-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "elapsed_seconds": 0.753033274,
+        "peak_rss_bytes": 340299776
+      },
+      {
+        "name": "generated-pcm16-whole",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "elapsed_seconds": 3.892484273,
+        "peak_rss_bytes": 1124466688
+      },
+      {
+        "name": "generated-float32-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "elapsed_seconds": 0.747340257,
+        "peak_rss_bytes": 328482816
+      },
+      {
+        "name": "generated-float32-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "elapsed_seconds": 0.752392308,
+        "peak_rss_bytes": 337104896
+      }
+    ],
+    "host_cases": [
+      {
+        "name": "generated-pcm16-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "proposal_count": 1,
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true
+      },
+      {
+        "name": "generated-pcm16-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "proposal_count": 1,
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true
+      },
+      {
+        "name": "generated-pcm16-whole",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "proposal_count": 1,
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true
+      },
+      {
+        "name": "generated-float32-mono",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "proposal_count": 1,
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true
+      },
+      {
+        "name": "generated-float32-stereo",
+        "max_event_error_ms": [
+          0.0,
+          0.0
+        ],
+        "proposal_count": 1,
+        "active_preparation_unchanged": true,
+        "audio_unchanged": true
+      }
+    ]
+  },
+  "open": [
+    "source-rate/compressed production input preprocessing",
+    "production caller and model pack",
+    "Windows actual model execution",
+    "annotated real-song accuracy"
+  ],
+  "owner_media_touched": false
+}

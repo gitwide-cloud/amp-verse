@@ -10,8 +10,8 @@ source route exists. Normal heuristic analysis is unchanged.
 Pack: protocol1, exact CPU/OS/architecture, upstream checkpoint hash, runtime
 version, worker/model/runtime files and notice files with byte counts/SHA256.
 Reject links/reparse points, aliased/duplicate/extra paths, unknown fields and
-out-of-bound inputs before loading. Input is currently PCM16 mono/stereo WAV
-at22050Hz only, maximum10minutes; unsupported input errors explicitly. Model
+out-of-bound inputs before loading. Input accepts PCM16 or finite float32 mono/stereo WAV
+at22050Hz (classic/exact extensible float headers), maximum10minutes; unsupported input errors explicitly. Model
 and runtime must be supplied locally. No libsoxr, FFmpeg or Python is loaded
 by the worker.
 
@@ -26,7 +26,7 @@ space / Windows job commit),2048MiB; one-shot120second hard deadline. Parent
 still owns process cancellation, source/revision/lease validation and proposal
 publication. This binary never publishes analysis itself.
 
-Qualification:34 Windows /35 Linux worker unit tests, strict Clippy on both,
+Initial PCM16 qualification:34 Windows /35 Linux worker unit tests, strict Clippy on both,
 and6 Python harness tests passed. Native run47949009127 exercised the actual
 model/runtime/worker in a separate process. Short mono/stereo each produced
 17beat/16downbeat events; the60-second,3001-frame/three-chunk input produced
@@ -44,7 +44,10 @@ head order as the existing qualified oracle, with a regression test; the failed
 run remains in history.
 No runtime/model pack is published or household install modified.
 
-Open: cancellation/hostile-wire and protected proposal
-integration, Windows model execution, source-rate/compressed production input,
+Hostile-wire/cancellation and protected-proposal integration are qualified
+separately in `BEAT_WORKER_HOST_INTEGRATION.md`. Float-input qualification:
+`BEAT_FLOAT_INPUT.md` (five independent generated worker/host cases).
+
+Open: Windows model execution, source-rate/compressed production input,
 installer/model retention, annotated real-song accuracy, variable-grid approval
 and consumers. Existing reviewed-grid publication follow-up PR85 is independent.

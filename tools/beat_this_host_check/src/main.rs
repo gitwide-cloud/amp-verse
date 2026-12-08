@@ -192,8 +192,10 @@ async fn verify(args: Arguments) -> Result<Value> {
                 "generated-pcm16-mono",
                 "generated-pcm16-stereo",
                 "generated-pcm16-whole",
+                "generated-float32-mono",
+                "generated-float32-stereo",
             ])
-        || oracles.cases.len() != 3
+        || oracles.cases.len() != 5
         || oracles.model_sha256 != field(&manifest["model"], "sha256")?
         || oracles.checkpoint_sha256 != field(&manifest, "checkpoint_sha256")?
     {
@@ -214,7 +216,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             .parent()
             .ok_or("Oracle parent missing")?
             .join(&case.source);
-        let bytes = read(&source, 30_000 * 441 * 4 + 65536)?;
+        let bytes = read(&source, 30_000 * 441 * 8 + 65536)?;
         if hash(&bytes) != case.source_sha256 {
             return Err("Generated source hash differs".into());
         }
@@ -280,11 +282,7 @@ async fn verify(args: Arguments) -> Result<Value> {
                 runtime_sha256: field(&manifest["runtime"], "sha256")?.into(),
             },
             samples: (case.duration * 22050.).round() as usize,
-            channels: if case.name == "generated-pcm16-stereo" {
-                2
-            } else {
-                1
-            },
+            channels: if case.name.ends_with("-stereo") { 2 } else { 1 },
             memory_limit: if cfg!(windows) {
                 wire::MemoryLimit::WindowsJobCommit
             } else {
@@ -341,17 +339,19 @@ async fn verify(args: Arguments) -> Result<Value> {
         reports.push(json!({"case":case.name,"job_id":job,"max_event_error_ms":errors,"active_preparation_unchanged":true,"audio_unchanged":true,"proposal_count":1,"result":proposal}));
         root.close()
             .map_err(|e| format!("Owned fixture cleanup failed: {e}"))?;
-        if hash(&read(&source, 30_000 * 441 * 4 + 65536)?) != case.source_sha256 {
+        if hash(&read(&source, 30_000 * 441 * 8 + 65536)?) != case.source_sha256 {
             return Err("Original generated source changed".into());
         }
     }
-    let report = json!({"status":"passed","scope":"generated native PCM process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
+    let report = json!({"status":"passed","scope":"generated native PCM16/float32 process -> typed response -> reviewed proposal fixture, not installed/real-song accuracy","worker_sha256":args.worker_sha,"pack_sha256":args.pack_sha,"cases":reports,"owner_media_touched":false});
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() > 1024 * 1024 {
         return Err("Host receipt exceeds its bound".into());
     }
     fs::write(args.output.join("host-report.json"), bytes).map_err(|e| e.to_string())?;
-    Ok(json!({"status":"passed","cases":3,"report":args.output.join("host-report.json")}))
+    Ok(
+        json!({"status":"passed","cases":reports.len(),"report":args.output.join("host-report.json")}),
+    )
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {

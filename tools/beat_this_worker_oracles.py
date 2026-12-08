@@ -27,7 +27,30 @@ def generate(output, encoded_cases, reference, torch, split_piece, aggregate_pre
     with torch.inference_mode():
         mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
     inputs[name] = (mel, mono, source, rate, len(mono))
-    for name in ("generated-pcm16-mono", "generated-pcm16-stereo", "generated-pcm16-whole"):
+    for channels in (1, 2):
+        name = "generated-float32-" + ("mono" if channels == 1 else "stereo")
+        axis = np.arange(22050 * 8 + 193, dtype=np.float64) / 22050
+        left = .37 * np.sin(2*np.pi*81*axis) * np.exp(-20*np.remainder(axis, .5))
+        left += .083 * np.sin(2*np.pi*6800*axis) * np.exp(-55*np.remainder(axis, .25))
+        left[0] = 1.2345678  # Headroom and non-PCM16 precision must survive.
+        tracks = [left.astype(np.float32)]
+        if channels == 2:
+            right = (.29 * np.sin(2*np.pi*137*axis) * np.exp(-25*np.remainder(axis+.13, .5))).astype(np.float32)
+            right[1] = -1.456789
+            tracks.append(right)
+        samples = np.stack(tracks, axis=1)
+        source = output / (name + ".wav")
+        torchaudio.save(str(source), torch.from_numpy(samples), 22050,
+                        channels_first=False, encoding="PCM_F", bits_per_sample=32, backend="ffmpeg")
+        decoded, rate = torchaudio.load(str(source), channels_first=False, backend="ffmpeg")
+        if not np.array_equal(decoded.numpy(), samples):
+            raise ValueError("Independent float WAV fixture lost precision or headroom")
+        mono = decoded.numpy().astype(np.float64).mean(axis=1).astype(np.float32)
+        with torch.inference_mode():
+            mel = frontend(torch.from_numpy(mono)).unsqueeze(0)
+        inputs[name] = (mel, mono, source, rate, len(mono))
+    for name in ("generated-pcm16-mono", "generated-pcm16-stereo", "generated-pcm16-whole",
+                 "generated-float32-mono", "generated-float32-stereo"):
         mel, mono, source, rate, _ = inputs[name]
         if rate != 22050:
             raise ValueError("Worker fixture must use the native model rate")

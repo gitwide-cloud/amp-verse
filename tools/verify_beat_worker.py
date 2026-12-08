@@ -69,7 +69,7 @@ def verify(args):
     if args.fixtures.is_symlink() or args.fixtures.stat().st_size > 65536:
         raise ValueError("Worker oracle type or size differs")
     fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
-    if fixtures["protocol"] != 1 or {case["name"] for case in fixtures["cases"]} != {"generated-pcm16-mono", "generated-pcm16-stereo", "generated-pcm16-whole"} or len(fixtures["cases"]) != 3:
+    if fixtures["protocol"] != 1 or {case["name"] for case in fixtures["cases"]} != {"generated-pcm16-mono", "generated-pcm16-stereo", "generated-pcm16-whole", "generated-float32-mono", "generated-float32-stereo"} or len(fixtures["cases"]) != 5:
         raise ValueError("Mandatory independent worker oracles missing")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -149,7 +149,7 @@ def verify(args):
         extra.unlink()
     if fingerprint(source) != case["source_sha256"]:
         raise ValueError("Rejected pack changed generated audio")
-    receipt = {"status": "passed", "scope": "isolated generated PCM16 local-pack process, not installed/library publication/real-song accuracy", "manifest_sha256": pack_hash,
+    receipt = {"status": "passed", "scope": "isolated generated PCM16/float32 local-pack process, not installed/library publication/real-song accuracy", "manifest_sha256": pack_hash,
                "manifest": manifest, "cases": results, "rejected": ["wrong protocol", "wrong pack", "wrong source", "unknown request field", "unknown pack file"], "controlled_rejections": rejections, "owner_media_touched": False}
     (root / "worker-report.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": "passed", "cases": len(results), "report": str(root / "worker-report.json")}))
