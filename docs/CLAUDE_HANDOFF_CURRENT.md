@@ -1,30 +1,40 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
-## Next delivery — RC42 candidate
+## Current delivery — RC42 published
 
-RC41 is published and immutable. RC42 is cut from main
-`1ead9ae90e15c51f44fc36ea8a10d5eb9ffbefed` and uses Android build86.
-It includes PR126 suggestion-tick Library preview, PR128 theme backing,
-PR129 variable bar timing groundwork and PR130 isolated section-frontend proof.
-All four PR126 workflows passed. PR128 complete Windows/Linux and Android
-checks passed;132 PNGs verified and three actual light/dark views inspected.
-PR129 complete desktop, engine and Android checks now pass. PR130 complete
-final-head desktop, Android and dedicated Windows/Linux frontend checks pass.
-These do not replace this combined candidate's qualification, which is pending.
+[RC42](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.42)
+is published and publicly verified: release474420135, source
+`5da5cc7137cd8d36e90d901357145dab6132e6a9`, tested merge
+`8ecdcbd582aa74c70b859a45fb5183fa2521f82a`, source tree
+`fc433b3493641727583ecc7cb30dca29b88c330f`. Android86;39assets,
+14updaterpackages,7historical-signerAPKs. All six candidate gates passed,
+including18/18 native emulator instrumentation tests, packaged CPU stems,
+Windows/Linux workspace tests, strict Clippy and release builds.132candidate
+PNGs verified; six actual layouts inspected. Public unauthenticated catalogs,
+APK/Windows downloads and asset hashes pass. The actual production resolver
+compiled from RC42 source offers42 from41 for all four native roles and does
+not reoffer42. Receipts: `V:/AMPVerse/Build/rc42-delivery-r1/` and
+`rc42-updater-probe/RESULT.json`. Published assets are immutable.
 
-In Library grid review, select a cyan suggestion, enable Metronome and choose
-Audition suggestion ticks to hear its exact events in the independent preview.
-This does not apply the model grid or change live decks. Switch suggestion ticks
-off before approving the different current gold grid. Variable-grid approval,
-DJ consumers, meter/confidence calibration and annotated accuracy remain open.
-The section frontend is a developer proof only: no model runtime was added.
+PR131 merged806441de367a7432798929a9e4b916e61bf9665c. Main already contained
+later PR132, so this integration merge has newer source than the frozen release.
+Its first-parent diff is exactly the five qualified release metadata/docs files;
+the tag and binaries remain pinned to5da5cc7 and the tested tree above.
 
-Known limits: amber/cyan value contrast in the light theme, crowded waveform
-labels, real-music loudness/listening, physical LAN/device and endurance checks.
-Owner IDs remain unactivated/unqueued; PartB belongs to Library Codex and Task0
-waits for the shared Library. No owner media/cue/playlist writes, household
-installation or unsolicited analysis. Root alone publishes; Downloader0.1.4
-is unchanged. New section-model research remains outside this release cut.
+Ships PR126 exact suggestion-tick audition in Library, PR128 theme clear backing,
+PR129 irregular-bar Core helpers and PR130 independent section-frontend proof.
+Variable-grid approval and runtime DJ consumers remain off. PR132 original
+AIO/madmom frontend parity is merged on main but is NOT in this release.
+No section-label model inference has been qualified or installed.
+
+Known limits: light-theme amber/cyan value contrast, crowded waveform labels,
+real-music loudness/listening, calibrated beat/meter confidence and annotated
+accuracy, physical LAN/device and24-hour endurance checks. Task24 private-copy
+render work is underway outside the release cut; not claimed passed. Owner IDs
+remain unactivated/unqueued; preserve Library Codex status below. Task32 remains
+partial and Task0 waits. Root alone publishes; nextRC43. Downloader0.1.4 is
+unchanged. No owner media/cue/playlist writes, household installation or
+unsolicited analysis.
 
 ### Earlier delivery checkpoints
 
