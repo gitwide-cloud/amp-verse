@@ -312,12 +312,12 @@ impl Player {
         let rack_top = ui.next_widget_position().y;
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique("rack-content-top"), rack_top));
-        if self.rack.six && ui.available_width() < 900. {
+        if self.rack.six && ui.available_width() < 600. {
             egui::ScrollArea::horizontal()
                 .id_salt("quick-slots-rack-overflow")
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.set_min_width(900.);
+                    ui.set_min_width(600.);
                     self.card_narrow_rack(ui, height);
                 });
             return;
@@ -1679,8 +1679,7 @@ mod tests {
             }
         }
     }
-    #[test]
-    fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
+    fn assert_initial_mixer_visibility(render: fn(&mut Player, &mut egui::Ui)) {
         for (physical, scale, maximum_library) in [
             (egui::vec2(1280., 720.), 1.5, false),
             (egui::vec2(1280., 720.), 1.5, true),
@@ -1689,6 +1688,7 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             crate::skin::configure(&ctx);
+            crate::theme::apply(&ctx, crate::theme::Theme::ModernDark);
             ctx.set_zoom_factor(scale);
             if maximum_library {
                 ctx.data_mut(|data| {
@@ -1737,7 +1737,7 @@ mod tests {
                         time: Some(frame as f64 / 30.),
                         ..Default::default()
                     },
-                    |ui| player.group_ui(ui, 2),
+                    |ui| render(&mut player, ui),
                 );
                 output.textures_delta.clear();
             }
@@ -1765,6 +1765,16 @@ mod tests {
             }
             assert!(player.audio.is_none());
         }
+    }
+    #[test]
+    fn default_workspace_initially_shows_each_live_mixer_at_large_display_scaling() {
+        assert_initial_mixer_visibility(|player, ui| player.group_ui(ui, 2));
+    }
+    #[test]
+    fn direct_dj_view_initially_shows_each_live_mixer_at_large_display_scaling() {
+        // The ordinary workspace and native capture call dj_ui directly. The
+        // magnetic group can scale a larger virtual scene and hide this defect.
+        assert_initial_mixer_visibility(Player::dj_ui);
     }
     #[test]
     fn library_divider_drag_gives_the_decks_more_height() {

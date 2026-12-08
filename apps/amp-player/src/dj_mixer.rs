@@ -149,7 +149,9 @@ pub(super) fn fader(
         ],
         egui::Stroke::new(1., accent.gamma_multiply(0.45)),
     );
-    let reset = ui.small_button("↺").on_hover_text(format!("Reset {label}"));
+    let reset = ui
+        .small_button("Reset")
+        .on_hover_text(format!("Reset {label}"));
     if reset.clicked()
         || response.hovered()
             && ui.input(|input| {
