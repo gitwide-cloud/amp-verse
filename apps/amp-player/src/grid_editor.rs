@@ -7,6 +7,42 @@ use std::{
     time::Instant,
 };
 
+struct Comparison {
+    label: String,
+    grid: Result<std::sync::Arc<amp_core::beat_worker_protocol::Preview>, String>,
+}
+fn comparisons(preparation: &Preparation) -> Vec<Comparison> {
+    let Some(records) = preparation
+        .extensions
+        .get("analysis_proposals")
+        .and_then(|v| v.as_object())
+    else {
+        return Vec::new();
+    };
+    records
+        .values()
+        .filter(|v| v["analysis_type"] == "structure-proposal-1")
+        .map(|record| {
+            let grid = amp_core::beat_worker_protocol::Preview::from_proposal(
+                &record["proposal"]["structure_grid"],
+            )
+            .map(std::sync::Arc::new);
+            let generation = record["generation"]
+                .as_u64()
+                .map_or(String::new(), |n| format!(" {n}"));
+            let label = match &grid {
+                Ok(grid) => format!(
+                    "Suggestion{generation} · {} beats · {} downbeats",
+                    grid.beat_count(),
+                    grid.downbeat_count()
+                ),
+                Err(_) => format!("Suggestion{generation}"),
+            };
+            Comparison { label, grid }
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub open: bool,
@@ -29,6 +65,8 @@ pub struct Editor {
     taps: Vec<Instant>,
     status: String,
     dirty: bool,
+    comparisons: Vec<Comparison>,
+    comparison: Option<usize>,
 }
 
 impl Editor {
@@ -71,6 +109,10 @@ impl Editor {
                             .or_insert_with(|| value.clone());
                     }
                 }
+                self.comparisons = comparisons(&original);
+                self.comparison = None;
+                self.wave.comparison_grid = None;
+                self.overview.comparison_grid = None;
                 self.original = original;
                 self.saved_revision = revision;
                 self.batch = batch;
@@ -86,6 +128,24 @@ impl Editor {
                 self.open = true;
             }
         }
+    }
+    fn compare(&mut self, index: Option<usize>) -> Result<(), String> {
+        let grid = match index {
+            Some(index) => Some(
+                self.comparisons
+                    .get(index)
+                    .ok_or("Model suggestion is no longer available")?
+                    .grid
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .clone(),
+            ),
+            None => None,
+        };
+        self.comparison = index;
+        self.wave.comparison_grid = grid.clone();
+        self.overview.comparison_grid = grid;
+        Ok(())
     }
     pub fn stop(&mut self) {
         self.audio = None;
@@ -275,6 +335,28 @@ impl Editor {
                         ui.weak("Pause Player/DJ and live casting before previewing here.");
                     }
                 });
+                let mut next_comparison = self.comparison;
+                if !self.comparisons.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(self.comparison.is_none(), "Current grid only")
+                            .on_hover_text("Hide model estimates; keep your current grid and preparation")
+                            .clicked() {next_comparison=None;}
+                        for (index, comparison) in self.comparisons.iter().enumerate() {
+                            match &comparison.grid {
+                                Ok(_) => {
+                                    if ui.selectable_label(self.comparison==Some(index), &comparison.label)
+                                        .on_hover_text("Overlay estimated beat and downbeat positions; never replaces the current grid")
+                                        .clicked() {next_comparison=Some(index);}
+                                }
+                                Err(error) => {ui.colored_label(egui::Color32::RED,format!("{}: {error}",comparison.label));}
+                            }
+                        }
+                    });
+                    if next_comparison != self.comparison && let Err(error) = self.compare(next_comparison) {self.status=error;}
+                    if self.comparison.is_some() {
+                        ui.weak("Cyan ticks = model estimates; longer ticks = estimated downbeats. Current grid and metronome stay active.");
+                    }
+                }
                 self.overview.overview = true;
                 self.overview.height = Some(65.);
                 self.overview.frequency_colors = true;
@@ -402,8 +484,9 @@ impl Editor {
                     save = ui
                         .add_enabled(
                             grid_review::valid(&self.draft),
-                            egui::Button::new("Grid looks right → mark reviewed"),
+                            egui::Button::new(if self.comparison.is_some() {"Mark current gold grid reviewed"} else {"Grid looks right → mark reviewed"}),
                         )
+                        .on_hover_text("Save only the current gold grid. Cyan model estimates remain an unreviewed comparison.")
                         .clicked();
                     discard = ui
                         .add_enabled(self.dirty, egui::Button::new("Discard grid changes"))
@@ -651,5 +734,104 @@ mod tests {
             preparation::load(&dir.path().join("one.wav")).unwrap(),
             before
         );
+    }
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn comparing_never_changes_preparation_cues_or_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let relative = Path::new("song.wav");
+        let audio = root.path().join(relative);
+        std::fs::write(&audio, b"generated comparison identity").unwrap();
+        let mut preparation = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.1),
+            cue_in: 2.,
+            cue_out: Some(7.),
+            ..Default::default()
+        };
+        preparation.manual_cues.push(amp_core::preparation::Cue {
+            id: "manual-keep".into(),
+            kind: "hotcue".into(),
+            label: "Keep my cue".into(),
+            seconds: 3.,
+            ..Default::default()
+        });
+        preparation.extensions.insert("analysis_proposals".into(),json!({"proposal":{"analysis_type":"structure-proposal-1","generation":1,"proposal":{"structure_grid":{"duration":8.,"beats":[0.,0.5,1.03,1.61,2.25,2.96,3.7,4.5,5.4],"downbeats":[0.,2.25,5.4]}}}}));
+        preparation::save(root.path(), relative, &preparation).unwrap();
+        let before = preparation::load_with_revision(&audio).unwrap();
+        let track = Track {
+            path: relative.into(),
+            title: "Generated comparison".into(),
+            preparation: before.0.clone(),
+        };
+        let mut editor = Editor::default();
+        editor.select(root.path(), &track, vec![]);
+        assert_eq!(editor.comparisons.len(), 1);
+        editor.compare(Some(0)).unwrap();
+        assert_eq!(
+            editor
+                .wave
+                .comparison_grid
+                .as_ref()
+                .unwrap()
+                .visible_beats(1., 3.),
+            [1.03, 1.61, 2.25, 2.96]
+        );
+        assert_eq!(
+            editor
+                .overview
+                .comparison_grid
+                .as_ref()
+                .unwrap()
+                .downbeat_count(),
+            3
+        );
+        assert!(!editor.dirty);
+        assert_eq!(editor.draft, before.0);
+        assert!(editor.audio.is_none());
+        assert!(editor.compare(Some(99)).is_err());
+        assert_eq!(editor.comparison, Some(0));
+        editor.compare(None).unwrap();
+        assert!(editor.wave.comparison_grid.is_none());
+        assert!(editor.overview.comparison_grid.is_none());
+        assert_eq!(preparation::load_with_revision(&audio).unwrap(), before);
+        assert_eq!(
+            std::fs::read(audio).unwrap(),
+            b"generated comparison identity"
+        );
+        editor.compare(Some(0)).unwrap();
+        std::fs::write(root.path().join("other.wav"), b"another generated source").unwrap();
+        editor.select(
+            root.path(),
+            &Track {
+                path: "other.wav".into(),
+                title: "Another source".into(),
+                preparation: Preparation::default(),
+            },
+            vec![],
+        );
+        assert!(editor.comparisons.is_empty());
+        assert!(editor.comparison.is_none());
+        assert!(editor.wave.comparison_grid.is_none());
+        assert!(editor.overview.comparison_grid.is_none());
+    }
+    #[test]
+    fn malformed_model_metadata_is_reported_without_using_it() {
+        let mut preparation = Preparation::default();
+        preparation.extensions.insert("analysis_proposals".into(),json!({"bad":{"analysis_type":"structure-proposal-1","proposal":{"structure_grid":{"duration":8.,"beats":[2.,1.],"downbeats":[]}}}}));
+        let mut editor = Editor {
+            comparisons: comparisons(&preparation),
+            ..Default::default()
+        };
+        assert_eq!(editor.comparisons.len(), 1);
+        assert!(editor.compare(Some(0)).unwrap_err().contains("unordered"));
+        assert!(editor.wave.comparison_grid.is_none());
+        assert!(editor.comparison.is_none());
+        assert!(!editor.dirty);
     }
 }

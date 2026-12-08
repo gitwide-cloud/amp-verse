@@ -122,3 +122,53 @@ fn response_and_pending_context_have_hard_bounds() {
     context.samples = MAX_FRAMES * 441;
     assert!(validate(&bytes, &context).is_err());
 }
+
+#[test]
+fn preview_preserves_variable_event_times_and_window_edges() {
+    let preview=Preview::from_proposal(&json!({"duration":6.,"beats":[0.,0.5,1.03,1.61,2.25,2.96,3.7,4.5,5.4],"downbeats":[0.,2.25,5.4]})).unwrap();
+    assert_eq!(preview.duration(), 6.);
+    assert_eq!(preview.beat_count(), 9);
+    assert_eq!(preview.downbeat_count(), 3);
+    assert_eq!(preview.visible_beats(1., 3.), [1.03, 1.61, 2.25, 2.96]);
+    assert_eq!(preview.visible_downbeats(2.25, 5.4), [2.25, 5.4]);
+    assert!(preview.visible_beats(3., 1.).is_empty());
+    assert!(preview.visible_beats(f64::NAN, 3.).is_empty());
+    assert!(preview.visible_beats(0., f64::INFINITY).is_empty());
+}
+#[test]
+fn preview_rejects_unbounded_or_invalid_metadata_before_rendering() {
+    for beats in [
+        json!([-0.1, 0.5]),
+        json!([0.5, 0.5]),
+        json!([0.6, 0.5]),
+        json!([7.]),
+        json!([null]),
+        json!(["0.5"]),
+        json!(
+            (0..=MAX_FRAMES)
+                .map(|i| i as f64 / MAX_FRAMES as f64)
+                .collect::<Vec<_>>()
+        ),
+    ] {
+        assert!(
+            Preview::from_proposal(&json!({"duration":6.,"beats":beats,"downbeats":[]})).is_err()
+        );
+    }
+    for duration in [json!(0.), json!(601.), json!(null)] {
+        assert!(
+            Preview::from_proposal(&json!({"duration":duration,"beats":[],"downbeats":[]}))
+                .is_err()
+        );
+    }
+    assert!(
+        Preview::from_proposal(&json!({"duration":6.,"beats":[],"downbeats":[2.,1.]})).is_err()
+    );
+}
+#[test]
+fn silent_proposal_preview_does_not_invent_a_grid() {
+    let preview =
+        Preview::from_proposal(&json!({"duration":8.,"beats":[],"downbeats":[]})).unwrap();
+    assert_eq!(preview.beat_count(), 0);
+    assert_eq!(preview.downbeat_count(), 0);
+    assert!(preview.visible_beats(0., 8.).is_empty());
+}

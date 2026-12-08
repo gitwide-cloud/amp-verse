@@ -9,31 +9,33 @@ acceptance is not claimed. Normal Windows updates preserve installed tools;
 codec-bearing fresh installer bundles are omitted. No owner music migration or
 reanalysis was run. Exact source/receipts: `CLAUDE_HANDOFF_CURRENT.md`.
 
-Downloader0.1.4 and its stable catalog are published/verified. PR103 Windows model
-qualification merged afterRC39:5worker/9host cases at0ms with preparation/audio
-unchanged (`benchmarks/beat-windows-model.json`). Production optional pack/caller
-and annotated accuracy remain open. These and later ready Library merges enter
-RC40. Owner permanent IDs are not activated. PartB stays with Library Codex;
-Task0 waits for full Task32. Earlier status paragraphs are historical checkpoints.
+Downloader0.1.4 and its stable catalog are published/verified. RC40 is next;
+root remains the sole RC publisher. Include ready main changes, with open parts
+listed separately. Owner permanent IDs are not activated; PartB stays with Library
+Codex and Task0 waits for full Task32. Earlier status paragraphs are history.
 
-**Continue:** Task6 production integration and variable-grid review/consumers.
-PR112 native HQ continuation:44checker/17host tests and strict Clippy pass;
-Windows5worker/9host cases at0ms and Linux13native oracles at zero waveform error
-plus9host cases pass. The NAS-only130s suite failed; identical fast-scratch replay
-passes without changing the deadline. `BEAT_NATIVE_HQ.md` records exact evidence
-and remaining pack/caller/resource/accuracy work. No production model activation.
-PR114 shared pack inspection and PR115 source-bound pack building are merged.
-Seven reader/34worker tests,12packaging tests and targeted Linux/engine/Android
-checks pass. Private optimized model archive is built and payload-verified;
-installer/caller/UI/resource admission remain unfinished. No model is installed,
-activated or published. Exact receipts/open acceptance are in the current handoff
-and `benchmarks/structure-model-package.json`. Full bundle reader and opt-in model
-storage now pass 22 Windows tests and strict Clippy, with cleared reviews. Desktop
-caller/UI and resource admission are still unfinished. Model storage alone does
-not enable analysis. PR117 is merged. The next source increment adds shared host
-orchestration and desktop proposal controls; app/production replay checks are in
-progress, not claimed passed. `STRUCTURE_ANALYSIS.md` records the current contract
-and remaining variable-grid review/consumer work. Task6 is still partial.
+**Continue:** Task6 variable-grid review/consumers, then Tasks7–10 and27.
+PR103/112 Windows worker/decoder qualification and PR114/115 shared inspection/
+source-bound packaging are merged. PR117 verified local model storage/rollback
+and PR118 desktop caller are now merged (726d4f5f). Explicit local-pack install,
+3GiB memory admission, one owned cancellable worker and proposal-only publication
+are implemented. Failed/cancelled jobs release only their own claim for retry.
+Corrected private optimized pack passes5worker/9host and4production-caller cases
+at0ms; original failed replay and NAS130s timeout are retained. No model has been
+published, installed on a household device or run on the owner's music.
+
+PR118 final sourcebe48: Android48027024351, model/shared-host48027024361 and
+engines48027024431 pass. Full48027024292 Linux passes; Windows workspace tests,
+strict lint, release build and final stem packaging pass: the complete platform
+workflow48027024292 passes. PR117's complete build48014899604 also passes.
+PR119 adds read-only cyan variable-grid comparison alongside the active gold grid
+in Library; protocol8tests/strict Clippy and independent reviews pass. Actual app
+state/geometry checks and platform qualification are in progress. No proposal
+approval, downstream variable-grid playback, calibrated meter/confidence or real-
+song accuracy acceptance is claimed. See STRUCTURE_ANALYSIS.md and the current
+handoff for exact receipts. Task6 remains partial.
+
+Historical engine checkpoints follow:
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
 generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed
