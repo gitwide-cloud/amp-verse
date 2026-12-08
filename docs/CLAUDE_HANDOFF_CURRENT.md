@@ -1,5 +1,12 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+RC40 preparation: `release/rc40`, Android84. RC39 and Downloader0.1.4 stay
+immutable. PR118/119 are merged. PR120 fixes the Android cold-open fixture's
+request-observation race; two-fixture local type check and fresh reviews pass,
+native48034477976 is running. Do not call the prior17/18 failure resolved until
+that actual run passes. Only root publishes RCs. No owner identity activation,
+music changes, household install or unsolicited analysis is part of this cut.
+
 ## Current delivery — RC39 published, 2026-12-07
 
 [RC39 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.39)
@@ -146,11 +153,15 @@ Linux completed successfully, Windows workspace tests, strict lint and release
 build pass; Windows live-stem packaging has now also completed successfully.
 The complete full-platform workflow48027024292 passes.
 
-The next slice adds a read-only variable-grid comparison in Library's grid review:
+PR119 mergedc7b323cc from sourceb34f8ee and adds read-only comparison in Library:
 cyan proposal ticks over the current gold grid, cached bounded metadata, exact
 visible times and explicit current-grid-only review wording. Core protocol8tests
-and strict Clippy pass; app geometry/state tests are running. Independent Spec
-and Standards reviews found no defects. It does not accept a proposal or change
+and strict Clippy pass; all3actual app comparison tests pass, including exact egui
+paint positions at320/1280/1920px and no preparation/cue/audio changes. Strict app
+all-target Clippy passes on the warning-cleaned source. Initial fixture compile
+failure (Drop-owned Lane struct update) and subsequent unused-insert warning are
+retained in the logs; both are fixed. Follow-up reviews also clear the paint test.
+Independent Spec and Standards reviews found no defects. It does not accept a proposal or change
 the playback grid. No owner storage/runtime was used.
 
 Next: finish comparison checks, then model distribution and

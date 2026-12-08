@@ -9,9 +9,10 @@ MP3. No model is bundled in the base player or downloaded automatically. Existin
 music, cues and reviewed preparation stay active; analysis does not run on its
 own. Failed or cancelled jobs release their own claim so Retry works immediately.
 
-Variable-grid comparison is being qualified separately in PR119 and must merge
-before the final candidate is frozen. Its cyan beat/downbeat estimates are a
+Variable-grid comparison is merged in PR119 (c7b323cc). Its cyan beat/downbeat estimates are a
 visual comparison with the current gold grid, not automatic approval or playback.
+Three app state/egui paint tests and strict app lint pass; exact-source platform
+build/packaging checks are still running. Test widths are320/1280/1920px.
 The private Windows model pack is qualified on generated inputs, not published
 or installed on a household device yet. Its publication and exact receipt must
 be recorded separately before announcing it as available.
