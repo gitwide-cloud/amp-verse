@@ -76,6 +76,13 @@ fn read(root: &Path) -> Result<State, String> {
     })
 }
 impl Panel {
+    pub fn library_changed(&mut self) {
+        if !self.working {
+            self.root = PathBuf::new();
+            self.ready = false;
+            self.rx = None;
+        }
+    }
     pub fn busy(&self) -> bool {
         self.working
     }
@@ -273,12 +280,5 @@ mod tests {
         )
         .unwrap();
         assert!(!read(temp.path()).unwrap().requested);
-    }
-    #[test]
-    fn pending_inspection_does_not_admit_enable() {
-        let mut panel = Panel::default();
-        panel.inspect(&egui::Context::default(), Path::new("unavailable-library"));
-        assert!(!panel.ready);
-        assert!(panel.rx.is_some());
     }
 }

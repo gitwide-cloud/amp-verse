@@ -739,6 +739,7 @@ impl Player {
         }
     }
     fn accept_scan(&mut self, snapshot: library_cache::Snapshot) {
+        self.identity_trial.library_changed();
         if let Err(error) = startup_index::remember(
             &self.root,
             (!snapshot.sources.is_empty()).then_some(snapshot.sources.as_slice()),
@@ -4037,7 +4038,7 @@ impl eframe::App for Player {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let identity_blocked = self.identity_change_blocked();
-        if let Some(snapshot) = self
+        if let Some(mut snapshot) = self
             .identity_trial
             .tick(ui.ctx(), &self.root, identity_blocked)
         {
@@ -4049,7 +4050,8 @@ impl eframe::App for Player {
                 }
             }
             self.run.settings.sync = None;
-            self.dj_browser.playlists.clear();
+            self.dj_browser
+                .replace_library_playlists(std::mem::take(&mut snapshot.playlists));
             self.accept_scan(snapshot);
         }
         if self.identity_trial.busy() {
