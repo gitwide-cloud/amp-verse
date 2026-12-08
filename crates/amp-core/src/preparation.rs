@@ -188,10 +188,7 @@ pub(crate) fn unregistered_record(path: &Path) -> Result<Option<Vec<u8>>, String
             Ok(_) => return fs::read(candidate).map(Some).map_err(|e| e.to_string()),
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
-                    || e.kind() == std::io::ErrorKind::NotADirectory =>
-            {
-                ()
-            }
+                    || e.kind() == std::io::ErrorKind::NotADirectory => {}
             Err(e) => return Err(e.to_string()),
         }
     }
