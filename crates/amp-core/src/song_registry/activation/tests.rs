@@ -800,3 +800,62 @@ fn new_content_cannot_silently_replace_an_existing_preparation_id() {
     );
     assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
 }
+
+#[test]
+fn nested_library_owner_cannot_be_activated_as_main_root_preparation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    coordination::library_id(&root).unwrap();
+    let nested = root.join("album");
+    fs::create_dir(&nested).unwrap();
+    coordination::library_id(&nested).unwrap();
+    fs::write(root.join("outer.wav"), b"outer audio").unwrap();
+    fs::write(nested.join("inner.wav"), b"inner audio").unwrap();
+    preparation::save(
+        &nested,
+        Path::new("inner.wav"),
+        &Preparation {
+            manual_override: true,
+            cue_in: 7.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let prep = preparation::portable(&nested.join("inner.wav"));
+    let original = fs::read(&prep).unwrap();
+    let plan = song_registry::prepare_scan(&root, |_| Ok(()))
+        .unwrap()
+        .into_preparation_migration("test-device")
+        .unwrap();
+    let staged = plan.stage(|_| Ok(())).unwrap();
+    let error = staged.activate(&plan, |_| Ok(())).unwrap_err();
+    assert!(
+        error.contains("Nested or foreign preparation ownership"),
+        "{error}"
+    );
+    assert_eq!(fs::read(prep).unwrap(), original);
+    assert_eq!(fs::read(nested.join("inner.wav")).unwrap(), b"inner audio");
+    assert!(!root.join("ampdj/song-registry.json").exists());
+    assert!(!root.join("ampdj/tracks/song-id").exists());
+    assert!(!prepared_song::uses_registered_preparation(&root).unwrap());
+}
+#[test]
+fn nested_owner_introduced_after_planning_rejects_the_stale_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    coordination::library_id(&root).unwrap();
+    let nested = root.join("album");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("inner.wav"), b"inner audio").unwrap();
+    let plan = song_registry::prepare_scan(&root, |_| Ok(()))
+        .unwrap()
+        .into_preparation_migration("test-device")
+        .unwrap();
+    let staged = plan.stage(|_| Ok(())).unwrap();
+    coordination::library_id(&nested).unwrap();
+    let error = staged.activate(&plan, |_| Ok(())).unwrap_err();
+    assert!(error.contains("ownership changed"), "{error}");
+    assert!(!root.join("ampdj/song-registry.json").exists());
+    assert!(!root.join("ampdj/tracks/song-id").exists());
+    assert_eq!(fs::read(nested.join("inner.wav")).unwrap(), b"inner audio");
+}

@@ -53,10 +53,21 @@ pub struct ScanPlan {
 struct SourceEvidence {
     relative: PathBuf,
     absolute: PathBuf,
+    owner_root: PathBuf,
     length: u64,
     modified: std::time::SystemTime,
 }
 impl ScanPlan {
+    pub(super) fn validate_single_owner(&self) -> Result<(), String> {
+        if self
+            .sources
+            .iter()
+            .any(|source| source.owner_root != self.root)
+        {
+            return Err("Nested or foreign preparation ownership requires explicit migration before activation".into());
+        }
+        Ok(())
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -151,6 +162,12 @@ impl ScanPlan {
         for source in &self.sources {
             let current =
                 crate::resolve(&self.root, &source.relative).map_err(|e| e.to_string())?;
+            if crate::storage::root_for(&current) != source.owner_root {
+                return Err(
+                    "Song ownership changed after identity planning; review the library again"
+                        .into(),
+                );
+            }
             let stat = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
             if current != source.absolute
                 || !stat.is_file()
@@ -235,6 +252,7 @@ pub fn prepare_scan(
         });
         sources.push(SourceEvidence {
             relative: track.path.clone(),
+            owner_root: crate::storage::root_for(&audio),
             absolute: audio,
             length: before.len(),
             modified,
