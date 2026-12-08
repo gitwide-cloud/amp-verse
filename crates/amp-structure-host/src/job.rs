@@ -57,7 +57,10 @@ pub async fn analyze(
         || !digest(&job.source_sha256)
         || !digest(&job.base_revision_sha256)
         || job.job_id.len() != 32
-        || !job.job_id.bytes().all(|v|v.is_ascii_digit()||(b'a'..=b'f').contains(&v))
+        || !job
+            .job_id
+            .bytes()
+            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
     {
         return Err("Beat analysis source/revision identity is invalid".into());
     }

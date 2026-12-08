@@ -8,7 +8,14 @@
     "strict_clippy": "passed"
   },
   "initial_app_check": "passed before final revision-pair fixes",
-  "final_app_regression_and_clippy": "initial regression expected rejection, but the guard safely merges compatible drafts; corrected test asserts cue preservation. Clippy found one collapsible if, fixed; reruns pending",
+  "final_app_regression_and_clippy": {
+    "revision_regression": "passed",
+    "strict_clippy": "passed",
+    "evidence": [
+      "Build/beat-this-export/structure-app-revision-test-r2.log",
+      "Build/beat-this-export/structure-app-clippy-r2.log"
+    ]
+  },
   "reviews": "clear after revision/modal/WindowsCI fixes",
   "private_model": {
     "source": "0c630127e6f74e8dcba3c4f834a77044cde73198",
@@ -31,9 +38,15 @@
   "household_install": false,
   "owner_media_touched": false,
   "remaining": [
-    "exact-source app/caller and visual checks",
+    "format correction and remaining platform checks",
+    "offscreen model-controls verification",
     "model distribution",
     "variable-grid waveform review/approval and consumers",
     "meter/confidence and annotated accuracy"
-  ]
+  ],
+  "platform_checks_1bd1c31": {
+    "android": "passed:48021263872",
+    "model_and_shared_host_linux": "passed:48021263845",
+    "workspace_and_engines": "stopped at formatting:48021263852/48021263905; suite checks did not run"
+  }
 }

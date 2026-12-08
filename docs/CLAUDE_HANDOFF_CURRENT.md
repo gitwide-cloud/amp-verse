@@ -109,8 +109,9 @@ process/decoder/native code, shipped-attestation loading, one explicit model job
 with memory admission and push cancellation, and desktop Prepare controls for
 model install/rollback and proposal-only beat suggestions. Initial host18tests
 pass (one intentionally ignored owned-subprocess fixture) and strict Clippy passes;
-initial Windows app check passes. The new app stale-revision regression and final
-app checks are still running. Fresh reviews cleared after fixing draft/revision
+initial Windows app check passes. The app stale-revision regression and strict Clippy now pass. Its first test
+expected rejection, but the existing guard safely merges compatible stale drafts;
+the corrected test verifies the newer cue survives that merge. Fresh reviews cleared after fixing draft/revision
 pairing, modal edits during jobs and Windows CI exit-code handling.
 
 The first actual production replay FAILED: old private model release-r1 contained
@@ -124,7 +125,13 @@ audio unchanged, no preparation written. Receipt:
 Build/beat-this-export/production-caller-proof-r2/receipt.json. App/visual acceptance
 is still pending; this does not claim real-song or complete Task6 acceptance.
 
-Next: finish exact-source app/caller/visual checks, then model distribution and
+PR118 source1bd1c31 is pushed. Android48021263872 and Linux model/shared-host
+48021263845 pass. Workspace48021263852 and engines48021263905 stopped at formatting
+(main module order and the job-ID guard); their downstream suites did not run.
+Correction with the complete Rust1.100.1 formatter is in progress, along with
+explicit offscreen controls verification. Do not mark full platform acceptance.
+
+Next: finish the formatting/platform/visual checks, then model distribution and
 waveform comparison/approval/variable-grid consumers. Task6 remains partial; no
 meter/confidence or real-song accuracy claim. Contract: `STRUCTURE_ANALYSIS.md`.
 No owner music or household installation changed. Task0 still waits for Task32.

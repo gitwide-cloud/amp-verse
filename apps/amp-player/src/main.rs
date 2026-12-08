@@ -88,7 +88,6 @@ mod podcast_plugin;
 mod podcasts;
 mod preparation_speed;
 mod preparer;
-mod structure_analysis;
 mod quick_settings;
 mod receiver_settings;
 mod remote_access;
@@ -112,6 +111,7 @@ mod smart_filter_ui;
 mod smart_preview;
 #[cfg(test)]
 mod station_download;
+mod structure_analysis;
 mod transcription;
 mod ui_capture_fixture;
 use dj_engine::stems;

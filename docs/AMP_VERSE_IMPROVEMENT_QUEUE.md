@@ -688,6 +688,12 @@ through a whole song with a tempo drift (live drummer track).
 
 ## Task 7 — Labeled sections with bar counts
 
+**Verified reference update (2026-12-08):** `beneaze/ClubCraft` and the AIO hosted
+weights have explicit permissive licenses. The AIO frontend is 100 fps / 81 bins,
+not Beat This's 50 fps / 128 bins. Do not adopt ClubCraft's four-bar boundary
+rounding: it would alter the owner's odd-length sections. Exact pins, notices,
+stem-dependency caveats and the next experiment are in `STRUCTURE_MODEL_REFERENCES.md`.
+
 **Reference (open-source):** Start from ClubCraft `crates/analysis/src/allinone.rs` + `structure.rs` (All-In-One via ONNX from Rust, sections snapped to bars/4-bar lines, functional labels; MIT/Apache). Cost: ~15–30 s and ~2 GB RAM per track with stems → background, optional add-on. Ship models as separate checksum-verified **model packs** kept across app updates (ClubCraft `models/README.md` pattern).
 
 **Where:** `crates/amp-structure`, `energy_profile.rs` (Profile v3),
