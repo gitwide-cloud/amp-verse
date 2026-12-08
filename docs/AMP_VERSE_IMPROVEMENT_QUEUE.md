@@ -8,6 +8,15 @@ with Library staging/preparation routing merged before the cut. All platform,
 Android, UI, isolated installer and public catalog checks passed. This is not
 completion of the remaining queue. No music reorganization/reanalysis was run.
 
+**Latest engine evidence:** PR103 source9d5fd9f passed dedicated run47983566845
+on Windows and Linux: five worker and nine WAV/MP3-to-proposal cases at0ms,
+reviewed preparation/audio unchanged. Receipt `benchmarks/beat-windows-model.json`.
+Production neural caller/model installation and annotated accuracy remain open.
+RC39 PR101 is merged and packaging with an explicitly noted native cold-open
+lifecycle failure (17/18 native tests passed); it is not yet published.
+Downloader0.1.4 and its catalog are published/verified. PartB stays with Library
+Codex; Task0 still waits for Task32. Earlier evidence paragraphs are historical.
+
 **Continue:** Task6 production integration and variable-grid review/consumers.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
