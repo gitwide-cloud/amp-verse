@@ -582,6 +582,7 @@ fn ordinary_rescan_relinks_twenty_external_moves_and_retained_references() {
                 .unwrap();
             assert_eq!(track.preparation.cue_in, i as f64 + 1.);
             let reference = song_registry::Reference {
+                owner: None,
                 song_id: id.into(),
                 relative_path: format!("song-{i}.wav"),
             };
@@ -700,6 +701,7 @@ fn new_content_and_reused_path_get_separate_id_preparation_without_overwriting_o
             song_registry::load_preparation(
                 plan.root(),
                 &song_registry::Reference {
+                    owner: None,
                     song_id: old_id,
                     relative_path: "song-0.wav".into()
                 }

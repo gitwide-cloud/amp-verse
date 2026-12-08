@@ -247,6 +247,7 @@ fn verified_source(root: &Path, reference: &Reference) -> Result<Source, String>
         modified: stat.modified().map_err(|e| e.to_string())?,
         audio,
         reference: Reference {
+            owner: None,
             song_id: id.into(),
             relative_path: relative.into(),
         },
