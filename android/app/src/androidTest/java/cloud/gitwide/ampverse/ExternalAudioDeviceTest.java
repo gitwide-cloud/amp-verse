@@ -60,10 +60,55 @@ public class ExternalAudioDeviceTest {
             assertEquals(PackageManager.PERMISSION_GRANTED,context.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION));
             awaitPlaying();
             // An unreadable second open must not replace the playing file or change the library.
-            context.startActivity(new Intent(sender).putExtra("missing",true));
-            Thread.sleep(500);awaitPlaying();
+            awaitInvalidRequestRejection(sender);awaitPlaying();
             assertEquals(saved,LibraryStore.read(context).size());
         }finally{instrumentation.runOnMainSync(()->{Player p=PlaybackService.player();if(p!=null){p.pause();p.clearMediaItems();}});}
+    }
+    private void awaitInvalidRequestRejection(Intent sender)throws Exception{
+        String requestId=java.util.UUID.randomUUID().toString();
+        java.util.concurrent.CountDownLatch rejected=new java.util.concurrent.CountDownLatch(1);
+        java.util.Map<android.view.View,android.view.ViewTreeObserver.OnGlobalLayoutListener> views=new java.util.HashMap<>();
+        java.util.function.Consumer<android.app.Activity> observe=activity->{
+            if(!(activity instanceof MainActivity))return;
+            android.view.View root=activity.getWindow().getDecorView();
+            if(views.containsKey(root))return;
+            android.view.ViewTreeObserver.OnGlobalLayoutListener changed=()->{
+                if(requestId.equals(activity.getIntent().getStringExtra("fixture_request_id"))&&hasOpenFailure(root))rejected.countDown();
+            };
+            views.put(root,changed);root.getViewTreeObserver().addOnGlobalLayoutListener(changed);
+            changed.onGlobalLayout();
+        };
+        androidx.test.runner.lifecycle.ActivityLifecycleCallback lifecycle=(activity,stage)->{
+            if(stage==androidx.test.runner.lifecycle.Stage.RESUMED)observe.accept(activity);
+        };
+        instrumentation.runOnMainSync(()->{
+            androidx.test.runner.lifecycle.ActivityLifecycleMonitor monitor=androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance();
+            monitor.addLifecycleCallback(lifecycle);
+            for(android.app.Activity activity:monitor.getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED))observe.accept(activity);
+        });
+        try{
+            // A slow file manager must not let the old playing item satisfy this
+            // request before Android has even created its receiving Activity.
+            context.startActivity(new Intent(sender).putExtra("missing",true).putExtra("delay_ms",1500).putExtra("fixture_request_id",requestId));
+            assertTrue("The invalid request must be visibly rejected before checking preserved playback or stopping its service",rejected.await(12,java.util.concurrent.TimeUnit.SECONDS));
+            instrumentation.waitForIdleSync();
+        }finally{
+            instrumentation.runOnMainSync(()->{
+                androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(lifecycle);
+                for(java.util.Map.Entry<android.view.View,android.view.ViewTreeObserver.OnGlobalLayoutListener> entry:views.entrySet()){
+                    android.view.ViewTreeObserver observer=entry.getKey().getViewTreeObserver();
+                    if(observer.isAlive())observer.removeOnGlobalLayoutListener(entry.getValue());
+                }
+            });
+        }
+    }
+    private static boolean hasOpenFailure(android.view.View view){
+        if(view instanceof android.widget.TextView&&((android.widget.TextView)view).getText().toString().contains("Cannot open this audio file."))return true;
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)if(hasOpenFailure(group.getChildAt(i)))return true;
+        }
+        return false;
     }
     private void awaitPlaying()throws Exception{
         long deadline=System.currentTimeMillis()+12000;boolean[] ready={false};
