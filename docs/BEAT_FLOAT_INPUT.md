@@ -21,8 +21,19 @@ hashes and leave active reviewed preparation unchanged. No claim of musical
 accuracy follows from numerical parity.
 
 Before: the precision/headroom regression failed with “Expected one PCM16
-format chunk”. Nine bounded-decoder tests now pass in the direct Rust harness;
-full worker/checker/host and native-model checks are pending on this branch.
+format chunk”. Nine bounded-decoder tests pass. Windows: 37 worker, 41 checker, 6 host
+tests (1 owned-process fixture ignored), strict Clippy and 6 Python harness
+tests passed. Linux native run47968408582 passed 38 worker, 41 checker,
+6 host tests (1 fixture ignored) and strict Clippy. All five actual worker
+and host cases matched pinned upstream events at0ms; every host case saved
+exactly one proposal while preserving active preparation and audio. The
+retained Windows FFmpeg produced mono/stereo float WAVs that this reader
+decoded at2205frames each (no resampling or model execution). Receipt:
+`benchmarks/beat-float-input.json`. Fresh Spec/Standards reviews found no issues.
+The first strict Windows lint found constant chunks_exact in the new test;
+corrected to array chunks, then passed. A separate transient Windows loader193
+interrupted one lint launch; the same driver ran directly and the unchanged
+command subsequently passed. No failed/cancelled run is counted as passed.
 
 This does not activate a production analysis caller or publish a model pack.
 The retained Windows FFmpeg decoder was separately probed using generated

@@ -4,7 +4,11 @@
 
 Current engine increment: `feature/beat-float-input`, from PR92 merge
 `21f07bd3a4875cbcbe65f59c6db85167bfe3bf21`. Bounded float32 WAV input
-qualification is in progress; see `BEAT_FLOAT_INPUT.md`. RC38 remains immutable;
+qualification passed in PR94: Windows37worker/41checker/6host tests and strict
+Clippy; Linux native47968408582 passed all five real worker/host cases at0ms,
+with active preparation/audio unchanged. See `BEAT_FLOAT_INPUT.md` and its
+benchmark receipt. PR95 separately aligns headless CI/container Rust1.89→1.91
+to fix the locked notify-types minimum; actual headless checks are pending. RC38 remains immutable;
 RC39 is next. The retained Windows decoder lacks SoXR support, confirmed by a
 generated-silence probe; production preprocessing remains open.
 
