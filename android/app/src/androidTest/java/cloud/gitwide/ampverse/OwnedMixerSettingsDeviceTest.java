@@ -376,7 +376,14 @@ public final class OwnedMixerSettingsDeviceTest {
         assertTrue("Loudness adjustment must not require live casting", target.isEnabled());
       });
     } finally {
-      if (settings != null) settings.close();
+      if (settings != null) {
+        // Finish the nested screen before closing the parent scenario. Back-to-back
+        // scenario closes can reuse AndroidX's still-finishing EmptyActivity.
+        ActivityScenario<SettingsActivity> closing = settings;
+        closing.onActivity(activity -> activity.finish());
+        await(() -> closing.getState() == androidx.lifecycle.Lifecycle.State.DESTROYED);
+        closing.close();
+      }
       if (home != null) home.close();
       context.stopService(new Intent(context, PlaybackService.class));
       await(() -> {main(() -> ready.set(PlaybackService.player() == null));return ready.get();});

@@ -26,3 +26,10 @@ by the Library workstream and is not claimed switched on. The concurrent-first-
 startup analysis smoke currently fails with Shared record busy (mainb405f499);
 container images are unqualified. Physical listening, ten-transition leveling,
 annotated beat accuracy and the wider queue remain open.
+
+Initial native run47980987897: 17/18 tests passed; the remaining test completed
+its assertions but timed out during nested ActivityScenario teardown. Logcat
+records duplicate finish requests for AndroidX EmptyActivity. The fixture now
+finishes the nested Settings activity and waits for its destroyed lifecycle before
+closing the parent scenario. No assertion or playback implementation was changed.
+The initial failure is retained; a new exact-source run must qualify the fix.
