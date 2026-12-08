@@ -173,10 +173,7 @@ pub fn validate(bytes: &[u8], expected: &Expected) -> Result<Validated, String> 
     }
     match (wire.median_bpm, median_bpm(&wire.beats)) {
         (Some(actual), Some(expected))
-            if actual.is_finite() && (actual - expected).abs() <= 1e-9 =>
-        {
-            ()
-        }
+            if actual.is_finite() && (actual - expected).abs() <= 1e-9 => {}
         (None, None) => (),
         _ => return Err("Beat worker display tempo disagrees with its events".into()),
     }
