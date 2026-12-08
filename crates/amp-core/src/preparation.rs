@@ -199,7 +199,7 @@ pub fn load_with_revision(path: &Path) -> Result<(Preparation, Option<Vec<u8>>),
     }
 }
 pub fn save(root: &Path, relative: &Path, p: &Preparation) -> Result<(), String> {
-    save_record(root, relative, p, None, None, Publication::Normal)
+    save_record(root, relative, p, None, None, Publication::Normal, None)
 }
 pub fn save_if_unchanged(
     root: &Path,
@@ -207,7 +207,15 @@ pub fn save_if_unchanged(
     p: &Preparation,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), None, Publication::Normal)
+    save_record(
+        root,
+        relative,
+        p,
+        Some(expected),
+        None,
+        Publication::Normal,
+        None,
+    )
 }
 /// Grid phase, tempo and anchors are one correction. Check them together under
 /// the publication lock; unrelated cue/tag edits still use the normal merge.
@@ -217,7 +225,15 @@ pub fn save_grid_if_unchanged(
     p: &Preparation,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
-    save_record(root, relative, p, Some(expected), None, Publication::Grid)
+    save_record(
+        root,
+        relative,
+        p,
+        Some(expected),
+        None,
+        Publication::Grid,
+        None,
+    )
 }
 pub fn publish_claimed(
     root: &Path,
@@ -233,6 +249,7 @@ pub fn publish_claimed(
         Some(expected),
         Some(lease),
         Publication::Normal,
+        None,
     )
 }
 /// Publish an optional analyzer result as a proposal, including on unreviewed songs.
@@ -244,6 +261,34 @@ pub fn publish_proposal_claimed(
     expected: Option<&[u8]>,
     lease: &crate::coordination::Lease,
 ) -> Result<(), String> {
+    publish_optional(root, relative, p, expected, lease, None)
+}
+/// Cancellation is checked before work and again inside the final commit guard.
+pub fn publish_proposal_claimed_cancellable(
+    root: &Path,
+    relative: &Path,
+    p: &Preparation,
+    expected: Option<&[u8]>,
+    lease: &crate::coordination::Lease,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    publish_optional(root, relative, p, expected, lease, Some(cancel))
+}
+fn check_cancel(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+        return Err("Optional analysis cancelled; result not published".into());
+    }
+    Ok(())
+}
+fn publish_optional(
+    root: &Path,
+    relative: &Path,
+    p: &Preparation,
+    expected: Option<&[u8]>,
+    lease: &crate::coordination::Lease,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(), String> {
+    check_cancel(cancel)?;
     if p.source_sha256.is_none() {
         return Err("An optional analysis proposal requires a source fingerprint".into());
     }
@@ -257,7 +302,13 @@ pub fn publish_proposal_claimed(
         Some(expected),
         Some(lease),
         Publication::Proposal,
+        cancel,
     )
+}
+// Test-only event injection exercises late cancellation through the real writer.
+#[cfg(test)]
+std::thread_local! {
+    static OPTIONAL_COMMIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 #[path = "preparation/proposal_tests.rs"]
@@ -275,10 +326,11 @@ fn save_record(
     expected: Option<Option<&[u8]>>,
     lease: Option<&crate::coordination::Lease>,
     publication: Publication,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(), String> {
     let (owner, path) = crate::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
     if owner != root.canonicalize().map_err(|e| e.to_string())? {
-        return save_record(&owner, &path, p, expected, lease, publication);
+        return save_record(&owner, &path, p, expected, lease, publication, cancel);
     }
     crate::storage::enroll(root)?;
     let _migration = crate::coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
@@ -506,15 +558,25 @@ fn save_record(
     ));
     let temp = std::path::PathBuf::from(temp);
     let verify_before_commit = || {
-        if let Some(lease) = lease {
-            lease.verify_record_locked(&target, &library)?;
-        }
+        check_cancel(cancel)?;
         if publication == Publication::Proposal
             && p.source_sha256
                 .as_ref()
                 .is_none_or(|expected| fingerprint(&audio).as_ref() != Ok(expected))
         {
             return Err("Audio changed before optional proposal publication".into());
+        }
+        #[cfg(test)]
+        if publication == Publication::Proposal {
+            OPTIONAL_COMMIT_HOOK.with(|hook| {
+                if let Some(callback) = hook.borrow_mut().take() {
+                    callback();
+                }
+            });
+        }
+        check_cancel(cancel)?;
+        if let Some(lease) = lease {
+            lease.verify_record_locked(&target, &library)?;
         }
         Ok(())
     };

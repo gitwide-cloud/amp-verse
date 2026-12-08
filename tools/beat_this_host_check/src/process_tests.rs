@@ -1,0 +1,174 @@
+use super::*;
+use tokio::{io::AsyncReadExt, net::TcpListener};
+fn command(mode: &str) -> Command {
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args([
+        "--exact",
+        "process::tests::fixture_process",
+        "--ignored",
+        "--nocapture",
+    ])
+    .env("AMP_BEAT_HOST_TEST_MODE", mode);
+    c
+}
+#[test]
+#[ignore = "Owned subprocess fixture, invoked only by these tests"]
+fn fixture_process() {
+    use std::io::Write;
+    let mode = std::env::var("AMP_BEAT_HOST_TEST_MODE").unwrap();
+    match mode.as_str() {
+        "echo" => {
+            let mut input = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut input).unwrap();
+            println!("owned echo {}", input.len());
+        }
+        "fail" => {
+            eprintln!("owned explicit failure");
+            std::process::exit(7);
+        }
+        "flood" => {
+            let _ = std::io::stdout().write_all(&vec![b'x'; 2 * 1024 * 1024]);
+        }
+        "descendant" => {
+            let mut socket =
+                std::net::TcpStream::connect(std::env::var("AMP_BEAT_HOST_TEST_READY").unwrap())
+                    .unwrap();
+            socket.write_all(b"ready").unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            drop(socket);
+        }
+        "parent" => {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "process::tests::fixture_process",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("AMP_BEAT_HOST_TEST_MODE", "descendant");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                child.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+            }
+            let mut child = child.spawn().unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            let _ = child.wait();
+        }
+        "sleep" => std::thread::sleep(Duration::from_secs(30)),
+        _ => panic!("Unknown owned fixture mode"),
+    }
+}
+#[tokio::test]
+async fn output_and_explicit_failure_are_distinguished() {
+    let (_control, mut stop) = cancellation();
+    let bytes = run(
+        command("echo"),
+        b"owned input",
+        &mut stop,
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+    assert!(String::from_utf8(bytes).unwrap().contains("owned echo 11"));
+    let error = run(command("fail"), b"", &mut stop, Duration::from_secs(10))
+        .await
+        .unwrap_err();
+    assert!(error.contains("owned explicit failure"));
+}
+#[tokio::test]
+async fn cancellation_kills_descendants_with_unconsumed_input() {
+    cancellation_tree(false).await;
+}
+#[tokio::test]
+async fn losing_the_controller_cancels_and_reaps_the_tree() {
+    cancellation_tree(true).await;
+}
+async fn cancellation_tree(drop_owner: bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut cmd = command("parent");
+    cmd.env(
+        "AMP_BEAT_HOST_TEST_READY",
+        listener.local_addr().unwrap().to_string(),
+    );
+    let (control, mut stop) = cancellation();
+    let started = std::time::Instant::now();
+    let observe = async {
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut ready = [0; 5];
+        socket.read_exact(&mut ready).await.unwrap();
+        assert_eq!(&ready, b"ready");
+        if drop_owner {
+            drop(control);
+        } else {
+            control.cancel();
+        }
+        let mut eof = [0; 1];
+        match tokio::time::timeout(Duration::from_secs(2), socket.read(&mut eof))
+            .await
+            .unwrap()
+        {
+            Ok(0) => (),
+            // Windows aborts a killed process's socket rather than sending FIN.
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => (),
+            other => panic!("Descendant must close its held socket: {other:?}"),
+        }
+    };
+    let input = vec![b'x'; 65536];
+    let (result, ()) = tokio::join!(
+        run(cmd, &input, &mut stop, Duration::from_secs(10)),
+        observe
+    );
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(started.elapsed() < Duration::from_secs(8));
+}
+#[tokio::test]
+async fn deadline_and_stream_bounds_terminate_the_child() {
+    let (_control, mut stop) = cancellation();
+    let started = std::time::Instant::now();
+    assert!(
+        run(command("sleep"), b"", &mut stop, Duration::from_millis(100))
+            .await
+            .unwrap_err()
+            .contains("deadline")
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(
+        run(command("flood"), b"", &mut stop, Duration::from_secs(10))
+            .await
+            .unwrap_err()
+            .contains("stream exceeds")
+    );
+}
+#[tokio::test]
+async fn cancelled_or_invalid_jobs_never_launch_an_executable() {
+    let (control, mut stop) = cancellation();
+    control.cancel();
+    assert!(
+        run(
+            Command::new("never-launch-this-worker"),
+            b"",
+            &mut stop,
+            Duration::from_secs(1)
+        )
+        .await
+        .unwrap_err()
+        .contains("before launch")
+    );
+    let (_control, mut stop) = cancellation();
+    assert!(
+        run(
+            Command::new("never-launch-this-worker"),
+            &vec![0; 65537],
+            &mut stop,
+            Duration::from_secs(1)
+        )
+        .await
+        .unwrap_err()
+        .contains("bounds")
+    );
+}

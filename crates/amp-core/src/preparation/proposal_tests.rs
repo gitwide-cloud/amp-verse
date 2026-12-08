@@ -189,3 +189,78 @@ fn new_optional_proposal_keeps_prior_proposals_and_recommendation() {
     assert!(added["proposal"].get("analysis_proposals").is_none());
     assert!(added["proposal"].get("analysis_recommendation").is_none());
 }
+
+#[test]
+fn cancelled_optional_result_never_publishes_or_completes_its_lease() {
+    let root = fixture();
+    let rel = Path::new("song.wav");
+    let audio = root.path().join(rel);
+    let (base, bytes) = load_with_revision(&audio).unwrap();
+    let result = candidate(&audio, &base);
+    let lease = claimed(root.path());
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert!(
+        publish_proposal_claimed_cancellable(
+            root.path(),
+            rel,
+            &result,
+            bytes.as_deref(),
+            &lease,
+            &cancel
+        )
+        .is_err()
+    );
+    assert_eq!(revision(&audio), bytes);
+    lease.verify_locked().unwrap();
+}
+
+#[test]
+fn cancellation_at_commit_rolls_back_file_and_catalog_publication() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct ClearHook;
+    impl Drop for ClearHook {
+        fn drop(&mut self) {
+            OPTIONAL_COMMIT_HOOK.with(|h| {
+                h.borrow_mut().take();
+            });
+        }
+    }
+    for catalog in [false, true] {
+        let root = fixture();
+        if catalog {
+            crate::catalog_db::compact(root.path()).unwrap();
+        }
+        let rel = Path::new("song.wav");
+        let audio = root.path().join(rel);
+        let (base, bytes) = load_with_revision(&audio).unwrap();
+        let result = candidate(&audio, &base);
+        let lease = claimed(root.path());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let fired = cancel.clone();
+        let _clear = ClearHook;
+        OPTIONAL_COMMIT_HOOK.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || fired.store(true, Ordering::Release)))
+        });
+        let error = publish_proposal_claimed_cancellable(
+            root.path(),
+            rel,
+            &result,
+            bytes.as_deref(),
+            &lease,
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(
+            cancel.load(Ordering::Acquire),
+            "Cancellation must arrive at the real commit callback"
+        );
+        assert!(error.contains("cancelled"));
+        assert_eq!(revision(&audio), bytes);
+        assert_eq!(load(&audio).unwrap(), base);
+        lease.verify_locked().unwrap();
+        assert_eq!(fs::read(audio).unwrap(), b"generated fixture audio");
+    }
+}
