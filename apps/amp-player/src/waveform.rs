@@ -14,6 +14,8 @@ type Peaks = Arc<[[f32; 5]]>;
 const BIN: usize = 160; // 20 ms, independent of device sample rate.
 #[derive(Default)]
 pub struct Lane {
+    /// Read-only proposal overlay. Never changes the active preparation or audio.
+    pub comparison_grid: Option<Arc<amp_core::beat_worker_protocol::Preview>>,
     pub height: Option<f32>,
     pub loop_region: Option<(f64, f64)>,
     pub frequency_colors: bool,
@@ -697,6 +699,29 @@ impl Lane {
                     .collect();
                 painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
+            if let Some(grid) = &self.comparison_grid {
+                for (times, strong) in [
+                    (grid.visible_beats(start, start + span), false),
+                    (grid.visible_downbeats(start, start + span), true),
+                ] {
+                    let mut previous = f32::NEG_INFINITY;
+                    for &time in times {
+                        let x = time_x(time, camera, span, rect);
+                        // Preserve detail on zoom without painting many coincident
+                        // strokes when the whole song is visible.
+                        if x - previous < 1. {
+                            continue;
+                        }
+                        previous = x;
+                        painter.vline(
+                            x,
+                            graph.top()
+                                ..=graph.top() + graph.height() * if strong { 0.6 } else { 0.25 },
+                            Stroke::new(if strong { 2. } else { 1. }, super::skin::CYAN),
+                        );
+                    }
+                }
+            }
             let mut markers: Vec<(f64, &str, Color32)> = t
                 .preparation
                 .cues
@@ -1081,5 +1106,80 @@ mod storage_thread_tests {
                 .is_err(),
             "Unchanged frames repeated storage resolution"
         );
+    }
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    #[test]
+    fn comparison_ticks_keep_exact_times_at_narrow_and_wide_sizes() {
+        for width in [320., 1280., 1920.] {
+            let context = egui::Context::default();
+            let root = Path::new("generated-overlay");
+            let track = amp_core::Track {
+                path: "generated.wav".into(),
+                title: "Variable beat comparison".into(),
+                preparation: Default::default(),
+            };
+            let saved = track.preparation.clone();
+            let grid = amp_core::beat_worker_protocol::Preview::from_proposal(
+                &serde_json::json!({"duration":8.,"beats":[0.5,1.03,1.61,2.25,2.96,4.5],"downbeats":[2.25]}),
+            ).unwrap();
+            let mut lane = Lane {
+                path: Some((root.into(), track.path.clone())),
+                comparison_grid: Some(Arc::new(grid)),
+                ..Default::default()
+            };
+            let mut rect = egui::Rect::NOTHING;
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 180.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    lane.show(ui, root, Some(&track), 2., 4., 0);
+                    rect = context.data(|data| {
+                        data.get_temp(egui::Id::unique(("waveform-lane", 0)))
+                            .unwrap()
+                    });
+                },
+            );
+            let ticks: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == super::super::skin::CYAN =>
+                    {
+                        Some((points[0].x, stroke.width))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (time, strength) in [
+                (0.5, 1.),
+                (1.03, 1.),
+                (1.61, 1.),
+                (2.25, 1.),
+                (2.96, 1.),
+                (2.25, 2.),
+            ] {
+                let expected = time_x(time, 2., 4., rect);
+                assert!(
+                    ticks
+                        .iter()
+                        .any(|(x, weight)| (x - expected).abs() < 0.01 && *weight == strength),
+                    "missing precise tick at {time}s, width {width}"
+                );
+            }
+            assert_eq!(ticks.len(), 6, "off-screen events must not be painted");
+            assert_eq!(track.preparation, saved);
+            assert!(lane.rx.is_none(), "render proof must not start decoding");
+            output.textures_delta.clear();
+        }
     }
 }

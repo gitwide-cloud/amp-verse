@@ -2,8 +2,8 @@
 
 `tools/package_structure_model.py` creates a new `.ampmodel` archive from explicit
 local components. It performs no download, app installation, activation, library
-scan or music write. The app installer/caller is separate unfinished work; a built
-archive alone is not an enabled analysis feature.
+scan or music write. The app's explicit local installer/caller is described in
+`STRUCTURE_ANALYSIS.md`; a built archive alone does not enable analysis.
 
 Inputs are a manifest-pinned worker pack, the hash-pinned Rust `inspect` example,
 a matching nine-case model/proposal report, the selected resampler's native ABI

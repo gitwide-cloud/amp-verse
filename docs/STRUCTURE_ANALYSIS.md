@@ -30,8 +30,17 @@ A failed/cancelled attempt releases its own shared claim for immediate retry;
 cleanup cannot release a newer owner's claim and does not hide the original error.
 Alternative event counts and beat times are inspectable after the suggestion.
 
-Still open: waveform comparison/approval for the variable grid, its downstream
-consumers, meter/confidence qualification and the owner's hand-annotated accuracy
+Library's grid-review editor can now compare saved suggestions with the current
+grid: choose a suggestion to draw cyan beat estimates and stronger cyan downbeat
+estimates on both waveforms. Event times remain variable and exact when zoomed;
+the renderer bounds work to visible events and skips coincident pixels when zoomed
+out. Invalid stored events show an error instead of drawing. Switching songs or
+choosing Current grid only removes the overlay. Comparison neither changes audio
+nor marks the model's grid reviewed; the review button explicitly saves only the
+current gold grid. No proposal is automatically accepted.
+
+Still open: approval for the variable grid, its downstream consumers,
+meter/confidence qualification and the owner's hand-annotated accuracy
 set. This increment does not claim Task 6 complete or musical/listening acceptance.
 No owner library is analyzed automatically, and household installations are not
 changed by the source qualification.

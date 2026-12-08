@@ -140,8 +140,21 @@ Focused Spec/Standards reviews clear; updated strict app Clippy and formatting
 pass. This final cleanup source still needs the platform CI run; do not mark full
 platform acceptance.
 
-Next: finish the formatting/platform/visual checks, then model distribution and
-waveform comparison/approval/variable-grid consumers. Task6 remains partial; no
+PR118 merged726d4f5f from final sourcebe48f896. Android48027024351,
+model/shared-host48027024361 and engines48027024431 pass. Full48027024292:
+Linux completed successfully, Windows workspace tests, strict lint and release
+build pass; Windows live-stem packaging still running at this checkpoint.
+No complete Windows packaging acceptance is claimed yet.
+
+The next slice adds a read-only variable-grid comparison in Library's grid review:
+cyan proposal ticks over the current gold grid, cached bounded metadata, exact
+visible times and explicit current-grid-only review wording. Core protocol8tests
+and strict Clippy pass; app geometry/state tests are running. Independent Spec
+and Standards reviews found no defects. It does not accept a proposal or change
+the playback grid. No owner storage/runtime was used.
+
+Next: finish comparison checks, then model distribution and
+approval/variable-grid consumers. Task6 remains partial; no
 meter/confidence or real-song accuracy claim. Contract: `STRUCTURE_ANALYSIS.md`.
 No owner music or household installation changed. Task0 still waits for Task32.
 The owner's10–20hand-annotated songs are still missing, so report no real-song
