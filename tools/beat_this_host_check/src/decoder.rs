@@ -17,7 +17,7 @@ const HQ: &str = "aresample=22050:resampler=soxr:precision=20:cheby=0:cutoff=0:t
 
 pub struct Tool {
     path: PathBuf,
-    sha256: String,
+    pub(crate) sha256: String,
 }
 impl Tool {
     pub fn selected(path: PathBuf, sha256: String) -> Result<Self> {
@@ -28,13 +28,13 @@ impl Tool {
         tool.verify()?;
         Ok(tool)
     }
-    fn verify(&self) -> Result<()> {
+    pub(crate) fn verify(&self) -> Result<()> {
         if hash(&read(&self.path, MAX_TOOL)?) != self.sha256 {
             return Err("Selected decoder tool checksum changed".into());
         }
         Ok(())
     }
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.path);
         command.args([
             "-nostdin",
@@ -52,6 +52,7 @@ impl Tool {
 pub struct Decoder {
     pub ffmpeg: Tool,
     pub ffprobe: Tool,
+    pub native: Option<crate::native_decode::Selected>,
 }
 pub struct Snapshot {
     pub file: tempfile::NamedTempFile,
@@ -61,7 +62,7 @@ pub struct Snapshot {
     pub native_channels: usize,
     pub provenance: Value,
 }
-fn graph(rate: u32, channels: usize) -> Result<String> {
+pub(crate) fn graph(rate: u32, channels: usize) -> Result<String> {
     if ![22050, 44100, 48000].contains(&rate) || !(1..=2).contains(&channels) {
         return Err("Only explicit mono/stereo MP3 at 22050/44100/48000 Hz is qualified".into());
     }
@@ -142,6 +143,19 @@ impl Decoder {
         {
             return Err("Compressed source rate/channels differ from the selected job".into());
         }
+        if let Some(native) = &self.native {
+            return native
+                .prepare(
+                    self,
+                    source,
+                    source_sha,
+                    expected_rate,
+                    expected_channels,
+                    scratch,
+                    stop,
+                )
+                .await;
+        }
         let mut command = self.ffmpeg.command();
         command
             .args(["-protocol_whitelist", "file,pipe", "-f", "mp3", "-i"])
@@ -169,18 +183,7 @@ impl Decoder {
         if stop.flag.load(std::sync::atomic::Ordering::Acquire) {
             return Err("Decode cancelled before snapshot publication".into());
         }
-        let mut header = b"RIFF".to_vec();
-        header.extend_from_slice(&((36 + bytes.len()) as u32).to_le_bytes());
-        header.extend_from_slice(b"WAVEfmt ");
-        header.extend_from_slice(&16u32.to_le_bytes());
-        header.extend_from_slice(&3u16.to_le_bytes());
-        header.extend_from_slice(&1u16.to_le_bytes());
-        header.extend_from_slice(&22050u32.to_le_bytes());
-        header.extend_from_slice(&88200u32.to_le_bytes());
-        header.extend_from_slice(&4u16.to_le_bytes());
-        header.extend_from_slice(&32u16.to_le_bytes());
-        header.extend_from_slice(b"data");
-        header.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        let header = crate::native_decode::header(count);
         let mut file = tempfile::Builder::new()
             .prefix("amp-beat-decoded-")
             .suffix(".wav")

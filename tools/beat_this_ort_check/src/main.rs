@@ -7,6 +7,7 @@ mod chunk_proof;
 mod chunking;
 mod ffmpeg_decode;
 mod frontend;
+mod native_hq;
 mod postprocess;
 mod resample;
 mod wav_decode;
