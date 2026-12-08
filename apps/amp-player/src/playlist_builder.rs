@@ -54,6 +54,8 @@ impl Player {
                 && r.refreshed.elapsed() < Duration::from_secs(1)
         });
         if !fresh {
+            let general_query = Query::new(&self.search);
+            let tracks_query = Query::new(&self.library_builder.tracks);
             let indices = self
                 .library
                 .as_ref()
@@ -63,8 +65,8 @@ impl Player {
                         .enumerate()
                         .filter(|(_, t)| {
                             (!self.search.trim().is_empty() || t.path.starts_with(&self.folder))
-                                && matches_track(t, &self.search)
-                                && matches_track(t, &self.library_builder.tracks)
+                                && general_query.matches(t)
+                                && tracks_query.matches(t)
                                 && (!self.library_builder.needs_grid_review
                                     || amp_core::grid_review::status(&t.preparation).needs_review())
                         })

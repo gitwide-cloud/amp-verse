@@ -40,6 +40,7 @@ mod lab_audio;
 mod lab_editor;
 mod library_cache;
 mod library_organizer;
+mod library_search;
 mod live_mix;
 mod manual_load;
 mod manual_mix_info;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::library_search::Search;
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum Source {
@@ -43,38 +44,6 @@ struct MatchResult {
 struct Membership {
     cached: Option<MatchResult>,
     job: Option<std::sync::mpsc::Receiver<MatchResult>>,
-}
-#[derive(Default)]
-struct Search {
-    query: String,
-    input: Vec<usize>,
-    matching: Vec<usize>,
-}
-impl Search {
-    fn filter(&mut self, input: Vec<usize>, query: &str, library: &Library) -> Vec<usize> {
-        if query.is_empty() {
-            return input;
-        }
-        if self.query == query && self.input == input {
-            return self.matching.clone();
-        }
-        self.matching = input
-            .iter()
-            .copied()
-            .filter(|&i| {
-                library.tracks.get(i).is_some_and(|t| {
-                    t.title.to_lowercase().contains(query)
-                        || t.path.to_string_lossy().to_lowercase().contains(query)
-                        || ["artist", "album", "genre"]
-                            .iter()
-                            .any(|key| track_columns::cell(t, key).to_lowercase().contains(query))
-                })
-            })
-            .collect();
-        self.query = query.into();
-        self.input = input;
-        self.matching.clone()
-    }
 }
 impl Membership {
     fn indices(
@@ -725,7 +694,7 @@ impl Player {
                     }
                 };
                 let query = self.dj_browser.search.to_lowercase();
-                indices = self.dj_browser.search_cache.filter(indices, &query, lib);
+                indices = self.dj_browser.search_cache.filter_music(indices, &query, lib);
                 if !matching_smart {
                     ui.weak(format!("{} tracks", indices.len()));
                 }
