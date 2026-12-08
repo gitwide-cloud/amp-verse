@@ -156,6 +156,21 @@ fn playlist_key(path: &Path) -> String {
     }
 }
 impl Browser {
+    pub(super) fn replace_library_playlists(&mut self, playlists: Vec<(PathBuf, Playlist)>) {
+        let selected = self
+            .playlist
+            .and_then(|i| self.playlists.get(i))
+            .map(|(path, _)| playlist_key(path));
+        self.playlists = playlists;
+        self.playlist = selected.and_then(|selected| {
+            self.playlists
+                .iter()
+                .position(|(path, _)| playlist_key(path) == selected)
+        });
+        self.membership = Membership::default();
+        self.search_cache = Search::default();
+        self.settings_snapshot = None;
+    }
     pub(super) fn refresh_sync_saved(
         &mut self,
         view: crate::playlist_sync::SavedView,
@@ -1837,5 +1852,31 @@ mod player_queue_tests {
         assert_eq!(p.queue, vec![2]);
         assert!(p.queue_player_source(vec![0, 99], true).is_err());
         assert_eq!(p.queue, vec![2]);
+    }
+}
+
+#[cfg(test)]
+mod identity_inventory_tests {
+    use super::*;
+    #[test]
+    fn rollback_inventory_removes_later_playlists_and_stale_selection() {
+        let playlist = |name: &str| {
+            serde_json::from_value::<Playlist>(
+                serde_json::json!({"version":1,"name":name,"tracks":[]}),
+            )
+            .unwrap()
+        };
+        let mut browser = Browser {
+            playlists: vec![
+                (PathBuf::from("before.json"), playlist("Before")),
+                (PathBuf::from("later.json"), playlist("Later")),
+            ],
+            playlist: Some(1),
+            ..Default::default()
+        };
+        browser.replace_library_playlists(vec![(PathBuf::from("before.json"), playlist("Before"))]);
+        assert_eq!(browser.playlists.len(), 1);
+        assert_eq!(browser.playlists[0].1.name, "Before");
+        assert_eq!(browser.playlist, None);
     }
 }

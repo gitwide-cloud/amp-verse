@@ -612,19 +612,21 @@ fn ordinary_rescan_relinks_twenty_external_moves_and_retained_references() {
 }
 
 #[test]
-fn registered_rescan_does_not_publish_unknown_audio_or_hide_missing_preparation() {
+fn registered_rescan_enrolls_new_audio_but_does_not_hide_missing_preparation() {
     let (_temp, plan, staged, _) = fixture(false, 2);
     staged.activate(&plan, |_| Ok(())).unwrap();
-    let registry = fs::read(registry_file(plan.root())).unwrap();
     fs::write(plan.root().join("new.wav"), b"new audio").unwrap();
+    let library = crate::scan(plan.root()).unwrap();
+    assert_eq!(library.tracks.len(), 3);
     assert!(
-        crate::scan(plan.root())
-            .unwrap_err()
-            .to_string()
-            .contains("enrollment")
+        library
+            .tracks
+            .iter()
+            .all(|t| song_registry::registered_id(&t.preparation).is_some())
     );
-    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), registry);
     fs::remove_file(plan.root().join("new.wav")).unwrap();
+    crate::scan(plan.root()).unwrap();
+    let registry = fs::read(registry_file(plan.root())).unwrap();
     let ledger = song_registry::load(plan.root()).unwrap();
     let id = ledger.registry().id_at("song-0.wav").unwrap();
     fs::remove_file(prepared_song::document(plan.root(), id).unwrap()).unwrap();
@@ -661,6 +663,138 @@ fn registered_rescan_checks_offline_canonical_preparation_before_publishing() {
             .unwrap_err()
             .to_string()
             .contains("Missing ID preparation")
+    );
+    assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
+}
+
+#[test]
+fn new_content_and_reused_path_get_separate_id_preparation_without_overwriting_old_cues() {
+    for catalog in [false, true] {
+        let (_temp, plan, stage, originals) = fixture(catalog, 2);
+        stage.activate(&plan, |_| Ok(())).unwrap();
+        let original = song_registry::load(plan.root()).unwrap();
+        let old_id = original.registry().id_at("song-0.wav").unwrap().to_owned();
+        fs::rename(
+            plan.root().join("song-0.wav"),
+            plan.root().join("moved.wav"),
+        )
+        .unwrap();
+        fs::write(plan.root().join("fresh.wav"), b"fresh audio").unwrap();
+        let first = crate::scan(plan.root()).unwrap();
+        assert_eq!(first.tracks.len(), 3);
+        assert_eq!(
+            crate::resolve(plan.root(), Path::new("song-0.wav")).unwrap(),
+            plan.root().join("moved.wav")
+        );
+        // A former path still has old cue data. Never assign it to replacement bytes.
+        fs::write(plan.root().join("song-0.wav"), b"replacement audio").unwrap();
+        let before = fs::read(registry_file(plan.root())).unwrap();
+        assert!(
+            crate::scan(plan.root())
+                .unwrap_err()
+                .to_string()
+                .contains("another song")
+        );
+        assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
+        assert_eq!(
+            song_registry::load_preparation(
+                plan.root(),
+                &song_registry::Reference {
+                    song_id: old_id,
+                    relative_path: "song-0.wav".into()
+                }
+            )
+            .unwrap()
+            .preparation()
+            .cue_in,
+            1.
+        );
+        for (path, bytes) in originals
+            .iter()
+            .filter(|(p, _)| p.extension().is_some_and(|e| e == "json"))
+        {
+            if !catalog {
+                assert_eq!(fs::read(path).unwrap(), *bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn smart_aliases_are_normalized_in_memory_without_rewriting_saved_rules() {
+    let (_temp, plan, stage, _) = fixture(false, 2);
+    stage.activate(&plan, |_| Ok(())).unwrap();
+    let mut settings = crate::show::Settings::default();
+    let ledger = song_registry::load(plan.root()).unwrap();
+    let id = ledger.registry().id_at("song-0.wav").unwrap();
+    let mut next = ledger.registry().clone();
+    let alias = format!("song_{}", "a".repeat(64));
+    next.songs
+        .get_mut(id)
+        .unwrap()
+        .aliases
+        .insert(alias.clone());
+    song_registry::publish(plan.root(), &ledger, &next).unwrap();
+    settings.playlists[0].allowed = vec![alias.clone()];
+    settings.playlists[0].excluded = vec![alias.clone()];
+    settings.playlists[0].preferred = vec![alias.clone()];
+    settings.playlists[0].recognition_song = Some(alias);
+    settings.save(plan.root()).unwrap();
+    let path = plan.root().join("ampdj/smart-playlists.json");
+    let raw = fs::read(&path).unwrap();
+    let loaded = crate::show::Settings::load(plan.root()).unwrap();
+    assert_eq!(loaded.playlists[0].allowed, vec![id.to_owned()]);
+    assert_eq!(loaded.playlists[0].excluded, vec![id.to_owned()]);
+    assert_eq!(loaded.playlists[0].preferred, vec![id.to_owned()]);
+    assert_eq!(loaded.playlists[0].recognition_song.as_deref(), Some(id));
+    assert_eq!(fs::read(path).unwrap(), raw);
+}
+
+#[test]
+fn missing_active_ledger_never_reenrolls_audio_or_changes_canonical_cues() {
+    for catalog in [false, true] {
+        let (_temp, plan, stage, _) = fixture(catalog, 2);
+        stage.activate(&plan, |_| Ok(())).unwrap();
+        let ledger = song_registry::load(plan.root()).unwrap();
+        let id = ledger.registry().id_at("song-0.wav").unwrap();
+        let target = prepared_song::document(plan.root(), id).unwrap();
+        let before = prepared_song::read_record(plan.root(), &target, catalog).unwrap();
+        fs::remove_file(registry_file(plan.root())).unwrap();
+        assert!(
+            crate::scan(plan.root())
+                .unwrap_err()
+                .to_string()
+                .contains("ledger is missing")
+        );
+        assert!(!registry_file(plan.root()).exists());
+        assert_eq!(
+            prepared_song::read_record(plan.root(), &target, catalog).unwrap(),
+            before
+        );
+    }
+}
+#[test]
+fn new_content_cannot_silently_replace_an_existing_preparation_id() {
+    let (_temp, plan, stage, _) = fixture(false, 1);
+    stage.activate(&plan, |_| Ok(())).unwrap();
+    let ledger = song_registry::load(plan.root()).unwrap();
+    let id = ledger.registry().id_at("song-0.wav").unwrap();
+    let audio = plan.root().join("fresh.wav");
+    fs::write(&audio, b"fresh content").unwrap();
+    let mut p = Preparation {
+        cue_in: 3.,
+        source_sha256: Some(preparation::fingerprint(&audio).unwrap()),
+        ..Default::default()
+    };
+    p.extensions
+        .insert(song_registry::ID_FIELD.into(), id.into());
+    fs::write(crate::sidecar(&audio), serde_json::to_vec(&p).unwrap()).unwrap();
+    let before = fs::read(registry_file(plan.root())).unwrap();
+    assert!(
+        crate::scan(plan.root())
+            .unwrap_err()
+            .to_string()
+            .contains("another permanent song ID")
     );
     assert_eq!(fs::read(registry_file(plan.root())).unwrap(), before);
 }

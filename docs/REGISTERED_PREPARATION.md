@@ -286,3 +286,39 @@ missing online preparation and missing offline preparation. Strict all-target Cl
 the offline-record review fix; it is not a failed-test receipt. Independent
 scoped spec and standards reviews are clear. This does not qualify actual
 playlist/smart/log consumers or new-file enrollment.
+
+
+## Beta activation with backup and rollback (in progress)
+
+The owner now authorizes permanent IDs in the next test RC. `activate_with_backup`
+holds the metadata migration lock across a full pre-initialization snapshot,
+canonical initialization and the authority commit. The snapshot is SHA256-verified
+and marked complete only after a second source inventory matches. Audio files
+are excluded; catalogs, shards, path/ID preparations, playlists, smart settings,
+legacy metadata directories and adjacent AMP sidecars are included. Backups must
+live outside the music root. Standalone backup utility also snapshots each saved
+additional source and emits a complete group receipt only after all succeed.
+
+Rollback verifies the original snapshot, archives all current metadata separately,
+fences readers, restores metadata and publishes the original marker last. A
+separate pending record lets normal reopen complete an interrupted restore.
+Permanent lock files are retained. Backup targets are restricted to AMP metadata,
+and all destination ancestors are checked for links/containment before fencing.
+Rollback deliberately restores the pre-activation snapshot; later edits remain
+recoverable in the safety archive, explained beside the button.
+
+Desktop Library has a dedicated Library data & rollback category. One successful
+status inspection is required before action. Manual and queued activation share
+one idle gate (playback, broadcast, automation, previews, analysis, loading, stems,
+Lab). An owner-scoped request is consumed once; errors require explicit retry.
+Only the owner library's matching identity can request automatic activation.
+The fresh worker snapshot replaces local playlist inventory while retaining the
+queue mapping; stale in-memory revisions cannot override an explicit rollback.
+
+Fresh-content registration now initializes canonical preparation before ledger
+publication. Foreign preparation, conflicting exact-copy cues and old cues at a
+reused filename are explicit errors. Existing missing records stay errors.
+Smart allowed/excluded/preferred/recognition IDs normalize aliases on read,
+without rewriting saved rules. Missing legacy paths can resolve through the
+registered content location. Additional-source adoption remains explicit and
+unsupported until ownership is wired; no activation is claimed live yet.

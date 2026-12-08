@@ -33,6 +33,7 @@ mod google_cast;
 mod grid_editor;
 mod hot_cues;
 mod icons;
+mod identity_trial;
 mod key_lock;
 mod lab;
 mod lab_audio;
@@ -201,6 +202,7 @@ struct Player {
     library_generation: u64,
     source_roots: Vec<amp_core::music_sources::Source>,
     organizer: library_organizer::Organizer,
+    identity_trial: identity_trial::Panel,
     outputs: module_runtime::Module<audio_output::Panel>,
     lookup: module_runtime::Module<media_lookup::Lookup>,
     seasonal_lookup: module_runtime::Module<seasonal_lookup::Lookup>,
@@ -329,6 +331,7 @@ impl Default for Player {
             library_generation: 0,
             source_roots,
             organizer: Default::default(),
+            identity_trial: Default::default(),
             outputs: Default::default(),
             lookup: Default::default(),
             seasonal_lookup: Default::default(),
@@ -736,6 +739,7 @@ impl Player {
         }
     }
     fn accept_scan(&mut self, snapshot: library_cache::Snapshot) {
+        self.identity_trial.library_changed();
         if let Err(error) = startup_index::remember(
             &self.root,
             (!snapshot.sources.is_empty()).then_some(snapshot.sources.as_slice()),
@@ -3977,6 +3981,20 @@ impl Player {
         });
     }
 }
+impl Player {
+    fn identity_change_blocked(&self) -> bool {
+        self.library_preview_blocked()
+            || self.smart_preview.active()
+            || self.preparer.busy()
+            || self.scan.is_some()
+            || self.analysis_scan.is_some()
+            || self.auto
+            || self.run.auto
+            || self.live_mix.as_ref().is_some_and(|live| live.running())
+            || self.stem_panel.busy()
+            || self.lab_open
+    }
+}
 impl eframe::App for Player {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stem_panel.shutdown_playlist_preparation();
@@ -4019,6 +4037,29 @@ impl eframe::App for Player {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let identity_blocked = self.identity_change_blocked();
+        if let Some(mut snapshot) = self
+            .identity_trial
+            .tick(ui.ctx(), &self.root, identity_blocked)
+        {
+            // This explicit authority change owns the refresh; preserve the queue
+            // mapping, but do not retain newer in-memory data over a rollback.
+            if let Some(library) = &mut self.library {
+                for track in &mut library.tracks {
+                    if !self.server_library.owns(&track.path) {
+                        track.preparation.extensions.remove("_amp_sync");
+                    }
+                }
+            }
+            self.run.settings.sync = None;
+            self.dj_browser
+                .replace_library_playlists(std::mem::take(&mut snapshot.playlists));
+            self.accept_scan(snapshot);
+        }
+        if self.identity_trial.busy() {
+            self.identity_trial.show(ui, true);
+            return;
+        }
         self.complete_download_import(ui);
         let _output_scope = output_admission::scope(self.output_admission.clone());
         self.minimized_controls(ui.ctx());

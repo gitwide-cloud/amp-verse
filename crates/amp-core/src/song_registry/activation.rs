@@ -330,18 +330,43 @@ impl StagedMigration {
     ) -> Result<(), String> {
         self.activate_checked(plan, progress, |_| Ok(()))
     }
+    /// Full backup is taken before preparation initialization or authority
+    /// changes, under the same root migration lock held through the commit.
+    pub fn activate_with_backup(
+        &self,
+        plan: &PreparationMigration,
+        parent: &Path,
+        progress: impl FnMut(StagingProgress) -> Result<(), String>,
+        mut backup_progress: impl FnMut(usize, usize) -> Result<(), String>,
+    ) -> Result<super::LibraryBackup, String> {
+        let mut saved = None;
+        self.activate_transaction(plan,progress,|_|Ok(()),||{
+            let _catalog=coordination::Lock::acquire(&plan.root().join("ampdj/catalog-publication"))?;
+            let backup=super::library_backup::create_locked(plan.root(),parent,&mut backup_progress)?;
+            let pointer=serde_json::json!({"version":1,"library_id":plan.binding.library_id,"backup":backup.path});
+            coordination::atomic_identity_bytes(&plan.root().join("ampdj/permanent-id-beta.json"),&serde_json::to_vec(&pointer).map_err(|e|e.to_string())?)?;
+            saved=Some(backup);Ok(())
+        })?;
+        saved.ok_or_else(|| "Activation completed without its required backup receipt".into())
+    }
     fn activate_checked(
+        &self,
+        plan: &PreparationMigration,
+        progress: impl FnMut(StagingProgress) -> Result<(), String>,
+        checkpoint: impl FnMut(Step) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.activate_transaction(plan, progress, checkpoint, || Ok(()))
+    }
+    fn activate_transaction(
         &self,
         plan: &PreparationMigration,
         mut progress: impl FnMut(StagingProgress) -> Result<(), String>,
         mut checkpoint: impl FnMut(Step) -> Result<(), String>,
+        mut before_commit: impl FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
         let root = plan.root();
         single_root(root)?;
         recover_activation(root)?;
-        if plan.binding.catalog {
-            self.initialize_catalog(plan, &mut progress)?;
-        }
         let _migration = coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
         self.verify_with_progress(plan, || {
             progress(StagingProgress {
@@ -349,7 +374,12 @@ impl StagedMigration {
                 total: plan.record_count(),
             })
         })?;
-        if !plan.binding.catalog {
+        // Bind the full pre-initialization backup while every current writer is
+        // excluded. No lock is released between this snapshot and the commit.
+        before_commit()?;
+        if plan.binding.catalog {
+            self.initialize_catalog_under_lock(plan, &mut progress)?;
+        } else {
             initialize_json_locked(plan, &mut progress)?;
         }
         let _registry = coordination::Lock::acquire(&registry_file(root))?;

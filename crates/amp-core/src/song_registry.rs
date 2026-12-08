@@ -9,6 +9,9 @@ use std::{
 };
 mod registered_rescan;
 pub(crate) use registered_rescan::refresh as refresh_registered_locations;
+mod library_backup;
+pub(crate) use library_backup::recover_rollback;
+pub use library_backup::{LibraryBackup, backup_library, rollback_library};
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod activation;
@@ -413,6 +416,9 @@ fn bytes(file: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 pub fn load(root: &Path) -> Result<Snapshot, String> {
     let revision = bytes(&document(root))?;
+    if revision.is_none() && prepared_song::uses_registered_preparation(root)? {
+        return Err("Registered song ledger is missing; restore library data before use".into());
+    }
     let registry = revision
         .as_ref()
         .map(|b| serde_json::from_slice(b))

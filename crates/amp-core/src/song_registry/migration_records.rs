@@ -33,6 +33,41 @@ pub struct PreparationRecord {
     value: Value,
 }
 impl PreparationRecord {
+    pub(super) fn initial(
+        id: &str,
+        library: &str,
+        sha256: &str,
+        mut prepared: Preparation,
+    ) -> Result<Self, String> {
+        if let Some(existing) = prepared
+            .extensions
+            .get("_amp_sync")
+            .and_then(|v| v["library_id"].as_str())
+            && existing != library
+        {
+            return Err(
+                "New song preparation belongs to another library; review before enrollment".into(),
+            );
+        }
+        if registered_id(&prepared).is_some_and(|saved| saved != id) {
+            return Err("New content carries another permanent song ID; review enrollment".into());
+        }
+        prepared.source_sha256 = Some(sha256.into());
+        prepared.extensions.insert(ID_FIELD.into(), id.into());
+        prepared.extensions.remove("_amp_sync");
+        prepared.validate()?;
+        let value = coordination::merge(
+            &serde_json::json!({}),
+            &serde_json::json!({}),
+            &serde_json::to_value(prepared).map_err(|e| e.to_string())?,
+            &coordination::device_id()?,
+            library,
+        )?;
+        Ok(Self {
+            song_id: id.into(),
+            value,
+        })
+    }
     pub fn song_id(&self) -> &str {
         &self.song_id
     }

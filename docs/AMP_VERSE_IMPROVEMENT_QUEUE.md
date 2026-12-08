@@ -1035,6 +1035,8 @@ undo.
 
 ## Task 31 — Permanent song IDs (foundation)
 
+**Owner beta activation update (2026-12-07):** finish this to switched-on in the next test RC for the owner's library. Back up the complete AMP library data first (catalogs, preparation, playlists, smart playlists, cues), retain an obvious one-click path-ID rollback and never write the music files. Casing, tag-only identity and resource tuning are follow-ups. Verified registered-rescan is merged via PR97; activation/rollback UI and final qualification are in progress. After activation is ready, Task32 starts with its written implementation survey. Engine Codex alone publishes the RC and Downloader0.1.4.
+
 **Do:**
 1. Give every song a permanent ID that survives moves and renames (e.g.
    stored ID keyed by audio content hash, with path as a lookup only).
