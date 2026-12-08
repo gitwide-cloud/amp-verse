@@ -73,11 +73,13 @@ struct Qualification {
 }
 /// Metadata is private and immutable; this is not a lock against later file edits.
 pub struct Bundle {
+    root: PathBuf,
     manifest: Manifest,
     worker: pack::Index,
     native: NativeSpec,
 }
 /// Selected, hash-verified native metadata; no library has been loaded.
+#[derive(Clone)]
 pub struct NativeSpec {
     path: PathBuf,
     sha256: String,
@@ -95,6 +97,12 @@ impl NativeSpec {
     }
 }
 impl Bundle {
+    pub fn header_path(&self) -> PathBuf {
+        self.root.join(HEADER)
+    }
+    pub fn worker_manifest_path(&self) -> PathBuf {
+        self.root.join(&self.manifest.worker_manifest)
+    }
     pub fn version(&self) -> &str {
         &self.manifest.version
     }
@@ -285,6 +293,7 @@ pub fn inspect(header: &Path, expected: &str) -> Result<Bundle> {
         abi: attestation.abi,
     };
     Ok(Bundle {
+        root,
         manifest,
         worker,
         native,

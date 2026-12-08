@@ -88,6 +88,7 @@ mod podcast_plugin;
 mod podcasts;
 mod preparation_speed;
 mod preparer;
+mod structure_analysis;
 mod quick_settings;
 mod receiver_settings;
 mod remote_access;

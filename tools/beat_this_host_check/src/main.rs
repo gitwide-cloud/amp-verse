@@ -1,15 +1,10 @@
 //! Generated-fixture process -> typed response -> guarded proposal integration.
 //! Refuses existing output directories and never accepts an owner library path.
-mod decoder;
-mod native_decode;
-#[allow(dead_code)] // Shared fixture adapter also exposes the checker's vector oracle API.
-#[path = "../../beat_this_ort_check/src/native_hq.rs"]
-mod native_hq;
-mod process;
 use amp_core::{
     Preparation, beat_worker_protocol as wire,
     coordination::{Claimed, Lease},
 };
+use amp_structure_host::{decoder, native_decode, process};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -144,15 +139,8 @@ fn arguments() -> Result<Arguments> {
             }
             let abi: Value = serde_json::from_slice(&read(&PathBuf::from(get()?), 16384)?)
                 .map_err(|e| e.to_string())?;
-            let native =
-                native_hq::Native::load(&library, &sha, &abi).map_err(|e| e.to_string())?;
             value.decoder.as_mut().ok_or("Decoder missing")?.native =
-                Some(native_decode::Selected {
-                    library,
-                    sha,
-                    abi,
-                    native,
-                });
+                Some(native_decode::Selected::from_probe(library, sha, abi)?);
         }
     }
     if args.next().is_some() {

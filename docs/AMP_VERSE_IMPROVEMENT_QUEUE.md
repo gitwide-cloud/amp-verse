@@ -30,8 +30,10 @@ activated or published. Exact receipts/open acceptance are in the current handof
 and `benchmarks/structure-model-package.json`. Full bundle reader and opt-in model
 storage now pass 22 Windows tests and strict Clippy, with cleared reviews. Desktop
 caller/UI and resource admission are still unfinished. Model storage alone does
-not enable analysis. Continue that integration; `STRUCTURE_MODEL_STORE.md` records
-the installation/rollback contract.
+not enable analysis. PR117 is merged. The next source increment adds shared host
+orchestration and desktop proposal controls; app/production replay checks are in
+progress, not claimed passed. `STRUCTURE_ANALYSIS.md` records the current contract
+and remaining variable-grid review/consumer work. Task6 is still partial.
 PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
 worker-to-proposal integration are merged. Native47963223721 passed all three
 generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed

@@ -92,23 +92,8 @@ fn samples(bytes: &[u8]) -> Result<usize> {
     Ok(bytes.len() / 4)
 }
 impl Decoder {
-    pub async fn prepare(
-        &self,
-        source: &Path,
-        source_sha: &str,
-        expected_rate: u32,
-        expected_channels: usize,
-        scratch: &Path,
-        stop: &mut Stop,
-    ) -> Result<Snapshot> {
-        let graph = graph(expected_rate, expected_channels)?;
-        if !source.is_absolute()
-            || !digest(source_sha)
-            || hash(&read(source, MAX_SOURCE)?) != source_sha
-        {
-            return Err("Selected compressed source identity differs".into());
-        }
-        self.ffmpeg.verify()?;
+    /// Only the qualified MP3 mono/stereo source rates are admitted.
+    pub async fn probe(&self, source: &Path, stop: &mut Stop) -> Result<(u32, usize)> {
         self.ffprobe.verify()?;
         let mut probe = Command::new(&self.ffprobe.path);
         probe
@@ -134,13 +119,38 @@ impl Decoder {
         let streams = metadata["streams"]
             .as_array()
             .ok_or("Decoder streams missing")?;
-        if streams.len() != 1
-            || streams[0]["sample_rate"]
-                .as_str()
-                .and_then(|v| v.parse::<u32>().ok())
-                != Some(expected_rate)
-            || streams[0]["channels"].as_u64() != Some(expected_channels as u64)
+        if streams.len() != 1 {
+            return Err("Expected one MP3 audio stream".into());
+        }
+        let rate = streams[0]["sample_rate"]
+            .as_str()
+            .and_then(|v| v.parse::<u32>().ok())
+            .ok_or("MP3 sample rate is missing")?;
+        let channels = streams[0]["channels"]
+            .as_u64()
+            .ok_or("MP3 channels are missing")? as usize;
+        graph(rate, channels)?;
+        Ok((rate, channels))
+    }
+    pub async fn prepare(
+        &self,
+        source: &Path,
+        source_sha: &str,
+        expected_rate: u32,
+        expected_channels: usize,
+        scratch: &Path,
+        stop: &mut Stop,
+    ) -> Result<Snapshot> {
+        let graph = graph(expected_rate, expected_channels)?;
+        if !source.is_absolute()
+            || !digest(source_sha)
+            || hash(&read(source, MAX_SOURCE)?) != source_sha
         {
+            return Err("Selected compressed source identity differs".into());
+        }
+        self.ffmpeg.verify()?;
+        self.ffprobe.verify()?;
+        if self.probe(source, stop).await? != (expected_rate, expected_channels) {
             return Err("Compressed source rate/channels differ from the selected job".into());
         }
         if let Some(native) = &self.native {

@@ -92,7 +92,7 @@ all18payloads verified. Neither archive is installed, activated or published.
 Measured summary: `benchmarks/structure-model-package.json`; contracts/rebuild:
 `STRUCTURE_MODEL_PACKAGE.md`, `STRUCTURE_PACK_REBUILD.md`.
 
-Current source increment (`feature/structure-app`) adds the full bundle reader
+PR117 (`feature/structure-app`) merged b0337f32 and adds the full bundle reader
 and opt-in versioned model storage. Windows: 22 tests and strict Clippy pass;
 Spec and Standards reviews are clear after fixing rollback identity and pre-parser
 ZIP allocation limits. An identical model in a repacked ZIP keeps its real previous
@@ -104,12 +104,28 @@ was loaded. Private receipt: Build/structure-pack-release-r1/STORE-ROUNDTRIP.jso
 This is source/storage qualification, not app
 installation or enabled analysis. Contract: `STRUCTURE_MODEL_STORE.md`.
 
-Next CODE work: desktop single-track proposal caller/UI and resource admission,
-using the verified model store. Production native loading must consume the shipped
-attestation without requiring build-machine compiler paths. Keep the qualified
-preprocessing recipe and push cancellation; no automatic model installation. These are unfinished engineering, not approval blockers. Keep default
-metadata inspection free of inference/native-load dependencies; never use a
-per-frame model scan. Preserve proposals-only publication and manual/reviewed data.
+Current source work is `feature/structure-caller`: shared `amp-structure-host`
+process/decoder/native code, shipped-attestation loading, one explicit model job
+with memory admission and push cancellation, and desktop Prepare controls for
+model install/rollback and proposal-only beat suggestions. Initial host18tests
+pass (one intentionally ignored owned-subprocess fixture) and strict Clippy passes;
+initial Windows app check passes. The new app stale-revision regression and final
+app checks are still running. Fresh reviews cleared after fixing draft/revision
+pairing, modal edits during jobs and Windows CI exit-code handling.
+
+The first actual production replay FAILED: old private model release-r1 contained
+a worker predating the Windows canonical-path fix. Keep its receipt under
+Build/beat-this-export/production-caller-proof-r1. Frozen PR117 source0c630127
+rebuilt corrected worker9e59ae29; all5worker and9decoder/proposal cases pass at0ms.
+New private release-r2 archive is80,887,450bytes, SHA
+279a440cad4aefd1e8142a9e450d72533a1e4e23ee14c6a675edd00379571f60.
+It is NOT published or installed. Production-caller replay is still pending the
+new example build; do not claim app-enabled model acceptance yet.
+
+Next: finish exact-source app/caller/visual checks, then model distribution and
+waveform comparison/approval/variable-grid consumers. Task6 remains partial; no
+meter/confidence or real-song accuracy claim. Contract: `STRUCTURE_ANALYSIS.md`.
+No owner music or household installation changed. Task0 still waits for Task32.
 The owner's10–20hand-annotated songs are still missing, so report no real-song
 bar/downbeat accuracy. Listening and the24h soak remain separate open acceptance.
 Task0 still waits for full Task32. No owner music/household install changed.
