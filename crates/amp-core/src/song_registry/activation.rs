@@ -259,7 +259,9 @@ pub fn recover_activation(root: &Path) -> Result<ActivationRecovery, String> {
     let _marker = coordination::Lock::acquire(&marker_file(&root))?;
     recover_locked(&root, &mut journal)
 }
-fn single_root(root: &Path) -> Result<(), String> {
+/// Validate the current activation scope before expensive audio hashing.
+/// Additional physical roots retain their own preparation authority.
+pub fn validate_activation_scope(root: &Path) -> Result<(), String> {
     if !crate::music_sources::list(root)?.is_empty() {
         return Err(
             "Additional-source ownership must be migrated explicitly before activation".into(),
@@ -365,7 +367,7 @@ impl StagedMigration {
         mut before_commit: impl FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
         let root = plan.root();
-        single_root(root)?;
+        validate_activation_scope(root)?;
         recover_activation(root)?;
         let _migration = coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
         self.verify_with_progress(plan, || {
@@ -394,7 +396,7 @@ impl StagedMigration {
             })
         })?;
         check_initialized(plan)?;
-        single_root(root)?;
+        validate_activation_scope(root)?;
         check_inputs(plan)?;
         let token = coordination::token();
         let mut next_marker = parse(&original_marker)?;
@@ -428,7 +430,7 @@ impl StagedMigration {
                 journal.next_registry.as_bytes(),
             )?;
             checkpoint(Step::Registry)?;
-            single_root(root)?;
+            validate_activation_scope(root)?;
             coordination::atomic_identity_bytes(
                 &marker_file(root),
                 journal.next_marker.as_bytes(),

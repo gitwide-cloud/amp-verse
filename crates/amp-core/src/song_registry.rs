@@ -15,7 +15,7 @@ pub use library_backup::{LibraryBackup, backup_library, rollback_library};
 mod projection;
 pub use projection::{PreparationLink, Projection, project};
 mod activation;
-pub use activation::{ActivationRecovery, recover_activation};
+pub use activation::{ActivationRecovery, recover_activation, validate_activation_scope};
 mod migration_records;
 mod migration_stage;
 pub use migration_stage::{StagedMigration, StagingProgress};

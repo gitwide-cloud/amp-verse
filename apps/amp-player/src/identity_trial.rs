@@ -22,6 +22,7 @@ pub struct Panel {
 #[derive(Default)]
 struct State {
     active: bool,
+    activation_issue: Option<String>,
     backup: Option<PathBuf>,
     requested: bool,
     backup_parent: Option<PathBuf>,
@@ -70,6 +71,11 @@ fn read(root: &Path) -> Result<State, String> {
         pending["version"] == 1 && pending["library_id"] == marker["id"] && marker["version"] != 3;
     Ok(State {
         active: marker["version"] == 3,
+        activation_issue: if marker["version"] == 3 {
+            None
+        } else {
+            amp_core::song_registry::validate_activation_scope(root).err()
+        },
         backup: trial["backup"].as_str().map(PathBuf::from),
         requested,
         backup_parent: pending["backup_parent"].as_str().map(PathBuf::from),
@@ -135,6 +141,7 @@ impl Panel {
                         safety.path.display()
                     ));
                 }
+                amp_core::song_registry::validate_activation_scope(&root)?;
                 let plan = amp_core::song_registry::prepare_scan(&root, |p| {
                     if cancel.load(Ordering::Relaxed) {
                         return Err("Canceled; backup retained".into());
@@ -255,7 +262,11 @@ impl Panel {
             self.inspect(ctx, root);
             return self.snapshot.take();
         }
-        if self.state.requested && !blocked && !self.working {
+        if self.state.requested
+            && self.state.activation_issue.is_none()
+            && !blocked
+            && !self.working
+        {
             self.state.requested = false;
             self.start(ctx, false);
         }
@@ -281,13 +292,17 @@ impl Panel {
                     self.inspect(ui.ctx(), &self.root.clone());
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if !self.state.active && ui.add_enabled(admitted,egui::Button::new("Back up and enable permanent IDs")).clicked() {
+                    if !self.state.active && ui.add_enabled(admitted && self.state.activation_issue.is_none(),egui::Button::new("Back up and enable permanent IDs")).clicked() {
                         self.start(ui.ctx(), false);
                     }
                     if self.state.backup.is_some() && ui.add_enabled(admitted,egui::Button::new("Roll back to path IDs")).clicked() {
                         self.start(ui.ctx(), true);
                     }
                 });
+                if let Some(issue) = &self.state.activation_issue {
+                    ui.colored_label(crate::ORANGE, issue);
+                    ui.weak("Your library and additional music sources stay available. No migration has started.");
+                }
                 if blocked {
                     ui.weak("Available when playback, analysis and library loading are idle.");
                 }
@@ -317,5 +332,24 @@ mod tests {
         )
         .unwrap();
         assert!(!read(temp.path()).unwrap().requested);
+    }
+    #[test]
+    fn additional_source_issue_is_visible_before_any_audio_hashing_or_request_consumption() {
+        let main = tempfile::tempdir().unwrap();
+        let extra = tempfile::tempdir().unwrap();
+        let song = extra.path().join("one.wav");
+        std::fs::write(&song, b"source audio stays intact").unwrap();
+        amp_core::music_sources::add_file(main.path(), &song).unwrap();
+        let state = read(main.path()).unwrap();
+        assert!(!state.active);
+        assert!(
+            state
+                .activation_issue
+                .unwrap()
+                .contains("Additional-source ownership")
+        );
+        assert!(!main.path().join("ampdj/song-registry.json").exists());
+        assert!(!extra.path().join("ampdj/song-registry.json").exists());
+        assert_eq!(std::fs::read(song).unwrap(), b"source audio stays intact");
     }
 }
