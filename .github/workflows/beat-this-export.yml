@@ -1,6 +1,12 @@
 name: Experiment Beat This ONNX export
 on:
   workflow_dispatch:
+    inputs:
+      swr_experiment:
+        description: 'Explicitly retry the disqualified SWR preprocessing experiment'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'tools/experiment_beat_this_export.py'
@@ -74,7 +80,7 @@ jobs:
           python -m unittest discover -s tools -p test_verify_beat_worker.py
           python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
       - name: Export and compare reference CPU outputs
-        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json
+        run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json ${{ inputs.swr_experiment == true && '--swr-experiment' || '' }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

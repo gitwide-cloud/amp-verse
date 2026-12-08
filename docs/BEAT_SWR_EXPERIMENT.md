@@ -50,4 +50,21 @@ deltas. The model checks compare Python/ORT on the same SWR waveform, then
 SWR/HQ event counts and timing using the predeclared10ms bound. It does not yet
 qualify production input, long/chunked compressed audio, spectral rejection,
 impulse alignment or real-song accuracy. No stage repairs output length or
-automatically substitutes a different resampler. Results are pending.
+automatically substitutes a different resampler. The candidate is **disqualified**. Native run47970789660 matched44.1kHz
+(29beats/12downbeats) but48kHz returned33/13 versus HQ32/12. Python/ORT on the
+same SWR waveform matched logits within1.81e-5. This is a preprocessing effect,
+not an export mismatch. No threshold, count or output length was repaired.
+Receipt: `benchmarks/beat-swr-disqualified.json`.
+
+The regular HQ reference qualification stays unchanged. This separate candidate
+runs only when explicitly requested with `--swr-experiment` (or the matching
+manual workflow input); failure still exits nonzero and retains its report.
+The command is an experiment, never an automatic alternate production route.
+
+Before the numerical rejection, run47970314633 exposed an incorrect `.numpy()`
+call on the upstream postprocessor's already-NumPy event array. Corrected to
+preserve its actual output, then reran. Review also found early exceptions lost
+the receipt; an injected-error regression failed, then passed after the finally
+writer was added. Six recipe/failure-receipt and nine binary-process tests pass
+locally. The retained Windows decoder accepts the recipe on generated input,
+but that probe does not qualify HQ equivalence or model inference.

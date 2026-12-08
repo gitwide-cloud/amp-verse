@@ -1,0 +1,238 @@
+{
+  "source_sha": "c964dd86ef48919c305a4ad1e1db89eebad1fae2",
+  "tested_merge_sha": "1f82e364a04e8bb43dfae6b96878a9c100f71ac8",
+  "native_run": 47970789660,
+  "artifact": 16127163445,
+  "artifact_sha256": "7330b25c267ed56c66b5c047aa099767b4c8fb4fb57c38ef7f94dc60d8fce5ed",
+  "result": {
+    "variant": "beat-this-ffmpeg-swr64-k64-c095-v1",
+    "status": "failed",
+    "scope": "generated developer experiment; not HQ equivalence or production approval",
+    "filter": "aresample=22050:resampler=swr:tsf=dblp:osf=dbl:ochl=mono:filter_size=64:phase_shift=10:exact_rational=1:linear_interp=1:filter_type=kaiser:kaiser_beta=9:cutoff=0.95:flags=0:dither_method=0:async=0:min_comp=3.4028234663852886e+38:max_soft_comp=0",
+    "boundary_cases": [
+      {
+        "name": "hq-16000-1",
+        "source_rate": 16000,
+        "source_samples": 1,
+        "hq_samples": 1,
+        "swr_samples": 0,
+        "sample_count_delta": -1,
+        "empty": true,
+        "max_waveform_delta": null,
+        "rms_waveform_delta": null
+      },
+      {
+        "name": "hq-16000-513",
+        "source_rate": 16000,
+        "source_samples": 513,
+        "hq_samples": 707,
+        "swr_samples": 707,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.09325441086756692,
+        "rms_waveform_delta": 0.004546671050582682
+      },
+      {
+        "name": "hq-16000-1001",
+        "source_rate": 16000,
+        "source_samples": 1001,
+        "hq_samples": 1380,
+        "swr_samples": 1380,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.022467541694641102,
+        "rms_waveform_delta": 0.0014044304219964195
+      },
+      {
+        "name": "hq-16000-128017",
+        "source_rate": 16000,
+        "source_samples": 128017,
+        "hq_samples": 176423,
+        "swr_samples": 176424,
+        "sample_count_delta": 1,
+        "empty": false,
+        "max_waveform_delta": 0.022467541694641102,
+        "rms_waveform_delta": 0.00012007026794613893
+      },
+      {
+        "name": "hq-44100-1",
+        "source_rate": 44100,
+        "source_samples": 1,
+        "hq_samples": 1,
+        "swr_samples": 0,
+        "sample_count_delta": -1,
+        "empty": true,
+        "max_waveform_delta": null,
+        "rms_waveform_delta": null
+      },
+      {
+        "name": "hq-44100-513",
+        "source_rate": 44100,
+        "source_samples": 513,
+        "hq_samples": 257,
+        "swr_samples": 256,
+        "sample_count_delta": -1,
+        "empty": false,
+        "max_waveform_delta": 0.014437327650755005,
+        "rms_waveform_delta": 0.001372431316512223
+      },
+      {
+        "name": "hq-44100-1001",
+        "source_rate": 44100,
+        "source_samples": 1001,
+        "hq_samples": 501,
+        "swr_samples": 500,
+        "sample_count_delta": -1,
+        "empty": false,
+        "max_waveform_delta": 0.02167165380008773,
+        "rms_waveform_delta": 0.001390796664776857
+      },
+      {
+        "name": "hq-44100-352817",
+        "source_rate": 44100,
+        "source_samples": 352817,
+        "hq_samples": 176409,
+        "swr_samples": 176408,
+        "sample_count_delta": -1,
+        "empty": false,
+        "max_waveform_delta": 0.006846655005816882,
+        "rms_waveform_delta": 2.401007747526338e-05
+      },
+      {
+        "name": "hq-48000-1",
+        "source_rate": 48000,
+        "source_samples": 1,
+        "hq_samples": 0,
+        "swr_samples": 0,
+        "sample_count_delta": 0,
+        "empty": true,
+        "max_waveform_delta": null,
+        "rms_waveform_delta": null
+      },
+      {
+        "name": "hq-48000-513",
+        "source_rate": 48000,
+        "source_samples": 513,
+        "hq_samples": 236,
+        "swr_samples": 236,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.046212936481420774,
+        "rms_waveform_delta": 0.0036480612112002138
+      },
+      {
+        "name": "hq-48000-1001",
+        "source_rate": 48000,
+        "source_samples": 1001,
+        "hq_samples": 460,
+        "swr_samples": 460,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.014297343712409788,
+        "rms_waveform_delta": 0.001084310361690213
+      },
+      {
+        "name": "hq-48000-384017",
+        "source_rate": 48000,
+        "source_samples": 384017,
+        "hq_samples": 176408,
+        "swr_samples": 176408,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.0142973139100874,
+        "rms_waveform_delta": 5.0571362587625784e-05
+      },
+      {
+        "name": "matching-rate-bypass",
+        "source_rate": 22050,
+        "source_samples": 513,
+        "hq_samples": 513,
+        "swr_samples": 513,
+        "sample_count_delta": 0,
+        "empty": false,
+        "max_waveform_delta": 0.0,
+        "rms_waveform_delta": 0.0
+      }
+    ],
+    "model_cases": [
+      {
+        "name": "generated-mp3-stereo-44100",
+        "source_sha256": "2cd9bf04697126ac3e053b810709e6092a4020bfacfa7b3fbf10ac67a98f1efc",
+        "source_samples": 352817,
+        "swr_samples": 176408,
+        "hq_samples": 176409,
+        "swr_frames": 401,
+        "hq_frames": 401,
+        "same_waveform_implementation": [
+          {
+            "head": "beat",
+            "max_logit_delta": 1.71661376953125e-05
+          },
+          {
+            "head": "downbeat",
+            "max_logit_delta": 1.800060272216797e-05
+          }
+        ],
+        "swr_vs_hq_events": [
+          {
+            "head": "beat",
+            "swr_count": 29,
+            "hq_count": 29,
+            "max_paired_event_delta_ms": 0.0,
+            "passed": true
+          },
+          {
+            "head": "downbeat",
+            "swr_count": 12,
+            "hq_count": 12,
+            "max_paired_event_delta_ms": 0.0,
+            "passed": true
+          }
+        ]
+      },
+      {
+        "name": "generated-mp3-stereo-48000",
+        "source_sha256": "4148103a4b1c97cdabd602a6ec051c80bc6d7552a9efe6299b1196b2604e2966",
+        "source_samples": 384017,
+        "swr_samples": 176408,
+        "hq_samples": 176408,
+        "swr_frames": 401,
+        "hq_frames": 401,
+        "same_waveform_implementation": [
+          {
+            "head": "beat",
+            "max_logit_delta": 1.71661376953125e-05
+          },
+          {
+            "head": "downbeat",
+            "max_logit_delta": 1.430511474609375e-05
+          }
+        ],
+        "swr_vs_hq_events": [
+          {
+            "head": "beat",
+            "swr_count": 33,
+            "hq_count": 32,
+            "max_paired_event_delta_ms": null,
+            "passed": false
+          },
+          {
+            "head": "downbeat",
+            "swr_count": 13,
+            "hq_count": 12,
+            "max_paired_event_delta_ms": null,
+            "passed": false
+          }
+        ]
+      }
+    ],
+    "failures": [
+      "generated-mp3-stereo-48000:beat differs from HQ beyond the predeclared event bound",
+      "generated-mp3-stereo-48000:downbeat differs from HQ beyond the predeclared event bound",
+      "model:generated-mp3-stereo-48000: ValueError: SWR variant failed predeclared qualification"
+    ],
+    "owner_media_touched": false,
+    "stage": "model:generated-mp3-stereo-48000",
+    "decoder_sha256": "ed16af623947494a72e284b6eb8ff225f2da22b38b5d5069c2fd4b4ba3384e41"
+  }
+}

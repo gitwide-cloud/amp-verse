@@ -4,9 +4,12 @@
 
 Current engine increment: `feature/beat-swr-qualification`, from PR94 merge
 `b480a0e5ec452d0bc616513e398a0073ba042f9c`. PR94 qualified bounded float input;
-see `BEAT_FLOAT_INPUT.md`. The explicitly named SWR experiment is pending;
-see `BEAT_SWR_EXPERIMENT.md`. PR95 separately aligns headless CI/container
-Rust1.89→1.91 for the locked dependency minimum; actual headless checks pending.
+see `BEAT_FLOAT_INPUT.md`. The explicitly named SWR candidate was disqualified at48kHz;
+see `BEAT_SWR_EXPERIMENT.md` and its retained failure receipt. The experiment
+is manual-only; production preprocessing remains open. PR95 merged as52343ecff67b430e4dbcb5e98fe47da7516fdb30, aligning
+headless CI/container Rust1.89→1.91. Run47969443452 passed core/server tests,
+release build, preparation/energy smokes, then failed concurrent startup; see
+the Library Codex status below. Container images remain unqualified.
 RC38 remains immutable; RC39 is next. No production neural caller/model pack.
 
 [RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
@@ -212,6 +215,17 @@ every surface.
 
 Location-only registered rescan is in `library/registered-rescan` / `Worktrees/library-registered-rescan`:390core tests passed, strictClippy passed. Content reconciliation precedes metadata lookup and verifies all canonical records including offline IDs. Unknown new files explicitly require enrollment; no incomplete default preparation is published. Task31 remains incomplete. Activation PR90 head225f89d has387core+Clippy PASS; Android CI passed, Windows/Linux/engine integration in progress. No release or household data/installation changes.
 
+Engine lane finding, 2026-12-07: headless run47969443452 exposed a generated-only
+concurrent startup failure after the compiler mismatch was fixed. Command:
+`python3 tools/smoke_coordination.py target/release/amp-prepare target/release/amp-cast`.
+One of two simultaneous `amp-prepare <same generated root> --jobs 2` processes
+exits with `Shared record busy; retry after reloading` at smoke line27. The
+core/server unit tests, release build and preparation/energy smokes passed first.
+Container-image jobs were skipped. This is a reported failure, not a root-cause
+claim or a passed acceptance. Evidence: run47969443452/job147151490362 and
+`Build/beat-this-export/headless-toolchain-47969443452.log`. Library owner should
+qualify simultaneous first initialization; engine lane has not edited Part B or
+weakened the smoke. PR95 changes only the two compiler pins.
 
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
@@ -264,7 +278,7 @@ This is export/runtime feasibility, not an installed neural engine: Rust fronten
 
 ## Next work and releases
 
-Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC37 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
+Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC39 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
 
 Remaining acceptance: real-music/phone listening and strict±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.
 
