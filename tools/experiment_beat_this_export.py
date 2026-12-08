@@ -385,6 +385,9 @@ def experiment(source, checkpoint, output, resample_abi):
         if whole_signal is not None:
             pcm = store_chunk_values(name, "pcm", whole_signal.numpy())
             chunk_cases[-1]["waveform"] = {**pcm, "samples": len(whole_signal), "sample_rate": 22050}
+    from beat_this_swr_experiment import generate as generate_swr_experiment
+    generate_swr_experiment(output, resample_cases, encoded_cases, reference, session,
+                            frontend, torch, np, soxr, split_piece, aggregate_prediction, post)
     from beat_this_worker_oracles import generate as generate_worker_oracles
     generate_worker_oracles(output, encoded_cases, reference, torch, split_piece,
                             aggregate_prediction, post, fingerprint(model_path), CHECKPOINT_SHA256, frontend, torchaudio, np)

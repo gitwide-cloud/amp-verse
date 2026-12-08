@@ -16,6 +16,16 @@ def fingerprint(path):
 
 
 def execute(command, request, timeout=130):
+    data = json.dumps(request).encode()
+    if len(data) > 65536:
+        raise ValueError("Fixture request exceeds its bound")
+    return execute_bytes(command, data, timeout=timeout)
+
+
+def execute_bytes(command, data, timeout=130, maximum=1024 * 1024):
+    """Bounded binary process exchange for explicitly selected fixture tools."""
+    if not isinstance(data, bytes) or len(data) > 32 * 1024 * 1024 or not 0 < maximum <= 32 * 1024 * 1024 or not 0 < timeout <= 130:
+        raise ValueError("Fixture process input, output or deadline exceeds its bound")
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags)
     streams = {}
@@ -31,7 +41,7 @@ def execute(command, request, timeout=130):
         streams[name] = data
         if len(data) > maximum:
             terminate()
-    readers = [threading.Thread(target=read, args=("stdout", child.stdout, 1024 * 1024), daemon=True),
+    readers = [threading.Thread(target=read, args=("stdout", child.stdout, maximum), daemon=True),
                threading.Thread(target=read, args=("stderr", child.stderr, 65536), daemon=True)]
     timer = threading.Timer(timeout, terminate)
     timer.daemon = True
@@ -39,11 +49,13 @@ def execute(command, request, timeout=130):
     for reader in readers:
         reader.start()
     try:
-        data = json.dumps(request).encode()
-        if len(data) > 65536:
-            raise ValueError("Fixture request exceeds its bound")
-        child.stdin.write(data)
-        child.stdin.close()
+        try:
+            child.stdin.write(data)
+            child.stdin.close()
+        except BrokenPipeError:
+            if expired.is_set():
+                raise ValueError("Worker timeout or stream bound during input") from None
+            raise
         code = child.wait()
         for reader in readers:
             reader.join(5)

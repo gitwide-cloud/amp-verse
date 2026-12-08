@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/experiment_beat_this_export.py'
       - 'tools/beat_this_resample_oracles.py'
+      - 'tools/beat_this_swr_experiment.py'
+      - 'tools/test_beat_this_swr_experiment.py'
       - 'tools/beat_this_native_probe.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
@@ -84,6 +86,7 @@ jobs:
       - name: Check the isolated local-pack beat worker
         run: |
           python -m unittest discover -s tools -p test_verify_beat_worker.py
+          python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
@@ -117,6 +120,7 @@ jobs:
         with:
           name: beat-this-export-evidence-${{ github.sha }}
           path: |
+            test-output/beat-this/parity/swr-experiment.json
             test-output/beat-this/parity/report.json
             test-output/beat-this/environment.txt
             test-output/beat-this/rust-report.json

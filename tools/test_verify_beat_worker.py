@@ -1,10 +1,24 @@
 import sys
 import unittest
-from verify_beat_worker import controlled_rejection, execute
+from verify_beat_worker import controlled_rejection, execute, execute_bytes
 from beat_this_worker_oracles import post_merged
 
 
 class WorkerHarnessTests(unittest.TestCase):
+    def test_binary_exchange_preserves_float_bytes(self):
+        data = b"\x00\xff\x01\x00" * 1024
+        code, output, error = execute_bytes([sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"], data, maximum=len(data))
+        self.assertEqual((code, output, error), (0, data, b""))
+
+    def test_binary_bounds_reject_before_launch(self):
+        for options in ({"maximum":0}, {"maximum":32*1024*1024+1}, {"timeout":0}, {"timeout":131}):
+            with self.assertRaises(ValueError):
+                execute_bytes(["must-not-exist"], b"", **options)
+
+    def test_blocked_binary_input_is_cancelled_by_deadline(self):
+        with self.assertRaises(ValueError):
+            execute_bytes([sys.executable, "-c", "import time; time.sleep(5)"], b"x" * (2*1024*1024), timeout=.1)
+
     def test_upstream_aggregate_tuple_preserves_head_order(self):
         class Head:
             def __init__(self, value):

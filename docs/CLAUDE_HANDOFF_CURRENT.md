@@ -2,15 +2,12 @@
 
 ## Current delivery — RC38 published, 2026-12-07
 
-Current engine increment: `feature/beat-float-input`, from PR92 merge
-`21f07bd3a4875cbcbe65f59c6db85167bfe3bf21`. Bounded float32 WAV input
-qualification passed in PR94: Windows37worker/41checker/6host tests and strict
-Clippy; Linux native47968408582 passed all five real worker/host cases at0ms,
-with active preparation/audio unchanged. See `BEAT_FLOAT_INPUT.md` and its
-benchmark receipt. PR95 separately aligns headless CI/container Rust1.89→1.91
-to fix the locked notify-types minimum; actual headless checks are pending. RC38 remains immutable;
-RC39 is next. The retained Windows decoder lacks SoXR support, confirmed by a
-generated-silence probe; production preprocessing remains open.
+Current engine increment: `feature/beat-swr-qualification`, from PR94 merge
+`b480a0e5ec452d0bc616513e398a0073ba042f9c`. PR94 qualified bounded float input;
+see `BEAT_FLOAT_INPUT.md`. The explicitly named SWR experiment is pending;
+see `BEAT_SWR_EXPERIMENT.md`. PR95 separately aligns headless CI/container
+Rust1.89→1.91 for the locked dependency minimum; actual headless checks pending.
+RC38 remains immutable; RC39 is next. No production neural caller/model pack.
 
 [RC38 is published](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.38)
 at 23:24:34 UTC (3:24 p.m. Los Angeles). Release ID472990143; Android82.
