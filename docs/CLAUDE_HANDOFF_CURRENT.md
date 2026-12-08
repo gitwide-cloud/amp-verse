@@ -215,7 +215,13 @@ every surface.
 
 ## Library Codex status
 
-Latest Library qualification: PR98 rebased onto main8c6ce3a. Final core405passed/5ignored and strict all-target core Clippy passed. Earlier exact-source Windows/Linux workspace tests passed but native workspace Clippy found two minified adjacent-if style errors; those are corrected. Android and engine workflows passed. The local native check hit Windows process-launch error193 in dependency rust_cast before app compilation; this is retained in identity-trial-native-check-r2.log and is not a source-code pass. Final source CI including the local-only authority-stamp/offline-cache fix is being dispatched. Owner catalog inspection confirms zero additional sources, so the single-physical-root activation covers this selected library. Full metadata backup remains in progress; no activation request is written.
+Latest verified Library checkpoint (December 7, evening): registered rescan is merged via PR97 b405f499. Full metadata backup is COMPLETE: private receipt `Backups/permanent-id-trial/full-library-b1a48164-2e9e-4bdb-8861-c71a038a0b92.json` covers 19,872 NAS metadata files (906,354,353 bytes) and three metadata files (61,805 bytes) in the saved local AMP Downloads source. Music files are untouched.
+
+Correction: the earlier catalog-only count missed that additional physical source. `music_sources::list` and the full-backup receipt confirm it. PR98 deliberately rejects multi-root activation; no owner activation request or approval is written. Finish explicit additional-source identity/preparation ownership before saying Task31 is switched on. Casing, tag-only identity and resource tuning remain nonblocking follow-ups. Engine Codex has been warned and remains sole RC publisher, including queued Downloader0.1.4.
+
+PR98 final head e647124 has408 core tests passed/5ignored, strict core Clippy and clear independent Spec/Standards reviews. Final native/Android/engine checks47983306829/47983306852/47983306861 remain running. Prior native653passed/one cache test artifact-count failure was corrected; a subsequent formatter-edition mistake was corrected using workspace2024 settings. Local native Rust process-launch error193 occurred before app compilation and is not counted as a pass.
+
+Task32 survey is `docs/SHARED_LIBRARY_SCREEN_SURVEY.md` in PR98. First implementation PR102 (`library/shared-browser`,86e3220) shares native metadata/path search across Library/Player/DJ and excludes nonmusic only in DJ. Three new fixtures and clear independent reviews; platform test execution remains pending. Cards/shared selection/columns/actions and mobile/Lab/Remote adoption remain open. Do not claim Task32 complete.
 
 Library merge checkpoint (2026-12-07): PR90 recovery activation merged as `b4a810a621223928f32f8ed6173a57c283511c8e`; PR91 registered rescan was stacked, then integrated to main by PR97 as `b405f4993a707409537666a6bfa77187c92f067d`. Both exact sources passed Android, Windows/Linux and engine workflows. Local registered-rescan qualification:390core tests/5ignored and strict Clippy passed.
 
@@ -262,10 +268,6 @@ weakened the smoke. PR95 changes only the two compiler pins.
 The same failure remains on mainb405f499: run47971744327/job147159256652,
 `Build/beat-this-export/library-headless-b405.log`. Core/server unit tests passed
 first; the shared-startup scenario and container images still did not pass.
-
-Owner update (2026-12-07): next test RC should switch on permanent IDs for the owner's library only after a full AMP-data backup, retaining one-click path-ID rollback. Casing, tag-only identity and resource tuning are follow-ups, not activation blockers. Active branch `library/activation-backup` in `Worktrees/library-registered-rescan` implements metadata backup/restore recovery, native Library data & rollback controls, one-shot idle-only owner request, fresh-file enrollment and read-only ID alias normalization. Initial five backup tests passed; final expanded core/native/platform qualification and the owner's full backup are pending. No activation request has been written to the owner's library yet.
-
-Engine Codex was messaged directly (owner-authorized) to publish Downloader0.1.4 with the next RC, and warned that older shared-root clients must receive current ID routing before the queued NAS activation. Source amp-downloader PR4=702a4cf, candidate `Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin`. Engine Codex remains sole RC publisher.
 
 Engine publication checkpoint: RC38 is published and publicly verified; next
 number is RC39. Its fixed source cut is5c9da7a, before later PR84/85 main-only
