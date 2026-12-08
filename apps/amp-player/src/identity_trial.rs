@@ -22,6 +22,7 @@ pub struct Panel {
 #[derive(Default)]
 struct State {
     active: bool,
+    activation_issue: Option<String>,
     backup: Option<PathBuf>,
     requested: bool,
     backup_parent: Option<PathBuf>,
@@ -41,6 +42,17 @@ fn pointer(root: &Path) -> PathBuf {
 }
 fn request(root: &Path) -> PathBuf {
     root.join(".amp-permanent-ids-request.json")
+}
+fn consume_request(root: &Path, rollback: bool) -> Result<(), String> {
+    if !rollback {
+        // Recheck after status inspection, before consuming queued intent or hashing.
+        amp_core::song_registry::validate_activation_scope(root)?;
+    }
+    match std::fs::remove_file(request(root)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 fn read(root: &Path) -> Result<State, String> {
     let marker: serde_json::Value = serde_json::from_slice(
@@ -70,6 +82,11 @@ fn read(root: &Path) -> Result<State, String> {
         pending["version"] == 1 && pending["library_id"] == marker["id"] && marker["version"] != 3;
     Ok(State {
         active: marker["version"] == 3,
+        activation_issue: if marker["version"] == 3 {
+            None
+        } else {
+            amp_core::song_registry::validate_activation_scope(root).err()
+        },
         backup: trial["backup"].as_str().map(PathBuf::from),
         requested,
         backup_parent: pending["backup_parent"].as_str().map(PathBuf::from),
@@ -122,9 +139,7 @@ impl Panel {
         std::thread::spawn(move || {
             let result = (|| {
                 // Consume a queued request once. Failure/cancel requires an explicit retry.
-                if request(&root).exists() {
-                    std::fs::remove_file(request(&root)).map_err(|e| e.to_string())?;
-                }
+                consume_request(&root, rollback)?;
                 if rollback {
                     let safety = amp_core::song_registry::rollback_library(
                         &root,
@@ -255,7 +270,11 @@ impl Panel {
             self.inspect(ctx, root);
             return self.snapshot.take();
         }
-        if self.state.requested && !blocked && !self.working {
+        if self.state.requested
+            && self.state.activation_issue.is_none()
+            && !blocked
+            && !self.working
+        {
             self.state.requested = false;
             self.start(ctx, false);
         }
@@ -281,13 +300,17 @@ impl Panel {
                     self.inspect(ui.ctx(), &self.root.clone());
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if !self.state.active && ui.add_enabled(admitted,egui::Button::new("Back up and enable permanent IDs")).clicked() {
+                    if !self.state.active && ui.add_enabled(admitted && self.state.activation_issue.is_none(),egui::Button::new("Back up and enable permanent IDs")).clicked() {
                         self.start(ui.ctx(), false);
                     }
                     if self.state.backup.is_some() && ui.add_enabled(admitted,egui::Button::new("Roll back to path IDs")).clicked() {
                         self.start(ui.ctx(), true);
                     }
                 });
+                if let Some(issue) = &self.state.activation_issue {
+                    ui.colored_label(crate::ORANGE, issue);
+                    ui.weak("Your library and additional music sources stay available. No migration has started.");
+                }
                 if blocked {
                     ui.weak("Available when playback, analysis and library loading are idle.");
                 }
@@ -317,5 +340,28 @@ mod tests {
         )
         .unwrap();
         assert!(!read(temp.path()).unwrap().requested);
+    }
+    #[test]
+    fn additional_source_issue_is_visible_before_any_audio_hashing_or_request_consumption() {
+        let main = tempfile::tempdir().unwrap();
+        let extra = tempfile::tempdir().unwrap();
+        let song = extra.path().join("one.wav");
+        std::fs::write(&song, b"source audio stays intact").unwrap();
+        amp_core::music_sources::add_file(main.path(), &song).unwrap();
+        let queued = br#"{"version":1,"library_id":"fixture"}"#;
+        std::fs::write(request(main.path()), queued).unwrap();
+        assert!(consume_request(main.path(), false).is_err());
+        assert_eq!(std::fs::read(request(main.path())).unwrap(), queued);
+        let state = read(main.path()).unwrap();
+        assert!(!state.active);
+        assert!(
+            state
+                .activation_issue
+                .unwrap()
+                .contains("Additional-source ownership")
+        );
+        assert!(!main.path().join("ampdj/song-registry.json").exists());
+        assert!(!extra.path().join("ampdj/song-registry.json").exists());
+        assert_eq!(std::fs::read(song).unwrap(), b"source audio stays intact");
     }
 }
