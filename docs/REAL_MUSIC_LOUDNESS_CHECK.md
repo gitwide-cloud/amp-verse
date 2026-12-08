@@ -62,4 +62,16 @@ The first failed result is preserved in
 `benchmarks/real-loudness-first-pass.json`; private raw output remains intact.
 Neither this narrower fixture correction nor a future pass proves broad musical
 or continuous short-term loudness acceptance. Listening and the wider set remain
-required. The revised run is pending; RC42 is already published and unchanged.
+required. The e2588f3 revised render completed ten handoffs: all ten blend windows and
+19 of21 total windows met±1LU,0underruns,maximum−3.1dBTP,all input/preparation
+hashes unchanged. Two solo windows measured−12.9LUFS,1.1LU above target, so the
+strict check remains FAILED. See `benchmarks/real-loudness-music-pad-correction.json`.
+The original failure and both raw outputs remain intact. Production mixer and
+ignored-render-body digests bind this measurement to unchanged code despite later
+unit-test/doc-only corrections. No further real-music rerun is claimed.
+
+The first correction unit run had59passes/2failures/9ignored: one existing sine
+RMS expectation still included the removed pad; the new unity test sampled before
+existing gain/trim ramps settled. The expectations now use unity sine RMS and a
+settled control state; tolerances and production ramps are unchanged. Current
+unit/platform checks remain pending. RC42 is published and unchanged.
