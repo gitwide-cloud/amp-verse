@@ -84,7 +84,7 @@ def generate(output, resample_cases, encoded_cases, reference, session, frontend
                         predictions.append({head:heads[head][0] for head in ("beat","downbeat")})
                 merged = aggregate_prediction(predictions, starts, spect.shape[0], 1500, 6, "keep_first", spect.device)
                 events = post_merged(merged, post)
-                return [head.numpy() for head in merged], [head[0].numpy() for head in events]
+                return [head.numpy() for head in merged], [head[0] for head in events]
         for name in ("generated-mp3-stereo-44100", "generated-mp3-stereo-48000"):
             result["stage"] = "model:" + name
             _, _, source, rate, count = encoded_cases[name]
