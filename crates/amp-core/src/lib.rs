@@ -11,6 +11,7 @@ pub use library_engine::analysis;
 pub mod arrangement;
 pub mod background;
 pub mod batch;
+pub mod beat_timeline;
 pub mod beat_worker_protocol;
 pub mod lab_processing;
 pub(crate) use library_engine::catalog_shards;
