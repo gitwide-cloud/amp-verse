@@ -213,6 +213,21 @@ every surface.
 
 ## Library Codex status
 
+Engine publisher checkpoint, 2026-12-07: rebased onto Library integration PR97,
+main `b405f4993a707409537666a6bfa77187c92f067d`. Engine commits are identical
+except preservation of both handoff paragraphs. No household activation is
+claimed. Library lane is preparing full AMP-data backup/rollback-backed
+activation; wait for its activation handoff before saying it is switched on.
+
+Next RC delivery queue: Downloader0.1.4, merged source
+`702a4cf03b0a45cb766fdb1cd081d59bfc5c17b6` (amp-downloader PR4), ZIP provider
+import and embedded Save provider guide. Candidate:
+`Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin`,
+12134472bytes, SHA256bc5a7c0473a05f5b299c712541bdaf8324ab3e11b9c821d6dd60f6ec62068299.
+Source/ZIP identity checked; originating seven Rust tests/five package checks
+are recorded in that build directory. Publisher qualification/catalog/release
+are pending; do not claim0.1.4 published. Sole RC publisher remains Engine Codex.
+
 Location-only registered rescan is in `library/registered-rescan` / `Worktrees/library-registered-rescan`:390core tests passed, strictClippy passed. Content reconciliation precedes metadata lookup and verifies all canonical records including offline IDs. Unknown new files explicitly require enrollment; no incomplete default preparation is published. Task31 remains incomplete. Activation PR90 head225f89d has387core+Clippy PASS; Android CI passed, Windows/Linux/engine integration in progress. No release or household data/installation changes.
 
 Engine lane finding, 2026-12-07: headless run47969443452 exposed a generated-only
