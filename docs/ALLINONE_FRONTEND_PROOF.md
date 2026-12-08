@@ -48,3 +48,19 @@ original-vs-rewritten NATTEN parity, checkpoint correctness, short-input
 graph support, inference memory/cancellation behavior or real-song section/bar
 accuracy. Those remain separate gates before an optional structure pack ships.
 No library reanalysis or model activation is enabled by this increment.
+
+## Qualification result
+
+Codef180293 passed dedicated Windows/Linux workflow48070404343. Each platform
+passed ten generated comparisons and CLI preservation/rejection checks; the
+maximum absolute difference was4.917383193969727e-7. Maximum per-case RMSE was
+7.058401767454942e-8(Windows) and7.308969777730755e-8(Linux), below the declared
+thresholds. Durable reports are in `docs/benchmarks/allinone-frontend-{windows,linux}.json`.
+Native local tests2/2 and final strict all-target lint pass. The earlier local
+chunks_exact lint failure was corrected using checked array chunks; its private
+log remains retained. Independent read-only Spec/Standards reviews found0issues.
+
+These results qualify only the generated mono frontend math. Model execution,
+original madmom and NATTEN equivalence, all four real stem inputs, short-track
+model handling, resource/cancellation bounds, phrase recall and listening remain
+open. This source increment changes no installed application or library.
