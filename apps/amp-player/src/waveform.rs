@@ -1126,11 +1126,9 @@ mod comparison_tests {
             let grid = amp_core::beat_worker_protocol::Preview::from_proposal(
                 &serde_json::json!({"duration":8.,"beats":[0.5,1.03,1.61,2.25,2.96,4.5],"downbeats":[2.25]}),
             ).unwrap();
-            let mut lane = Lane {
-                path: Some((root.into(), track.path.clone())),
-                comparison_grid: Some(Arc::new(grid)),
-                ..Default::default()
-            };
+            let mut lane = Lane::default();
+            lane.path.insert((root.into(), track.path.clone()));
+            lane.comparison_grid.replace(Arc::new(grid));
             let mut rect = egui::Rect::NOTHING;
             let mut output = context.run_ui(
                 egui::RawInput {
