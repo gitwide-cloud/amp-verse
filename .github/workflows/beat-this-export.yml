@@ -22,6 +22,8 @@ on:
       - 'tools/beat_windows_candidate.py'
       - 'tools/test_beat_windows_candidate.py'
       - 'tools/verify_beat_windows.py'
+      - 'tools/package_structure_model.py'
+      - 'tools/test_package_structure_model.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
       - 'tools/beat_this_host_check/**'
@@ -110,6 +112,7 @@ jobs:
           cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
       - name: Check shared model-pack inspection without inference dependencies
         run: |
+          python -m unittest discover -s tools -p test_package_structure_model.py
           cargo test --locked -p amp-structure
           cargo clippy --locked -p amp-structure --all-targets -- -D warnings
       - name: Verify real worker identity and event parity without library writes
@@ -191,6 +194,8 @@ jobs:
       - name: Build and check isolated Windows worker and host
         id: build
         run: |
+          python -m unittest discover -s tools -p test_package_structure_model.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked -p amp-structure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked -p amp-structure --all-targets -- -D warnings
