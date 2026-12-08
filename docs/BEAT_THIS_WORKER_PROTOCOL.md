@@ -26,19 +26,25 @@ space / Windows job commit),2048MiB; one-shot120second hard deadline. Parent
 still owns process cancellation, source/revision/lease validation and proposal
 publication. This binary never publishes analysis itself.
 
-Qualification:34 Windows unit tests and strict Clippy passed after pack alias
-protection. The Unix root-link test also runs in native CI.
-Independent process qualification is pending: the workflow generates whole-piece
-reference events through actual pinned upstream helpers, builds a local test pack,
-runs real short mono/stereo and60-second/three-chunk jobs, then rejects malformed
-protocol/pack/source identities,
-unknown request fields and extra pack members. Reports retain actual event errors
-and resource receipts. Crashes/timeouts cannot count as validation success: expected controlled error
-exit and matching diagnostics are required. Prior syntax failure was corrected
-before rerun.
+Qualification:34 Windows /35 Linux worker unit tests, strict Clippy on both,
+and6 Python harness tests passed. Native run47949009127 exercised the actual
+model/runtime/worker in a separate process. Short mono/stereo each produced
+17beat/16downbeat events; the60-second,3001-frame/three-chunk input produced
+236/65. All event timing differences were0ms against pinned upstream output.
+Elapsed times were1.07s,1.07s and5.82s on that CI machine; peak RSS was322,
+319 and1135MiB respectively, below the2048MiB address-space limit. These are
+fixture measurements, not production speed/memory promises or real-song accuracy.
+Thirteen invalid identity/request/pack invocations exited with the expected
+controlled error, rather than a crash or deadline. Generated source hashes stayed
+unchanged. Receipt: benchmarks/beat-this-worker-process.json; evidence artifact
+16118372692 SHA256a805bc7286c5966dc694b09fc12c26c9449ea47350701857dc1d899d143a274f.
+The first native attempt47947988236 failed in the new Python oracle before
+worker execution (upstream aggregate returns a tuple). Corrected using the same
+head order as the existing qualified oracle, with a regression test; the failed
+run remains in history.
 No runtime/model pack is published or household install modified.
 
-Open: real-process result, cancellation/hostile-wire and protected proposal
+Open: cancellation/hostile-wire and protected proposal
 integration, Windows model execution, source-rate/compressed production input,
 installer/model retention, annotated real-song accuracy, variable-grid approval
 and consumers. Existing reviewed-grid publication follow-up PR85 is independent.
