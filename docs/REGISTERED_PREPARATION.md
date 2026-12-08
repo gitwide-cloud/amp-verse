@@ -322,3 +322,28 @@ Smart allowed/excluded/preferred/recognition IDs normalize aliases on read,
 without rewriting saved rules. Missing legacy paths can resolve through the
 registered content location. Additional-source adoption remains explicit and
 unsupported until ownership is wired; no activation is claimed live yet.
+
+## Mixed-source playlist identity routing (qualification)
+
+A playlist can reference songs from more than one physical Library. Source
+references carry optional `_amp_owner: {library_id, source_id}` alongside the
+existing song ID and path hint. Local references omit that field, preserving the
+old JSON shape. The public `Playlist`/`Reference` structs retain the owner through
+load, clone, refresh and save; passing a foreign reference to an unscoped registry
+index is rejected.
+
+The projection groups entries by physical owner and uses each owner's existing
+registered-reference resolver. Order and repeated entries survive. Each used
+source's identity/storage binding and ledger revision are captured once, then
+rechecked before the new in-memory document is adopted. Selected-file sources
+reject unselected siblings both before and after ID projection. A move outside a
+selected-file set currently requires explicit selection review; automatic
+selected-source relinking belongs to the remaining group activation work.
+
+No migration is started by ordinary playlist reads/saves. A main Library with no
+registry keeps legacy path-only documents unchanged. Once it has registered
+entries, a mixed playlist requires the foreign source's registered identities;
+missing ownership never becomes a substituted filename or empty preparation.
+This is reference routing, not multi-root activation: physical-root planning,
+smart/sync ownership and recoverable group backup/rollback remain required before
+enabling the owner's NAS-plus-Downloads Library.
