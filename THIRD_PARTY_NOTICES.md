@@ -104,3 +104,16 @@ copied into AMP source. The adapter calls the public libsoxr C API; native
 libsoxr remains LGPL2.1-or-later and is not copied into base-player/workers or
 release assets by this experiment. C header ABI inspection and developer-only
 system linkage do not qualify any future optional runtime redistribution.
+
+The isolated local-pack integration worker (`tools/beat_this_worker`) reuses
+those independent frontend/chunk/event modules and the bounded PCM16 decoder.
+It loads only explicitly selected, checksum-verified local model/runtime files;
+no neural dependency or weights are added to the base player. Its process
+qualification uses generated audio and publishes reports only. This does not
+claim production model-pack installation or musical accuracy.
+
+Physical file identity checks use same-file1.0.6 and its Windows adapter
+winapi-util0.1.11 (Andrew Gallant, Unlicense OR MIT; the MIT option is used).
+Full notices are retained in `licenses/same-file/LICENSE-MIT` and
+`licenses/winapi-util/LICENSE-MIT`. Sources: https://github.com/BurntSushi/same-file
+and https://github.com/BurntSushi/winapi-util .

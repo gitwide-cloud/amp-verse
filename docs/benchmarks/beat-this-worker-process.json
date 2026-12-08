@@ -1,0 +1,165 @@
+{
+  "status": "passed",
+  "source_commit": "dd094d0c62f958f0d186d666cc965c5f38f0dc02",
+  "tested_merge": "bd4ffb30741c15469954af5b4d5af8697fcd40cd",
+  "run": 47949009127,
+  "artifact": 16118372692,
+  "artifact_sha256": "a805bc7286c5966dc694b09fc12c26c9449ea47350701857dc1d899d143a274f",
+  "scope": "isolated generated PCM16 local-pack process, not installed/library publication/real-song accuracy",
+  "manifest_sha256": "4a474f90f992e54142714b4a0a812d638bb0a8da48d26e99d438c5a9ba2c34f5",
+  "manifest": {
+    "protocol": 1,
+    "provider": "cpu",
+    "os": "linux",
+    "arch": "x86_64",
+    "checkpoint_sha256": "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331",
+    "runtime_version": "1.22.1",
+    "worker": {
+      "file": "amp-beat-worker",
+      "bytes": 2082696,
+      "sha256": "5eb6e42cb8d8483e7fde3612152ed9b16bc87a272a4756dd922b801c60a45e75"
+    },
+    "model": {
+      "file": "model.onnx",
+      "bytes": 82098838,
+      "sha256": "d8ead5140562ac243a090537a27df03564dcfed15293372bba3b276c0065cab2"
+    },
+    "runtime": {
+      "file": "runtime/libonnxruntime.so.1.22.1",
+      "bytes": 21091568,
+      "sha256": "ad9665887025474170d3e71cd28021e7e811c5bf201bc365f953e34a2c4989cc"
+    },
+    "notices": [
+      {
+        "file": "licenses/0-LICENSE",
+        "bytes": 1113,
+        "sha256": "909ab6549794a18e9bb243aacfadda4a5f308436fc2846f350755c53c4f06ae1"
+      },
+      {
+        "file": "licenses/1-LICENSE",
+        "bytes": 1073,
+        "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+      },
+      {
+        "file": "licenses/2-ThirdPartyNotices.txt",
+        "bytes": 326866,
+        "sha256": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc"
+      }
+    ]
+  },
+  "controlled_rejections": [
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Selected audio checksum changed"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: unknown field `unknown`, expected one of `protocol`, `operation`, `job_id`, `source_file`, `source_sha256`, `pack_sha256`, `base_revision_sha256` at line 1 column 469"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Selected audio checksum changed"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: unknown field `unknown`, expected one of `protocol`, `operation`, `job_id`, `source_file`, `source_sha256`, `pack_sha256`, `base_revision_sha256` at line 1 column 471"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Worker request identity, path or protocol differs"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Selected audio checksum changed"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: unknown field `unknown`, expected one of `protocol`, `operation`, `job_id`, `source_file`, `source_sha256`, `pack_sha256`, `base_revision_sha256` at line 1 column 470"
+    },
+    {
+      "exit": 1,
+      "diagnostic": "AMP beat worker: Unexpected pack file"
+    }
+  ],
+  "cases": [
+    {
+      "name": "generated-pcm16-mono",
+      "event_counts": [
+        17,
+        16
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "source_sha256": "72aa4b173a07d8d4b1e00a0de00fa9bb822bbec94fd116514bf5774c10d0bb47",
+      "frames": 401,
+      "chunks": 1,
+      "elapsed_seconds": 1.070087106,
+      "peak_rss_bytes": 337440768,
+      "memory_limit_mib": 2048,
+      "memory_limit_kind": "linux-address-space-bytes"
+    },
+    {
+      "name": "generated-pcm16-stereo",
+      "event_counts": [
+        17,
+        16
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "source_sha256": "6b60da51899c3e9d7fea5831f148115ba9587b643d8d1a41d21224e1167f3621",
+      "frames": 401,
+      "chunks": 1,
+      "elapsed_seconds": 1.070091777,
+      "peak_rss_bytes": 334700544,
+      "memory_limit_mib": 2048,
+      "memory_limit_kind": "linux-address-space-bytes"
+    },
+    {
+      "name": "generated-pcm16-whole",
+      "event_counts": [
+        236,
+        65
+      ],
+      "max_event_error_ms": [
+        0.0,
+        0.0
+      ],
+      "source_sha256": "aa67a40bde79219df78205b0dd246c93f2c8f6648c4ec013b6779b98f83077e3",
+      "frames": 3001,
+      "chunks": 3,
+      "elapsed_seconds": 5.81726631,
+      "peak_rss_bytes": 1190273024,
+      "memory_limit_mib": 2048,
+      "memory_limit_kind": "linux-address-space-bytes"
+    }
+  ],
+  "windows_unit_tests": 34,
+  "linux_unit_tests": 35,
+  "harness_tests": 6,
+  "strict_clippy": "passed Windows and Linux",
+  "owner_media_touched": false
+}
