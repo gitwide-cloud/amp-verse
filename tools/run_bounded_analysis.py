@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 
 
 def run(output, command, seconds):
@@ -19,22 +20,38 @@ def run(output, command, seconds):
     receipt = output / "job-status.json"
     receipt.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     process = None
+    observer = None
     try:
         with (output / "process.log").open("xb") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=True)
-            try:
-                status["exit_code"] = process.wait(timeout=seconds)
-            except subprocess.TimeoutExpired:
-                # This is our new child session, still unreaped: kill its whole
-                # group so native compiler/probe children cannot outlive the proof.
+            observed = threading.Event()
+            observation_errors = []
+
+            def observe_exit():
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass  # It exited between the deadline and our signal.
-                process.wait()
-                status["deadline_exceeded"] = True
-                status["exit_code"] = 124
+                    # Keep the worker unreaped, reserving its PID/PGID until
+                    # group cleanup. No reused unrelated group can be signalled.
+                    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+                except OSError as error:
+                    observation_errors.append(error)
+                finally:
+                    observed.set()
+
+            observer = threading.Thread(target=observe_exit, daemon=True)
+            observer.start()
+            status["deadline_exceeded"] = not observed.wait(seconds)
+            # Also clean descendants when a worker exits early (e.g. compiler
+            # driver timeout). Its unreaped PID still owns this group identity.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            observer.join()
+            if observation_errors:
+                raise observation_errors[0]
+            actual_exit = process.wait()
+            status["exit_code"] = 124 if status["deadline_exceeded"] else actual_exit
             status["status"] = "passed" if status["exit_code"] == 0 else "failed"
     except Exception as error:
         status["status"], status["error"] = "failed", str(error)
@@ -43,6 +60,8 @@ def run(output, command, seconds):
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            if observer is not None:
+                observer.join()
             process.wait()
         raise
     finally:

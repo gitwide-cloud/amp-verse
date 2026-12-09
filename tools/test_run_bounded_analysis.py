@@ -1,5 +1,7 @@
 import json
+import os
 from pathlib import Path
+import select
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,16 @@ from run_bounded_analysis import run
 
 @unittest.skipUnless(sys.platform == "linux", "Linux process-group proof")
 class BoundedAnalysisTests(unittest.TestCase):
+    def assert_stopped(self, pid):
+        try:
+            handle = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        try:
+            self.assertTrue(select.select([handle], [], [], 2)[0], "Proof descendant survived")
+        finally:
+            os.close(handle)
+
     def test_success_and_failure_keep_actual_exit_and_log(self):
         with tempfile.TemporaryDirectory() as name:
             for exit_code in [0, 7]:
@@ -39,12 +51,28 @@ class BoundedAnalysisTests(unittest.TestCase):
                     "time.sleep(10)")
             self.assertEqual(run(root, [sys.executable, "-c", code], 1), 124)
             pid = int(pid_file.read_text())
-            try:
-                process_state = Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1].split()[0]
-            except FileNotFoundError:
-                process_state = None
-            # A killed grandchild can remain a zombie briefly until init reaps it.
-            self.assertIn(process_state, [None, "Z"])
+            self.assert_stopped(pid)
+
+    def test_early_worker_failure_cleans_its_live_child(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name) / "early-failure"
+            pid_file = Path(name) / "grandchild.pid"
+            code = f'''import os,time
+from pathlib import Path
+read_fd,write_fd=os.pipe()
+child=os.fork()
+if child==0:
+    os.close(read_fd)
+    Path({str(pid_file)!r}).write_text(str(os.getpid()))
+    os.write(write_fd,b'ready')
+    time.sleep(10)
+else:
+    os.close(write_fd)
+    os.read(read_fd,5)
+    raise SystemExit(7)
+'''
+            self.assertEqual(run(root, [sys.executable, "-c", code], 5), 7)
+            self.assert_stopped(int(pid_file.read_text()))
 
     def test_launch_failure_is_recorded_and_existing_output_untouched(self):
         with tempfile.TemporaryDirectory() as name:
