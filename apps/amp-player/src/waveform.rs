@@ -12,6 +12,7 @@ use std::{
 };
 type Peaks = Arc<[[f32; 5]]>;
 const BIN: usize = 160; // 20 ms, independent of device sample rate.
+mod timing;
 #[derive(Default)]
 pub struct Lane {
     /// Read-only proposal overlay. Never changes the active preparation or audio.
@@ -33,6 +34,7 @@ pub struct Lane {
     rx: Option<mpsc::Receiver<Result<Peaks, String>>>,
     peaks: Arc<[[f32; 5]]>,
     error: Option<String>,
+    timing: timing::Cache,
 }
 /// Wheel down advances, wheel up rewinds. Shift gives fine adjustment.
 pub(super) fn wheel_seek(ui: &egui::Ui, response: &egui::Response) -> Option<f64> {
@@ -245,6 +247,7 @@ impl Lane {
         resolve: impl FnOnce(&Path, &Path) -> Result<PathBuf, String> + Send + 'static,
     ) {
         // Identity is cheap: resolving/canonicalizing a NAS path belongs to the worker.
+        self.timing.update(track.map(|track| &track.preparation));
         let path = track.map(|t| (root.to_path_buf(), t.path.clone()));
         if path != self.path
             || self
@@ -577,10 +580,12 @@ impl Lane {
                     }
                 }
             }
-            if let (Some(bpm), Some(offset)) = (
-                t.preparation.bpm.filter(|b| *b > 0.),
-                t.preparation.beat_offset,
-            ) {
+            if !self.timing.present()
+                && let (Some(bpm), Some(offset)) = (
+                    t.preparation.bpm.filter(|b| *b > 0.),
+                    t.preparation.beat_offset,
+                )
+            {
                 let beat = 60. / bpm;
                 let first = ((start - offset) / beat).ceil().max(0.) as usize;
                 for n in first..first + ((span / beat).ceil() as usize).min(1024) {
@@ -636,7 +641,8 @@ impl Lane {
                 .get("mix_bar_anchor")
                 .and_then(|v| v.as_f64())
                 .filter(|v| v.is_finite() && *v >= 0.);
-            if (self.frequency_colors || bar_anchor.is_some())
+            if !self.timing.present()
+                && (self.frequency_colors || bar_anchor.is_some())
                 && amp_core::grid_review::valid(&t.preparation)
             {
                 let beat = 60. / t.preparation.bpm.unwrap_or(120.);
@@ -678,6 +684,43 @@ impl Lane {
                             Color32::GOLD,
                         );
                     }
+                }
+            }
+            if self.timing.present() {
+                for (times, strong) in [
+                    (self.timing.beats(start, start + span), false),
+                    (self.timing.downbeats(start, start + span), true),
+                ] {
+                    let mut previous = f32::NEG_INFINITY;
+                    for &time in times {
+                        let x = time_x(time, camera, span, rect);
+                        if x - previous < 1. {
+                            continue;
+                        }
+                        previous = x;
+                        painter.vline(
+                            x,
+                            graph.y_range(),
+                            Stroke::new(
+                                if strong { 2. } else { 1. },
+                                if strong {
+                                    Color32::GOLD
+                                } else {
+                                    Color32::WHITE.gamma_multiply(0.35)
+                                },
+                            ),
+                        );
+                    }
+                }
+                if let Some(error) = &self.timing.error {
+                    painter.text(
+                        graph.right_top(),
+                        egui::Align2::RIGHT_TOP,
+                        "grid unavailable",
+                        egui::FontId::proportional(10.),
+                        Color32::LIGHT_RED,
+                    );
+                    response.clone().on_hover_text(error);
                 }
             }
             if self.overview
@@ -835,6 +878,166 @@ impl Drop for Lane {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod active_timing_render_tests {
+    use super::*;
+    fn render(width: f32, invalid: bool) -> (egui::FullOutput, egui::Rect, amp_core::Track, Lane) {
+        let root = Path::new("private-render-fixture");
+        let source = "a".repeat(64);
+        let mut track = amp_core::Track {
+            path: "not-decoded.wav".into(),
+            title: "Irregular grid".into(),
+            preparation: amp_core::Preparation {
+                source_sha256: Some(source.clone()),
+                bpm: Some(120.),
+                beat_offset: Some(0.),
+                ..Default::default()
+            },
+        };
+        track.preparation.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({
+                "version":if invalid {99} else {1},"reviewed":true,"source_sha256":source,
+                "grid":{"duration":8.,"beats":[0.5,1.03,1.61,2.25,2.96,4.5],"downbeats":[2.25]}
+            }),
+        );
+        let mut lane = Lane::default();
+        lane.frequency_colors = true;
+        lane.path = Some((root.into(), track.path.clone()));
+        let (output, rect) = redraw(&mut lane, &track, 2., 4., width);
+        (output, rect, track, lane)
+    }
+    fn redraw(
+        lane: &mut Lane,
+        track: &amp_core::Track,
+        position: f64,
+        span: f64,
+        width: f32,
+    ) -> (egui::FullOutput, egui::Rect) {
+        let context = egui::Context::default();
+        let mut rect = egui::Rect::NOTHING;
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 180.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                lane.show(
+                    ui,
+                    Path::new("private-render-fixture"),
+                    Some(track),
+                    position,
+                    span,
+                    0,
+                );
+                rect = context.data(|data| {
+                    data.get_temp(egui::Id::unique(("waveform-lane", 0)))
+                        .unwrap()
+                });
+            },
+        );
+        (output, rect)
+    }
+    #[test]
+    fn active_events_paint_drift_and_only_the_supplied_downbeat_at_both_sizes() {
+        for width in [300., 800.] {
+            let (mut output, rect, track, lane) = render(width, false);
+            let ticks: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == Color32::GOLD
+                            || stroke.color == Color32::WHITE.gamma_multiply(0.35) =>
+                    {
+                        Some((points[0].x, stroke.width))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (time, strength) in [
+                (0.5, 1.),
+                (1.03, 1.),
+                (1.61, 1.),
+                (2.25, 1.),
+                (2.96, 1.),
+                (2.25, 2.),
+            ] {
+                let expected = time_x(time, 2., 4., rect);
+                assert!(
+                    ticks
+                        .iter()
+                        .any(|(x, w)| (x - expected).abs() < 0.01 && *w == strength)
+                );
+            }
+            assert_eq!(
+                ticks.len(),
+                6,
+                "No extra median-BPM or estimated four-beat bar lines"
+            );
+            assert!(lane.rx.is_none(), "UI render must not start a decoder");
+            assert!(amp_core::beat_timeline::present(&track.preparation));
+            output.textures_delta.clear();
+        }
+    }
+    #[test]
+    fn invalid_event_record_hides_scalar_lines_and_explains_the_missing_grid() {
+        let (mut output, _, _, lane) = render(500., true);
+        assert!(lane.timing.error.is_some());
+        assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,
+            egui::Shape::LineSegment {stroke,..} if stroke.color==Color32::from_gray(35)
+                || stroke.color==Color32::GOLD || stroke.color==Color32::WHITE.gamma_multiply(0.35))));
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text=="grid unavailable")));
+        output.textures_delta.clear();
+    }
+    #[test]
+    fn missing_bars_unknown_windows_and_repaired_metadata_never_invent_grid_lines() {
+        let (mut output, _, mut track, mut lane) = render(500., false);
+        output.textures_delta.clear();
+        track
+            .preparation
+            .extensions
+            .get_mut(amp_core::beat_timeline::FIELD)
+            .unwrap()["grid"]["downbeats"] = serde_json::json!([]);
+        let (mut output, _) = redraw(&mut lane, &track, 2., 4., 500.);
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::LineSegment {stroke,..} if stroke.color==Color32::GOLD)));
+        output.textures_delta.clear();
+        for position in [0.1, 6.5] {
+            let (mut output, _) = redraw(&mut lane, &track, position, 0.2, 500.);
+            assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,
+                egui::Shape::LineSegment {stroke,..} if stroke.color==Color32::from_gray(35)
+                    ||stroke.color==Color32::WHITE.gamma_multiply(0.35)||stroke.color==Color32::GOLD)));
+            output.textures_delta.clear();
+        }
+        track
+            .preparation
+            .extensions
+            .get_mut(amp_core::beat_timeline::FIELD)
+            .unwrap()["grid"]["beats"] = serde_json::json!([1., 0.5]);
+        let (mut output, _) = redraw(&mut lane, &track, 2., 4., 500.);
+        assert!(lane.timing.error.is_some());
+        assert!(lane.timing.beats(0., 8.).is_empty());
+        output.textures_delta.clear();
+        track
+            .preparation
+            .extensions
+            .get_mut(amp_core::beat_timeline::FIELD)
+            .unwrap()["grid"]["beats"] = serde_json::json!([0.6, 1.3, 2.1, 3.]);
+        let (mut output, _) = redraw(&mut lane, &track, 2., 4., 500.);
+        assert!(lane.timing.error.is_none());
+        assert_eq!(lane.timing.beats(0., 4.), &[0.6, 1.3, 2.1, 3.]);
+        assert_eq!(output.shapes.iter().filter(|shape|matches!(&shape.shape,
+            egui::Shape::LineSegment {stroke,..} if stroke.color==Color32::WHITE.gamma_multiply(0.35))).count(),4);
+        assert!(lane.rx.is_none());
+        output.textures_delta.clear();
     }
 }
 
