@@ -3,6 +3,24 @@ use crate::{Preparation, beat_worker_protocol::Preview};
 use serde_json::json;
 
 pub const FIELD: &str = "reviewed_beat_timeline";
+pub(crate) const HISTORY: &str = "superseded_beat_timelines";
+
+/// Only an explicit constant-grid approval supersedes an active event grid.
+/// Preserve the complete record, including future fields we cannot interpret.
+pub(crate) fn archive_for_manual_grid(preparation: &mut Preparation) -> Result<(), String> {
+    let Some(record) = preparation.extensions.get(FIELD).cloned() else {
+        return Ok(());
+    };
+    preparation
+        .extensions
+        .entry(HISTORY.into())
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or("Previous beat-grid history is invalid; reload before saving a constant grid")?
+        .push(record);
+    preparation.extensions.remove(FIELD);
+    Ok(())
+}
 
 /// Presence includes invalid/future records: it is never permission to use a
 /// periodic grid. Consumers must separately validate with Timeline::read.

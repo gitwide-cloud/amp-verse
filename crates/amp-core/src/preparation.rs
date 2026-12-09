@@ -550,6 +550,8 @@ fn save_record(
             "mix_bar_anchor",
             "mix_phrase_anchor",
             "grid_reviewed",
+            crate::beat_timeline::FIELD,
+            crate::beat_timeline::HISTORY,
         ]
         .iter()
         .any(|key| base.get(*key) != current_json.get(*key))

@@ -103,6 +103,7 @@ pub fn approve(original: &Preparation, grid: &Preparation) -> Result<Preparation
         return Err("Set a valid tempo and beat position before marking the grid reviewed".into());
     }
     let mut p = original.clone();
+    crate::beat_timeline::archive_for_manual_grid(&mut p)?;
     p.bpm = grid.bpm;
     p.beat_offset = grid.beat_offset;
     for key in ["mix_bar_anchor", "mix_phrase_anchor"] {
@@ -121,6 +122,24 @@ pub fn approve(original: &Preparation, grid: &Preparation) -> Result<Preparation
     }
     crate::preparation::validate(&p)?;
     Ok(p)
+}
+/// Refresh a runtime catalog after successful publication, without archiving a
+/// stale catalog timeline again or copying unrelated draft metadata.
+pub fn apply_saved(original: &Preparation, saved: &Preparation) -> Result<Preparation, String> {
+    if crate::beat_timeline::present(saved)
+        || saved.extensions.get("grid_reviewed") != Some(&serde_json::json!(true))
+    {
+        return Err("Reload the saved constant grid before updating playback".into());
+    }
+    let mut runtime = original.clone();
+    for key in [crate::beat_timeline::FIELD, crate::beat_timeline::HISTORY] {
+        if let Some(value) = saved.extensions.get(key) {
+            runtime.extensions.insert(key.into(), value.clone());
+        } else {
+            runtime.extensions.remove(key);
+        }
+    }
+    approve(&runtime, saved)
 }
 /// Sample-clock click: no UI timer, allocation, or separate playback clock.
 pub fn click(seconds: f64, bpm: f64, anchor: f64) -> f32 {
@@ -147,6 +166,170 @@ pub(crate) fn click_tone(elapsed: f64, downbeat: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    #[test]
+    fn manual_grid_save_archives_future_records_and_merges_only_unrelated_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let relative = Path::new("one.wav");
+        let audio = dir.path().join(relative);
+        std::fs::write(&audio, b"unchanged audio fixture").unwrap();
+        let fingerprint = crate::preparation::fingerprint(&audio).unwrap();
+        let mut original = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.2),
+            cue_in: 1.,
+            ..Default::default()
+        };
+        let record = serde_json::json!({"version":999,"future":[1,2,3],"reviewed":true});
+        original
+            .extensions
+            .insert(crate::beat_timeline::FIELD.into(), record.clone());
+        original.extensions.insert(
+            crate::beat_timeline::HISTORY.into(),
+            serde_json::json!([{"older":true}]),
+        );
+        crate::preparation::save(dir.path(), relative, &original).unwrap();
+        let (base, revision) = crate::preparation::load_with_revision(&audio).unwrap();
+        let mut draft = base.clone();
+        tempo(&mut draft, 128.).unwrap();
+        let approved = approve(&base, &draft).unwrap();
+        let mut concurrent = base.clone();
+        concurrent.cue_in = 2.;
+        crate::preparation::save(dir.path(), relative, &concurrent).unwrap();
+        crate::preparation::save_grid_if_unchanged(
+            dir.path(),
+            relative,
+            &approved,
+            revision.as_deref(),
+        )
+        .unwrap();
+        let saved = crate::preparation::load(&audio).unwrap();
+        assert!(!crate::beat_timeline::present(&saved));
+        assert_eq!(
+            saved.extensions[crate::beat_timeline::HISTORY],
+            serde_json::json!([{"older":true}, record])
+        );
+        assert_eq!(saved.bpm, Some(128.));
+        assert_eq!(saved.cue_in, 2.);
+        assert_eq!(
+            crate::preparation::fingerprint(&audio).unwrap(),
+            fingerprint
+        );
+    }
+    #[test]
+    fn concurrent_event_grid_or_history_changes_block_constant_grid_approval() {
+        for field in [crate::beat_timeline::FIELD, crate::beat_timeline::HISTORY] {
+            let dir = tempfile::tempdir().unwrap();
+            let relative = Path::new("one.wav");
+            let audio = dir.path().join(relative);
+            std::fs::write(&audio, b"audio fixture").unwrap();
+            let original = Preparation {
+                bpm: Some(120.),
+                beat_offset: Some(0.2),
+                ..Default::default()
+            };
+            crate::preparation::save(dir.path(), relative, &original).unwrap();
+            let (base, revision) = crate::preparation::load_with_revision(&audio).unwrap();
+            let approved = approve(&base, &base).unwrap();
+            let mut concurrent = base.clone();
+            concurrent
+                .extensions
+                .insert(field.into(), serde_json::json!([{"new":true}]));
+            crate::preparation::save(dir.path(), relative, &concurrent).unwrap();
+            let before = crate::preparation::load_with_revision(&audio).unwrap();
+            assert!(
+                crate::preparation::save_grid_if_unchanged(
+                    dir.path(),
+                    relative,
+                    &approved,
+                    revision.as_deref()
+                )
+                .unwrap_err()
+                .contains("Beat grid changed")
+            );
+            assert_eq!(
+                crate::preparation::load_with_revision(&audio).unwrap().1,
+                before.1
+            );
+        }
+    }
+    #[test]
+    fn malformed_history_refuses_approval_without_mutating_preparation() {
+        let mut original = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.2),
+            ..Default::default()
+        };
+        original.extensions.insert(
+            crate::beat_timeline::FIELD.into(),
+            serde_json::json!({"future":true}),
+        );
+        original.extensions.insert(
+            crate::beat_timeline::HISTORY.into(),
+            serde_json::json!({"unknown":true}),
+        );
+        let snapshot = serde_json::to_value(&original).unwrap();
+        assert!(
+            approve(&original, &original)
+                .unwrap_err()
+                .contains("history is invalid")
+        );
+        assert_eq!(serde_json::to_value(&original).unwrap(), snapshot);
+    }
+    #[test]
+    fn manual_grid_approval_supersedes_variable_timing_without_losing_it() {
+        let record = serde_json::json!({
+            "version":1,"reviewed":true,"source_sha256":"a".repeat(64),
+            "grid":{"duration":8.,"beats":[0.2,0.7,1.3,2.,2.8,3.7,4.7],"downbeats":[0.2,2.8]}
+        });
+        let mut original = Preparation {
+            source_sha256: Some("a".repeat(64)),
+            bpm: Some(120.),
+            beat_offset: Some(0.2),
+            cue_in: 1.,
+            cue_out: Some(7.),
+            ..Default::default()
+        };
+        original
+            .extensions
+            .insert(crate::beat_timeline::FIELD.into(), record.clone());
+        original
+            .extensions
+            .insert("regions".into(), serde_json::json!([{"start":2.,"end":3.}]));
+        original.extensions.insert(
+            "analysis_proposals".into(),
+            serde_json::json!({"pending":{"future":true}}),
+        );
+        let snapshot = serde_json::to_value(&original).unwrap();
+        let mut draft = original.clone();
+        tempo(&mut draft, 128.).unwrap();
+        nudge(&mut draft, 0.01).unwrap();
+        assert_eq!(draft.extensions[crate::beat_timeline::FIELD], record);
+        assert!(
+            crate::beat_timeline::Timeline::read(&draft)
+                .unwrap()
+                .is_some()
+        );
+        let saved = approve(&original, &draft).unwrap();
+        assert!(!crate::beat_timeline::present(&saved));
+        assert!(crate::mix_schedule::timing_reliable(&saved));
+        assert_eq!(
+            saved.extensions["superseded_beat_timelines"],
+            serde_json::json!([record])
+        );
+        assert_eq!(saved.cue_in, original.cue_in);
+        assert_eq!(saved.cue_out, original.cue_out);
+        assert_eq!(saved.source_sha256, original.source_sha256);
+        for key in ["regions", "analysis_proposals"] {
+            assert_eq!(saved.extensions[key], original.extensions[key]);
+        }
+        assert_eq!(serde_json::to_value(&original).unwrap(), snapshot);
+        let again = approve(&saved, &saved).unwrap();
+        assert_eq!(
+            again.extensions["superseded_beat_timelines"],
+            saved.extensions["superseded_beat_timelines"]
+        );
+    }
     #[test]
     fn correction_and_approval_preserve_other_preparation() {
         let mut original = Preparation {
