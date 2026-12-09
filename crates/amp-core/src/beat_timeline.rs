@@ -1,5 +1,6 @@
 //! Explicitly reviewed variable timing. No inference, file IO or automatic approval.
 use crate::{Preparation, beat_worker_protocol::Preview};
+use amp_dj_policy::source_timing::{EventClock, SourceClock};
 use serde_json::json;
 
 pub const FIELD: &str = "reviewed_beat_timeline";
@@ -39,7 +40,7 @@ pub(crate) fn protected(preparation: &Preparation) -> bool {
 
 /// Source-time events. Runtime owners parse once, outside the audio callback.
 pub struct Timeline {
-    grid: Preview,
+    grid: EventClock,
 }
 impl Timeline {
     /// Missing means a legacy scalar grid. Present-but-invalid is an error, not
@@ -62,16 +63,18 @@ impl Timeline {
         if grid.beat_count() < 2 {
             return Err("Reviewed beat timeline needs at least two beats".into());
         }
-        Ok(Some(Self { grid }))
+        Ok(Some(Self {
+            grid: grid.into_event_clock()?,
+        }))
     }
     pub fn duration(&self) -> f64 {
         self.grid.duration()
     }
     pub fn beats(&self) -> &[f64] {
-        self.grid.visible_beats(0., self.duration())
+        self.grid.beats()
     }
     pub fn downbeats(&self) -> &[f64] {
-        self.grid.visible_downbeats(0., self.duration())
+        self.grid.downbeats()
     }
     pub fn nearest_beat(&self, seconds: f64) -> Option<f64> {
         nearest(self.beats(), seconds)
@@ -82,10 +85,10 @@ impl Timeline {
     /// Fractional beat index from the actual surrounding events. No extrapolated
     /// beats before/after the observed grid, and no assumed meter or bar phase.
     pub fn beat_position(&self, seconds: f64) -> Option<f64> {
-        position(self.beats(), seconds)
+        self.grid.beat_position(seconds)
     }
     pub fn time_at_beat(&self, beat: f64) -> Option<f64> {
-        event_time(self.beats(), beat)
+        self.grid.time_at_beat(beat)
     }
     pub fn advance_beats(&self, seconds: f64, beats: f64) -> Option<f64> {
         self.time_at_beat(self.beat_position(seconds)? + beats)
@@ -94,39 +97,15 @@ impl Timeline {
     /// number. A bar may contain any number of beats; fewer than two downbeats
     /// cannot establish an interval. Unobserved intros/tails remain unknown.
     pub fn bar_position(&self, seconds: f64) -> Option<f64> {
-        position(self.downbeats(), seconds)
+        self.grid.bar_position(seconds)
     }
     /// Source time within the supplied downbeat intervals. This does not infer
     /// meter, confidence, missing bars or the absolute position of song bar one.
     pub fn time_at_bar(&self, bar: f64) -> Option<f64> {
-        event_time(self.downbeats(), bar)
+        self.grid.time_at_bar(bar)
     }
     pub fn advance_bars(&self, seconds: f64, bars: f64) -> Option<f64> {
         self.time_at_bar(self.bar_position(seconds)? + bars)
-    }
-}
-fn position(events: &[f64], seconds: f64) -> Option<f64> {
-    if events.len() < 2 || !seconds.is_finite() {
-        return None;
-    }
-    let right = events.partition_point(|v| *v <= seconds);
-    let left = right.checked_sub(1)?;
-    if events[left] == seconds {
-        return Some(left as f64);
-    }
-    let end = *events.get(right)?;
-    Some(left as f64 + (seconds - events[left]) / (end - events[left]))
-}
-fn event_time(events: &[f64], index: f64) -> Option<f64> {
-    if events.len() < 2 || !index.is_finite() || index < 0. || index > (events.len() - 1) as f64 {
-        return None;
-    }
-    let left = index.floor() as usize;
-    let fraction = index.fract();
-    if fraction == 0. {
-        Some(events[left])
-    } else {
-        Some(events[left] + fraction * (events[left + 1] - events[left]))
     }
 }
 fn nearest(events: &[f64], seconds: f64) -> Option<f64> {
