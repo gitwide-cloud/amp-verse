@@ -1,5 +1,45 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Preparing RC44 — not published
+
+Source cut: main95517c83047f911f99fb2daca7d4bfedd0d8e590. RC43 remains
+published and immutable; no household installation is changed by this preparation.
+The next small test update includes these completed merges:
+
+- PR141 (95517c8): readable enabled fader values in light themes, shared by
+  DJ/Lab. Windows/Linux full48207804932 and Android48207804914 passed;
+  both reviews clear. Tested merge898b8fd and source46ea089 share exact tree
+  555ada3ad8498063abc4989c623d807a1e345355. Four real images inspected from
+  hash-verified132-member UI artifact16240166812; dark accents and responsive
+  layout retained. Palette contrast13.40–16.23:1; not whole-UI accessibility.
+- PR140 (64ea14d): first reviewed source-event server launch consumer and shared
+  decoder/entry policy. Eight Core/eight server entry tests, strict local lint,
+  Android and full Windows/Linux engine checks passed; broad full build was
+  pending at merge. No variable-grid approval or continuous drift correction.
+- PR142 (e8b582b): plan from actual decoded preparation/rate/index and overlap,
+  using decoder completion events while pinned PCM writes finish. All13 radio
+  unit tests and three explicitly selected generated-audio station tests passed;
+  strict Core/server Clippy passed. Both reviews clear; Android48209671403 passed.
+  Full48209671946/engine48209672013 qualification still running at this checkpoint.
+
+Release candidate qualification (fresh version, Android88), signed artifacts,
+public catalogs and actual updater proof are pending. Do not claim RC44 published
+or ready to install until those receipts exist. Optional model packs stay0.1.0;
+no unsolicited analysis or model-grid activation. Downloader0.1.4 is unchanged.
+
+The separate desktop variable-launch branch is unfinished and excluded from this
+cut:18 Core timing tests passed, but local Windows rustc launch failed with OS193
+before the desktop compilation executed. Keep that failed log and use independent
+CI qualification; no desktop render pass is claimed. It will not hold this batch.
+
+Remaining: Task24 strict private real-music loudness still fails by0.1LU on two
+solo windows; physical Android/LAN/listening and24-hour soak remain. Task6 approval,
+Desktop/Android consumers, local-rate planning, manual-edit precedence and annotated
+accuracy are partial. Task7 inference/export is unqualified. Crowded waveform labels
+remain. Owner library IDs remain unactivated/unqueued; preserve Library Codex status.
+PartB belongs to Library Codex; Task0 stays deferred until the shared Library lands.
+Root is the sole publisher and continues development while release checks run.
+
 ## Current delivery — RC43 published
 
 [RC43](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.43)
