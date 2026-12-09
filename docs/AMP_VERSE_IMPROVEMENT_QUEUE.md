@@ -1,5 +1,39 @@
 # AMP Verse — improvement task list
 
+## Next delivery — RC43 candidate
+
+RC42 is published and immutable. RC43 uses Android build87 and includes the
+merged volume correction PR134 and original section-frontend parity PR132.
+Linux optional-model packaging PR135 is qualified in its explicit source-build
+run48190865027 and complete platform workflow48190125150. Source cut is main
+`da3d5c5750430e369782cb30c23e960fd2c0d204`. Combined candidate checks are pending;
+no RC43 publication is claimed.
+
+The music path no longer applies an extra fixed3dB pad after Source normalization.
+Manual gain, master limiting, cue and sampler staging remain respected. Exact
+PR134 Windows/Linux build/test/strict lint/packaging48187962610 and Android
+48187962542 passed. The private four-track ten-handoff render remains strictly
+FAILED: all10blend windows and19/21total windows pass, but two solo windows are
+-12.9LUFS against-14, exceeding the1LU tolerance by0.1LU. No tolerance changed;
+zero underruns and-3.1dBTP peak. This is not full AutoMix/stream/Android or listening
+acceptance. Wider genres and dynamic/quiet-intro masters remain to check.
+
+The Linux x86_64 optional archive has independently verified component hashes,
+complete source/notices,9native tests,5worker cases,9decoded-host cases and4fresh
+production-caller cases at0ms event difference. Ubuntu24.04 generated parity only,
+not real-song accuracy, calibrated meter/confidence or household-device acceptance.
+The optional archive is included in the candidate. Installation
+and analysis stay explicit. No section-label model inference is qualified.
+
+Known limits remain: light-theme colored-value contrast, crowded waveform labels,
+variable-grid approval/runtime consumers, real-song annotated accuracy, physical
+LAN/device and24-hour endurance checks. Owner IDs remain unactivated/unqueued;
+Library Codex owns PartB; Task32partial/Task0deferred. No owner music/tag/cue/
+playlist writes, household installs or unsolicited analysis. Root alone publishes.
+Downloader0.1.4 unchanged. Prior published release evidence is below.
+
+
+
 ## Current delivery — RC42 published
 
 [RC42](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.42)

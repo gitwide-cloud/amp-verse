@@ -85,3 +85,10 @@ removing only the obsolete master pad; tolerances and filter/cancel checks remai
 unchanged. Full final-source checks are pending, not claimed passed. The local
 unit retry stopped at compiler startup again (Windows193), before executing tests;
 its log is retained. A local strict-lint run is separate evidence, not a unit pass.
+
+
+Final source4d56c7b passed complete Windows/Linux build/test/strict-lint/packaged
+stems workflow48187962610 and Android48187962542. PR134 merged511eedc.
+Earlier failures above remain chronological evidence. Strict real-music rendering
+still fails by0.1LU in two solos, has not been rerun or relaxed; Task24 partial.
+RC43 combined release checks are separate and pending.
