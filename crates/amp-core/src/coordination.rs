@@ -248,6 +248,11 @@ fn identity(path: &Path) -> Result<String, String> {
     )?;
     Ok(id)
 }
+/// The library identity already stored under `root`, without creating one.
+pub fn existing_library_id(root: &Path) -> Option<String> {
+    let id = read::<Identity>(&root.join("ampdj/library.json")).ok()??;
+    uuid::Uuid::parse_str(&id.id).ok().map(|_| id.id)
+}
 pub fn library_id(root: &Path) -> Result<String, String> {
     if !root.is_dir() {
         return Err("Library unavailable; coordination paused".into());

@@ -43,9 +43,7 @@ fn path() -> Result<PathBuf, String> {
         .ok_or_else(|| "Settings folder unavailable".into())
 }
 pub(crate) fn load() -> LibrarySetup {
-    path()
-        .and_then(|p| load_from(&p))
-        .unwrap_or_default()
+    path().and_then(|p| load_from(&p)).unwrap_or_default()
 }
 fn load_from(path: &Path) -> Result<LibrarySetup, String> {
     match std::fs::read(path) {

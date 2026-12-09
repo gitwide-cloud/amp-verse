@@ -728,8 +728,10 @@ mod tests {
             .insert("artist".into(), serde_json::json!("Artist"));
         prep.extensions
             .insert("album".into(), serde_json::json!("Album"));
-        prep.extensions
-            .insert("embedded_genres".into(), serde_json::json!(["House", "Dance"]));
+        prep.extensions.insert(
+            "embedded_genres".into(),
+            serde_json::json!(["House", "Dance"]),
+        );
         let mut entry = Entry {
             organize_names: true,
             layout: Layout::GenreArtistAlbum,
@@ -752,7 +754,10 @@ mod tests {
         entry.layout = Layout::ArtistAlbum;
         assert!(target_relative(&entry).starts_with("Artist/Album"));
         entry.organize_names = false;
-        assert_eq!(target_relative(&entry), destination_path(Path::new("song.mp3")));
+        assert_eq!(
+            target_relative(&entry),
+            destination_path(Path::new("song.mp3"))
+        );
     }
     #[test]
     fn artist_album_rename_preserves_portable_artwork_and_cues() {
