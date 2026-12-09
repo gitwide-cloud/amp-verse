@@ -27,12 +27,16 @@ tempo/phase incompatibility return a reason. The server reports it to its log an
 retains the existing unquantized handoff; it does not reinterpret the reviewed
 grid as constant BPM or stop audio. Legacy pairs keep their existing policy and
 one-millisecond boundary tolerance. Manual cue-out and the existing listening
-budget still determine the requested handoff horizon. This first server consumer
-predicts from the selected catalog snapshot. Existing preparation refresh,
-replacement candidates after decode failure, and overlap shortening can still
-change the eventual handoff. Those paths do not yet carry a guaranteed coupled
-decoder/scheduler plan; do not describe this increment as end-to-end quantized
-playback or expose variable-grid approval on that basis.
+budget still determine the requested handoff horizon. The next source increment removes catalog prediction from the server handoff.
+It waits for decoder completion as an async event while emitting bounded outgoing
+PCM blocks, always finishing the in-flight write before handling that event.
+The actual decoded index, preparation, rate and available overlap determine the
+boundary. Content admission still rechecks at the final two seconds. If a decoded
+boundary is already too late, the reason is logged; the station never seeks the
+sounding deck backward. This remains one-launch alignment, not continuous drift
+correction or a guarantee that a shortened blend lands a target section exactly
+at its end. UI approval stays disabled. This continuation is source work pending
+its own tests/review/platform qualification, not a change to RC43.
 
 Eight focused Core tests passed locally: drifting events versus nominal BPM,
 mixed partners, actual rate matching, unknown intervals, invalid identity/version,
@@ -48,10 +52,32 @@ with no reliable scalar BPM could trigger predicted pre-roll that decode would
 not apply. Both now use the same session-only `prepare_start` policy. A regression
 uses absent scalar outgoing timing and a fractional-beat fade, and also checks
 that eligible scalar pre-roll remains unchanged. Both review axes are clear on
-the correction; its test and refreshed lint/platform checks are pending.
+the correction. At source4d57dcf, all eight server entry tests and refreshed
+all-target Core/server strict Clippy passed locally. Android48207134378 and
+Windows/Linux engine48207134485 passed. PR140 merged64ea14d; broader full
+packaging48207134430 was still running at that merge.
 
-Strict Core/server Clippy (all targets, warnings denied) passed before that
-correction. Runtime render qualification remains pending. Passing these arithmetic tests does not establish full AutoMix,
+Runtime render qualification remains pending. Passing these arithmetic tests does not establish full AutoMix,
 physical listening, model accuracy or safe UI activation. Keep the approval UI
 disabled until every required timing consumer and manual-edit precedence is wired.
 RC43 and its published assets remain unchanged.
+
+
+## Prepared handoff continuation
+
+`prefetch_during_audio` awaits the decoder and a pinned bounded emission future
+with `tokio::select!`. It does not poll discovery or task status. Completing
+preparation never cancels `write_all`: partial stereo samples must finish before
+control returns to planning. The returned emitted-frame count updates the source
+clock once. Decode failure reports that count so the outgoing remainder can
+finish. The decoder task retains its abort-on-drop owner.
+
+The first three isolated tests passed: completion during seven-byte pipe writes
+against an uninterrupted PCM reference, failure accounting, and a zero remaining
+handoff horizon. Review requested a positive horizon with decoder completion
+explicitly withheld until its last byte, plus actual replacement/rate/short-overlap
+and late-boundary planning regressions. Those two additions are compiling; the
+expanded five-test run is not yet claimed passed. These tests use temporary
+generated PCM, a Tokio duplex pipe and memory output, with no codec child, audio
+device, network server, library save or household files. The prefetch result keeps
+the actual prepared candidate identity/rate/entry.

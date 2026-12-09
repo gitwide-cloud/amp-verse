@@ -60,14 +60,28 @@ installs, migration activation, screen takeover or unsolicited analysis.
 
 ### Active Task6 continuation (not shipped in RC43)
 
-`feature/variable-runtime-timing` in the isolated allinone-checkpoints worktree
-adds the first server source-time boundary consumer. Eight focused Core tests
-and strict all-target Core/server Clippy pass locally; platform/review/render
-checks are pending. It reads explicit reviewed events, preserves legacy choices
-and reports invalid/unobserved/incompatible timing instead of using median BPM.
-No UI activation, source writes or continuous warping. Existing rate/entry
-selection remains, so coupled local planning and Desktop/Android consumers still
-need work before approval is exposed. See `docs/VARIABLE_RUNTIME_TIMING.md`.
+PR140 merged `64ea14dcb853b0132cdb9073c4ef915559ee71d2`, source4d57dcf.
+Eight focused Core and eight server entry tests plus strict all-target Core/server
+Clippy pass locally. Android48207134378 and Windows/Linux engine48207134485
+pass; full48207134430 remains running. Windows engine packaging finished after
+merge and is now confirmed passed.
+Both review axes are clear. Shared decoder/prediction entry policy fixes absent
+scalar outgoing BPM with fractional-beat fades. No UI activation or continuous
+warping; actual musical accuracy/listening remain unverified.
+
+`fix/prepared-radio-timing` now removes catalog prediction: decoder completion
+arrives as an async event while bounded outgoing PCM writes finish safely. Actual
+decoded preparation/rate/index and overlap drive launch planning; late content
+admission remains. Three new isolated partial-write/accounting tests passed;
+review requested two more covering a positive pending horizon and actual
+replacement/rate/short-overlap/late-boundary planning. Expanded tests compiling. See `docs/VARIABLE_RUNTIME_TIMING.md`. Desktop/Android,
+coupled local-rate planning and manual-edit precedence remain before UI approval.
+
+UI follow-up PR141 source46ea089 changes only enabled fader numeric text in light
+themes to the current foreground; dark accent values and geometry/audio unchanged.
+Both reviews clear, palette contrast13.40–16.23 versus previous1.16–1.86. Android
+48207804914 passed; full48207804932 and actual changed captures pending. Root owns
+publishing; nextRC44. RC43 assets stay immutable. Library Codex status untouched.
 
 ## Current delivery — RC42 published
 
