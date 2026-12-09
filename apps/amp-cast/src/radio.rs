@@ -4,7 +4,7 @@ use amp_core::{
     Preparation,
     show::{self, SmartPlaylist, Style},
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 const RATE: u64 = 44100;
 struct Decoded {
     file: tokio::fs::File,
@@ -242,7 +242,7 @@ fn limit_pcm(limiter: &mut amp_core::limiter::LookaheadLimiter, bytes: &mut [u8]
 impl Clock {
     async fn write(
         &mut self,
-        input: &mut tokio::process::ChildStdin,
+        input: &mut (impl AsyncWrite + Unpin),
         bytes: &mut [u8],
     ) -> Result<(), String> {
         limit_pcm(&mut self.limiter, bytes);
@@ -261,7 +261,7 @@ impl Clock {
 async fn emit(
     decoded: &mut Decoded,
     frames: u64,
-    input: &mut tokio::process::ChildStdin,
+    input: &mut (impl AsyncWrite + Unpin),
     clock: &mut Clock,
 ) -> Result<(), String> {
     let mut remaining = frames;
@@ -277,6 +277,95 @@ async fn emit(
         remaining -= n as u64 / 8;
     }
     Ok(())
+}
+struct Prefetched {
+    decoded: Result<Decoded, String>,
+    emitted: u64,
+}
+/// Decoder completion is an event, alongside one bounded outgoing PCM write.
+/// Finish an in-flight write even when preparation wins: cancelling write_all
+/// could lose or duplicate samples. No polling and no abandoned decoder task.
+async fn prefetch_during_audio(
+    prefetch: &mut AbortTask<Result<Decoded, String>>,
+    current: &mut Decoded,
+    before: u64,
+    input: &mut (impl AsyncWrite + Unpin),
+    clock: &mut Clock,
+) -> Result<Prefetched, String> {
+    let mut emitted = 0;
+    let result = loop {
+        if emitted == before {
+            break (&mut prefetch.0).await;
+        }
+        let frames = (before - emitted).min(1024);
+        let ready = {
+            let emission = emit(current, frames, input, clock);
+            tokio::pin!(emission);
+            tokio::select! {
+                biased;
+                ready = &mut prefetch.0 => {
+                    emission.await?;
+                    Some(ready)
+                }
+                written = &mut emission => {
+                    written?;
+                    None
+                }
+            }
+        };
+        emitted += frames;
+        if let Some(ready) = ready {
+            break ready;
+        }
+    };
+    Ok(Prefetched {
+        decoded: result
+            .map_err(|error| error.to_string())
+            .and_then(|next| next),
+        emitted,
+    })
+}
+struct HandoffPlan {
+    before: u64,
+    overlap: u64,
+    unquantized_reason: Option<String>,
+}
+/// Plan only from the PCM/preparation that actually completed decoding.
+fn prepared_handoff(
+    current: &Decoded,
+    incoming: &Decoded,
+    consumed: u64,
+    max_overlap: u64,
+) -> HandoffPlan {
+    let remaining = current.frames.saturating_sub(consumed);
+    let overlap = max_overlap.min(remaining).min(incoming.frames / 2);
+    let mut plan = HandoffPlan {
+        before: remaining - overlap,
+        overlap,
+        unquantized_reason: None,
+    };
+    match amp_core::mix_schedule::aligned_before(
+        &current.preparation,
+        &incoming.preparation,
+        incoming.preparation.cue_in,
+        current.preparation.cue_in + (consumed + plan.before) as f64 / RATE as f64 * current.rate,
+        amp_core::mix_schedule::Timing::Beat,
+        [current.rate, incoming.rate],
+    ) {
+        Ok(Some(aligned)) => {
+            let frame = ((aligned - current.preparation.cue_in) / current.rate * RATE as f64)
+                .max(0.) as u64;
+            if frame > consumed + RATE {
+                plan.before = frame - consumed;
+            } else {
+                plan.unquantized_reason =
+                    Some("Observed boundary has insufficient remaining lead".into());
+            }
+        }
+        Ok(None) => {}
+        Err(reason) => plan.unquantized_reason = Some(reason),
+    }
+    plan
 }
 #[derive(Clone)]
 struct SmartSession {
@@ -876,34 +965,31 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         let fade_seconds = fade_seconds();
         let fade = (fade_seconds * RATE as f64) as u64;
         let tail = fade.min(current.frames.saturating_sub(consumed) / 2);
-        let mut before = current.frames.saturating_sub(consumed + tail);
-        let mut planned_incoming = cast.tracks[next_index].preparation.clone();
-        let in_rate = prepare_start(
-            &mut planned_incoming,
-            profile.as_ref(),
-            target,
-            bpm,
-            fade_seconds,
-        );
-        let incoming = &planned_incoming;
-        let next_entry = incoming.cue_in;
-        match amp_core::mix_schedule::aligned_before(
-            &current.preparation,
-            incoming,
-            next_entry,
-            current.preparation.cue_in + (consumed + before) as f64 / RATE as f64 * current.rate,
-            amp_core::mix_schedule::Timing::Beat,
-            [current.rate, in_rate],
-        ) {
-            Ok(Some(aligned)) => {
-                let frame = ((aligned - current.preparation.cue_in) / current.rate * RATE as f64)
-                    .max(0.) as u64;
-                if frame > consumed + RATE {
-                    before = frame - consumed;
-                }
+        let decode_horizon = current.frames.saturating_sub(consumed + tail);
+        let ready = prefetch_during_audio(
+            &mut prefetch,
+            &mut current,
+            decode_horizon,
+            &mut input,
+            &mut clock,
+        )
+        .await?;
+        consumed += ready.emitted;
+        let prepared = match ready.decoded {
+            Ok(next) => next,
+            Err(error) => {
+                let remaining = current.frames.saturating_sub(consumed);
+                emit(&mut current, remaining, &mut input, &mut clock).await?;
+                return Err(error);
             }
-            Ok(None) => {}
-            Err(reason) => eprintln!("Quantized station handoff not scheduled: {reason}"),
+        };
+        // A replacement candidate, refreshed preparation, or shorter decoded
+        // source must determine the plan before any final handoff PCM is emitted.
+        let plan = prepared_handoff(&current, &prepared, consumed, tail);
+        let before = plan.before;
+        let tail = plan.overlap;
+        if let Some(reason) = plan.unquantized_reason {
+            eprintln!("Quantized station handoff not scheduled: {reason}");
         }
         // Run the bounded check alongside the last two seconds of outgoing PCM.
         let review_lead = if profile
@@ -918,9 +1004,7 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         let source = cast.clone();
         let rules = profile.clone();
         let mut admission = AbortTask(tokio::spawn(async move {
-            // Keep prefetch ownership here: cancellation also aborts its decode.
-            // Waiting for that decode must not hold back available outgoing PCM.
-            let next = (&mut prefetch.0).await.map_err(|e| e.to_string())??;
+            let next = prepared;
             admit_preloaded(
                 source,
                 next.index,
@@ -935,18 +1019,17 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             Ok(next) => next,
             Err(error) => {
                 // Never air a stale candidate or silently substitute a request.
-                emit(&mut current, tail, &mut input, &mut clock).await?;
+                let remaining = current.frames.saturating_sub(consumed + before);
+                emit(&mut current, remaining, &mut input, &mut clock).await?;
                 return Err(error);
             }
         };
         if profile.is_none() {
             cursor = indices.iter().position(|i| *i == next.index).unwrap_or(0) + 1;
         }
-        let overlap = tail.min(next.frames / 2);
-        let extra = tail - overlap;
-        emit(&mut current, extra, &mut input, &mut clock).await?;
-        let exit_start = current.preparation.cue_in
-            + (consumed + before + extra) as f64 / RATE as f64 * current.rate;
+        let overlap = tail;
+        let exit_start =
+            current.preparation.cue_in + (consumed + before) as f64 / RATE as f64 * current.rate;
         let report = amp_core::transition_report::Transition {
             id: amp_core::coordination::token(),
             timestamp_ms: 0,
@@ -1625,3 +1708,7 @@ mod sag65_audio_tests {
         verify_peak("radio F10", &frames);
     }
 }
+
+#[cfg(test)]
+#[path = "radio_prefetch_tests.rs"]
+mod prefetch_tests;
