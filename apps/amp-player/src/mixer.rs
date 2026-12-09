@@ -454,7 +454,7 @@ enum Command {
         at: Option<f64>,
         to: f32,
         seconds: f32,
-        grid: crate::mix_schedule::Grid,
+        grid: Option<crate::mix_schedule::Grid>,
     },
     ScratchFade {
         to: f32,
@@ -824,7 +824,7 @@ impl Mixer {
                         elapsed: 0,
                         incoming: self.controls.pair_indices()[usize::from(to > 0.5)],
                         started: false,
-                        grid: Some(grid),
+                        grid,
                         boundary: at,
                         mashup: None,
                         scratch: None,
@@ -1272,14 +1272,15 @@ impl Mixer {
                     .source
                     .as_ref()
                     .map_or(0., |s| s.position / self.rate as f64);
-                let due = if let Some(grid) = fade.grid {
-                    if fade.boundary.is_none() && c.ready[fade.incoming].load(Relaxed) {
-                        fade.boundary = Some(grid.next(position + 32. / self.rate as f64));
-                    }
-                    fade.boundary.is_some_and(|at| position >= at)
-                } else {
-                    true
-                };
+                if fade.boundary.is_none()
+                    && let Some(grid) = fade.grid
+                    && c.ready[fade.incoming].load(Relaxed)
+                {
+                    fade.boundary = Some(grid.next(position + 32. / self.rate as f64));
+                }
+                let due = fade
+                    .boundary
+                    .map_or(fade.grid.is_none(), |at| position >= at);
                 if !fade.started && due && c.ready[fade.incoming].load(Relaxed) {
                     c.play[fade.incoming].store(true, Relaxed);
                     fade.started = true;
@@ -2144,6 +2145,44 @@ fn reset_library_stem_modes(loaded: &mut [bool; 6], controls: &Controls) {
         intent.store(false, Relaxed);
         prepared.store(false, Relaxed);
     }
+}
+/// Control-path command construction; the stable origin is independent of
+/// rendering progress while event lists are parsed or a command is queued.
+fn source_fade_command(
+    controls: &Controls,
+    sample_rate: u32,
+    seconds: f32,
+    source_event: f64,
+) -> Result<Command, String> {
+    let incoming = controls.pair_indices()[usize::from(get(&controls.crossfader) < 0.5)];
+    let outgoing = controls.other(incoming);
+    let origin = f64::from_bits(controls.source_origin[outgoing].load(Relaxed));
+    // Commit to the nearest source frame, so subtracting a large origin cannot
+    // turn an exact frame boundary into a one-frame delay through float error.
+    let rate = f64::from(sample_rate);
+    let at = ((source_event - origin) * rate).round() / rate;
+    if !at.is_finite()
+        || at < 0.
+        || !seconds.is_finite()
+        || !controls.loaded[incoming].load(Relaxed)
+        || !controls.play[outgoing].load(Relaxed)
+    {
+        return Err(
+            "Prepare both decks and a finite source boundary before scheduling a blend".into(),
+        );
+    }
+    if controls.looping[outgoing].load(Relaxed) || controls.play[incoming].load(Relaxed) {
+        return Err(
+            "A fixed source boundary needs a non-looping outgoing deck and paused incoming deck"
+                .into(),
+        );
+    }
+    Ok(Command::ScheduledFade {
+        at: Some(at),
+        to: (incoming % 2) as f32,
+        seconds: seconds.clamp(0.05, 30.),
+        grid: None,
+    })
 }
 impl Engine {
     pub fn new() -> Result<Self, String> {
@@ -3418,7 +3457,7 @@ impl Engine {
             at: None,
             to: (incoming % 2) as f32,
             seconds: seconds.clamp(0.05, 30.),
-            grid,
+            grid: Some(grid),
         })
     }
     /// A fixed source-clock deadline cannot roll into another phrase if the UI is late.
@@ -3442,8 +3481,17 @@ impl Engine {
             at: Some(at),
             to: (incoming % 2) as f32,
             seconds: seconds.clamp(0.05, 30.),
-            grid,
+            grid: Some(grid),
         })
+    }
+    /// Commit an absolute source event without deriving its origin from live clocks.
+    pub fn source_crossfade_at(&self, seconds: f32, at: f64) -> Result<(), String> {
+        self.send(source_fade_command(
+            &self.controls,
+            self.sample_rate,
+            seconds,
+            at,
+        )?)
     }
     pub fn set_rate(&self, deck: usize, value: f32) {
         if deck < DECKS {
@@ -3655,10 +3703,10 @@ mod tests {
             at: None,
             to: 1.,
             seconds: 8.,
-            grid: crate::mix_schedule::Grid {
+            grid: Some(crate::mix_schedule::Grid {
                 period: 8.,
                 anchor: 2.,
-            },
+            }),
         })
         .unwrap();
         mixer.render(999, |_, _| {});
@@ -4288,6 +4336,135 @@ mod tests {
         engine.stop(1);
     }
     #[test]
+    fn source_event_conversion_uses_stable_origin_while_playback_advances_during_planning() {
+        let controls = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut mixer = Mixer::new(1000, rx, controls.clone());
+        controls.source_origin[0].store(30f64.to_bits(), Relaxed);
+        tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+            .unwrap();
+        tx.send(Command::Load(1, source(0.3, 6000), false, 1))
+            .unwrap();
+        mixer.render(500, |_, _| {});
+        let source_event = 31.109;
+        // Simulate render progress during event parsing/control work.
+        mixer.render(400, |_, _| {});
+        tx.send(source_fade_command(&controls, 1000, 0.1, source_event).unwrap())
+            .unwrap();
+        mixer.render(209, |_, _| {});
+        assert!(!controls.play[1].load(Relaxed));
+        mixer.render(1, |_, _| {});
+        assert!(controls.play[1].load(Relaxed));
+        assert_eq!(controls.position[1].load(Relaxed), 1);
+    }
+    #[test]
+    fn reviewed_variable_events_drive_the_render_deadline_without_median_bpm() {
+        let prep = |beats: &[f64]| {
+            let mut p = amp_core::Preparation {
+                source_sha256: Some("a".repeat(64)),
+                ..Default::default()
+            };
+            p.extensions.insert(
+                amp_core::beat_timeline::FIELD.into(),
+                serde_json::json!({
+                    "version":1,"reviewed":true,"source_sha256":"a".repeat(64),
+                    "grid":{"duration":4.,"beats":beats,"downbeats":[]}
+                }),
+            );
+            p
+        };
+        let out = prep(&[0., 0.513, 1.109, 1.705, 2.301]);
+        let incoming = prep(&[0., 0.596, 1.192, 1.788]);
+        assert!(!amp_core::mix_schedule::timing_reliable(&out));
+        let at = amp_core::mix_schedule::aligned_before(
+            &out,
+            &incoming,
+            0.,
+            1.3,
+            crate::mix_schedule::Timing::Beat,
+            [1., 1.],
+        )
+        .unwrap()
+        .unwrap();
+        assert!((at - 1.109).abs() < 1e-9);
+        let controls = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut mixer = Mixer::new(1000, rx, controls.clone());
+        tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+            .unwrap();
+        tx.send(Command::Load(1, source(0.3, 6000), false, 1))
+            .unwrap();
+        tx.send(Command::ScheduledFade {
+            at: Some(at),
+            to: 1.,
+            seconds: 0.1,
+            grid: None,
+        })
+        .unwrap();
+        mixer.render(1109, |_, _| {});
+        assert!(!controls.play[1].load(Relaxed));
+        mixer.render(1, |_, _| {});
+        assert!(controls.play[1].load(Relaxed));
+        assert_eq!(controls.position[1].load(Relaxed), 1);
+    }
+    #[test]
+    fn source_boundary_fade_needs_no_periodic_grid_and_uses_each_physical_pair_clock() {
+        for (pair, speed) in [([0, 1], 1.), ([2, 5], 1.25), ([4, 3], 1.)] {
+            let controls = Arc::new(Controls::default());
+            let (tx, rx) = mpsc::sync_channel(32);
+            let mut mixer = Mixer::new(1000, rx, controls.clone());
+            tx.send(Command::Pair(pair)).unwrap();
+            tx.send(Command::Load(pair[0], source(0.2, 6000), true, 1))
+                .unwrap();
+            tx.send(Command::Load(pair[1], source(0.3, 6000), false, 1))
+                .unwrap();
+            set(&controls.rate[pair[0]], speed);
+            tx.send(Command::ScheduledFade {
+                at: Some(0.513),
+                to: 1.,
+                seconds: 0.1,
+                grid: None,
+            })
+            .unwrap();
+            let frames = (513. / f64::from(speed)).ceil() as usize;
+            mixer.render(frames, |_, sample| {
+                assert!(sample.iter().all(|v| v.is_finite()))
+            });
+            assert!(!controls.play[pair[1]].load(Relaxed));
+            mixer.render(1, |_, _| {});
+            assert!(controls.play[pair[1]].load(Relaxed));
+            assert_eq!(controls.position[pair[1]].load(Relaxed), 1);
+            mixer.render(101, |_, _| {});
+            assert!(!controls.fading.load(Relaxed));
+            assert_eq!(get(&controls.crossfader), 1.);
+            assert!(!controls.play[pair[0]].load(Relaxed));
+        }
+    }
+    #[test]
+    fn late_source_boundary_fade_starts_next_frame_without_rolling_a_grid() {
+        let controls = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut mixer = Mixer::new(1000, rx, controls.clone());
+        tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+            .unwrap();
+        tx.send(Command::Load(1, source(0.3, 6000), false, 1))
+            .unwrap();
+        mixer.render(600, |_, _| {});
+        tx.send(Command::ScheduledFade {
+            at: Some(0.513),
+            to: 1.,
+            seconds: 0.1,
+            grid: None,
+        })
+        .unwrap();
+        mixer.render(1, |_, _| {});
+        assert!(controls.play[1].load(Relaxed));
+        assert_eq!(controls.position[1].load(Relaxed), 1);
+        mixer.render(101, |_, _| {});
+        assert!(!controls.fading.load(Relaxed));
+        assert!(!controls.play[0].load(Relaxed));
+    }
+    #[test]
     fn scheduled_fade_starts_on_exact_audio_grid_and_retains_seconds() {
         let controls = Arc::new(Controls::default());
         let (tx, rx) = mpsc::sync_channel(32);
@@ -4300,10 +4477,10 @@ mod tests {
             at: None,
             to: 1.,
             seconds: 0.3,
-            grid: crate::mix_schedule::Grid {
+            grid: Some(crate::mix_schedule::Grid {
                 period: 0.5,
                 anchor: 0.,
-            },
+            }),
         })
         .unwrap();
         mixer.render(500, |_, _| {});
@@ -4332,10 +4509,10 @@ mod tests {
                 at: Some(at),
                 to: 1.,
                 seconds: 0.3,
-                grid: crate::mix_schedule::Grid {
+                grid: Some(crate::mix_schedule::Grid {
                     period: 8.,
                     anchor: 0.5,
-                },
+                }),
             })
             .unwrap();
             mixer.render(11, |_, _| {});
@@ -4378,10 +4555,10 @@ mod tests {
             at: None,
             to: 1.,
             seconds: 3.,
-            grid: crate::mix_schedule::Grid {
+            grid: Some(crate::mix_schedule::Grid {
                 period: 8.,
                 anchor: 5.,
-            },
+            }),
         })
         .unwrap();
         let mut rendered = Vec::new();

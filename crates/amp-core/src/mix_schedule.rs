@@ -69,8 +69,11 @@ pub fn phrase_anchor(p: &Preparation) -> Option<f64> {
 }
 /// Hand-approved grids retain priority. Automatic constant grids must not drive
 /// quantized transitions when analysis reports low confidence or audible drift.
+/// Reliability of a periodic grid. Explicit variable records require Timeline
+/// consumers, even when their displayed median BPM or manual flag is present.
 pub fn timing_reliable(p: &Preparation) -> bool {
-    p.extensions.get("grid_reviewed").and_then(|v| v.as_bool()) != Some(false)
+    !crate::beat_timeline::present(p)
+        && p.extensions.get("grid_reviewed").and_then(|v| v.as_bool()) != Some(false)
         && p.bpm
             .is_some_and(|b| b.is_finite() && (40. ..=300.).contains(&b))
         && p.beat_offset.is_some_and(|o| o.is_finite() && o >= 0.)
@@ -219,6 +222,27 @@ mod tests {
                 reviewed: false,
             }),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn explicit_variable_records_never_enter_periodic_policy_through_median_bpm() {
+        let mut p = automatic(1.);
+        p.manual_override = true;
+        assert!(timing_reliable(&p));
+        for value in [
+            serde_json::json!({"version":1,"reviewed":true}),
+            serde_json::json!({"version":99,"reviewed":true}),
+        ] {
+            p.extensions
+                .insert(crate::beat_timeline::FIELD.into(), value);
+            assert!(!timing_reliable(&p));
+            assert!(
+                crate::transition_plan::timing_snapshot(&p, false)
+                    .bpm
+                    .is_none()
+            );
+            assert!(safe_grid_at_rates(&p, &p, 0., 0., Timing::Beat, 1., 1.).is_none());
+            assert_eq!(p.bpm, Some(124.), "display BPM is retained");
         }
     }
     #[test]
