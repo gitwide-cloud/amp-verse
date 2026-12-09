@@ -49,6 +49,8 @@ mod mashup;
 mod media_lookup;
 mod mix_schedule;
 mod mode_reload;
+mod music_backup;
+mod music_upload;
 mod onnx_stem_stream;
 mod onnx_stem_worker;
 mod output_admission;
@@ -208,6 +210,8 @@ struct Player {
     organizer: library_organizer::Organizer,
     library_setup: library_setup::LibrarySetup,
     library_setup_note: String,
+    music_upload: music_upload::Uploader,
+    music_backup: music_backup::Backup,
     identity_trial: identity_trial::Panel,
     outputs: module_runtime::Module<audio_output::Panel>,
     lookup: module_runtime::Module<media_lookup::Lookup>,
@@ -339,6 +343,8 @@ impl Default for Player {
             organizer: Default::default(),
             library_setup: library_setup::load(),
             library_setup_note: String::new(),
+            music_upload: music_upload::Uploader::default(),
+            music_backup: music_backup::Backup::default(),
             identity_trial: Default::default(),
             outputs: Default::default(),
             lookup: Default::default(),
@@ -4097,6 +4103,22 @@ impl eframe::App for Player {
         );
         self.library_commit_publisher
             .target(self.server_library.online_authority());
+        self.music_upload.tick(
+            self.library_setup.copy_local_to_server,
+            self.server_library.online_authority(),
+            &self.root,
+            self.library.as_ref(),
+            self.library_generation,
+        );
+        self.music_backup.tick(
+            self.library_setup
+                .backup_folder
+                .as_deref()
+                .filter(|_| self.library_setup.backup_enabled),
+            &self.root,
+            self.library.as_ref(),
+            self.library_generation,
+        );
         self.poll_server_library();
         match self.playlist_sync.library_authority(&self.root) {
             Ok(Some(authority)) => self.server_library.resume_binding(authority),

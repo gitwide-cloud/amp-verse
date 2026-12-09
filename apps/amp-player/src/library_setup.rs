@@ -133,42 +133,6 @@ pub(crate) fn controls(ui: &mut eframe::egui::Ui, setup: &mut LibrarySetup) -> b
     *setup != before
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn defaults_keep_music_untouched_and_choices_survive_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library-setup.json");
-        let fresh = load_from(&path).unwrap();
-        assert!(!fresh.completed);
-        assert!(!fresh.organize);
-        assert!(!fresh.copy_local_to_server);
-        assert!(!fresh.backup_enabled);
-        assert!(!fresh.use_server_music_folder);
-        let chosen = LibrarySetup {
-            completed: true,
-            organize: true,
-            layout: Layout::GenreArtistAlbum,
-            copy_local_to_server: true,
-            backup_enabled: true,
-            backup_folder: Some(dir.path().join("backup")),
-            use_server_music_folder: true,
-        };
-        save_to(&path, &chosen).unwrap();
-        assert_eq!(load_from(&path).unwrap(), chosen);
-    }
-    #[test]
-    fn older_files_without_new_fields_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library-setup.json");
-        std::fs::write(&path, br#"{"completed":true}"#).unwrap();
-        let loaded = load_from(&path).unwrap();
-        assert!(loaded.completed);
-        assert!(!loaded.organize);
-    }
-}
-
 impl crate::Player {
     /// First-start window: asked once, then changeable in Library > Sources.
     pub(crate) fn library_setup_window(&mut self, ctx: &eframe::egui::Context) {
@@ -219,5 +183,47 @@ impl crate::Player {
         if !self.library_setup_note.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.library_setup_note);
         }
+        for status in [&self.music_upload.status, &self.music_backup.status] {
+            let text = status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !text.is_empty() {
+                ui.label(text);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_keep_music_untouched_and_choices_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library-setup.json");
+        let fresh = load_from(&path).unwrap();
+        assert!(!fresh.completed);
+        assert!(!fresh.organize);
+        assert!(!fresh.copy_local_to_server);
+        assert!(!fresh.backup_enabled);
+        assert!(!fresh.use_server_music_folder);
+        let chosen = LibrarySetup {
+            completed: true,
+            organize: true,
+            layout: Layout::GenreArtistAlbum,
+            copy_local_to_server: true,
+            backup_enabled: true,
+            backup_folder: Some(dir.path().join("backup")),
+            use_server_music_folder: true,
+        };
+        save_to(&path, &chosen).unwrap();
+        assert_eq!(load_from(&path).unwrap(), chosen);
+    }
+    #[test]
+    fn older_files_without_new_fields_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library-setup.json");
+        std::fs::write(&path, br#"{"completed":true}"#).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert!(loaded.completed);
+        assert!(!loaded.organize);
     }
 }
