@@ -283,7 +283,7 @@ impl Editor {
         let (saved, revision) = preparation::load_with_revision(&self.owner.join(&self.relative))?;
         if let Some(track) = library.tracks.iter_mut().find(|t| t.path == self.path) {
             // Keep runtime-only metadata in the in-memory catalog too.
-            track.preparation = grid_review::approve(&track.preparation, &saved)?;
+            track.preparation = grid_review::apply_saved(&track.preparation, &saved)?;
         }
         self.original = saved.clone();
         self.draft = saved;
@@ -568,9 +568,9 @@ impl Editor {
                     save = ui
                         .add_enabled(
                             grid_review::valid(&self.draft) && !self.suggestion_click,
-                            egui::Button::new(if self.comparison.is_some() {"Mark current gold grid reviewed"} else {"Grid looks right → mark reviewed"}),
+                            egui::Button::new(if amp_core::beat_timeline::present(&self.original) {"Use this constant grid → mark reviewed"} else if self.comparison.is_some() {"Mark current gold grid reviewed"} else {"Grid looks right → mark reviewed"}),
                         )
-                        .on_hover_text("Save only the current gold grid. Cyan model estimates remain an unreviewed comparison.")
+                        .on_hover_text(if amp_core::beat_timeline::present(&self.original) {"Save the gold constant grid and replace the active variable grid. Its complete record is retained in preparation history. Cyan estimates remain an unreviewed comparison."} else {"Save only the current gold grid. Cyan model estimates remain an unreviewed comparison."})
                         .on_disabled_hover_text("Switch off suggestion ticks and review the current gold grid before saving it")
                         .clicked();
                     discard = ui
@@ -634,6 +634,50 @@ mod tests {
         let mut editor = Editor::default();
         editor.select(dir.path(), &lib.tracks[0], vec!["one.wav".into()]);
         (dir, lib, editor)
+    }
+    #[test]
+    fn saving_adopts_committed_timeline_history_instead_of_stale_catalog_records() {
+        let (dir, mut library, mut editor) = fixture();
+        let mut disk = preparation::load(&dir.path().join("one.wav")).unwrap();
+        let active = serde_json::json!({"version":999,"reviewed":true,"from":"disk"});
+        disk.extensions
+            .insert(amp_core::beat_timeline::FIELD.into(), active.clone());
+        preparation::save(dir.path(), Path::new("one.wav"), &disk).unwrap();
+        library.tracks[0].preparation.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({"from":"old scan"}),
+        );
+        library.tracks[0].preparation.extensions.insert(
+            "superseded_beat_timelines".into(),
+            serde_json::json!({"malformed":"stale scan only"}),
+        );
+        library.tracks[0].preparation.extensions.insert(
+            "embedded_tags".into(),
+            serde_json::json!({"keep":"runtime"}),
+        );
+        editor.select(dir.path(), &library.tracks[0], vec!["one.wav".into()]);
+        grid_review::tempo(&mut editor.draft, 128.).unwrap();
+        editor.dirty = true;
+        editor.save(dir.path(), &mut library).unwrap();
+        let (saved, revision) =
+            preparation::load_with_revision(&dir.path().join("one.wav")).unwrap();
+        assert!(!amp_core::beat_timeline::present(
+            &library.tracks[0].preparation
+        ));
+        assert_eq!(
+            saved.extensions["superseded_beat_timelines"],
+            serde_json::json!([active])
+        );
+        assert_eq!(
+            library.tracks[0].preparation.extensions["superseded_beat_timelines"],
+            saved.extensions["superseded_beat_timelines"]
+        );
+        assert_eq!(
+            library.tracks[0].preparation.extensions["embedded_tags"]["keep"],
+            "runtime"
+        );
+        assert!(!editor.dirty);
+        assert_eq!(editor.saved_revision, revision);
     }
     #[test]
     fn review_persists_grid_without_cue_or_audio_changes() {
