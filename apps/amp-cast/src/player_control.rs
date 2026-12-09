@@ -896,12 +896,18 @@ mod tests {
             format!("/api/player/metadata?library_id={id}&path=a.wav"),
             "/api/library/playback".to_owned(),
         ] {
-            let reply = app
-                .clone()
-                .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(reply.status(), StatusCode::OK, "{url}");
+            for code in [None, Some("")] {
+                let mut request = Request::builder().uri(&url);
+                if let Some(code) = code {
+                    request = request.header("x-amp-password", code);
+                }
+                let reply = app
+                    .clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(reply.status(), StatusCode::OK, "{url} {code:?}");
+            }
         }
         let write = app
             .oneshot(

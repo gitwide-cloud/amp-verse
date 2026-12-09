@@ -235,8 +235,10 @@ impl Cast {
     fn can_read(&self, headers: &HeaderMap) -> bool {
         self.request_allowed(headers)
             && self.password.as_ref().is_none_or(|p| {
+                // Clients without a saved code send an empty header.
                 headers
                     .get("x-amp-password")
+                    .filter(|v| !v.is_empty())
                     .is_none_or(|v| v.to_str().ok() == Some(p.as_str()))
             })
     }
