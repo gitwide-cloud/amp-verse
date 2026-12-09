@@ -1,5 +1,37 @@
 # AMP Verse — improvement task list
 
+## Android source-event continuation — December 8, 2026
+
+PR148 merged `b0fd89c73b66322bffdff467753141ff73909ace` after full
+Windows/Linux48224168606, engines48224168726, Android48224168698 and
+card UI48224168608 passed. Shared policy now owns source-clock decisions;
+review/source authority and the unchanged all-scalar route remain in Core.
+PR146 full48221405868 and engines48221405871 subsequently completed PASS.
+
+PR149 `956801acb40f45f71fbfe374d0314b7e92d8d79d` is the next source-only
+Android backend, not live DJ scheduling: bounded canonical preparation,
+verified current audio identity, shared EventClock geometry and typed JNI.
+Local Core382 passed/2 ignored, policy19 passed, strict Core/policy Clippy
+and direct rustfmt passed. Candidate-locked checked-JNI Windows host probe:
+16 passed; emulator-runner8 passed. The host DLL uses a version-only bootstrap
+shim; it does not qualify the production Android loader or physical sound.
+Source reviews clear after fixing JSON depth and nested-authority findings.
+
+Exact-source runs now in progress: full48233513396, engines48233513393,
+Android48233513383, native CheckJNI48233513491 and card UI48233513422.
+Native workflow includes seven real bridge instrumentation tests. No pass is
+claimed until these complete. Evidence: `V:/AMPVerse/Build/android-event-clock-r1/`.
+The cargo-fmt launcher failed before execution with Windows OS193; direct
+rustfmt independently passed the changed modules. Earlier failures retained.
+
+Next: verify native CI and wire verified identity/owner generation into the
+actual Android scheduler. Manual-editor precedence outside Library grid review,
+waveform/status/bar counters, local-rate planning and annotated accuracy remain
+open. Model approval remains disabled. Next release remains RC45; RC44 stays
+immutable. Owner IDs remain inactive/unqueued; no household install, music,
+metadata, cue, playlist or analysis changed. Task0 still waits for Task32.
+
+
 ## Current delivery — RC44 published, December 8, 2026
 
 [RC44](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.44)
