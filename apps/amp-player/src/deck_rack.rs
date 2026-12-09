@@ -1903,8 +1903,14 @@ mod tests {
                     .unwrap_or(false),
                     "Six-deck workspace must render full cards"
                 );
+                // Deck B mirrors deck A, so its CUE sits to the right of PLAY.
+                let together = if deck.is_multiple_of(2) {
+                    cue.right() <= play.left() + 1.
+                } else {
+                    play.right() <= cue.left() + 1.
+                };
                 assert!(
-                    cue.right() <= play.left() + 1.,
+                    together,
                     "Cue and Play stay together in every full-card transport"
                 );
                 let (main, layer) = ctx
@@ -1932,7 +1938,9 @@ mod tests {
                     phones.height() >= 37.
                         && main.expand(1.).contains_rect(phones)
                         && (knobs.expand(1.).contains_rect(phones)
-                            || phones.left() >= play.right() - 1.),
+                            || phones.left() >= play.right() - 1.
+                            // Mirrored deck B: phones sit on the outer (left) edge.
+                            || (!deck.is_multiple_of(2) && phones.right() <= play.left() + 1.)),
                     "Six-card private monitoring stays full size in its lower knob row: phones={phones:?}, play={play:?}, card={main:?}, knobs={knobs:?}"
                 );
                 assert!(phones.right() <= size.x && phones.bottom() <= size.y);

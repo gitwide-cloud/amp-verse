@@ -122,7 +122,18 @@ pub fn display(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Null => String::new(),
-        serde_json::Value::Array(a) => a.iter().map(display).collect::<Vec<_>>().join("; "),
+        // Files often repeat a value across tag frames (e.g. ID3v2 and ID3v1),
+        // which used to show as "Artist; Artist". Keep each value once.
+        serde_json::Value::Array(a) => {
+            let mut seen: Vec<String> = Vec::new();
+            for value in a.iter().map(display) {
+                let value = value.trim();
+                if !value.is_empty() && !seen.iter().any(|s| s.eq_ignore_ascii_case(value)) {
+                    seen.push(value.to_string());
+                }
+            }
+            seen.join("; ")
+        }
         _ => v.to_string(),
     }
 }
@@ -224,5 +235,20 @@ mod tests {
         assert_eq!(cell(&t, "artist"), "Edited");
         assert_eq!(cell(&t, "album"), "Album");
         assert_eq!(cell(&t, "bpm"), "");
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::display;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_tag_values_show_once() {
+        assert_eq!(display(&json!(["Justin Timberlake", "Justin Timberlake"])), "Justin Timberlake");
+        assert_eq!(display(&json!(["Cry Me a River", "cry me a river "])), "Cry Me a River");
+        assert_eq!(display(&json!(["Lil Jon", "Ludacris", "Lil Jon"])), "Lil Jon; Ludacris");
+        assert_eq!(display(&json!(["", "Usher"])), "Usher");
+        assert_eq!(display(&json!("Usher")), "Usher");
     }
 }

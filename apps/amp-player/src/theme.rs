@@ -3,9 +3,9 @@ use std::{fs, io, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
+    #[default]
     Classic,
     ModernLight,
-    #[default]
     ModernDark,
     MaterialDark,
     MaterialLight,
@@ -94,15 +94,17 @@ impl Theme {
                 signal: C::from_rgb(54, 100, 51),
                 muted: C::from_rgb(79, 70, 57),
             },
+            // Winamp-inspired classic skin: metallic grey panels, light bevel
+            // edges and bright green LCD readouts.
             Self::Classic => Palette {
-                background: C::from_rgb(7, 8, 12),
-                surface: C::from_rgb(24, 28, 34),
-                elevated: C::from_rgb(44, 50, 58),
-                border: C::from_rgb(98, 108, 120),
-                text: C::from_rgb(235, 235, 242),
-                accent: C::from_rgb(255, 194, 26),
-                signal: C::from_rgb(130, 245, 61),
-                muted: C::from_rgb(164, 164, 182),
+                background: C::from_rgb(28, 28, 38),
+                surface: C::from_rgb(46, 46, 60),
+                elevated: C::from_rgb(74, 74, 94),
+                border: C::from_rgb(122, 122, 150),
+                text: C::from_rgb(232, 234, 237),
+                accent: C::from_rgb(245, 183, 0),
+                signal: C::from_rgb(60, 255, 60),
+                muted: C::from_rgb(200, 200, 220),
             },
             Self::ModernLight => Palette {
                 background: C::from_rgb(241, 243, 247),

@@ -746,7 +746,16 @@ impl Player {
         }
     }
     fn card_transport(&mut self, ui: &mut egui::Ui, d: usize, width: f32, phones: bool) {
-        let transport = ui.horizontal(|ui| {
+        // Mirrored for deck B: CUE/PLAY on each deck's outer edge, headphones
+        // next to the mixer.
+        let row = if d.is_multiple_of(2) {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Center)
+        };
+        // Same sizing as `horizontal`: one row tall, not the whole card.
+        let size = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+        let transport = ui.allocate_ui_with_layout(size, row, |ui| {
             if phones {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = 2.;
@@ -901,9 +910,12 @@ impl Player {
         let knobs = ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().slider_width = (height - if compact { 48. } else { 78. }).max(24.);
+            // Deck B mirrors deck A's fader order (stems on the outer edge).
+            let mirror = !d.is_multiple_of(2);
+            let col = |i: usize| if mirror { 5 - i } else { i };
             ui.columns(6, |columns| {
                 for (band, label) in [(0, "LOW"), (1, "MID"), (2, "HIGH")] {
-                    columns[band].vertical_centered(|ui| {
+                    columns[col(band)].vertical_centered(|ui| {
                         ui.spacing_mut().interact_size.y = 34.;
                         if stems {
                             let (stem, label) = [(0, "VOC"), (2, "BEAT"), (1, "INST")][band];
@@ -929,7 +941,7 @@ impl Player {
                         }
                     });
                 }
-                columns[3].vertical_centered(|ui| {
+                columns[col(3)].vertical_centered(|ui| {
                     ui.spacing_mut().interact_size.y = 34.;
                     if self.mixer_panel.filter_fader(ui, d, accent(d))
                         && let Some(audio) = &self.audio
@@ -940,7 +952,7 @@ impl Player {
                         self.mixer_panel.apply(audio);
                     }
                 });
-                columns[4].vertical_centered(|ui| {
+                columns[col(4)].vertical_centered(|ui| {
                     if dj_mixer::fader(
                         ui,
                         "VOLUME",
@@ -956,7 +968,7 @@ impl Player {
                         audio.set_gain(d, self.channel_gain[d]);
                     }
                 });
-                columns[5].vertical_centered(|ui| {
+                columns[col(5)].vertical_centered(|ui| {
                     if self.mixer_panel.phones_fader(ui, accent(d))
                         && let Some(audio) = &self.audio
                     {
@@ -1067,7 +1079,16 @@ impl Player {
     ) {
         let (info, wheel, width) = dimensions;
         let (compact_card, short_controls) = modes;
-        ui.horizontal_top(|ui| {
+        // Deck B (odd decks) mirrors deck A: platter and pitch sit next to the
+        // mixer on both sides, track details on the outer edge.
+        let row = if d.is_multiple_of(2) {
+            egui::Layout::left_to_right(egui::Align::Min)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Min)
+        };
+        // Same sizing as `horizontal_top`: only as tall as its contents.
+        let size = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, row, |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(info, 0.),
                 egui::Layout::top_down(egui::Align::Min),
@@ -1113,10 +1134,12 @@ impl Player {
                             );
                         });
                         let track = self.loaded_track(d);
-                        let artist = track
-                            .and_then(|t| t.preparation.extensions.get("artist"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Artist unavailable");
+                        // Read the artist the same way the Library columns do (manual
+                        // value, then embedded tags), so decks and Library agree.
+                        let artist_text = track
+                            .map(|t| crate::track_columns::cell(t, "artist"))
+                            .filter(|a| !a.trim().is_empty());
+                        let artist = artist_text.as_deref().unwrap_or("Unknown artist");
                         if width >= 400. {
                             crate::scrolling_text::show(
                                 ui,
