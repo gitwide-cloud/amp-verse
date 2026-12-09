@@ -1,7 +1,7 @@
 # Section model: original attention-window index proof
 
 Developer-only next step after the qualified frontend and restricted checkpoint
-inspection. Pending qualification; no model inference, exporter integration,
+inspection. Integer indexing is qualified below; no model inference, exporter integration,
 player dependency, library analysis or preparation writes.
 
 ClubCraft's pinned MIT exporter replaces NATTEN with ordinary gather operations
@@ -40,3 +40,12 @@ All references are MIT. This experiment fetches developer reference source only,
 with no checkpoints or trained models, and does not ship these dependencies in
 the application. Next gates remain real attention/complete-model activations,
 ONNX/runtime parity, resource bounds, short-song handling and real-song accuracy.
+
+
+Final source84700b6 passed Linux run48198920453:64cases/86,609exact indices,
+unchanged references, observed Python peakRSS304,644,096bytes. Three index tests
+and five Linux supervisor tests passed, including an early failed worker with a
+live child. Both final reviews clear. Artifact16235761108 SHA256
+`92c75d72b72a0685b50618715ca712c9ff6bd44abb71c1762e33d3beda16f74e`
+was independently downloaded and verified, including Git tool hash and supervisor
+outcome. This is not complete attention activation or original-model parity.

@@ -1,38 +1,62 @@
 # AMP Verse — improvement task list
 
-## Next delivery — RC43 candidate
+## Current delivery — RC43 published
 
-RC42 is published and immutable. RC43 uses Android build87 and includes the
-merged volume correction PR134 and original section-frontend parity PR132.
-Linux optional-model packaging PR135 is qualified in its explicit source-build
-run48190865027 and complete platform workflow48190125150. Source cut is main
-`da3d5c5750430e369782cb30c23e960fd2c0d204`. Combined candidate checks are pending;
-no RC43 publication is claimed.
+[RC43](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.43)
+is published and publicly verified: release474534617, source
+`6decf219e293c6cda538259d901a3c1badbb9399`, tested merge
+`413248feacee5cb0eb2e6bcb8dbf3b5aa92e250b`, identical tree
+`b16c2a4f5c3abc00769c48dff1a09b8e5f994dad`. Android87;41assets,
+14updater packages,7historical-signer APKs. All six final gates passed,
+including18/18 actual native emulator tests, Windows/Linux workspace tests,
+strict Clippy, release builds and sustained packaged CPU stems.132candidate
+PNGs inventoried; six actual layouts inspected. Public unauthenticated catalogs,
+asset hashes and APK/Windows availability pass. The actual production updater
+compiled from this source offers43 from42 on all four native roles and does
+not reoffer43. Receipts: `V:/AMPVerse/Build/rc43-delivery-r1/` and
+`rc43-updater-probe/RESULT.json`. Published staging/assets are immutable.
 
-The music path no longer applies an extra fixed3dB pad after Source normalization.
-Manual gain, master limiting, cue and sampler staging remain respected. Exact
-PR134 Windows/Linux build/test/strict lint/packaging48187962610 and Android
-48187962542 passed. The private four-track ten-handoff render remains strictly
-FAILED: all10blend windows and19/21total windows pass, but two solo windows are
--12.9LUFS against-14, exceeding the1LU tolerance by0.1LU. No tolerance changed;
-zero underruns and-3.1dBTP peak. This is not full AutoMix/stream/Android or listening
-acceptance. Wider genres and dynamic/quiet-intro masters remain to check.
+Ships the desktop music/master and Player-broadcast extra3dB-pad correction
+(PR134), the explicitly installed Linux x64 beat pack (PR135), and original
+section-frontend proof (PR132). Manual gain, limiting, cue/sampler staging stay
+respected. The optional Linux archive is84,062,405bytes, SHA256
+`d8acb2c25bf893f14d592fe93e5fc741815e2efd4e321672aff9a7921e83a20a`;
+9native/5worker/9host/4production-caller generated cases passed at0ms.
+Current Linux runtime source/dependency equivalence was checked before reuse;
+the Linux caller was not reexecuted on the version-only release cut. A fresh
+current-source Windows caller passed4generated cases at0ms. Neither proves
+annotated musical accuracy, calibrated confidence or physical listening.
 
-The Linux x86_64 optional archive has independently verified component hashes,
-complete source/notices,9native tests,5worker cases,9decoded-host cases and4fresh
-production-caller cases at0ms event difference. Ubuntu24.04 generated parity only,
-not real-song accuracy, calibrated meter/confidence or household-device acceptance.
-The optional archive is included in the candidate. Installation
-and analysis stay explicit. No section-label model inference is qualified.
+Strict private real-music render remains FAILED:10/10blend windows and19/21total
+pass, but two solos are-12.9LUFS against-14, exceeding the1LU tolerance by0.1LU.
+Zero underruns, maximum-3.1dBTP, inputs/preparation unchanged. Failed evidence and
+original thresholds retained. Task24 remains partial; wider genres, dynamic old
+masters, quiet intros, actual AutoMix/stream/Android and owner listening remain.
 
-Known limits remain: light-theme colored-value contrast, crowded waveform labels,
-variable-grid approval/runtime consumers, real-song annotated accuracy, physical
-LAN/device and24-hour endurance checks. Owner IDs remain unactivated/unqueued;
-Library Codex owns PartB; Task32partial/Task0deferred. No owner music/tag/cue/
-playlist writes, household installs or unsolicited analysis. Root alone publishes.
-Downloader0.1.4 unchanged. Prior published release evidence is below.
+PR136 merged `f703593ac4303a4902342fda2d717ec4ddc5392a`. Main already contained
+later developer-only PR137/138, so its integration tree is newer than the sealed
+release. First-parent diff is exactly eight qualified metadata/docs files; the
+release tag/binaries remain pinned to6decf21. These later tools do NOT ship in43:
+PR137 merged769c358 (eight official section checkpoints, restricted CPU loading,
+matching config/tensors); PR138 merged83ef214 (64original-native/gather index cases,
+86,609exact indices, supervised deadline/failure/descendant cleanup). Final source
+84700b6 dedicated runs48198920393/48198920453 passed; both reviews clear. The
+broader general platform runs were still pending when these developer-only changes
+merged; not counted as passed. No section-model inference/export is qualified.
 
+Known UI limits: light-theme colored-value contrast and crowded waveform labels.
+Task6 variable-grid approval/runtime consumers, meter/confidence calibration and
+hand-annotated accuracy remain open; next work should finish actual consumers,
+not claim helper/parity proofs as finished AutoMix behavior. Task7 model activation/
+export and resource/short-song qualification remain. Physical LAN/device and
+24-hour endurance checks remain open. For listening, check quiet/dynamic/long-intro
+songs against loud masters and flag bad transitions; no listening pass is claimed.
 
+Owner IDs remain unactivated/unqueued; preserve Library Codex status below.
+Library Codex owns PartB, Task32partial and Task0deferred. Root alone publishes;
+nextRC44, with small batches rather than holding finished code for all engines.
+Downloader0.1.4 unchanged. No owner music/tag/cue/playlist rewrites, household
+installs, migration activation, screen takeover or unsolicited analysis.
 
 ## Current delivery — RC42 published
 
