@@ -75,6 +75,7 @@ Feedback is welcome: [report a problem or suggest an improvement](https://github
 
 - [Desktop DJ controls](docs/DJ_MIXER.md)
 - [Library and music preparation](docs/LIBRARY.md)
+- [Library setup: organising, server copies and backups](docs/LIBRARY_SETUP.md)
 - [Smart Playlists](docs/PORTABLE_SMART_PLAYLISTS.md)
 - [Server setup](docs/SERVER_DEPLOYMENT.md)
 - [Android capabilities and build notes](docs/ANDROID.md)
