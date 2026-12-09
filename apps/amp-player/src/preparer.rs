@@ -554,16 +554,10 @@ impl Preparer {
     /// Both preparation editors use the same explicit-save grid precedence.
     /// A cue/tag-only save must leave the active event timeline untouched.
     fn publish_approved(&mut self) -> Result<(), String> {
-        let mut approved = self.draft.clone();
-        approved.manual_override = true;
-        approved.schema_version = Some(1);
-        if let Some(analysis) = &mut approved.analysis {
-            analysis.reviewed = true;
-        }
         let saved = preparation::save_approved_metadata_if_unchanged(
             &self.root,
             &self.path,
-            &approved,
+            &self.draft,
             self.editing_revision.as_deref(),
         )?;
         self.draft = saved;

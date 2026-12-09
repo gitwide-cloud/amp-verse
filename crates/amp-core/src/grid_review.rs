@@ -144,11 +144,16 @@ pub(crate) fn metadata_approval(
         || ["mix_bar_anchor", "mix_phrase_anchor"]
             .iter()
             .any(|key| original.extensions.get(*key) != draft.extensions.get(*key));
-    let approved = if grid_changed && crate::beat_timeline::present(draft) {
+    let mut approved = if grid_changed && crate::beat_timeline::present(draft) {
         approve(draft, draft)?
     } else {
         draft.clone()
     };
+    approved.manual_override = true;
+    approved.schema_version = Some(1);
+    if let Some(analysis) = &mut approved.analysis {
+        analysis.reviewed = true;
+    }
     Ok((approved, grid_changed))
 }
 /// Refresh a runtime catalog after successful publication, without archiving a

@@ -205,6 +205,35 @@ mod tests {
         assert_eq!(serde_json::to_vec(&edit).unwrap(), before);
     }
     #[test]
+    fn offline_non_grid_approval_marks_review_without_rewriting_the_queued_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let mut edit = variable_edit(root.path());
+        edit.proposed.bpm = edit.base.bpm;
+        edit.proposed.cue_in = 2.;
+        edit.proposed.analysis = Some(preparation::AnalysisInfo {
+            engine: "fixture".into(),
+            duration: 10.,
+            tempo_confidence: 0.8,
+            key_confidence: 0.8,
+            reviewed: false,
+        });
+        let queued = serde_json::to_vec(&edit).unwrap();
+        let preview = edit.preview(root.path()).unwrap();
+        assert!(preview.changes.iter().any(|key| key == "manual_override"));
+        assert!(preview.changes.iter().any(|key| key == "analysis"));
+        assert!(preview.conflict.is_none());
+        edit.publish_approved(root.path()).unwrap();
+        let saved = preparation::load(&root.path().join("song.wav")).unwrap();
+        assert!(saved.manual_override);
+        assert_eq!(saved.schema_version, Some(1));
+        assert!(saved.analysis.unwrap().reviewed);
+        assert_eq!(
+            saved.extensions[crate::beat_timeline::FIELD],
+            edit.base.extensions[crate::beat_timeline::FIELD]
+        );
+        assert_eq!(serde_json::to_vec(&edit).unwrap(), queued);
+    }
+    #[test]
     fn explicit_approval_merges_offline_cue_with_independent_shared_energy() {
         let share = tempfile::tempdir().unwrap();
         let audio = share.path().join("song.wav");
