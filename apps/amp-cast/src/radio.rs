@@ -876,26 +876,23 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         {
             next_entry = plan.entry;
         }
-        if let Some(grid) = amp_core::mix_schedule::safe_grid_at_rates(
+        match amp_core::mix_schedule::aligned_before(
             &current.preparation,
             incoming,
             next_entry,
-            0.,
+            current.preparation.cue_in + (consumed + before) as f64 / RATE as f64 * current.rate,
             amp_core::mix_schedule::Timing::Beat,
-            current.rate,
-            in_rate,
+            [current.rate, in_rate],
         ) {
-            let desired = current.preparation.cue_in
-                + (consumed + before) as f64 / RATE as f64 * current.rate;
-            let mut aligned = grid.next(desired);
-            if aligned > desired + 0.001 {
-                aligned -= grid.period;
+            Ok(Some(aligned)) => {
+                let frame = ((aligned - current.preparation.cue_in) / current.rate * RATE as f64)
+                    .max(0.) as u64;
+                if frame > consumed + RATE {
+                    before = frame - consumed;
+                }
             }
-            let frame = ((aligned - current.preparation.cue_in) / current.rate * RATE as f64)
-                .max(0.) as u64;
-            if frame > consumed + RATE {
-                before = frame - consumed;
-            }
+            Ok(None) => {}
+            Err(reason) => eprintln!("Quantized station handoff not scheduled: {reason}"),
         }
         // Run the bounded check alongside the last two seconds of outgoing PCM.
         let review_lead = if profile

@@ -58,6 +58,17 @@ nextRC44, with small batches rather than holding finished code for all engines.
 Downloader0.1.4 unchanged. No owner music/tag/cue/playlist rewrites, household
 installs, migration activation, screen takeover or unsolicited analysis.
 
+### Active Task6 continuation (not shipped in RC43)
+
+`feature/variable-runtime-timing` in the isolated allinone-checkpoints worktree
+adds the first server source-time boundary consumer. Eight focused Core tests
+and strict all-target Core/server Clippy pass locally; platform/review/render
+checks are pending. It reads explicit reviewed events, preserves legacy choices
+and reports invalid/unobserved/incompatible timing instead of using median BPM.
+No UI activation, source writes or continuous warping. Existing rate/entry
+selection remains, so coupled local planning and Desktop/Android consumers still
+need work before approval is exposed. See `docs/VARIABLE_RUNTIME_TIMING.md`.
+
 ## Current delivery — RC42 published
 
 [RC42](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.42)

@@ -1,5 +1,8 @@
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
+#[path = "variable_schedule.rs"]
+mod variable;
+pub use variable::aligned_before;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Timing {
     Immediate,
