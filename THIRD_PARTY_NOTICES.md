@@ -130,3 +130,12 @@ Its full notice is retained in
 https://github.com/beneaze/ClubCraft/blob/9672620d024ff7010e2a043b81b1c49341cdcb12/crates/analysis/src/allinone.rs
 and tools/model-export/export_allin1.py at that same revision. This proof ships
 no model, inference runtime, stem separator or madmom dependency in AMP's base.
+
+The isolated developer attention-index proof imports that same hash-verified
+ClubCraft MIT exporter and compiles original NATTEN v0.14.6 index helpers
+(copyright2023 Ali Hassani, MIT), source3b54c76185904f3cb59a49fff7bc044e4513d106.
+Complete source/header and MIT notices are fetched at fixed byte hashes into
+developer output. No NATTEN implementation, trained checkpoint or resulting
+probe is linked into or distributed with the base player by this experiment.
+References: https://github.com/SHI-Labs/NATTEN/tree/3b54c76185904f3cb59a49fff7bc044e4513d106
+and the pinned ClubCraft exporter cited above.
