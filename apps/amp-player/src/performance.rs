@@ -2788,6 +2788,14 @@ impl Player {
                     } else {
                         seconds
                     };
+                    let variable = self
+                        .loaded_track(outgoing)
+                        .zip(self.loaded_track(incoming))
+                        .is_some_and(|(out, next)| {
+                            [out, next]
+                                .iter()
+                                .any(|track| amp_core::beat_timeline::present(&track.preparation))
+                        });
                     let grid = self
                         .loaded_track(outgoing)
                         .zip(self.loaded_track(incoming))
@@ -2891,6 +2899,51 @@ impl Player {
                                 } else {
                                     a.crossfade(seconds)
                                 }
+                            }
+                        }
+                    } else if variable && chosen.is_none() {
+                        let launch = self
+                            .loaded_track(outgoing)
+                            .zip(self.loaded_track(incoming))
+                            .ok_or_else(|| "A loaded preparation snapshot is missing".to_string())
+                            .and_then(|(out, next)| {
+                                let position = a.source_position(outgoing);
+                                let tail =
+                                    remaining.ok_or("The outgoing exit horizon is unknown")?;
+                                let desired = position
+                                    + (f64::from(tail) - f64::from(seconds))
+                                        * self.deck_rate(outgoing);
+                                let at = amp_core::mix_schedule::aligned_before(
+                                    &out.preparation,
+                                    &next.preparation,
+                                    a.source_position(incoming),
+                                    desired,
+                                    self.run.transitions.timing,
+                                    [self.deck_rate(outgoing), self.deck_rate(incoming)],
+                                )?;
+                                if at.is_some_and(|at| at < position) {
+                                    return Err(
+                                        "The observed source boundary is already behind playback"
+                                            .into(),
+                                    );
+                                }
+                                Ok(at)
+                            });
+                        match launch {
+                            Ok(Some(at)) => {
+                                trick_decision
+                                    .reason
+                                    .push_str("; launch uses reviewed source events");
+                                a.source_crossfade_at(seconds, at)
+                            }
+                            Ok(None) => a.crossfade(seconds),
+                            Err(reason) => {
+                                self.status =
+                                    format!("Reviewed timing not scheduled: {reason}; clean blend");
+                                trick_decision
+                                    .reason
+                                    .push_str(&format!("; unquantized: {reason}"));
+                                a.crossfade(seconds)
                             }
                         }
                     } else if let Some(grid) = grid {

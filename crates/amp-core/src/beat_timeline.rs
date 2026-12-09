@@ -4,6 +4,12 @@ use serde_json::json;
 
 pub const FIELD: &str = "reviewed_beat_timeline";
 
+/// Presence includes invalid/future records: it is never permission to use a
+/// periodic grid. Consumers must separately validate with Timeline::read.
+pub fn present(preparation: &Preparation) -> bool {
+    preparation.extensions.contains_key(FIELD)
+}
+
 /// Even a future/invalid reviewed record must survive automatic reanalysis;
 /// consumers still have to validate it through `Timeline::read` before use.
 pub(crate) fn protected(preparation: &Preparation) -> bool {
