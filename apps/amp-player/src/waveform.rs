@@ -17,6 +17,8 @@ mod timing;
 pub struct Lane {
     /// Read-only proposal overlay. Never changes the active preparation or audio.
     pub comparison_grid: Option<Arc<amp_core::beat_worker_protocol::Preview>>,
+    /// Explicit editor-only view. Does not replace the saved event timeline.
+    pub constant_grid_preview: bool,
     pub height: Option<f32>,
     pub loop_region: Option<(f64, f64)>,
     pub frequency_colors: bool,
@@ -247,7 +249,11 @@ impl Lane {
         resolve: impl FnOnce(&Path, &Path) -> Result<PathBuf, String> + Send + 'static,
     ) {
         // Identity is cheap: resolving/canonicalizing a NAS path belongs to the worker.
-        self.timing.update(track.map(|track| &track.preparation));
+        self.timing.update(if self.constant_grid_preview {
+            None
+        } else {
+            track.map(|track| &track.preparation)
+        });
         let path = track.map(|t| (root.to_path_buf(), t.path.clone()));
         if path != self.path
             || self
@@ -686,6 +692,16 @@ impl Lane {
                     }
                 }
             }
+            if self.constant_grid_preview && amp_core::beat_timeline::present(&t.preparation) {
+                painter.text(
+                    graph.right_top(),
+                    egui::Align2::RIGHT_TOP,
+                    "constant grid preview",
+                    egui::FontId::proportional(10.),
+                    Color32::GOLD,
+                );
+                response.clone().on_hover_text("Preview only. Saved timing is unchanged until you explicitly save a constant-grid correction. Cue-only saves keep the saved event record.");
+            }
             if self.timing.present() {
                 for (times, strong) in [
                     (self.timing.beats(start, start + span), false),
@@ -996,6 +1012,43 @@ mod active_timing_render_tests {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Text(text) if text.galley.job.text=="grid unavailable")));
         output.textures_delta.clear();
+    }
+    #[test]
+    fn explicit_constant_editor_preview_keeps_saved_events_and_restores_the_active_view() {
+        for invalid in [false, true] {
+            let (mut output, _, mut track, mut lane) = render(500., invalid);
+            output.textures_delta.clear();
+            track.preparation.bpm = Some(90.);
+            let saved = serde_json::to_value(&track.preparation).unwrap();
+            lane.constant_grid_preview = true;
+            let (mut output, rect) = redraw(&mut lane, &track, 2., 4., 500.);
+            let scalar = time_x(60. / 90., 2., 4., rect);
+            assert!(amp_core::grid_review::click(60. / 90. + 0.0003, 90., 0.).abs() > 0.01);
+            assert_eq!(amp_core::grid_review::click(1.03, 90., 0.), 0.);
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == Color32::WHITE.gamma_multiply(0.35)
+                        && (points[0].x - scalar).abs() < 0.01)));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == "constant grid preview")));
+            assert!(!lane.timing.present());
+            output.textures_delta.clear();
+            lane.constant_grid_preview = false;
+            let (mut output, rect) = redraw(&mut lane, &track, 2., 4., 500.);
+            if invalid {
+                assert!(lane.timing.error.is_some());
+                assert!(lane.timing.beats(0., 4.).is_empty());
+            } else {
+                let actual = time_x(1.03, 2., 4., rect);
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == Color32::WHITE.gamma_multiply(0.35)
+                            && (points[0].x - actual).abs() < 0.01)));
+            }
+            assert_eq!(serde_json::to_value(&track.preparation).unwrap(), saved);
+            assert!(lane.rx.is_none());
+            output.textures_delta.clear();
+        }
     }
     #[test]
     fn missing_bars_unknown_windows_and_repaired_metadata_never_invent_grid_lines() {
