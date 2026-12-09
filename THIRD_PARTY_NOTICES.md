@@ -2,6 +2,12 @@
 
 AMP Verse original code is MIT licensed. It is not affiliated with Winamp.
 
+Android source-event timing uses jni 0.22.4 (MIT OR Apache-2.0; Prevoty, Inc.
+and jni-rs contributors), with JVM invocation/default features disabled. Upstream:
+https://github.com/jni-rs/jni-rs/tree/v0.22.4. Its license texts are retained in
+licenses/jni and android/app/src/main/assets/licenses/jni. Timing decisions and
+the application adapter are AMP Verse code; no model or codec is added by JNI.
+
 Desktop MIDI input uses midir 0.11.1 (MIT, Patrick Reisert and RtMidi contributors), and mapping XML parsing uses roxmltree 0.21.2 (MIT OR Apache-2.0). Their license texts are in licenses/midir and licenses/roxmltree. Mixxx's mapping collection and JavaScript runtime are not bundled; the independently written importer implements a limited subset of its documented XML input format.
 
 Desktop Google Cast control uses rust_cast 0.21.0 (MIT) and mdns-sd 0.21.7 (Apache-2.0 OR MIT), with Rustls and their Cargo.lock dependencies. Android Google Cast uses Google Play services Cast Framework 22.3.0 under Google's SDK terms, and AndroidX AppCompat/MediaRouter under Apache-2.0. No Google SDK code is copied into the Rust implementation. See the upstream packages and Google Cast documentation for their respective license terms.

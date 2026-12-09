@@ -1,5 +1,8 @@
 //! Shared source-clock launch decisions. Hosts own identity, review and audio I/O.
 use serde::{Deserialize, Serialize};
+#[path = "event_clock.rs"]
+mod events;
+pub use events::EventClock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Timing {

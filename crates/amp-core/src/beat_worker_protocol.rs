@@ -121,6 +121,18 @@ pub struct Preview {
     downbeats: Vec<f64>,
 }
 impl Preview {
+    /// Transfer geometry for an already authorized host consumer. This method
+    /// itself does not establish review or source identity.
+    pub(crate) fn into_event_clock(
+        self,
+    ) -> Result<amp_dj_policy::source_timing::EventClock, String> {
+        amp_dj_policy::source_timing::EventClock::new(
+            self.duration,
+            self.beats,
+            self.downbeats,
+            None,
+        )
+    }
     pub fn from_proposal(value: &serde_json::Value) -> Result<Self, String> {
         let duration = value["duration"]
             .as_f64()
