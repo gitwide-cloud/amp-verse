@@ -1,5 +1,39 @@
 # AMP Verse release handoff — owner queue replacement, 2026-12-06
 
+## Android backend merged; metadata approval follow-up — December 8, 2026
+
+PR149 merged107935ae306eb8dabd0c63d148374767a6d3f752. Source
+6a8fb41f432938ee615b24a38ef48f9d0daeddd3 passed actual Android native
+run48234179105:25 tests, including all seven new JNI cases, with CheckJNI
+requested and property verified. Artifact16251898510 was downloaded and its
+SHA256 c55cc3d8be563a0aed012fcbd0154bfe89b7c04df0efe37e20bcdc5c75c9c810
+verified. This is disposable-emulator + isolated-server loopback, not physical
+phone speakers or LAN latency. Android48234179175 and export48234179132 PASS.
+Windows/Linux workspace tests and strict workspace lint passed in48234179148;
+Linux release build passed. Broader packaging/card UI jobs were running at merge.
+Initial export48233513381 failed a missing standalone lock edge; both model-proof
+locks were corrected, preserving prior pins, and the changed-source export passed.
+
+PR151 completes manual grid precedence in both preparation editors and offline
+approval. It shares one explicit Core approval seam; ordinary/automatic writes
+stay unchanged. Eight new file-backed tests cover archival, cue-only preservation,
+failed-save reversion, damaged history, offline conflicts and review flags.
+Final source3cfe597cb9af1ca970412979ca3127f07941bbaa includes merged PR149.
+Local Core385 PASS/2 ignored at prior d8e209a; local app launch failed before
+compiler execution with Windows OS193. Initial Linux run48235156938 had680 app
+passes and1new fixture failure: its simulated concurrent writer lacked the
+required revision snapshot. The fixture now uses a guarded writer; production
+code unchanged by that correction. Both final reviews clear; final combined
+source CI remains pending. No app test pass is claimed from the local failure.
+
+Next RC remains45, not cut/published. RC44 stays immutable. Actual Android
+source-boundary scheduling/current verified source integration, remaining display
+consumers, local-rate planning and annotated musical accuracy are still open.
+Model-grid approval stays disabled. Strict real-music loudness remains19/21,
+not passed. Owner IDs are inactive/unqueued and Task0 waits for Task32.
+No household installation, screen, music, tags, cues, playlists or analysis changed.
+
+
 ## Android source-event continuation — December 8, 2026
 
 PR148 merged `b0fd89c73b66322bffdff467753141ff73909ace` after full
