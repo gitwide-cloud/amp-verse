@@ -38,11 +38,34 @@ fn keys_compatible(a: &str, b: &str) -> Option<bool> {
     let distance = (na - nb).rem_euclid(12).min((nb - na).rem_euclid(12));
     Some((la == lb && distance <= 1) || (la != lb && distance == 0))
 }
-pub(super) fn track_energy(track: &amp_core::Track) -> Option<u8> {
-    let p = amp_core::energy_profile::read(&track.preparation)?;
-    let max = p.curve.iter().copied().fold(0f64, f64::max).max(1e-9);
-    let mean = p.curve.iter().sum::<f64>() / p.curve.len().max(1) as f64;
-    Some(((mean / max) * 10.).round().clamp(1., 10.) as u8)
+/// The engine's whole-song energy (manual, perceptual or profile), 1–10.
+/// Same value Auto Mix and smart playlists use.
+pub(super) fn song_energy(track: &amp_core::Track) -> Option<f64> {
+    amp_core::show::energy(&track.preparation)
+}
+/// Section name/start/end around `position`, read from the stored section
+/// list only — never parsing the full energy curve every frame.
+fn section_at(
+    p: &amp_core::Preparation,
+    position: f64,
+) -> Option<((String, f64, f64), Option<String>)> {
+    let sections = p
+        .extensions
+        .get("energy_profile")?
+        .get("sections")?
+        .as_array()?;
+    let read = |s: &serde_json::Value| {
+        Some((
+            s.get("name")?.as_str()?.to_owned(),
+            s.get("start")?.as_f64()?,
+            s.get("end")?.as_f64()?,
+        ))
+    };
+    let index = sections
+        .iter()
+        .position(|s| read(s).is_some_and(|(_, a, b)| a <= position && position < b))?;
+    let next = sections.get(index + 1).and_then(read).map(|(n, _, _)| n);
+    Some((read(&sections[index])?, next))
 }
 impl Player {
     fn deck_readout(
@@ -107,10 +130,28 @@ impl Player {
                 Some(false) => ("Key clash", egui::Color32::from_rgb(242, 162, 162)),
                 None => ("", LCD_LABEL),
             };
-        let energy = track
+        // Engine values: the current section's energy (what the room hears
+        // now) with the whole-song score and the next section underneath.
+        let position = self
+            .audio
             .as_ref()
-            .and_then(track_energy)
-            .map_or("-".into(), |e| format!("{e}/10"));
+            .filter(|_| track.is_some())
+            .map_or(0., |a| a.source_position(d));
+        let section = track
+            .as_ref()
+            .and_then(|t| crate::manual_mix_info::section_energy(&t.preparation, position));
+        let song = track.as_ref().and_then(song_energy);
+        let energy = section
+            .map(|(now, _)| now)
+            .or(song)
+            .map_or("-".into(), |e| format!("{e:.1}"));
+        // Short enough for the readout; the mixer shows both songs' scores.
+        let energy_sub = match (section, song) {
+            (Some((_, Some(next))), _) => format!("Next {next:.1}"),
+            (Some(_), Some(song)) => format!("Song {song:.1}"),
+            (None, Some(_)) => "Whole song".into(),
+            _ => String::new(),
+        };
         let width = ui.available_width();
         let gap = 6.;
         let unit = (width - 3. * gap) / 4.1;
@@ -119,7 +160,13 @@ impl Player {
             Self::deck_readout(ui, unit * 1.3, "Remaining", &remaining, None);
             Self::deck_readout(ui, unit, "BPM · pitch", &bpm, Some((&pitch, LCD_LABEL)));
             Self::deck_readout(ui, unit, "Key", &key, Some((key_text, key_color)));
-            Self::deck_readout(ui, unit * 0.8, "Energy", &energy, None);
+            Self::deck_readout(
+                ui,
+                unit * 0.8,
+                "Energy",
+                &energy,
+                Some((&energy_sub, LCD_LABEL)),
+            );
         });
     }
     fn deck_card_section_bar(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool) {
@@ -130,21 +177,10 @@ impl Player {
             .filter(|_| track.is_some())
             .map_or(0., |a| a.source_position(d));
         let bpm = track.as_ref().and_then(|t| t.preparation.bpm);
-        let profile = track
+        let (current, next) = track
             .as_ref()
-            .and_then(|t| amp_core::energy_profile::read(&t.preparation));
-        let (current, next) = profile.as_ref().map_or((None, None), |p| {
-            let index = p
-                .sections
-                .iter()
-                .position(|s| s.start <= position && position < s.end);
-            (
-                index.map(|i| p.sections[i].clone()),
-                index
-                    .and_then(|i| p.sections.get(i + 1))
-                    .map(|s| s.name.clone()),
-            )
-        });
+            .and_then(|t| section_at(&t.preparation, position))
+            .map_or((None, None), |(c, n)| (Some(c), n));
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
             egui::vec2(width, 28.),
@@ -162,20 +198,18 @@ impl Player {
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 8.;
                                 match &current {
-                                    Some(section) => {
-                                        let color = skin::section_color(&section.name);
+                                    Some((name, start, end)) => {
+                                        let color = skin::section_color(name);
                                         ui.label(
-                                            egui::RichText::new(format!(" {} ", section.name))
+                                            egui::RichText::new(format!(" {} ", name))
                                                 .size(11.)
                                                 .strong()
                                                 .color(egui::Color32::from_rgb(11, 13, 16))
                                                 .background_color(color),
                                         );
-                                        let left = section.end - position;
-                                        let bars = bpm.map(|b| {
-                                            ((section.end - section.start) * b / 240.).round()
-                                                as u32
-                                        });
+                                        let left = end - position;
+                                        let bars =
+                                            bpm.map(|b| ((end - start) * b / 240.).round() as u32);
                                         let left_bars =
                                             bpm.map(|b| (left * b / 240.).ceil() as u32);
                                         ui.label(

@@ -1,6 +1,7 @@
 //! Centre mixer from the approved DJ mockup:
 //! `[GAIN · HIGH MID LOW · VOL | meter] || [meter | VOL · LOW MID HIGH · GAIN]`,
 //! crossfader, then Tempo · Phones · Energy. Deck B mirrors deck A.
+use super::deck_card;
 use super::*;
 
 /// Wide windows get the full centre mixer; the deck cards then only carry
@@ -276,23 +277,16 @@ impl Player {
                 .and_then(|t| t.preparation.bpm)
                 .map(|b| b * self.deck_rate(d))
         };
-        let energy = |d: usize| {
-            self.loaded_track(d)
-                .and_then(|t| amp_core::energy_profile::read(&t.preparation))
-                .map(|p| {
-                    let max = p.curve.iter().copied().fold(0f64, f64::max).max(1e-9);
-                    let mean = p.curve.iter().sum::<f64>() / p.curve.len().max(1) as f64;
-                    ((mean / max) * 10.).round().clamp(1., 10.) as u8
-                })
-        };
+        // The engine's whole-song energy (same score Auto Mix uses).
+        let energy = |d: usize| self.loaded_track(d).and_then(deck_card::song_energy);
         let tempo = match (bpm(pair[0]), bpm(pair[1])) {
             (Some(a), Some(b)) => format!("{:+.1} BPM", b - a),
             _ => "-- BPM".into(),
         };
         let energy = match (energy(pair[0]), energy(pair[1])) {
-            (Some(a), Some(b)) => format!("{a} → {b}"),
-            (Some(a), None) => format!("{a} → -"),
-            (None, Some(b)) => format!("- → {b}"),
+            (Some(a), Some(b)) => format!("{a:.1} → {b:.1}"),
+            (Some(a), None) => format!("{a:.1} → -"),
+            (None, Some(b)) => format!("- → {b:.1}"),
             _ => "- → -".into(),
         };
         ui.columns(3, |columns| {
