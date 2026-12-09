@@ -1,5 +1,6 @@
 //! Graphite DJ cards use the existing transport, scratch, cue and mixer actions.
 use super::*;
+use super::{center_mixer, deck_card};
 fn panel(ui: &egui::Ui, color: Option<egui::Color32>) -> egui::Frame {
     egui::Frame::new()
         .fill(ui.visuals().panel_fill)
@@ -243,7 +244,7 @@ impl Player {
         }
         self.deck_advisory_button(ui, deck);
     }
-    fn card_clear_button(&mut self, ui: &mut egui::Ui, deck: usize) {
+    pub(super) fn card_clear_button(&mut self, ui: &mut egui::Ui, deck: usize) {
         let loaded = self.loaded[deck].is_some()
             || self.loaded_snapshot[deck].is_some()
             || self.pending_load[deck].is_some();
@@ -346,7 +347,16 @@ impl Player {
         let available = (ui.available_width() - 40.).max(1.);
         let total = available;
         let gap = 8.;
-        let center = if total < 1250. { 94. } else { 108. };
+        let full_mixer = total >= center_mixer::CENTER_MIXER_MIN_WIDTH;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(center_mixer::center_mixer_key(), full_mixer));
+        let center = if full_mixer {
+            (total * 0.16).clamp(250., 300.)
+        } else if total < 1250. {
+            94.
+        } else {
+            108.
+        };
         let budget = (total - center - 2. * 300. - gap * 6. - 20.).max(296.);
         let maximum_bank = (budget - 148.).max(148.);
         let mut banks = if self.rack.six {
@@ -391,12 +401,25 @@ impl Player {
             }
             let a = self.rack.live[0];
             let b = self.rack.live[1];
+            let full_cards = full_mixer && height >= deck_card::FULL_DECK_MIN_HEIGHT;
             ui.push_id(("live-jog", a), |ui| {
-                self.card_main_deck(ui, a, main, height)
+                if full_cards {
+                    self.card_main_deck_full(ui, a, main, height)
+                } else {
+                    self.card_main_deck(ui, a, main, height)
+                }
             });
-            self.card_crossfader(ui, center, height);
+            if full_mixer {
+                self.card_center_mixer(ui, center, height);
+            } else {
+                self.card_crossfader(ui, center, height);
+            }
             ui.push_id(("live-jog", b), |ui| {
-                self.card_main_deck(ui, b, main, height)
+                if full_cards {
+                    self.card_main_deck_full(ui, b, main, height)
+                } else {
+                    self.card_main_deck(ui, b, main, height)
+                }
             });
             if self.rack.six {
                 let right_maximum = (budget - banks[0]).max(148.);
@@ -423,6 +446,8 @@ impl Player {
     // A/B remain side by side. Narrow windows move the mixer below them and
     // reflow the auxiliary controls under their own side, without changing IDs.
     fn card_narrow_rack(&mut self, ui: &mut egui::Ui, height: f32) {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(center_mixer::center_mixer_key(), false));
         let gap = 8.;
         let width = (ui.available_width() - 24.).max(1.);
         let main = (width - gap) / 2.;
@@ -659,7 +684,8 @@ impl Player {
                         (position / 60.) as u64,
                         position as u64 % 60
                     ));
-                    let control_width = ((width - 20.) / 3.).max(30.);
+                    // Room for the headphone cue button, shared with the main deck.
+                    let control_width = ((width - 20. - 36.) / 3.).max(30.);
                     ui.horizontal(|ui| {
                         let play = transport_button(
                             ui,
@@ -681,6 +707,27 @@ impl Player {
                         let loop_button =
                             ui.add_sized([control_width, 32.], egui::Button::new("Loop"));
                         self.held_loop_button(ui, deck, loop_button.clone());
+                        // The main deck owns the test bounds for its phones button.
+                        #[cfg(test)]
+                        let main_phones = ui.ctx().data(|data| {
+                            data.get_temp::<egui::Rect>(egui::Id::unique((
+                                "deck-phones-bounds",
+                                deck,
+                            )))
+                        });
+                        self.deck_headphones_button(ui, deck);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| {
+                            let key = egui::Id::unique(("deck-phones-bounds", deck));
+                            match main_phones {
+                                Some(rect) => {
+                                    data.insert_temp(key, rect);
+                                }
+                                None => {
+                                    data.remove::<egui::Rect>(key);
+                                }
+                            }
+                        });
                         #[cfg(test)]
                         ui.ctx().data_mut(|data| {
                             for (name, rect) in [
@@ -745,7 +792,7 @@ impl Player {
             }
         }
     }
-    fn card_transport(&mut self, ui: &mut egui::Ui, d: usize, width: f32, phones: bool) {
+    pub(super) fn card_transport(&mut self, ui: &mut egui::Ui, d: usize, width: f32, phones: bool) {
         // Mirrored for deck B: CUE/PLAY on each deck's outer edge, headphones
         // next to the mixer.
         let row = if d.is_multiple_of(2) {
@@ -754,7 +801,10 @@ impl Player {
             egui::Layout::right_to_left(egui::Align::Center)
         };
         // Same sizing as `horizontal`: one row tall, not the whole card.
-        let size = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+        let size = egui::vec2(
+            ui.available_size_before_wrap().x,
+            ui.spacing().interact_size.y,
+        );
         let transport = ui.allocate_ui_with_layout(size, row, |ui| {
             if phones {
                 ui.spacing_mut().item_spacing.x = 3.;
@@ -837,7 +887,7 @@ impl Player {
             self.card_tempo_value(ui, d);
         });
     }
-    fn card_restore_samples(&mut self, d: usize) {
+    pub(super) fn card_restore_samples(&mut self, d: usize) {
         if d.is_multiple_of(2) {
             if !self.sampler.started {
                 self.sampler.started = true;
@@ -858,6 +908,11 @@ impl Player {
             .ctx()
             .data(|data| data.get_temp::<bool>(mode_key))
             .unwrap_or(true);
+        if !compact && center_mixer::center_mixer_active(ui.ctx()) {
+            // EQ and volume live in the centre mixer: the deck keeps stems + filter.
+            self.card_stem_filter_strip(ui, d, height);
+            return;
+        }
         if !compact {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut stems, false, "EQ")
@@ -1002,6 +1057,99 @@ impl Player {
         let _ = knobs;
         ui.separator();
     }
+    pub(super) fn card_stem_filter_strip(&mut self, ui: &mut egui::Ui, d: usize, height: f32) {
+        let row = if d.is_multiple_of(2) {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Center)
+        };
+        let size = egui::vec2(
+            ui.available_size_before_wrap().x,
+            ui.spacing().interact_size.y,
+        );
+        ui.allocate_ui_with_layout(size, row, |ui| {
+            ui.small("STEMS");
+            if ui
+                .small_button("Stem settings")
+                .on_hover_text(
+                    "Open separation quality and stem preparation settings for this deck",
+                )
+                .clicked()
+            {
+                self.card_open_tools(ui.ctx(), d, 1);
+            }
+            if let Some(audio) = &self.audio {
+                let knobs = std::array::from_fn(|i| {
+                    f32::from_bits(audio.controls.stem_knobs[d][i].load(Relaxed))
+                });
+                ui.small(if !amp_core::stem_mix::changed(knobs) {
+                    "Idle"
+                } else if audio.controls.stems_loaded[d].load(Relaxed) {
+                    "Active"
+                } else {
+                    "Preparing…"
+                });
+            }
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            for label in ["VOC", "BEAT", "INST", "FILTER"] {
+                data.remove::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                    "visible-mixer-fader",
+                    label,
+                )));
+            }
+        });
+        let knobs = ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.;
+            ui.spacing_mut().slider_width = (height - 78.).max(24.);
+            let mirror = !d.is_multiple_of(2);
+            let col = |i: usize| if mirror { 3 - i } else { i };
+            ui.columns(4, |columns| {
+                for (slot, (stem, label)) in [(0, "VOC"), (2, "BEAT"), (1, "INST")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    columns[col(slot)].vertical_centered(|ui| {
+                        ui.spacing_mut().interact_size.y = 34.;
+                        self.card_stem_dial(ui, d, stem, label);
+                    });
+                }
+                columns[col(3)].vertical_centered(|ui| {
+                    ui.spacing_mut().interact_size.y = 34.;
+                    if self.mixer_panel.filter_fader(ui, d, accent(d))
+                        && let Some(audio) = &self.audio
+                    {
+                        if self.pair().contains(&d) {
+                            self.run.cancel_effects(audio);
+                        }
+                        self.mixer_panel.apply(audio);
+                    }
+                });
+            });
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            for label in ["VOC", "BEAT", "INST", "FILTER"] {
+                if let Some((rect, clip)) = data.get_temp::<(egui::Rect, egui::Rect)>(
+                    egui::Id::unique(("visible-mixer-fader", label)),
+                ) {
+                    data.insert_temp(
+                        egui::Id::unique(("startup-deck-fader", d, label)),
+                        (rect, clip, ui.layer_id()),
+                    );
+                }
+            }
+            data.insert_temp(egui::Id::unique(("rack-knobs", d)), knobs.response.rect);
+            data.insert_temp(
+                egui::Id::unique(("rack-knobs", d)).with("screen"),
+                (knobs.response.rect, ui.layer_id()),
+            );
+        });
+        #[cfg(not(test))]
+        let _ = knobs;
+        ui.separator();
+    }
     fn card_pad_bank(&mut self, ui: &mut egui::Ui, d: usize, compact: bool) {
         let bank = ui.scope(|ui| {
             let key = egui::Id::unique(("card-pad-bank-sampler", d));
@@ -1087,7 +1235,10 @@ impl Player {
             egui::Layout::right_to_left(egui::Align::Min)
         };
         // Same sizing as `horizontal_top`: only as tall as its contents.
-        let size = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+        let size = egui::vec2(
+            ui.available_size_before_wrap().x,
+            ui.spacing().interact_size.y,
+        );
         ui.allocate_ui_with_layout(size, row, |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(info, 0.),
@@ -1207,7 +1358,10 @@ impl Player {
                             self.mix_to_waveform_section(ui.ctx(), d, seek as f64);
                         }
                         if !compact_card {
-                            self.card_transport(ui, d, info, false);
+                            // Beside the centre mixer the deck's phones button
+                            // moves from the fader header into the transport.
+                            let phones = center_mixer::center_mixer_active(ui.ctx());
+                            self.card_transport(ui, d, info, phones);
                         }
                     });
                 },
@@ -1792,20 +1946,45 @@ mod tests {
                 );
                 output.textures_delta.clear();
             }
+            let center = center_mixer::center_mixer_active(&ctx);
             for deck in [0usize, 1] {
-                let labels = if pages[deck] == 1 {
+                // Beside the centre mixer, decks carry stems + filter and the
+                // mixer carries EQ and volume.
+                let deck_volume =
+                    ctx.data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(egui::Id::unique(
+                            ("startup-deck-fader", deck, "VOLUME"),
+                        ))
+                    });
+                let labels: Vec<(&str, &str)> = if center && deck_volume.is_none() {
+                    ["VOC", "BEAT", "INST", "FILTER"]
+                        .map(|l| ("startup-deck-fader", l))
+                        .into_iter()
+                        .chain(["LOW", "MID", "HIGH", "VOL"].map(|l| ("startup-mixer-fader", l)))
+                        .collect()
+                } else if pages[deck] == 1 {
                     ["VOC", "BEAT", "INST", "FILTER", "VOLUME", "PHONES"]
+                        .map(|l| ("startup-deck-fader", l))
+                        .to_vec()
                 } else {
                     ["LOW", "MID", "HIGH", "FILTER", "VOLUME", "PHONES"]
+                        .map(|l| ("startup-deck-fader", l))
+                        .to_vec()
                 };
-                for label in labels {
+                for (kind, label) in labels {
                     let (rect, clip, layer) = ctx
                         .data(|data| {
-                            data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(
-                                egui::Id::unique(("startup-deck-fader", deck, label)),
-                            )
+                            if kind == "startup-mixer-fader" {
+                                data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(
+                                    egui::Id::unique((kind, deck, label.to_owned())),
+                                )
+                            } else {
+                                data.get_temp::<(egui::Rect, egui::Rect, egui::LayerId)>(
+                                    egui::Id::unique((kind, deck, label)),
+                                )
+                            }
                         })
-                        .expect("Every live deck must render fresh mixer bounds");
+                        .unwrap_or_else(|| panic!("Every live deck must render fresh mixer bounds: {kind} {deck} {label}"));
                     let transform = ctx.layer_transform_to_global(layer).unwrap_or_default();
                     let rect = transform * rect;
                     let clip = transform * clip;

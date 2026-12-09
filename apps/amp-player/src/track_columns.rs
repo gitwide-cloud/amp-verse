@@ -245,9 +245,18 @@ mod display_tests {
 
     #[test]
     fn repeated_tag_values_show_once() {
-        assert_eq!(display(&json!(["Justin Timberlake", "Justin Timberlake"])), "Justin Timberlake");
-        assert_eq!(display(&json!(["Cry Me a River", "cry me a river "])), "Cry Me a River");
-        assert_eq!(display(&json!(["Lil Jon", "Ludacris", "Lil Jon"])), "Lil Jon; Ludacris");
+        assert_eq!(
+            display(&json!(["Justin Timberlake", "Justin Timberlake"])),
+            "Justin Timberlake"
+        );
+        assert_eq!(
+            display(&json!(["Cry Me a River", "cry me a river "])),
+            "Cry Me a River"
+        );
+        assert_eq!(
+            display(&json!(["Lil Jon", "Ludacris", "Lil Jon"])),
+            "Lil Jon; Ludacris"
+        );
         assert_eq!(display(&json!(["", "Usher"])), "Usher");
         assert_eq!(display(&json!("Usher")), "Usher");
     }
