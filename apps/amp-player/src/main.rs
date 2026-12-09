@@ -40,6 +40,7 @@ mod lab_audio;
 mod lab_editor;
 mod library_cache;
 mod library_organizer;
+mod library_setup;
 mod library_search;
 mod live_mix;
 mod manual_load;
@@ -204,6 +205,8 @@ struct Player {
     library_generation: u64,
     source_roots: Vec<amp_core::music_sources::Source>,
     organizer: library_organizer::Organizer,
+    library_setup: library_setup::LibrarySetup,
+    library_setup_note: String,
     identity_trial: identity_trial::Panel,
     outputs: module_runtime::Module<audio_output::Panel>,
     lookup: module_runtime::Module<media_lookup::Lookup>,
@@ -333,6 +336,8 @@ impl Default for Player {
             library_generation: 0,
             source_roots,
             organizer: Default::default(),
+            library_setup: library_setup::load(),
+            library_setup_note: String::new(),
             identity_trial: Default::default(),
             outputs: Default::default(),
             lookup: Default::default(),
@@ -4023,6 +4028,7 @@ impl eframe::App for Player {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.addons.poll_updates(ctx);
         self.genius_ui(ctx);
+        self.library_setup_window(ctx);
         self.reports.attach(ctx);
         self.apply_advisory_review(ctx);
         if !cfg!(test) {
