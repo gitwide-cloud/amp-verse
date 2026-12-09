@@ -44,3 +44,14 @@ the exact worker/manifest/library, includes source/notices, and creates a new
 `.ampmodel` output without replacing an existing file. No network download or
 household installation occurs during packaging. Installing, choosing or replacing
 an optional pack is separate from ordinary base-app updates.
+
+## Linux source qualification
+
+The developer-only `tools/build_linux_structure_soxr.py` uses the same pinned
+source and build configuration on Linux x86_64, with CMake 3.31.10 in CI. It creates
+a new output directory, verifies nine successful upstream tests and the actual
+loaded-library ABI, and records compiler/tool identities without editing source.
+No alternative system resampler is substituted on failure. See
+[Linux candidate qualification](LINUX_BEAT_MODEL_PACK.md) for the explicit model
+archive and production-caller gates. Linux results are pending; the Windows
+qualification above must not be treated as Linux acceptance.
