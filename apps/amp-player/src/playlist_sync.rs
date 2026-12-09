@@ -1794,20 +1794,23 @@ mod tests {
         );
     }
     #[test]
-    fn protected_and_invalid_empty_backend_modes_still_reject_no_code_clients() {
+    fn protected_servers_share_playlists_but_refuse_changes_without_the_code() {
         for password in [Some("test-secret"), Some("")] {
             let server = Server::start_password(password);
-            let mut unauthorized = server.binding.clone();
-            unauthorized.password_required = false;
-            unauthorized.secret.clear();
-            assert!(
-                Transport::new(&unauthorized)
-                    .unwrap()
-                    .get()
-                    .err()
-                    .unwrap()
-                    .contains("access denied")
-            );
+            let mut no_code = server.binding.clone();
+            no_code.password_required = false;
+            no_code.secret.clear();
+            let transport = Transport::new(&no_code).unwrap();
+            if password == Some("") {
+                // A blank server code is a broken setup: sync stays closed.
+                assert!(transport.get().err().unwrap().contains("access denied"));
+                continue;
+            }
+            // Syncing from the server needs no code.
+            transport.get().unwrap();
+            let doc = normal(&no_code, "no-code", "No code");
+            let create = operation(&no_code, &doc, Value::Null, Action::Create);
+            assert!(transport.post(&create).is_err());
             assert!(!server.directory.join("playlist-sync/operations").exists());
         }
     }
