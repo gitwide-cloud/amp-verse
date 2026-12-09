@@ -30,7 +30,11 @@ The process has a five-minute deadline,8GiB address-space ceiling and two Torch
 threads; observed Python-process peak RSS must remain below2GiB. The explicitly
 selected compiler hash/version, probe hash, source hashes and exact case counts
 are retained. Existing outputs are never overwritten; failures retain logs and
-receipts. Native compilation/probe child RSS is not the reported Python peak.
+receipts. A separate supervisor owns the worker process group, captures its log
+immediately and records a deadline failure even when the terminated worker cannot
+write its own receipt. Compiler timeouts retain captured diagnostics. Abrupt runner
+loss cannot guarantee final receipts. Native compilation/probe child RSS is not
+the reported Python peak.
 
 All references are MIT. This experiment fetches developer reference source only,
 with no checkpoints or trained models, and does not ship these dependencies in

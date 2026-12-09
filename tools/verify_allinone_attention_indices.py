@@ -92,7 +92,12 @@ def main():
         report["probe_source_sha256"] = fingerprint(probe)
         executable = args.output / "native-index-probe"
         command = [str(args.compiler), "-std=c++17", "-O2", "-I", str(args.output), str(probe), "-o", str(executable)]
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired as error:
+            captured = (error.stdout or b"") + (error.stderr or b"")
+            (args.output / "compile.log").write_bytes(captured)
+            raise
         (args.output / "compile.log").write_text(completed.stdout + completed.stderr, encoding="utf-8")
         completed.check_returncode()
         report["native_probe_sha256"] = fingerprint(executable)

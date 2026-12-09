@@ -27,7 +27,10 @@ Inputs are hashed again after inspection.
 Each run owns new output. Rejected downloads and failed receipts remain; existing
 files are never overwritten. CI limits this process to five minutes, two Torch
 threads and8GiB virtual address space, and fails if observed RSS exceeds2GiB.
-The ordinary Python unit tests require no neural dependency. The base player has
+An external supervisor preserves the process log and a failure outcome even when
+the deadline kills the worker before it writes its own receipt. Abrupt runner
+loss cannot guarantee final receipts. The ordinary unit tests require no neural
+dependency. The base player has
 no new dependency or code path. The model files are not published as CI artifacts.
 
 Qualification is pending. Passing restricted loading would establish the actual
