@@ -8,3 +8,6 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 serde.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "=0.22.4", default-features = false }

@@ -6,6 +6,29 @@ import run_android_emulator_tests as runner
 
 
 class EmulatorRunnerTest(unittest.TestCase):
+    @patch.object(runner.subprocess, "check_output", return_value="1\n")
+    @patch.object(runner.subprocess, "run")
+    def test_check_jni_is_verified_before_restarting_the_disposable_app(self, run, output):
+        adb = ["adb", "-s", "emulator-5554"]
+        runner.enable_check_jni(adb)
+        run.assert_any_call(adb + ["shell", "setprop", "debug.checkjni", "1"], check=True, timeout=10)
+        run.assert_any_call(adb + ["shell", "am", "force-stop", "cloud.gitwide.ampverse"], check=True, timeout=10)
+
+    @patch.object(runner.subprocess, "check_output", return_value="0\n")
+    @patch.object(runner.subprocess, "run")
+    def test_check_jni_refusal_cannot_be_recorded_as_enabled(self, run, output):
+        with self.assertRaisesRegex(RuntimeError, "did not enable CheckJNI"):
+            runner.enable_check_jni(["adb", "-s", "emulator-5554"])
+        self.assertEqual(run.call_count, 1)
+
+    @patch.object(runner.subprocess, "run")
+    @patch.object(runner.subprocess, "check_output", return_value="Pixel_7\n")
+    def test_check_jni_flag_never_mutates_a_physical_phone(self, output, run):
+        with patch.object(sys, "argv", ["runner", "--check-jni", "--classes", "cloud.Test", "--output", "unused"]):
+            with self.assertRaisesRegex(RuntimeError, "physical device"):
+                runner.main()
+        run.assert_not_called()
+
     def test_requires_real_completed_nonempty_result(self):
         self.assertEqual(runner.result_count("OK (57 tests)\nINSTRUMENTATION_CODE: -1\n"), 57)
         self.assertEqual(runner.result_count("OK (1 test)\nINSTRUMENTATION_CODE: -1\n"), 1)

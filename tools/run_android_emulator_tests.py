@@ -43,10 +43,21 @@ def one_apk(folder):
     return files[0]
 
 
+def enable_check_jni(adb):
+    """Called only after emulator_adb verifies/pins the disposable device."""
+    subprocess.run(adb + ["shell", "setprop", "debug.checkjni", "1"], check=True, timeout=10)
+    value = subprocess.check_output(adb + ["shell", "getprop", "debug.checkjni"], text=True, timeout=10)
+    if value.strip() != "1":
+        raise RuntimeError("Disposable emulator did not enable CheckJNI")
+    # CheckJNI is read on process startup. Never reuse an older application VM.
+    subprocess.run(adb + ["shell", "am", "force-stop", "cloud.gitwide.ampverse"], check=True, timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--classes", required=True)
     parser.add_argument("--argument", action="append", default=[])
+    parser.add_argument("--check-jni", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_.$#,]+", args.classes):
@@ -69,6 +80,8 @@ def main():
         raise RuntimeError("Use a fresh test-output directory; refusing a stale passing receipt")
     for apk in (app, tests):
         subprocess.run(adb + ["install", "-r", "-t", str(apk)], check=True, timeout=120)
+    if args.check_jni:
+        enable_check_jni(adb)
     # The Activity's getExternalFilesDir creates this as the application UID.
     # Shell-created child directories are not writable by the app on Android 15.
     device_output = "/sdcard/Android/data/cloud.gitwide.ampverse/files"
@@ -90,6 +103,8 @@ def main():
         elif present.returncode != 1:
             present.check_returncode()
         receipt.write_text(json.dumps({
+            "check_jni_requested": args.check_jni,
+            "check_jni_property_verified": args.check_jni,
             "passed": True, "tests": count, "classes": args.classes,
             "device": "disposable-emulator", "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest(),
             "tests_sha256": hashlib.sha256(tests.read_bytes()).hexdigest(),
