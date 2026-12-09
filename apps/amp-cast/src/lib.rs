@@ -223,6 +223,25 @@ impl Cast {
         self.analysis.wake(false, false);
     }
     fn authorized(&self, headers: &HeaderMap) -> bool {
+        self.request_allowed(headers)
+            && self.password.as_ref().is_none_or(|p| {
+                headers.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str())
+                    || browser_session::authorized(self, headers)
+            })
+    }
+    /// Reads (listening, syncing from the server, downloading songs) need no
+    /// access code. A supplied code must still be correct, so clients learn
+    /// about a wrong saved code before their first write.
+    fn can_read(&self, headers: &HeaderMap) -> bool {
+        self.request_allowed(headers)
+            && self.password.as_ref().is_none_or(|p| {
+                headers
+                    .get("x-amp-password")
+                    .is_none_or(|v| v.to_str().ok() == Some(p.as_str()))
+            })
+    }
+    /// Identity and cross-site checks shared by reads and writes.
+    fn request_allowed(&self, headers: &HeaderMap) -> bool {
         if headers
             .get("x-amp-server")
             .is_some_and(|v| v.to_str().ok() != Some(self.server_id.as_str()))
@@ -251,11 +270,34 @@ impl Cast {
                 return false;
             }
         }
-        self.password.as_ref().is_none_or(|p| {
-            headers.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str())
-                || browser_session::authorized(self, headers)
-        })
+        true
     }
+}
+/// Rejects browser requests addressed to an internet domain (DNS rebinding).
+/// Apps and speakers are not browsers and are unaffected.
+pub(crate) async fn local_host_only(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let headers = request.headers();
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    // Browsers always name the site they think they are talking to.
+    let host = header("host").or_else(|| request.uri().authority().map(|a| a.to_string()));
+    if amp_core::local_host::from_browser(header)
+        && host.is_some_and(|host| !amp_core::local_host::is_local(&host))
+    {
+        return (
+            StatusCode::MISDIRECTED_REQUEST,
+            "Open AMP Verse by its IP address or local name. Add other names to AMP_ALLOWED_HOSTS.",
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 /// Human computer identity shared by public status and LAN discovery.
 pub fn host_label() -> String {
@@ -333,6 +375,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .route("/api/stop", post(stop))
         .route("/listen.mp3", get(listen))
         .with_state(cast)
+        .layer(axum::middleware::from_fn(local_host_only))
 }
 async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
     let station = cast.station.lock().await;
@@ -503,6 +546,35 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let library = amp_core::scan(root.path()).unwrap();
         router(Cast::new(root.path().into(), library, password))
+    }
+    #[tokio::test]
+    async fn browser_requests_for_internet_domains_are_refused() {
+        let app = app(None);
+        for (host, browser, refused) in [
+            ("evil.example.com:8787", true, true),
+            ("evil.example.com:8787", false, false),
+            ("192.168.1.20:8787", true, false),
+            ("music-pc:8787", true, false),
+            ("nas.local:8787", true, false),
+        ] {
+            let mut request = Request::get("/api/status").header("host", host);
+            if browser {
+                request = request
+                    .header("user-agent", "Mozilla/5.0")
+                    .header("sec-fetch-site", "same-origin");
+            }
+            let status = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(
+                status == StatusCode::MISDIRECTED_REQUEST,
+                refused,
+                "{host} browser={browser}"
+            );
+        }
     }
     #[tokio::test]
     async fn station_mix_is_revision_checked_independent_and_does_not_restart_audio() {

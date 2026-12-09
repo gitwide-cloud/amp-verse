@@ -21,11 +21,23 @@ fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(json!({"error":message.to_string()}))).into_response()
 }
 pub(super) fn authority_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+    access_failure(c, h, false)
+}
+/// Syncing from the server is a read: it needs no access code.
+pub(super) fn read_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+    access_failure(c, h, true)
+}
+fn access_failure(c: &Cast, h: &HeaderMap, read: bool) -> Option<Response> {
     // Authenticate first: never reveal binding diagnostics to a rejected caller.
     let mut credentials = h.clone();
     credentials.remove("x-amp-server");
     // This copy is used only to choose an error, never to grant access.
-    if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !c.authorized(&credentials) {
+    let granted = if read {
+        c.can_read(&credentials)
+    } else {
+        c.authorized(&credentials)
+    };
+    if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !granted {
         return Some(
             (
                 StatusCode::FORBIDDEN,
@@ -312,7 +324,7 @@ fn collect(c: &Cast) -> Result<Value, String> {
     Ok(response)
 }
 async fn snapshot(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
-    if let Some(response) = authority_failure(&c, &h) {
+    if let Some(response) = read_failure(&c, &h) {
         return response;
     }
     match tokio::task::spawn_blocking(move || collect(&c)).await {

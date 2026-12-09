@@ -187,7 +187,7 @@ impl Catalog {
                 }
                 app.oneshot(request).await
             }
-        }))
+        })).layer(axum::middleware::from_fn(super::local_host_only))
     }
 }
 impl Drop for Catalog {

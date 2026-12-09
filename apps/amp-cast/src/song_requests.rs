@@ -67,7 +67,7 @@ pub fn routes() -> Router<Arc<Cast>> {
     Router::new().route("/api/station/requests", get(list).post(add))
 }
 async fn list(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !cast.authorized(&headers) {
+    if !cast.can_read(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let station = cast.station.lock().await;

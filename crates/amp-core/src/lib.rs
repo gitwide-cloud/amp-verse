@@ -25,6 +25,7 @@ pub mod genius;
 pub mod grid_review;
 pub mod knowledge;
 pub mod library_commits;
+pub mod local_host;
 pub mod music_annotations;
 pub mod network_events;
 pub mod playlist_sync_contract;

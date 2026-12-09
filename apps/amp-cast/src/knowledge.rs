@@ -46,7 +46,7 @@ fn failed(error: impl std::fmt::Display) -> Response {
         .into_response()
 }
 async fn status(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !cast.authorized(&headers) {
+    if !cast.can_read(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let Ok(slot) = REQUESTS.try_acquire() else {
@@ -73,7 +73,7 @@ async fn lookup(
     Path(hash): Path<String>,
     Query(page): Query<Page>,
 ) -> Response {
-    if !cast.authorized(&headers) {
+    if !cast.can_read(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let limit = page.limit.unwrap_or(50);
@@ -227,7 +227,12 @@ mod tests {
         ] {
             assert_eq!(
                 app.clone()
-                    .oneshot(Request::get(url).body(Body::empty()).unwrap())
+                    .oneshot(
+                        Request::get(url)
+                            .header("x-amp-password", "wrong")
+                            .body(Body::empty())
+                            .unwrap()
+                    )
                     .await
                     .unwrap()
                     .status(),

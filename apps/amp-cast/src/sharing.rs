@@ -127,6 +127,9 @@ pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
 fn allowed(cast: &Cast, headers: &HeaderMap) -> bool {
     cast.sharing.load(Relaxed) && cast.authorized(headers)
 }
+fn readable(cast: &Cast, headers: &HeaderMap) -> bool {
+    cast.sharing.load(Relaxed) && cast.can_read(headers)
+}
 #[cfg(test)]
 mod playback_tests {
     use super::*;
@@ -279,7 +282,7 @@ fn shared_track(cast: &Cast, id: usize) -> Result<&Track, StatusCode> {
     cast.tracks.get(id).ok_or(StatusCode::NOT_FOUND)
 }
 async fn manifest(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let work=tokio::task::spawn_blocking(move|| -> Result<Value,String> {
@@ -390,7 +393,7 @@ async fn basic_metadata(
     Path(id): Path<usize>,
     headers: HeaderMap,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let work = tokio::task::spawn_blocking(move || -> Result<Value, StatusCode> {
@@ -426,7 +429,7 @@ async fn metadata(
     Path(id): Path<usize>,
     headers: HeaderMap,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let work=tokio::task::spawn_blocking(move||->Result<Value,StatusCode>{
@@ -456,7 +459,7 @@ async fn audio(
     headers: HeaderMap,
     method: axum::http::Method,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let location = tokio::task::spawn_blocking(move || {
