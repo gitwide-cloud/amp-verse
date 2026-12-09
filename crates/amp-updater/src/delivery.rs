@@ -67,12 +67,16 @@ pub fn resolve(installed: &str, key: &str, cancel: &AtomicBool) -> Result<Option
     let Some(release) = release::select(&releases, installed)? else {
         return Ok(None);
     };
-    let manifest: Manifest = serde_json::from_slice(&read(
-        &url(&release.tag_name, "amp-update.json")?,
-        1048576,
-        cancel,
-    )?)
-    .map_err(|e| format!("Invalid update manifest: {e}"))?;
+    let bytes = read(&url(&release.tag_name, "amp-update.json")?, 1048576, cancel)?;
+    crate::signing::check_manifest(&bytes, || {
+        let name = crate::signing::signature_asset("amp-update.json");
+        if !release.assets.iter().any(|a| a.name == name) {
+            return Err("missing signature".into());
+        }
+        read(&url(&release.tag_name, &name)?, 4096, cancel)
+    })?;
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|e| format!("Invalid update manifest: {e}"))?;
     if manifest.schema != 1
         || release::version(&manifest.version)? != release::version(&release.tag_name)?
     {

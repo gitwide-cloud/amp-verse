@@ -484,7 +484,7 @@ jobs:
           python - <<'PY'
           import hashlib,pathlib
           root=pathlib.Path('packages')
-          patterns=('*.zip','*.apk','*.apk.sha256','amp-update.json','amp-modules.json','android-packages.json','amp-engine-*','*.ampplugin*')
+          patterns=('*.zip','*.apk','*.apk.sha256','amp-update.json','amp-update.json.sig','amp-modules.json','amp-modules.json.sig','android-packages.json','amp-engine-*','*.ampplugin*')
           paths=sorted({p for pattern in patterns for p in root.glob(pattern) if p.is_file()})
           lines=[]
           for path in paths:
@@ -504,5 +504,6 @@ jobs:
             packages/android-packages.json
             packages/SHA256SUMS.txt
             packages/amp-update.json
+            packages/*.json.sig
             packages/amp-engine-*
             packages/*.ampplugin*
