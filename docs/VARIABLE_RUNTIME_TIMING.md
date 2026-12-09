@@ -27,7 +27,12 @@ tempo/phase incompatibility return a reason. The server reports it to its log an
 retains the existing unquantized handoff; it does not reinterpret the reviewed
 grid as constant BPM or stop audio. Legacy pairs keep their existing policy and
 one-millisecond boundary tolerance. Manual cue-out and the existing listening
-budget still determine the requested handoff horizon.
+budget still determine the requested handoff horizon. This first server consumer
+predicts from the selected catalog snapshot. Existing preparation refresh,
+replacement candidates after decode failure, and overlap shortening can still
+change the eventual handoff. Those paths do not yet carry a guaranteed coupled
+decoder/scheduler plan; do not describe this increment as end-to-end quantized
+playback or expose variable-grid approval on that basis.
 
 Eight focused Core tests passed locally: drifting events versus nominal BPM,
 mixed partners, actual rate matching, unknown intervals, invalid identity/version,
@@ -38,8 +43,15 @@ last supplied downbeat. The fixture now supplies its real next downbeat; no
 extrapolation rule or tolerance changed. Existing failed logs are retained under
 `V:/AMPVerse/Build/variable-runtime-timing-r1/`.
 
-Strict Core/server Clippy (all targets, warnings denied) passed locally. Platform
-checks, reviews and runtime render qualification are pending. Passing these arithmetic tests does not establish full AutoMix,
+Review found a server prediction/decoder mismatch: an outgoing reviewed timeline
+with no reliable scalar BPM could trigger predicted pre-roll that decode would
+not apply. Both now use the same session-only `prepare_start` policy. A regression
+uses absent scalar outgoing timing and a fractional-beat fade, and also checks
+that eligible scalar pre-roll remains unchanged. Both review axes are clear on
+the correction; its test and refreshed lint/platform checks are pending.
+
+Strict Core/server Clippy (all targets, warnings denied) passed before that
+correction. Runtime render qualification remains pending. Passing these arithmetic tests does not establish full AutoMix,
 physical listening, model accuracy or safe UI activation. Keep the approval UI
 disabled until every required timing consumer and manual-edit precedence is wired.
 RC43 and its published assets remain unchanged.

@@ -100,6 +100,32 @@ fn entry(p: &Preparation, profile: Option<&SmartPlaylist>, target: Option<f64>) 
     }
     p.cue_in
 }
+/// One session-only start plan for both decoder and handoff alignment.
+/// Keep the scalar tempo/landing eligibility identical in both callers.
+fn prepare_start(
+    preparation: &mut Preparation,
+    profile: Option<&SmartPlaylist>,
+    target: Option<f64>,
+    out_bpm: Option<f64>,
+    fade: f64,
+) -> f64 {
+    preparation.cue_in = entry(preparation, profile, target);
+    let rate = out_bpm
+        .filter(|_| amp_core::mix_schedule::timing_reliable(preparation))
+        .zip(preparation.bpm)
+        .and_then(|(out, next)| {
+            amp_core::transition_plan::tempo_match(out, 1., next, 0.08).map(|m| m.rate)
+        })
+        .unwrap_or(1.);
+    if profile.is_some()
+        && out_bpm.is_some()
+        && let Some(plan) =
+            amp_core::transition_plan::landing(preparation, preparation.cue_in, rate, fade)
+    {
+        preparation.cue_in = plan.entry;
+    }
+    rate
+}
 async fn decode(
     cast: Arc<Cast>,
     index: usize,
@@ -121,25 +147,13 @@ async fn decode(
         return Err("Song no longer meets this mix's content settings".into());
     }
     let mut preparation = fresh.preparation;
-    preparation.cue_in = entry(&preparation, profile.as_ref(), target);
-    let rate = out_bpm
-        .filter(|_| amp_core::mix_schedule::timing_reliable(&preparation))
-        .zip(preparation.bpm)
-        .and_then(|(out, next)| {
-            amp_core::transition_plan::tempo_match(out, 1., next, 0.08).map(|m| m.rate)
-        })
-        .unwrap_or(1.);
-    if profile.is_some()
-        && out_bpm.is_some()
-        && let Some(plan) = amp_core::transition_plan::landing(
-            &preparation,
-            preparation.cue_in,
-            rate,
-            fade_seconds(),
-        )
-    {
-        preparation.cue_in = plan.entry;
-    }
+    let rate = prepare_start(
+        &mut preparation,
+        profile.as_ref(),
+        target,
+        out_bpm,
+        fade_seconds(),
+    );
     if profile.as_ref().is_some_and(|r| r.style == Style::Hype)
         && let Some(lull) = amp_core::hype_sections::exit(&preparation, fade_seconds() * rate)
     {
@@ -863,19 +877,16 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         let fade = (fade_seconds * RATE as f64) as u64;
         let tail = fade.min(current.frames.saturating_sub(consumed) / 2);
         let mut before = current.frames.saturating_sub(consumed + tail);
-        let incoming = &cast.tracks[next_index].preparation;
-        let mut next_entry = entry(incoming, profile.as_ref(), target);
-        let in_rate = bpm
-            .zip(incoming.bpm)
-            .filter(|_| amp_core::mix_schedule::timing_reliable(incoming))
-            .and_then(|(out, next)| amp_core::transition_plan::tempo_match(out, 1., next, 0.08))
-            .map_or(1., |m| m.rate);
-        if profile.is_some()
-            && let Some(plan) =
-                amp_core::transition_plan::landing(incoming, next_entry, in_rate, fade_seconds)
-        {
-            next_entry = plan.entry;
-        }
+        let mut planned_incoming = cast.tracks[next_index].preparation.clone();
+        let in_rate = prepare_start(
+            &mut planned_incoming,
+            profile.as_ref(),
+            target,
+            bpm,
+            fade_seconds,
+        );
+        let incoming = &planned_incoming;
+        let next_entry = incoming.cue_in;
         match amp_core::mix_schedule::aligned_before(
             &current.preparation,
             incoming,
@@ -1183,6 +1194,71 @@ mod automatic_entry_tests {
             }),
         );
         p
+    }
+    #[test]
+    fn variable_outgoing_without_scalar_timing_aligns_the_actual_decoder_entry() {
+        let mut incoming = prepared();
+        incoming.bpm = Some(120.);
+        incoming.beat_offset = Some(0.);
+        incoming.analysis = Some(amp_core::preparation::AnalysisInfo {
+            engine: "fixture".into(),
+            duration: 150.,
+            tempo_confidence: 1.,
+            key_confidence: 0.,
+            reviewed: false,
+        });
+        incoming.cues.push(amp_core::preparation::Cue {
+            id: "auto-in".into(),
+            seconds: 0.,
+            ..Default::default()
+        });
+        incoming.extensions.insert(
+            "rhythm_quality".into(),
+            serde_json::json!({
+                "stable":true,"windows":4,"confidence":1.
+            }),
+        );
+        let profile = show::Settings::default().playlists.remove(0);
+        let selected = entry(&incoming, Some(&profile), Some(9.1));
+        // This would change phase by half a beat if incorrectly applied without out_bpm.
+        let fade = 2.25;
+        let mut decoded = incoming.clone();
+        let rate = prepare_start(&mut decoded, Some(&profile), Some(9.1), None, fade);
+        assert_eq!(decoded.cue_in, selected);
+        assert_eq!(rate, 1.);
+        let mut outgoing = Preparation {
+            source_sha256: Some("a".repeat(64)),
+            ..Default::default()
+        };
+        outgoing.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({
+                "version":1,"reviewed":true,"source_sha256":"a".repeat(64),
+                "grid":{"duration":20.,"beats":[0.,0.5,1.,1.5,2.,2.5,3.],"downbeats":[]}
+            }),
+        );
+        assert!(!amp_core::mix_schedule::timing_reliable(&outgoing));
+        let aligned = amp_core::mix_schedule::aligned_before(
+            &outgoing,
+            &decoded,
+            decoded.cue_in,
+            2.4,
+            amp_core::mix_schedule::Timing::Beat,
+            [1., rate],
+        )
+        .unwrap()
+        .unwrap();
+        assert!((aligned - 2.).abs() < 1e-9);
+        // The same shared plan retains existing scalar pre-roll when eligible.
+        let mut scalar_decode = incoming;
+        prepare_start(
+            &mut scalar_decode,
+            Some(&profile),
+            Some(9.1),
+            Some(120.),
+            fade,
+        );
+        assert!((scalar_decode.cue_in - (selected - fade)).abs() < 1e-9);
     }
     #[test]
     fn smart_entry_snaps_only_inside_the_selected_section() {
