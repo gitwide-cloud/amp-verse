@@ -33,7 +33,17 @@ loss cannot guarantee final receipts. The ordinary unit tests require no neural
 dependency. The base player has
 no new dependency or code path. The model files are not published as CI artifacts.
 
-Qualification is pending. Passing restricted loading would establish the actual
+Restricted checkpoint qualification passed; this establishes only the actual
 checkpoint/config/tensor contract only. Original NATTEN parity, model export,
 short-song behavior, worker resource budgets, real separated stems, section labels
 and hand-annotated accuracy remain separate work. Task7 is not complete.
+
+
+Final supervised source84700b6 passed run48198920393. Eight exact folds,
+491tensors/1,202,524tensor bytes each, matching model configs, no unsafe globals,
+weights_only=True and unchanged inputs; observed Python peakRSS284,372,992bytes.
+Artifact16235920065 SHA256
+`1d6a53eae5219ab744b849770f9d830975bc9e2e3d8aa8a51440f820d6073ed9`
+was independently downloaded and verified, including the exact Git tool hash and
+successful supervisor outcome. No model inference or owner data. Earlier original
+source1351fc8 run48196235668 remains separate evidence. See the handoff for limits.
