@@ -31,7 +31,12 @@ record remained present. Retained evidence:
 `V:/AMPVerse/Build/desktop-variable-timing-r1/manual-precedence-red.log`.
 The first green run could not launch rustc (Windows OS193), before compilation;
 retain `manual-precedence-green-r1.log`. No passing green test is claimed here.
-Independent final-source native/Android CI and final review are pending.
+Independent sourceb230025 passed Windows/Linux workspace tests and strict
+Clippy (48221405868), Core/server/engine tests and strict lint on both native
+platforms (48221405871), and Android48221405772. Complete Linux engine job
+148022248082 passed; all four new Core regressions confirmed in decoded logs.
+Both final reviews clear. PR146 merged579011e for nextRC45, excluded from RC44.
+Broader native build/packaging remained running at source merge.
 
 Spec review also found that the editor re-approved a stale catalog snapshot
 after publishing. The runtime refresh now adopts the committed timeline/history,
