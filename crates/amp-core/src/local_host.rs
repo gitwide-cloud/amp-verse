@@ -29,7 +29,9 @@ pub fn is_local(host: &str) -> bool {
 }
 
 pub fn is_local_with(host: &str, extra: Option<&str>) -> bool {
-    let name = strip_port(host.trim()).trim_end_matches('.').to_ascii_lowercase();
+    let name = strip_port(host.trim())
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     if name.is_empty() {
         return false;
     }
@@ -122,8 +124,14 @@ mod tests {
     fn browser_markers() {
         let none = |_: &str| None;
         assert!(!from_browser(none));
-        assert!(from_browser(|n: &str| (n == "sec-fetch-site").then(|| "none".into())));
-        assert!(from_browser(|n: &str| (n == "user-agent").then(|| "Mozilla/5.0".into())));
-        assert!(!from_browser(|n: &str| (n == "user-agent").then(|| "okhttp/4.12".into())));
+        assert!(from_browser(
+            |n: &str| (n == "sec-fetch-site").then(|| "none".into())
+        ));
+        assert!(from_browser(
+            |n: &str| (n == "user-agent").then(|| "Mozilla/5.0".into())
+        ));
+        assert!(!from_browser(
+            |n: &str| (n == "user-agent").then(|| "okhttp/4.12".into())
+        ));
     }
 }

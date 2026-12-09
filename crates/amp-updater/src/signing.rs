@@ -37,7 +37,8 @@ pub fn verify(public_key: &str, data: &[u8], signature: &[u8]) -> Result<(), Str
     let spki = engine
         .decode(public_key.trim())
         .map_err(|_| "Update signing key is not valid base64")?;
-    if spki.len() != P256_SPKI_PREFIX.len() + 65 || spki[..P256_SPKI_PREFIX.len()] != P256_SPKI_PREFIX
+    if spki.len() != P256_SPKI_PREFIX.len() + 65
+        || spki[..P256_SPKI_PREFIX.len()] != P256_SPKI_PREFIX
     {
         return Err("Update signing key is not an ECDSA P-256 public key".into());
     }
@@ -72,8 +73,7 @@ fn check_with(
     };
     let signature = fetch_signature()
         .map_err(|_| "This update is not signed. Installed version kept.".to_string())?;
-    verify(key, manifest, &signature)
-        .map_err(|e| format!("{e}. Installed version kept."))
+    verify(key, manifest, &signature).map_err(|e| format!("{e}. Installed version kept."))
 }
 
 #[cfg(test)]
@@ -87,9 +87,8 @@ mod tests {
     fn new_pair() -> (EcdsaKeyPair, String) {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         let mut spki = P256_SPKI_PREFIX.to_vec();
         spki.extend_from_slice(pair.public_key().as_ref());
         let key = base64::engine::general_purpose::STANDARD.encode(spki);

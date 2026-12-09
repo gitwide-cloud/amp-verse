@@ -907,7 +907,9 @@ mod tests {
             .oneshot(
                 Request::post("/api/player/queue")
                     .header("content-type", "application/json")
-                    .body(Body::from(format!(r#"{{"library_id":"{id}","tracks":["a.wav"]}}"#)))
+                    .body(Body::from(format!(
+                        r#"{{"library_id":"{id}","tracks":["a.wav"]}}"#
+                    )))
                     .unwrap(),
             )
             .await
