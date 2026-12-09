@@ -69,3 +69,11 @@ clear after correcting the depth/nested-authority findings. Core/policy strict a
 disposable-emulator JNI and full platform qualification
 remain pending. No household app/device, library, music, cues, playlists or
 analysis changed. Musical accuracy, phone speakers and live mix timing are unproven.
+
+CI checkpoint: the first exact-source export run48233513381 stopped at
+`--locked` because the two standalone Core/model proof lockfiles lacked the
+new target-specific JNI edge. Their locks now include that dependency closure;
+all previously locked versions/checksums are retained (including errno0.3.15).
+Both standalone `cargo tree --locked` resolutions pass. This correction does
+not change runtime source or waive/retry an unchanged failure. New exact-source
+platform/export results are still required; the failed run remains evidence.
