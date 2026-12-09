@@ -11,7 +11,7 @@ it. Roles:
 Build features where their role says; don't rebuild the same feature for
 every surface.
 
-**Working rules (owner, 2026-12-06): this is beta — speed over caution.**
+**Working rules (owner, 2026-12-06): this is beta â€” speed over caution.**
 - **No approval stops.** Merge finished work to main, cut and publish test
   (pre)releases, and push updates through the normal in-app updater without
   waiting for the owner. Breaking things in beta is acceptable; fix forward.
@@ -21,7 +21,7 @@ every surface.
 - Tell the owner what was merged/released each time (short summary).
 - Keep one PR per task for history, but don't leave finished work as drafts.
 - **Merge daily and release small:** a test RC every day or two with
-  whatever is ready; unfinished parts go in the release notes. At most 2–3
+  whatever is ready; unfinished parts go in the release notes. At most 2â€“3
   branches open at once; don't stack long chains of branches.
 - **Do not hold a release for one unfinished task** (e.g. Task 42). Ship what
   passes, fix forward in the next RC.
@@ -30,66 +30,60 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
-## Current delivery and source — December 8, 2026
+## Current delivery and source — RC45 published, December 8, 2026
 
-RC45 is a candidate, not published. RC44 remains the public immutable update:
-[release and updater assets](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.44).
-Downloader0.1.4 remains published unchanged. Engine Codex is the sole RC publisher;
-the cut includes ready main sources without a Library agreement/approval step.
+[RC45 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.45)
+is published: release474842560, source85522dc92fad908d1417719b610742454e203ad0,
+tested merge49d9bc3d6d1783dbbc27e2ad2554ecc9aa65ac00, identical tree
+2863d80f59db8e11242849d5219e4710817949c8. PR154 merged e7b3139.
+Includes ready main through7be44e7: PR144 desktop event launch, PR146/151 explicit
+manual-grid precedence, PR148 shared clock policy, PR149 Android JNI planning,
+and PR153 actual-event waveform lines. Downloader0.1.4 remains unchanged.
 
-Ready since RC44: PR144 desktop source-event launches, PR146 explicit Library
-constant-grid precedence, PR148 shared source-clock policy, PR149 Android JNI
-planning backend, PR151 both metadata editors/offline grid approval, and PR153
-actual event-position waveform lines. Main cut7be44e7 includes these and all
-earlier ready Library merges. RC45 uses Android89 and the historical signer.
+All seven exact-source workflows passed: full48241321352, engines48241321317,
+UI48241321458, native48241321228 (25 actual emulator tests), beta48241321278,
+unsigned48241786197 and model48241319442. Windows/Linux workspace tests, strict
+lint, release builds and update/restart/rollback passed. Seven historically
+signed Android89 APKs, 14 updater packages, 41 public assets; six of132 actual
+captures inspected. Public catalogs/hashes/asset availability verified. Independent
+public-feed checks select45 from36/44 across four native roles; this is not a
+replay of the installed Rust resolver or occupied desktop UI.
 
-PR149 source6a8fb41 passed Android48234179175, model48234179132,
-native48234179105 (25 actual emulator tests; CheckJNI verified) and
-engines48234179152. Windows/Linux workspace tests and strict lint passed in
-full48234179148; broader packaging was running at merge. Downloaded native
-artifact16251898510 SHA256 c55cc3d8be563a0aed012fcbd0154bfe89b7c04df0efe37e20bcdc5c75c9c810
-was independently verified. This is emulator/isolated-server loopback, not
-physical speakers or LAN latency. Scope: ANDROID_SOURCE_TIMING.md.
+Fresh Linux packaged model caller passes four generated MP3s at0ms event error.
+Fresh Windows worker/host passes5/9 generated cases, but its packaged caller was
+not rerun: Windows optional archive is explicitly retained unchanged with RC44
+qualification. Earlier plan requested both fresh packaged callers; this remaining
+Windows check is disclosed, not relabeled as passed. Optional models remain
+experiments; no hand-annotated musical accuracy or automatic activation.
 
-PR151 combined source3cfe597 passed complete full48235954361,
-engines48235954395, Android48235954446 and model48235954377.
-Local Core385 passed/2 ignored; local app launch failed before compilation with
-Windows OS193. One new concurrent-writer fixture initially missed its revision;
-it was corrected without changing production logic. Scope: MANUAL_GRID_METADATA_APPROVAL.md.
+Evidence: V:/AMPVerse/Build/rc45-delivery-r1/FULL-RELEASE-VERIFICATION.json,
+PUBLIC-VERIFICATION.json and PUBLIC-UPDATER-FEED.json. RC44 staging/publication
+remains immutable. No household installation, music/tag/cue/playlist writes,
+owner ID activation, unsolicited analysis or occupied screen used.
 
-PR153 source0fabc348 passed Windows/Linux workspace tests and strict lint in
-full48238171686; broader packaging was running at merge. Local test compilation
-and strict all-target app lint pass. Eight new cache/render regressions execute
-in the workspace suite. No owner audio/preparation writes or model approval.
-Scope: VARIABLE_WAVEFORM_GRID.md. Both independent review axes clear for151/153.
+Next source: PR155 constant-grid editor preview, rebased2298fdb onto PR154;
+Spec/Standards source reviews clear, runtime/style CI pending. Not in RC45.
+Then actual Android render-boundary scheduler/current verified identity and
+owner-generation integration, remaining display/status/cue readers and local-rate
+planning. Task6 annotated accuracy and Task7 full inference/export remain open.
+Model-grid approval stays disabled.
 
-Next: qualify this exact RC45 batch, including fresh Windows AND Linux current
-production-caller model checks, persistent Android signing and public updater
-verification. RC44's narrow Linux additive-API equivalence is not reused here.
-After delivery continue actual Android source-boundary scheduling/current audio
-identity, remaining display/status/cue readers, local-rate planning and Task6
-hand-annotated accuracy. Task7 full model inference/export and real sections remain
-open. Model-grid approval stays disabled; no unsolicited reanalysis.
+Task24 strict real-music remains19/21, not passed (10/10 blends,0 underruns;
+two solo windows0.1LU outside tolerance). No threshold patch masks it. Physical
+Android/LAN/stream listening and endurance remain open. Concurrent new-root Cast
+startup baseline run48237714511 may fail Shared record busy; retry after reloading;
+container/unattended startup acceptance is not claimed. Library lane owns that
+root-coordination issue and mixed/nested-source identity activation. Owner IDs
+remain inactive/unqueued; Task0 waits full Task32; PartB stays with Library Codex.
 
-Task24 strict real-music result remains19/21, not passed (10/10 overlap windows,
-0 underruns). Both misses are the same passage; independent decoder-plus-gain
-matches its−12.9LUFS, so no threshold/offset patch masks the failure. Wider material,
-actual streams, phone sound and owner listening remain open.
+All project source/tools/caches/logs/artifacts use \\LAG-qnap\Dev. Local D: is the
+owner's action-camera card; no access or tool fallback. NAS Rust tooling is not
+provisioned, so local Cargo helpers fail early and source checks use GitHub CI.
+The owner handles card cleanup. Staging has about100MB remaining; budget the
+next build before allocating, with no fallback to owner drives.
 
-Owner permanent IDs remain inactive/unqueued: extra Downloads source plus nested
-NAS ownership still require the Library lane's group transaction/rollback. Task0
-waits for full Task32. Do not start PartB in this lane. Library status below and
-its ownership limits remain authoritative.
-
-Local project storage is \\LAG-qnap\Dev. On the owner's computer D: is a camera
-card, never a project/tool/cache drive. Local Rust helpers are disabled until NAS
-tooling is provisioned; GitHub CI remains available. Do not change occupied screens,
-household installs, music, tags, cues, playlists or analysis during release staging.
-
-For older receipts/review failures only, read
-[archived checkpoints](history/ENGINE_CHECKPOINTS_RC37_RC44_20261208.md).
-RC44 immutable receipts remain at V:/AMPVerse/Build/rc44-delivery-r1;
-new proof roots: android-event-clock-r1 and release-tools/rc45-r1.
+For prior failures/checkpoints read
+[history](history/ENGINE_CHECKPOINTS_RC37_RC44_20261208.md).
 
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
 available space; no arbitrary maximum display sizes. Reflow or scroll when the
@@ -100,7 +94,7 @@ clipping. Continue compact-layout polishing without shrinking usable controls. P
 remains owned by Library Codex; coordinate shared surfaces through its handoff.
 
 
-**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
+**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7â€“10 and 27). Another Codex owns Part B Tasks 31â€“41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
 
 ## Library Codex status
 
@@ -168,8 +162,8 @@ No agreement step or owner approval is needed for the next test RC.
 
 Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules):
 
-- **Engine Codex:** Part A loose ends and engine Tasks 6 onward, then 7–10 and 27. Do not start Part B.
-- **Library Codex:** Part B Tasks 31–41 and 43, using `library/...` branches. Merge finished PRs to main; no RC publishing by this lane.
+- **Engine Codex:** Part A loose ends and engine Tasks 6 onward, then 7â€“10 and 27. Do not start Part B.
+- **Library Codex:** Part B Tasks 31â€“41 and 43, using `library/...` branches. Merge finished PRs to main; no RC publishing by this lane.
 - **Task 0:** postponed until Task 32 shared Library has merged, to avoid conflicting file moves. Do not start it merely because Task 6 is done.
 - **Task 31:** PR66 merged83fc34a; Engine Codex immediately rebased onto it. PR72 planning merged5c04cd2; PR73 staging merged7367819 after the RC37 cut. Preserve inactive/reviewed migration boundaries; no automatic migration is claimed enabled.
 - **RC publisher:** Engine Codex alone. No agreement or approval step. The next small test RC takes everything on main at its cut; Library Codex only merges ready work and records notes here.
@@ -183,11 +177,11 @@ Owner coordination update, 2026-12-07 (supersedes older sequencing/release rules
 - **Provider import:** Downloader PR4 merged702a4cf, with embedded Save provider guide (.md), reviewed ZIP import and retained backups. Windows47826973797 passed. Local0.1.4 package: Build/downloader-provider-import/amp-downloader-0.1.4-windows-x64.ampplugin. No release/household installation by this lane; Engine Codex alone publishes RCs. Original music/tags/cues/playlists/household installs remain untouched.
 
 
-## Published checkpoint — 2026-12-07
+## Published checkpoint â€” 2026-12-07
 
 
 
-RC36 is public: https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36 . All requested PR47 and PR52–58 plus release PR59 merged. Main19954d02b6970c0e141913b316e115158a4e795c contains tested sourcee53454c3a5d3034658a04bba51f474fe5391cb12, tree29fe10daae6cbec41b1de649d7c4afd45be57e72. RC35 and RC36 published assets are immutable.
+RC36 is public: https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36 . All requested PR47 and PR52â€“58 plus release PR59 merged. Main19954d02b6970c0e141913b316e115158a4e795c contains tested sourcee53454c3a5d3034658a04bba51f474fe5391cb12, tree29fe10daae6cbec41b1de649d7c4afd45be57e72. RC35 and RC36 published assets are immutable.
 
 
 
@@ -199,9 +193,9 @@ Qualification: full Windows/Linux workflow47782398924, engines47782398937, Andro
 
 
 
-## Current development checkpoint — 2026-12-07
+## Current development checkpoint â€” 2026-12-07
 
-- **Task24:** PR60 merged main08c007019a4621da902b65d740ef827fac91f0ee, source98b1ad9. Default Android Player/DJ/pads use shared float master/limiter independently of casting permission. Pad-first startup, explicit hardware error and mono decoder reset are fixed. Private cue stays separate.16native47799998702,78UI47799998725, Android beta47799998570,123local audio tests and249Java compile passed. Physical ten-transition/±1LU acceptance remains open.
+- **Task24:** PR60 merged main08c007019a4621da902b65d740ef827fac91f0ee, source98b1ad9. Default Android Player/DJ/pads use shared float master/limiter independently of casting permission. Pad-first startup, explicit hardware error and mono decoder reset are fixed. Private cue stays separate.16native47799998702,78UI47799998725, Android beta47799998570,123local audio tests and249Java compile passed. Physical ten-transition/Â±1LU acceptance remains open.
 - **Task25:** PR61 merged main4c0761b3ea3e8cfe70a30889fe3a96321c69e9e2, source36ba50f. Android filtered/selected bulk content review uses bounded owner-specific field saves with progress, cancel-after-current and complete failed-song reasons.80UI47802071817,16native47802071768, Android beta47802071592,7worker tests and252Java compile passed. Original audio/cues/playlists stay protected. Managed-offline outbox and optional speech analysis remain open.
 - **Task6 metrics:** PR62 merged6077d3cc23d51532a337645bfacbb74c39f68b70.10tests passed on Windows/Linux47803055796 and locally. Read-only evaluation includes beat/downbeat F1, coverage and late drift; no real-song accuracy result is claimed.
 - **Task6 model proof:** active PR63 feature/beat-this-export, V:/AMPVerse/Worktrees/beat-this-export. Exactf29a310 workflow47806373040 passed all five Python ONNX and standalone Rust ORT comparisons against PyTorch. Generated audio yielded26beats/6downbeats; all event deltas0ms. Python export process peakRSS1682194432bytes is an experiment measurement, not a production RAM requirement. Source/model hashes and receipts are in docs/BEAT_THIS_EXPORT_EXPERIMENT.md and docs/benchmarks/beat-this-*.json. Local Rust check stopped before compilation on registry mtime error87; actual Linux compile/execution passed. Standards and Spec reviews found no issues in this increment.
@@ -210,9 +204,9 @@ This is export/runtime feasibility, not an installed neural engine: Rust fronten
 
 ## Next work and releases
 
-Continue PartA and engine Tasks6 onward, then7–10/27. Do not start PartB; Library Codex owns31–41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC40 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
+Continue PartA and engine Tasks6 onward, then7â€“10/27. Do not start PartB; Library Codex owns31â€“41/43. Task0 waits for Task32's shared Library merge. Rebase onto Task31 immediately when it merges. Keep the `Library Codex status` section above current. Engine Codex alone publishes: next plannedRC40 takes all main at cut, with honest notes about unfinished acceptance. No agreement/approval stop. RC35/RC36assets remain immutable.
 
-Remaining acceptance: real-music/phone listening and strict±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.
+Remaining acceptance: real-music/phone listening and strictÂ±1LU, authenticated Genius metadata, Android/Remote Genius, optional speech/structure engines, later LAN/reliability/meeting work. Do not call the full queue complete. Source/builds stay onNAS; V:/AMPVerse/Source is independently dirty and must not be overwritten. Current evidence/memory checkpoint: C:/Users/pfgpe/.config/LIFEOS/USER/MEMORY/ampverse-rc36-20261207.md.
 
 
 ## Beat-event proof continuation (2026-12-07)
