@@ -120,7 +120,14 @@ pub(super) fn fader(
     } else {
         format!("{value:.1} {unit}")
     };
-    ui.label(egui::RichText::new(display).small().color(accent));
+    // Bright deck accents identify the controls, but wash out numeric values
+    // on light surfaces. Use the theme's foreground for those values instead.
+    let value_color = if ui.visuals().dark_mode {
+        accent
+    } else {
+        ui.visuals().text_color()
+    };
+    ui.label(egui::RichText::new(display).small().color(value_color));
     let neutral_fraction = (neutral - range.start()) / (range.end() - range.start());
     let mut response = ui
         .scope(|ui| {
