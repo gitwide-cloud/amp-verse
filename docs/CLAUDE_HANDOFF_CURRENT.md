@@ -28,6 +28,36 @@ caller; narrow additive-DJ-API source/dependency equivalence checked, no current
 Linux caller replay. Neither proves musical accuracy or enables model approval.
 Downloader0.1.4 stays published unchanged. No household installation was changed.
 
+## Manual constant-grid review — merged after RC44
+
+PR146 merged579011ed95fc5c8c6c6093997102d4a130094e42; source
+`b230025abd6d7108543057ba1d103be125a13c04`. Explicit Library constant-grid
+approval archives the complete active variable record, guards its revision,
+and refreshes playback metadata from the committed history. Draft edits remain
+unsaved; unrelated cues/regions/audio remain protected. The actual editor-save
+regression covers a newer disk record plus malformed stale catalog history.
+
+Windows/Linux workspace tests and strict workspace Clippy passed in48221405868;
+Core/server/engine tests and strict lint passed on both in48221405871.
+Android48221405772 passed. Linux engine job148022248082 is fully successful;
+decoded logs confirm all four new Core regressions executed. Final Spec and
+Standards reviews clear. Broader native build/packaging jobs were still running
+at source merge; do not equate that with complete RC45 qualification.
+The expected red regression and local green precompiler OS193 failure are retained.
+No household installation or owner data changed. Other inline manual editors,
+active waveform/status/bar counters, Android event consumers, local-rate planning
+and annotated accuracy remain open. Model-grid approval stays disabled.
+
+Read-only follow-up: both existing loudness misses are the same real-01 passage
+at transitions4/8. Independent decoder-plus-gain already measured the same
+−12.9LUFS/−5.2dBTP as the mixer. Its combined main reference is−7.3LUFS,
+yielding−6.7dB gain. This points to integrated-reference vs short-passage variance,
+not a remaining mixer pad; no threshold/offset change or new render was made.
+Strict19/21 remains failed; wider material/listening still needed. Evidence:
+`V:/AMPVerse/Build/real-music-loudness-r1/remaining-window-diagnosis.md`.
+The remaining consumer audit is in `desktop-variable-timing-r1/remaining-consumer-audit.md`.
+Next: shared event-timing policy for Android parity. Next RC remains45.
+
 ## Engine continuation — merged after RC44, next cut is RC45
 
 PR144 merged as3145dcd79a0c3e3080594292dfb3c839613b5bd4. Source
