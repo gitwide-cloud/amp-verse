@@ -1,44 +1,55 @@
 # AMP Verse — improvement task list
 
-## Preparing RC44 — not published
+## Current delivery — RC44 published, December 8, 2026
 
-Source cut: main95517c83047f911f99fb2daca7d4bfedd0d8e590. RC43 remains
-published and immutable; no household installation is changed by this preparation.
-The next small test update includes these completed merges:
+[RC44](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.44)
+is published and immutable: release474632086, source
+`ce96c450173776850bbf32123482eefcf50dc2ed`, tested merge
+`35766599132edb081ad7102b049d20c7d0c3cbab`, identical tree
+`6c0627dbadb283255f2d3226fac70f6d19801876`. Metadata merged through PR143.
+Ships PR141 light-theme DJ/Lab fader values, PR140 reviewed source-event server
+launch policy, and PR142 actual decoded handoff with event-driven prefetch.
 
-- PR141 (95517c8): readable enabled fader values in light themes, shared by
-  DJ/Lab. Windows/Linux full48207804932 and Android48207804914 passed;
-  both reviews clear. Tested merge898b8fd and source46ea089 share exact tree
-  555ada3ad8498063abc4989c623d807a1e345355. Four real images inspected from
-  hash-verified132-member UI artifact16240166812; dark accents and responsive
-  layout retained. Palette contrast13.40–16.23:1; not whole-UI accessibility.
-- PR140 (64ea14d): first reviewed source-event server launch consumer and shared
-  decoder/entry policy. Eight Core/eight server entry tests, strict local lint,
-  Android and full Windows/Linux engine checks passed; broad full build was
-  pending at merge. No variable-grid approval or continuous drift correction.
-- PR142 (e8b582b): plan from actual decoded preparation/rate/index and overlap,
-  using decoder completion events while pinned PCM writes finish. All13 radio
-  unit tests and three explicitly selected generated-audio station tests passed;
-  strict Core/server Clippy passed. Both reviews clear; Android48209671403 passed.
-  Full48209671946/engine48209672013 qualification still running at this checkpoint.
+All six exact-source gates passed: full48212505568 (Windows/Linux workspace
+tests, strict Clippy, release packaging, native updater/restart/rollback),
+engines48212505497, UI48212505465, native48212505477 (18 tests),
+beta48212505588, unsigned Android48213255975. Seven historical-signer APKs,
+Android88, 41 assets and 14 updater packages. Six real captures inspected from
+the verified 132-PNG inventory, including compact/high-DPI/light faders.
+Public unauthenticated catalogs, SHA-256/size and APK/Windows availability pass.
+The actual production resolver offers44 from43 on all four native roles and
+from36 on Windows; current44 is not reoffered. This is resolver evidence,
+not a physical installed36 UI test. Receipts:
+`V:/AMPVerse/Build/rc44-delivery-r1/` and `rc44-updater-probe/RESULT.json`.
 
-Release candidate qualification (fresh version, Android88), signed artifacts,
-public catalogs and actual updater proof are pending. Do not claim RC44 published
-or ready to install until those receipts exist. Optional model packs stay0.1.0;
-no unsolicited analysis or model-grid activation. Downloader0.1.4 is unchanged.
+Fresh Windows candidate model caller: four generated MP3 cases, zero event
+error, input unchanged. Linux optional model0.1.0 retains its earlier qualified
+caller; narrow additive-DJ-API source/dependency equivalence checked, no current
+Linux caller replay. Neither proves musical accuracy or enables model approval.
+Downloader0.1.4 stays published unchanged. No household installation was changed.
 
-The separate desktop variable-launch branch is unfinished and excluded from this
-cut:18 Core timing tests passed, but local Windows rustc launch failed with OS193
-before the desktop compilation executed. Keep that failed log and use independent
-CI qualification; no desktop render pass is claimed. It will not hold this batch.
+## Engine continuation — merged after RC44, next cut is RC45
 
-Remaining: Task24 strict private real-music loudness still fails by0.1LU on two
-solo windows; physical Android/LAN/listening and24-hour soak remain. Task6 approval,
-Desktop/Android consumers, local-rate planning, manual-edit precedence and annotated
-accuracy are partial. Task7 inference/export is unqualified. Crowded waveform labels
-remain. Owner library IDs remain unactivated/unqueued; preserve Library Codex status.
-PartB belongs to Library Codex; Task0 stays deferred until the shared Library lands.
-Root is the sole publisher and continues development while release checks run.
+PR144 merged as3145dcd79a0c3e3080594292dfb3c839613b5bd4. Source
+`8d81ae52782d046c4176f31f40b10e49815895f2` passed full48213432719,
+engines48213432644 and Android48213432618. All four new source-clock render
+tests, periodic guards and effect selection executed successfully on Windows
+and Linux. Both review axes clear after fixing a source-origin snapshot race.
+The earlier local OS193 precompiler failure log is retained; CI independently
+compiled/executed the final source. Evidence:
+`V:/AMPVerse/Build/desktop-variable-timing-r1/final-ci-qualification.json`.
+Desktop clean blends now consume actual reviewed source events/rates; late
+deadlines start next frame. This aligns a launch, not continuous tempo drift.
+Explicit variable records cannot masquerade as periodic grids. Not in RC44.
+
+Next: Android event consumers and manual-edit precedence/status consumers;
+keep model-grid approval disabled until those and annotated accuracy qualify.
+Task7 inference/export remains unqualified. Task24 strict private real-music
+check remains failed19/21 windows (two solo windows0.1LU outside tolerance),
+all10 blends pass; broader genres, physical Android/stream/listening and soak
+remain. Crowded waveform labels remain. Owner IDs unactivated/unqueued;
+PartB belongs to Library Codex and Task0 waits Task32. No music/tag/cue/playlist
+write, unsolicited analysis or occupied household screen used in this batch.
 
 ## Current delivery — RC43 published
 

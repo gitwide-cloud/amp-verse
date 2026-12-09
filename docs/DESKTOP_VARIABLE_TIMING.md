@@ -41,18 +41,19 @@ no new locks, logging, allocations or timeline parsing in the callback.
 
 ## Qualification status
 
-18 preliminary Core timing tests passed locally, including the new guard and
-all eight variable alignment tests. That run preceded extracting the record-presence
-predicate and the reviewed origin-race correction; final-source qualification is
-still pending. The desktop test build failed before rustc executed with Windows
-OS193; direct `rustc --version` subsequently works. The failed log is retained at
-`V:/AMPVerse/Build/desktop-variable-timing-r1/mixer-boundary-r1.log`. No desktop test
-or rendered result is claimed passed. Four new render tests cover event-derived launch without BPM, source-clock
-deadlines on three physical deck pairs, a late deadline that starts next frame
-instead of rolling, and a nonzero source origin while playback advances during
-planning. Spec review found and corrected that origin race before qualification. An effect-selection test
-covers explicit variable rejection and a permitted time-based alternative.
-Independent reviews and exact-source Windows/Linux qualification are still needed.
+Final source8d81ae52782d046c4176f31f40b10e49815895f2 passed full Windows/Linux
+workspace tests, strict Clippy, release and packaging (48213432719), engine
+checks (48213432644), and Android (48213432618). Both final review axes clear.
+All four new render tests executed on both native platforms: event-derived
+launch without BPM, independent physical-pair clocks, late next-frame launch,
+and stable nonzero source-origin conversion while playback advances during
+planning. Effect selection and periodic-policy guard tests also passed.
+PR144 merged3145dcd after RC44; this feature is not in that published update.
+
+The earlier local desktop build failed before rustc execution with OS193.
+Retain `V:/AMPVerse/Build/desktop-variable-timing-r1/mixer-boundary-r1.log`;
+independent CI compiled and ran final tests. Machine-readable evidence:
+`V:/AMPVerse/Build/desktop-variable-timing-r1/final-ci-qualification.json`.
 
 Do not enable model-grid approval until Android consumers, manual scalar-edit
 precedence, status/waveform consumers, local-rate planning and musical accuracy
