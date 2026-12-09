@@ -20,6 +20,14 @@ FOLDS = (
     ("harmonix-fold6-x7t226rq.pth", "13e7e639bf30fcd3fa049ad863088773a4e57b06d7c68581385b3ef625c60688"),
     ("harmonix-fold7-qwwskhg6.pth", "b888b7fba95efa3d5a37ca013fe7efe2741621ea9ca335e6b2723e4fd0fade57"),
 )
+MODEL_CONFIG = (
+    "model", "sample_rate", "fps", "hop_size", "window_size", "dim_input",
+    "dim_embed", "depth", "num_heads", "kernel_size", "dilation_factor",
+    "dilation_max", "double_attention", "instrument_attention", "mlp_ratio",
+    "qkv_bias", "layer_norm_eps", "act_conv", "act_transformer", "drop_attention",
+    "drop_conv", "drop_hidden", "drop_path", "learn_rhythm", "learn_structure",
+    "lookahead", "fmin", "fmax", "num_bands",
+)
 
 
 def download(path, url, size, digest):
@@ -111,6 +119,7 @@ def inspect_weights(path, torch):
             raise ValueError("Checkpoint has non-finite weights")
         tensors.append(dict(name=name, shape=list(value.shape), dtype=str(value.dtype)))
     return dict(config_keys=sorted(config), config_sha256=hashlib.sha256(encoded).hexdigest(),
+                model_config={k: config[k] for k in MODEL_CONFIG if k in config},
                 tensors=sorted(tensors, key=lambda t: t["name"]), tensor_bytes=total,
                 unsafe_globals=unsafe, weights_only=True, inference_executed=False)
 
@@ -158,6 +167,9 @@ def main():
             signatures = [c["weights"]["tensors"] for c in report["cases"]]
             if any(s != signatures[0] for s in signatures[1:]):
                 raise ValueError("Fold tensor names/shapes/dtypes disagree")
+            configs = [c["weights"]["model_config"] for c in report["cases"]]
+            if any(c != configs[0] for c in configs[1:]):
+                raise ValueError("Fold model configurations disagree")
         report["status"] = "passed"
     except Exception as error:
         report["status"] = "failed"

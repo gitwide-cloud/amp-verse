@@ -19,8 +19,10 @@ weights_only=True, with no added safe globals and no unrestricted-load retry.
 See [versioned serialization documentation](https://docs.pytorch.org/docs/2.6/notes/serialization.html).
 Config must be bounded plain JSON-compatible data; state entries must be CPU
 tensors with matching names/shapes/dtypes across folds. No model class is imported.
-Receipts record config keys/hash and tensor shapes, not a copied full training
-configuration. Inputs are hashed again after inspection.
+Receipts record config keys/hash, an explicit whitelist of architecture/frontend
+settings and tensor shapes, not a copied full training configuration or dataset
+paths. Model settings and tensor signatures must agree across all eight folds.
+Inputs are hashed again after inspection.
 
 Each run owns new output. Rejected downloads and failed receipts remain; existing
 files are never overwritten. CI limits this process to five minutes, two Torch
