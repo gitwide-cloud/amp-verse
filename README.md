@@ -45,11 +45,11 @@ These tools are still improving. They are a starting point for making a mix your
 
 ## Install or update
 
-**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/AMP-Verse-Desktop-Setup-1.1.0-rc.36.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-full-1.1.0-rc.36-b80-arm64-v8a.apk)**
+**[Windows desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.45/amp-verse-windows-v1.1.0-rc.45.zip)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.45/amp-verse-full-1.1.0-rc.45-b89-arm64-v8a.apk)**
 
-**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-linux-v1.1.0-rc.36.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-server-windows-v1.1.0-rc.36.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-server-linux-v1.1.0-rc.36.zip)**
+**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.45/amp-verse-linux-v1.1.0-rc.45.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.45/amp-server-windows-v1.1.0-rc.45.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.45/amp-verse-server-linux-v1.1.0-rc.45.zip)**
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.45) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
 
 Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
 
@@ -61,7 +61,7 @@ On Android, Library separates phone-only and server playlists. **Sync now** shar
 
 Add-ons show their status on each card: green **Installed**, red **Update available**, or yellow **Available**. A separate add-on app may need its own update even when it is included in Full.
 
-The website and GitHub downloads above are public. See [the RC36 release notes](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36) and [the detailed Auto Mix, Library and casting checklist](docs/TESTING_RC34.md).
+The website and GitHub downloads above are public. See [the RC45 release notes](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.45) and [the detailed Auto Mix, Library and casting checklist](docs/TESTING_RC34.md).
 
 ## Where the project stands
 
@@ -86,7 +86,7 @@ Feedback is welcome: [report a problem or suggest an improvement](https://github
 To build from source, install Rust and the audio/runtime dependencies described in the platform documentation:
 
 ```bash
-git checkout v1.1.0-rc.36
+git checkout v1.1.0-rc.45
 cargo build --workspace --release --locked
 cargo test --workspace --locked
 cargo run -p amp-player -- /path/to/music
@@ -94,13 +94,19 @@ cargo run -p amp-player -- /path/to/music
 
 The independent server can be run with `cargo run -p amp-cast -- /path/to/music`.
 
+## Network access
+
+AMP Verse servers are meant for your home network. With no access code, any device on the LAN can play, send audio and sync. With an access code, listening, syncing from the server and downloading songs stay open, while control, sending audio, syncing to the server and the browser web UI need the code. Browsers must open the server by its IP address or local name; set `AMP_ALLOWED_HOSTS` to allow another name (for example a VPN or reverse-proxy address). Do not expose the server port to the internet.
+
+Releases can be signed with an offline key so installed apps only accept your updates; see [release signing](docs/RELEASE_SIGNING.md).
+
 ## Open source and credits
 
 AMP Verse's project code is MIT licensed. Bundled tools, codecs and other dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 AMP Lab builds on work from the separate [MP3 Lab project](https://github.com/gitwide-cloud/mp3-lab).
 
-Current published beta: RC36 / Android build 79. Release assets include exact-source build and verification records.
+Current published beta: RC45 / Android build 89. Release assets include exact-source build and verification records.
 
 ## Third-party plug-in development
 

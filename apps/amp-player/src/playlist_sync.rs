@@ -1277,22 +1277,22 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_unc_case_and_real_mixed_case_roots_keep_component_boundaries() {
-        let unc = Path::new(r"\\?\UNC\LAGnas\Public\plex\music");
+        let unc = Path::new(r"\\?\UNC\HomeNas\Shared\media\music");
         assert!(canonical_within(
             unc,
-            Path::new(r"\\?\UNC\lagnas\public\plex\music\ampdj")
+            Path::new(r"\\?\UNC\homenas\shared\media\music\ampdj")
         ));
         assert!(!canonical_within(
             unc,
-            Path::new(r"\\?\UNC\lagnas\public\plex\music-other\ampdj")
+            Path::new(r"\\?\UNC\homenas\shared\media\music-other\ampdj")
         ));
         assert!(
-            !canonical_within(unc, Path::new(r"\\?\UNC\lagnas\public\plex\MUSIC\ampdj")),
+            !canonical_within(unc, Path::new(r"\\?\UNC\homenas\shared\media\MUSIC\ampdj")),
             "Canonical case-sensitive sibling names must stay distinct"
         );
         assert!(!canonical_within(
             unc,
-            Path::new(r"\\?\UNC\lagnas\private\plex\music\ampdj")
+            Path::new(r"\\?\UNC\homenas\private\media\music\ampdj")
         ));
         let (_directory, binding) = fixture();
         let alternate = PathBuf::from(binding.root.to_string_lossy().to_ascii_uppercase());

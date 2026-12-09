@@ -425,7 +425,7 @@ Android beta/unsigned and UI checks pass. Native cold-open service retirement
 remains a documented beta failure (17/18 native tests passed); full native-suite
 acceptance is not claimed. Normal Windows updates preserve installed tools;
 codec-bearing fresh installer bundles are omitted. No owner music migration or
-reanalysis was run. Exact source/receipts: `CLAUDE_HANDOFF_CURRENT.md`.
+reanalysis was run.
 
 Downloader0.1.4 and its stable catalog are published/verified. RC40 is next;
 root remains the sole RC publisher. Include ready main changes, with open parts
