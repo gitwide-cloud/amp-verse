@@ -255,6 +255,27 @@ pub fn save_grid_if_unchanged(
         None,
     )
 }
+/// Explicit approval from an editor or reviewed offline proposal. Grid edits
+/// archive active event timing and use the grouped grid revision guard.
+/// Returns the approved proposal; reload to adopt any merged concurrent fields.
+pub fn save_approved_metadata_if_unchanged(
+    root: &Path,
+    relative: &Path,
+    draft: &Preparation,
+    expected: Option<&[u8]>,
+) -> Result<Preparation, String> {
+    let original = match expected {
+        Some(bytes) => serde_json::from_slice(bytes).map_err(|e| e.to_string())?,
+        None => Preparation::default(),
+    };
+    let (approved, grid_changed) = crate::grid_review::metadata_approval(&original, draft)?;
+    if grid_changed {
+        save_grid_if_unchanged(root, relative, &approved, expected)?;
+    } else {
+        save_if_unchanged(root, relative, &approved, expected)?;
+    }
+    Ok(approved)
+}
 pub fn publish_claimed(
     root: &Path,
     relative: &Path,
@@ -544,17 +565,9 @@ fn save_record(
         base = current_json.clone();
     }
     if publication == Publication::Grid
-        && [
-            "bpm",
-            "beat_offset",
-            "mix_bar_anchor",
-            "mix_phrase_anchor",
-            "grid_reviewed",
-            crate::beat_timeline::FIELD,
-            crate::beat_timeline::HISTORY,
-        ]
-        .iter()
-        .any(|key| base.get(*key) != current_json.get(*key))
+        && crate::grid_review::GRID_FIELDS
+            .iter()
+            .any(|key| base.get(*key) != current_json.get(*key))
     {
         return Err(
             "Beat grid changed on another device; reload before approving this correction".into(),

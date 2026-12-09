@@ -77,3 +77,14 @@ all previously locked versions/checksums are retained (including errno0.3.15).
 Both standalone `cargo tree --locked` resolutions pass. This correction does
 not change runtime source or waive/retry an unchanged failure. New exact-source
 platform/export results are still required; the failed run remains evidence.
+
+## Android native qualification — final backend source
+
+PR149 source6a8fb41f432938ee615b24a38ef48f9d0daeddd3 merged107935ae.
+Actual disposable Android native run48234179105 passed25 instrumentation tests,
+including all seven source-event bridge cases. The downloaded artifact receipt
+verifies CheckJNI requested/property enabled and identifies both APK hashes.
+Android beta48234179175 and corrected model export48234179132 pass. Both
+platforms' workspace tests/strict lint pass; broader release packaging/UI were
+running at source merge. This does not wire/qualify live DJ scheduling, physical
+speakers or LAN latency, and does not enable model approval.
