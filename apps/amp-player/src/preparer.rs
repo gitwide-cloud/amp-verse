@@ -1768,7 +1768,13 @@ mod constant_grid_save_regressions {
         newer
             .extensions
             .insert("mix_phrase_anchor".into(), json!(4.2));
-        preparation::save(root.path(), std::path::Path::new("song.mp3"), &newer).unwrap();
+        preparation::save_if_unchanged(
+            root.path(),
+            std::path::Path::new("song.mp3"),
+            &newer,
+            editor.editing_revision.as_deref(),
+        )
+        .unwrap();
         editor
             .draft
             .extensions
