@@ -1,6 +1,16 @@
 //! Manual constant-grid corrections. Only grid fields are copied on approval.
 use crate::Preparation;
 
+pub(crate) const GRID_FIELDS: [&str; 7] = [
+    "bpm",
+    "beat_offset",
+    "mix_bar_anchor",
+    "mix_phrase_anchor",
+    "grid_reviewed",
+    crate::beat_timeline::FIELD,
+    crate::beat_timeline::HISTORY,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     None,
@@ -122,6 +132,24 @@ pub fn approve(original: &Preparation, grid: &Preparation) -> Result<Preparation
     }
     crate::preparation::validate(&p)?;
     Ok(p)
+}
+/// Explicit metadata approval may also contain a constant-grid correction.
+/// Keep ordinary saves and automatic proposals outside this approval path.
+pub(crate) fn metadata_approval(
+    original: &Preparation,
+    draft: &Preparation,
+) -> Result<(Preparation, bool), String> {
+    let grid_changed = original.bpm != draft.bpm
+        || original.beat_offset != draft.beat_offset
+        || ["mix_bar_anchor", "mix_phrase_anchor"]
+            .iter()
+            .any(|key| original.extensions.get(*key) != draft.extensions.get(*key));
+    let approved = if grid_changed && crate::beat_timeline::present(draft) {
+        approve(draft, draft)?
+    } else {
+        draft.clone()
+    };
+    Ok((approved, grid_changed))
 }
 /// Refresh a runtime catalog after successful publication, without archiving a
 /// stale catalog timeline again or copying unrelated draft metadata.

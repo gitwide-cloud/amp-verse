@@ -525,22 +525,11 @@ impl Preparer {
         });
     }
     fn save_inline(&mut self, library: Option<&mut Library>) {
-        let mut proposed = self.draft.clone();
-        let allowed = amp_core::energy_profile::mixing_allowed(&proposed);
-        proposed
+        let allowed = amp_core::energy_profile::mixing_allowed(&self.draft);
+        self.draft
             .extensions
             .insert("energy_section_mixing".into(), serde_json::json!(allowed));
-        proposed.manual_override = true;
-        proposed.schema_version = Some(1);
-        if let Some(a) = &mut proposed.analysis {
-            a.reviewed = true;
-        }
-        match preparation::save_if_unchanged(
-            &self.root,
-            &self.path,
-            &proposed,
-            self.editing_revision.as_deref(),
-        ) {
+        match self.publish_approved() {
             Ok(()) => match preparation::load_with_revision(&self.root.join(&self.path)) {
                 Ok((p, revision)) => {
                     self.draft = p;
@@ -561,6 +550,24 @@ impl Preparer {
                     format!("{e}. Draft retained here; reload/review before replacing shared data.")
             }
         }
+    }
+    /// Both preparation editors use the same explicit-save grid precedence.
+    /// A cue/tag-only save must leave the active event timeline untouched.
+    fn publish_approved(&mut self) -> Result<(), String> {
+        let mut approved = self.draft.clone();
+        approved.manual_override = true;
+        approved.schema_version = Some(1);
+        if let Some(analysis) = &mut approved.analysis {
+            analysis.reviewed = true;
+        }
+        let saved = preparation::save_approved_metadata_if_unchanged(
+            &self.root,
+            &self.path,
+            &approved,
+            self.editing_revision.as_deref(),
+        )?;
+        self.draft = saved;
+        Ok(())
     }
     pub fn guard_preview(&mut self, blocked: bool) {
         self.preview_blocked = blocked;
@@ -1276,8 +1283,8 @@ impl Preparer {
         ui.strong(&self.title);ui.label("Independent heuristic analyzer: review estimates before using them in a DJ set.");
         ui.add_enabled_ui(!self.busy(),|ui|{ui.horizontal(|ui|{
             if ui.button("Analyze track").clicked(){self.total=1;self.done=0;self.failures=0;let track=Track{path:self.path.clone(),title:self.title.clone(),preparation:self.draft.clone()};self.status="Analyzing decoded audio...".into();self.start(self.root.clone(),vec![track],true);}
-            if ui.button("Save approved metadata").clicked(){
-self.draft.schema_version=Some(1);self.draft.manual_override=true;if let Some(a)=&mut self.draft.analysis{a.reviewed=true;}match preparation::save_if_unchanged(&self.root,&self.path,&self.draft,self.editing_revision.as_deref()){Ok(())=>{if let Ok(fresh)=preparation::load(&self.root.join(&self.path)){self.draft=fresh;}
+            if ui.button("Save approved metadata").on_hover_text("Save this draft. A changed tempo, beat offset or bar/phrase anchor replaces the active variable grid with the corrected constant grid; the complete old grid is archived. Cue-only edits keep the active grid.").clicked(){
+match self.publish_approved(){Ok(())=>{if let Ok(fresh)=preparation::load(&self.root.join(&self.path)){self.draft=fresh;}
 if let Some(lib)=library.as_mut()&&let Some(t)=lib.tracks.iter_mut().find(|t|self.selection_root==root && t.path==self.selection_path){t.preparation=self.draft.clone();self.revision=self.revision.wrapping_add(1);if let Some(title)=self.draft.extensions.get("title").and_then(|v|v.as_str()){t.title=title.into();}}self.editing_revision=preparation::revision(&self.root.join(&self.path));self.status="Approved metadata saved in ampdj. Original audio unchanged.".into();},Err(e)=>{
 let queued=(||{let base=if let Some(bytes)=&self.editing_revision{serde_json::from_slice(bytes).map_err(|e:serde_json::Error|e.to_string())?}else{Preparation::default()};amp_core::offline::Edit::new(self.library_id.clone(),self.path.clone(),base,self.draft.clone())?.queue()})();
 self.status=match queued{Ok(path)=>format!("{e}. Draft kept locally at {}. Reconnection will not publish it automatically.",path.display()),Err(_)=>format!("{e}. Unsaved draft remains open; local queue unavailable.")};}}}
@@ -1689,5 +1696,147 @@ mod cancelled_discovery_regressions {
         assert!(preparer.queue_init.is_none());
         assert!(preparer.queue_discovery.is_none());
         assert!(preparer.job.is_none());
+    }
+}
+
+#[cfg(test)]
+mod constant_grid_save_regressions {
+    use super::*;
+    use serde_json::json;
+
+    fn editor() -> (tempfile::TempDir, Preparer, Preparation) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("song.mp3"), b"private audio fixture").unwrap();
+        let mut saved = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.2),
+            cue_in: 1.25,
+            ..Preparation::default()
+        };
+        // Preserve opaque/future fields without interpreting or enabling them.
+        saved.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            json!({
+                "version":99,"reviewed":true,"future":{"beats":[0.2,0.7,1.23]}
+            }),
+        );
+        preparation::save(root.path(), std::path::Path::new("song.mp3"), &saved).unwrap();
+        let track = Track {
+            path: "song.mp3".into(),
+            title: "Fixture".into(),
+            preparation: saved.clone(),
+        };
+        let mut editor = Preparer::default();
+        editor.edit(root.path(), &track);
+        (root, editor, saved)
+    }
+
+    #[test]
+    fn inline_tempo_save_archives_events_and_preserves_audio_and_cues() {
+        let (root, mut editor, original) = editor();
+        editor.draft.bpm = Some(126.);
+        editor.save_inline(None);
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert!(!amp_core::beat_timeline::present(&saved));
+        assert_eq!(
+            saved.extensions["superseded_beat_timelines"],
+            json!([original.extensions[amp_core::beat_timeline::FIELD].clone()])
+        );
+        assert_eq!(saved.bpm, Some(126.));
+        assert_eq!(saved.cue_in, original.cue_in);
+        assert_eq!(
+            std::fs::read(root.path().join("song.mp3")).unwrap(),
+            b"private audio fixture"
+        );
+    }
+
+    #[test]
+    fn full_cue_only_save_keeps_event_grid_even_with_unreadable_history() {
+        let (root, mut editor, original) = editor();
+        editor.draft.cue_in = 2.;
+        editor
+            .draft
+            .extensions
+            .insert("superseded_beat_timelines".into(), json!({"future":true}));
+        editor.publish_approved().unwrap();
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert_eq!(
+            saved.extensions[amp_core::beat_timeline::FIELD],
+            original.extensions[amp_core::beat_timeline::FIELD]
+        );
+        assert_eq!(saved.cue_in, 2.);
+    }
+
+    #[test]
+    fn full_anchor_save_replaces_grid_but_stale_grid_save_is_refused() {
+        let (root, mut editor, original) = editor();
+        let mut newer = original.clone();
+        newer
+            .extensions
+            .insert("mix_phrase_anchor".into(), json!(4.2));
+        preparation::save(root.path(), std::path::Path::new("song.mp3"), &newer).unwrap();
+        editor
+            .draft
+            .extensions
+            .insert("mix_bar_anchor".into(), json!(2.2));
+        assert!(
+            editor
+                .publish_approved()
+                .unwrap_err()
+                .contains("Beat grid changed")
+        );
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert!(amp_core::beat_timeline::present(&saved));
+        assert_eq!(saved.extensions["mix_phrase_anchor"], json!(4.2));
+        assert!(!saved.extensions.contains_key("mix_bar_anchor"));
+        assert!(
+            amp_core::beat_timeline::present(&editor.draft),
+            "Failed publication keeps the editable timeline"
+        );
+        editor.draft.extensions.remove("mix_bar_anchor");
+        editor.draft.cue_in = 3.;
+        editor.publish_approved().unwrap();
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert!(
+            amp_core::beat_timeline::present(&saved),
+            "Reverting the rejected grid edit leaves a cue-only save"
+        );
+        assert_eq!(saved.extensions["mix_phrase_anchor"], json!(4.2));
+        assert_eq!(saved.cue_in, 3.);
+    }
+
+    #[test]
+    fn full_anchor_save_archives_timeline_on_success() {
+        let (root, mut editor, original) = editor();
+        editor
+            .draft
+            .extensions
+            .insert("mix_bar_anchor".into(), json!(2.2));
+        editor.publish_approved().unwrap();
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert!(!amp_core::beat_timeline::present(&saved));
+        assert_eq!(saved.extensions["mix_bar_anchor"], json!(2.2));
+        assert_eq!(
+            saved.extensions["superseded_beat_timelines"],
+            json!([original.extensions[amp_core::beat_timeline::FIELD].clone()])
+        );
+        assert_eq!(saved.cue_in, original.cue_in);
+    }
+
+    #[test]
+    fn damaged_history_refuses_grid_save_and_keeps_previous_installation() {
+        let (root, mut editor, original) = editor();
+        editor
+            .draft
+            .extensions
+            .insert("superseded_beat_timelines".into(), json!({"future":true}));
+        editor.draft.beat_offset = Some(0.25);
+        assert!(editor.publish_approved().unwrap_err().contains("history"));
+        let saved = preparation::load(&root.path().join("song.mp3")).unwrap();
+        assert_eq!(saved.beat_offset, original.beat_offset);
+        assert_eq!(
+            saved.extensions[amp_core::beat_timeline::FIELD],
+            original.extensions[amp_core::beat_timeline::FIELD]
+        );
     }
 }
