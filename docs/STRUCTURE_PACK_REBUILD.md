@@ -53,5 +53,6 @@ a new output directory, verifies nine successful upstream tests and the actual
 loaded-library ABI, and records compiler/tool identities without editing source.
 No alternative system resampler is substituted on failure. See
 [Linux candidate qualification](LINUX_BEAT_MODEL_PACK.md) for the explicit model
-archive and production-caller gates. Linux results are pending; the Windows
-qualification above must not be treated as Linux acceptance.
+archive and production-caller gates. Linux final-source generated parity passed in run48190865027; see the linked
+qualification record for exact hashes and scope. This is not physical-device or
+real-song musical acceptance; Windows evidence is not substituted for Linux.

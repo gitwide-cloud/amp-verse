@@ -62,3 +62,28 @@ or model check ran in that attempt. Linux CI now explicitly pins
 admits Python3.12 and provides Linux x86_64 wheels. This changes the declared build
 tool; it does not substitute a runtime library or inherit earlier qualification.
 The actual compiler/tool versions and hashes still have to appear in the receipt.
+
+## Final candidate qualification (2026-12-08)
+
+Source1100162eaf0c46032a8a9cf9b617d7553ed0a894 passed explicit Linux pack
+run48190865027 and complete Windows/Linux workflow48190125150;
+Android48190125209 and ordinary model48190125134 also passed. Earlier pending
+statements above describe development checkpoints, not this final result.
+The archive is84,062,405bytes, SHA256
+`d8acb2c25bf893f14d592fe93e5fc741815e2efd4e321672aff9a7921e83a20a`.
+Artifact16230439030 ZIP SHA256
+`663398a8f41d1954855f70705c55ed4253f81169e9ab722a58ce892c19f5e7fc`;
+evidence16232235386 ZIP SHA256
+`1b552ecba24574675c25720015dc0fc3e4d805f78cbf3f66a292ba1c1eceb846`.
+
+Independent post-download verification checked all18component hashes, the Linux
+ELF executable mode, complete source and notices,9native tests,5worker cases,
+9decoded-host cases and4production-caller cases. All event errors were0ms;
+audio and active preparation unchanged, no household installation. The native
+receipt records GCC13.3.0 and CMake3.31.10 with unmodified source. Evidence:
+`V:/AMPVerse/Build/linux-beat-pack-r1/QUALIFICATION.json` and downloaded receipts.
+
+This qualifies generated reference parity on Ubuntu24.04x86_64. Hand-annotated
+accuracy, meter/confidence calibration, physical Sager acceptance and listening
+remain open. RC43 combined checks/publication are separate and pending. The model
+stays optional; this work never grants automatic grid approval or library analysis.
