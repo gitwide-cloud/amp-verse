@@ -1,6 +1,7 @@
-//! Source-time handoff alignment; parse on control paths, never in a render callback.
+//! Host adapter for shared source-clock launch decisions. Parse only on control paths.
 use super::{Timing, safe_grid_at_rates, timing_reliable};
 use crate::{Preparation, beat_timeline::Timeline};
+use amp_dj_policy::source_timing::{Alignment, SourceClock};
 
 struct Clock<'a> {
     preparation: &'a Preparation,
@@ -14,58 +15,42 @@ impl Clock<'_> {
             .as_f64()
             .filter(|v| v.is_finite() && *v >= 0.)
     }
-    fn beat(&self, seconds: f64) -> Option<f64> {
+}
+impl SourceClock for Clock<'_> {
+    fn beat_position(&self, seconds: f64) -> Option<f64> {
         match &self.timeline {
             Some(timeline) => timeline.beat_position(seconds),
             None => Some((seconds - self.preparation.beat_offset?) * self.preparation.bpm? / 60.),
         }
     }
-    fn seconds(&self, beat: f64) -> Option<f64> {
+    fn time_at_beat(&self, beat: f64) -> Option<f64> {
         match &self.timeline {
             Some(timeline) => timeline.time_at_beat(beat),
             None => Some(self.preparation.beat_offset? + beat * 60. / self.preparation.bpm?),
         }
     }
-    fn coordinate(&self, seconds: f64, timing: Timing) -> Option<f64> {
-        if let Some(beats) = timing.phrase_beats() {
-            return Some(
-                (self.beat(seconds)? - self.beat(super::phrase_anchor(self.preparation)?)?) / beats,
-            );
+    fn bar_position(&self, seconds: f64) -> Option<f64> {
+        match &self.timeline {
+            Some(timeline) => timeline.bar_position(seconds),
+            None => Some((seconds - self.bar_anchor()?) * self.preparation.bpm? / 240.),
         }
-        if timing == Timing::Bar {
-            return match &self.timeline {
-                Some(timeline) => timeline.bar_position(seconds),
-                None => Some((seconds - self.bar_anchor()?) * self.preparation.bpm? / 240.),
-            };
-        }
-        self.beat(seconds)
     }
-    fn at(&self, coordinate: f64, timing: Timing) -> Option<f64> {
-        if let Some(beats) = timing.phrase_beats() {
-            return self
-                .seconds(self.beat(super::phrase_anchor(self.preparation)?)? + coordinate * beats);
+    fn time_at_bar(&self, bar: f64) -> Option<f64> {
+        match &self.timeline {
+            Some(timeline) => timeline.time_at_bar(bar),
+            None => Some(self.bar_anchor()? + bar * 240. / self.preparation.bpm?),
         }
-        if timing == Timing::Bar {
-            return match &self.timeline {
-                Some(timeline) => timeline.time_at_bar(coordinate),
-                None => Some(self.bar_anchor()? + coordinate * 240. / self.preparation.bpm?),
-            };
-        }
-        self.seconds(coordinate)
     }
-    fn beat_seconds(&self, seconds: f64) -> Option<f64> {
-        let beat = self.beat(seconds)?.floor();
-        Some(self.seconds(beat + 1.)? - self.seconds(beat)?)
+    fn phrase_anchor(&self) -> Option<f64> {
+        super::phrase_anchor(self.preparation)
     }
 }
 
 /// Last phase-compatible boundary at/before `desired`, in outgoing source seconds.
-///
-/// Legacy pairs retain their existing rate/half-time policy. Explicit reviewed
-/// timelines use actual observed events, never median-BPM extrapolation. Unknown
-/// intervals, missing anchors and incompatible local tempo/phase are errors the
-/// runtime must report rather than silently treating a variable grid as scalar.
-/// This aligns one launch; it does not continuously warp drifting tracks.
+/// Legacy scalar pairs retain their existing half-time/rate policy. Explicit
+/// event grids keep Core identity/review validation; only geometry/decision
+/// arithmetic crosses into the device-independent policy. This aligns one launch,
+/// without continuous warping or permission to approve an analysis proposal.
 pub fn aligned_before(
     outgoing: &Preparation,
     incoming: &Preparation,
@@ -74,17 +59,7 @@ pub fn aligned_before(
     timing: Timing,
     rates: [f64; 2],
 ) -> Result<Option<f64>, String> {
-    let [out_rate, in_rate] = rates;
-    if ![entry, desired, out_rate, in_rate]
-        .iter()
-        .all(|v| v.is_finite())
-        || entry < 0.
-        || desired < 0.
-        || out_rate <= 0.
-        || in_rate <= 0.
-    {
-        return Err("Invalid source-time alignment position or playback rate".into());
-    }
+    let request = Alignment::new(entry, desired, timing, rates)?;
     if timing == Timing::Immediate {
         return Ok(None);
     }
@@ -98,7 +73,7 @@ pub fn aligned_before(
     };
     if out.timeline.is_none() && next.timeline.is_none() {
         return Ok(
-            safe_grid_at_rates(outgoing, incoming, entry, 0., timing, out_rate, in_rate).map(
+            safe_grid_at_rates(outgoing, incoming, entry, 0., timing, rates[0], rates[1]).map(
                 |grid| {
                     let mut aligned = grid.next(desired);
                     if aligned > desired + 0.001 {
@@ -114,38 +89,7 @@ pub fn aligned_before(
             return Err("Scalar partner has no reliable approved timing".into());
         }
     }
-    let phase = next
-        .coordinate(entry, timing)
-        .ok_or("Incoming entry is outside observed timing or lacks the requested anchor")?
-        .rem_euclid(1.);
-    let desired_coordinate = out
-        .coordinate(desired, timing)
-        .ok_or("Outgoing exit is outside observed timing or lacks the requested anchor")?;
-    let coordinate = (desired_coordinate - phase).floor() + phase;
-    let at = out
-        .at(coordinate, timing)
-        .filter(|at| at.is_finite() && *at >= 0. && *at <= desired + 1e-9)
-        .ok_or("No observed outgoing boundary precedes the requested exit")?;
-    let out_period = out
-        .beat_seconds(at)
-        .filter(|v| *v > 0.)
-        .ok_or("Outgoing boundary has no complete observed beat interval")?;
-    let in_period = next
-        .beat_seconds(entry)
-        .filter(|v| *v > 0.)
-        .ok_or("Incoming entry has no complete observed beat interval")?;
-    if ((out_period / out_rate) / (in_period / in_rate) - 1.).abs() > 0.0005 {
-        return Err("Local beat intervals do not match at the selected playback rates".into());
-    }
-    let difference = (out.beat(at).ok_or("Outgoing beat phase is unknown")?
-        - next.beat(entry).ok_or("Incoming beat phase is unknown")?)
-    .rem_euclid(1.);
-    if difference.min(1. - difference) * out_period / out_rate > 0.01 {
-        return Err(
-            "Requested bar or phrase boundary does not align the observed beat phases".into(),
-        );
-    }
-    Ok(Some(at))
+    request.before(&out, &next)
 }
 
 #[cfg(test)]

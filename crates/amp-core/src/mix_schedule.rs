@@ -1,38 +1,8 @@
 use crate::Preparation;
-use serde::{Deserialize, Serialize};
 #[path = "variable_schedule.rs"]
 mod variable;
+pub use amp_dj_policy::source_timing::Timing;
 pub use variable::aligned_before;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Timing {
-    Immediate,
-    #[default]
-    Beat,
-    Bar,
-    Phrase8,
-    Phrase16,
-    Phrase32,
-}
-impl Timing {
-    pub fn phrase_beats(self) -> Option<f64> {
-        match self {
-            Self::Phrase8 => Some(8.),
-            Self::Phrase16 => Some(16.),
-            Self::Phrase32 => Some(32.),
-            _ => None,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Immediate => "Immediately",
-            Self::Beat => "Next beat",
-            Self::Bar => "Next bar",
-            Self::Phrase8 => "8-beat phrase",
-            Self::Phrase16 => "16-beat phrase",
-            Self::Phrase32 => "32-beat phrase",
-        }
-    }
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Grid {
     pub period: f64,
