@@ -1,0 +1,47 @@
+name: Inspect official section model checkpoints
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/inspect_allinone_checkpoints.py'
+      - 'tools/test_inspect_allinone_checkpoints.py'
+      - '.github/workflows/allinone-checkpoints.yml'
+permissions:
+  contents: read
+concurrency:
+  group: allinone-checkpoint-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify bounded inspection and preservation
+        run: python -m unittest discover -s tools -p test_inspect_allinone_checkpoints.py
+      - name: Provision isolated CPU checkpoint reader
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip freeze > checkpoint-environment.txt
+      - name: Inspect exact eight folds without unrestricted pickle loading
+        run: |
+          # Hard address-space bound; observed RSS must also remain below 2GiB.
+          ulimit -v 8388608
+          timeout 300s python tools/inspect_allinone_checkpoints.py --output "$GITHUB_WORKSPACE/test-output/checkpoints" --restricted-load
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allinone-checkpoint-inspection-${{ github.sha }}
+          path: |
+            checkpoint-environment.txt
+            test-output/checkpoints/receipt.json
+          if-no-files-found: warn
+          retention-days: 14
