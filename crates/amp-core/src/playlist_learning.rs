@@ -176,10 +176,7 @@ impl Learning {
     pub fn target(&self, base: Option<f64>, minute: f64) -> Option<f64> {
         let slot = self.slots.get(Self::slot_index(minute))?;
         let shift = slot.offset * slot.confidence;
-        match base {
-            Some(base) => Some((base + shift).clamp(1., 10.)),
-            None => None,
-        }
+        base.map(|base| (base + shift).clamp(1., 10.))
     }
     /// Extra ranking cost for a song (0 = no change). Often-skipped or
     /// disliked songs rest; songs that keep playing through are left alone.
