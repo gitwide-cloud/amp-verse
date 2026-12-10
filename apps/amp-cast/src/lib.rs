@@ -86,6 +86,8 @@ pub struct Cast {
     server_output_error: Arc<status_events::Tracked<Option<String>>>,
     server_id: String,
     library_id: Option<String>,
+    /// Network locations of the music folder, for clients that can open it directly.
+    music_locations: Vec<String>,
     pub config_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
     reports: Arc<transition_reports::Reports>,
     station_id: String,
@@ -164,6 +166,7 @@ impl Cast {
                 &status_events,
                 status_events::Topic::Status,
             )),
+            music_locations: amp_core::music_location::advertised(&root),
             library_id,
             config_dir,
             reports,
@@ -223,6 +226,27 @@ impl Cast {
         self.analysis.wake(false, false);
     }
     fn authorized(&self, headers: &HeaderMap) -> bool {
+        self.request_allowed(headers)
+            && self.password.as_ref().is_none_or(|p| {
+                headers.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str())
+                    || browser_session::authorized(self, headers)
+            })
+    }
+    /// Reads (listening, syncing from the server, downloading songs) need no
+    /// access code. A supplied code must still be correct, so clients learn
+    /// about a wrong saved code before their first write.
+    fn can_read(&self, headers: &HeaderMap) -> bool {
+        self.request_allowed(headers)
+            && self.password.as_ref().is_none_or(|p| {
+                // Clients without a saved code send an empty header.
+                headers
+                    .get("x-amp-password")
+                    .filter(|v| !v.is_empty())
+                    .is_none_or(|v| v.to_str().ok() == Some(p.as_str()))
+            })
+    }
+    /// Identity and cross-site checks shared by reads and writes.
+    fn request_allowed(&self, headers: &HeaderMap) -> bool {
         if headers
             .get("x-amp-server")
             .is_some_and(|v| v.to_str().ok() != Some(self.server_id.as_str()))
@@ -251,11 +275,34 @@ impl Cast {
                 return false;
             }
         }
-        self.password.as_ref().is_none_or(|p| {
-            headers.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str())
-                || browser_session::authorized(self, headers)
-        })
+        true
     }
+}
+/// Rejects browser requests addressed to an internet domain (DNS rebinding).
+/// Apps and speakers are not browsers and are unaffected.
+pub(crate) async fn local_host_only(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let headers = request.headers();
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    // Browsers always name the site they think they are talking to.
+    let host = header("host").or_else(|| request.uri().authority().map(|a| a.to_string()));
+    if amp_core::local_host::from_browser(header)
+        && host.is_some_and(|host| !amp_core::local_host::is_local(&host))
+    {
+        return (
+            StatusCode::MISDIRECTED_REQUEST,
+            "Open AMP Verse by its IP address or local name. Add other names to AMP_ALLOWED_HOSTS.",
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 /// Human computer identity shared by public status and LAN discovery.
 pub fn host_label() -> String {
@@ -333,6 +380,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .route("/api/stop", post(stop))
         .route("/listen.mp3", get(listen))
         .with_state(cast)
+        .layer(axum::middleware::from_fn(local_host_only))
 }
 async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
     let station = cast.station.lock().await;
@@ -345,7 +393,7 @@ async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
             .pause_for_radio
             .load(std::sync::atomic::Ordering::Relaxed);
     Json(
-        serde_json::json!({"server_role":"library_server","mix_report":cast.reports.snapshot(),"casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"mix_reports":1,"full_web_ui":1,"status_events":1,"library_events":1,"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"song_requests":1,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","loudness_target":1,"content_review":1,"playlist_preparation":"playback_v2","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
+        serde_json::json!({"server_role":"library_server","mix_report":cast.reports.snapshot(),"casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"music_locations":cast.music_locations,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":{"mix_reports":1,"full_web_ui":1,"status_events":1,"library_events":1,"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"song_requests":1,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","loudness_target":1,"content_review":1,"playlist_preparation":"playback_v2","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)},"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
     )
 }
 async fn pause_analysis(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
@@ -503,6 +551,35 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let library = amp_core::scan(root.path()).unwrap();
         router(Cast::new(root.path().into(), library, password))
+    }
+    #[tokio::test]
+    async fn browser_requests_for_internet_domains_are_refused() {
+        let app = app(None);
+        for (host, browser, refused) in [
+            ("evil.example.com:8787", true, true),
+            ("evil.example.com:8787", false, false),
+            ("192.168.1.20:8787", true, false),
+            ("music-pc:8787", true, false),
+            ("nas.local:8787", true, false),
+        ] {
+            let mut request = Request::get("/api/status").header("host", host);
+            if browser {
+                request = request
+                    .header("user-agent", "Mozilla/5.0")
+                    .header("sec-fetch-site", "same-origin");
+            }
+            let status = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(
+                status == StatusCode::MISDIRECTED_REQUEST,
+                refused,
+                "{host} browser={browser}"
+            );
+        }
     }
     #[tokio::test]
     async fn station_mix_is_revision_checked_independent_and_does_not_restart_audio() {

@@ -316,7 +316,7 @@ pub(super) fn routes(host: Arc<catalog::Catalog>) -> Router {
 }
 async fn stream(State(host): State<Arc<catalog::Catalog>>, headers: HeaderMap) -> Response {
     let cast = host.current();
-    if let Some(response) = super::playlist_sync::authority_failure(&cast, &headers) {
+    if let Some(response) = super::playlist_sync::read_failure(&cast, &headers) {
         return response;
     }
     if let Err(error) = super::playlist_sync::verify_library(&cast) {

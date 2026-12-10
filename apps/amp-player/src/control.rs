@@ -482,7 +482,8 @@ impl Control {
                     .route("/api/v1/resources/scenes", get(resource_scenes))
                     .route("/api/v1/command", post(command))
                     .route("/api/v1/events", get(events))
-                    .with_state(server);
+                    .with_state(server)
+                    .layer(axum::middleware::from_fn(local_host_only));
                 if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async move {
@@ -618,6 +619,27 @@ async fn identity(State(s): State<Arc<Shared>>, h: HeaderMap) -> axum::response:
         return StatusCode::FORBIDDEN.into_response();
     }
     Json(protocol(&s)).into_response()
+}
+/// Rejects browser requests addressed to an internet domain (DNS rebinding).
+async fn local_host_only(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let headers = request.headers();
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let host = header("host").or_else(|| request.uri().authority().map(|a| a.to_string()));
+    if amp_core::local_host::from_browser(header)
+        && host.is_some_and(|host| !amp_core::local_host::is_local(&host))
+    {
+        return axum::http::StatusCode::MISDIRECTED_REQUEST.into_response();
+    }
+    next.run(request).await
 }
 fn authorized(s: &Shared, h: &HeaderMap) -> bool {
     if h.get("x-amp-session")

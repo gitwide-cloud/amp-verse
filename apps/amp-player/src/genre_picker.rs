@@ -411,7 +411,6 @@ mod tests {
             &mut frame,
             rect(egui::Id::unique(("genre-tag-hit", "house"))),
         );
-        drop(frame);
         assert_eq!(selected, ["Rock", "house"]);
     }
 }

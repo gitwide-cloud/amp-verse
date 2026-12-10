@@ -33,14 +33,14 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Format native worker and bounded core
         run: cargo fmt -p amp-stems -p amp-stem-worker --check
       - name: Test native worker and bounded core
@@ -57,7 +57,7 @@ jobs:
         run: python tools/test_live_stems.py --module artifacts/amp-live-stems-${{ matrix.target }} --requests 4 > artifacts/native-acceptance-${{ matrix.target }}.json
       - name: Upload module and honest acceptance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: amp-live-stems-${{ matrix.target }}
           path: artifacts/

@@ -1,6 +1,8 @@
 //! Stable six-deck identities: interleaved by side, never selected by track index.
 #[path = "deck_rack/cards.rs"]
 mod cards;
+mod center_mixer;
+mod deck_card;
 use super::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rack {
@@ -242,6 +244,9 @@ impl Player {
             .unwrap_or_default();
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique("six-deck-header-scope"), scope));
+        let lanes = self.energy_lanes(ui.ctx());
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique("dj-header-energy"), lanes));
         self.header(ui, "AMP DJ", true);
         let waveform_visibility = egui::Id::unique("dj-waveforms-visible");
         let mut show_waveforms = ui.ctx().data_mut(|data| {
@@ -482,6 +487,9 @@ impl Player {
             .data_mut(|d| d.get_persisted::<f32>(library_id))
             .unwrap_or(if workspace_height < 400. {
                 workspace_height * 0.23
+            } else if rack_width >= 1500. {
+                // Beside the centre mixer the deck cards need the room.
+                (workspace_height * 0.27).max(220.)
             } else {
                 (workspace_height * 0.35).max(220.)
             })
@@ -701,6 +709,84 @@ impl Player {
                 );
             });
         }
+    }
+    /// Live decks' energy curves for the title-bar overview. The profile is
+    /// parsed once per loaded track and cached; only the playhead moves.
+    fn energy_lanes(&self, ctx: &egui::Context) -> Vec<skin::EnergyLane> {
+        type Cached = (
+            std::path::PathBuf,
+            f32,
+            Vec<f32>,
+            Vec<(f32, f32, egui::Color32)>,
+        );
+        let mut lanes = Vec::new();
+        for (side, d) in self.rack.live.into_iter().enumerate() {
+            let Some(track) = self.loaded_track(d) else {
+                continue;
+            };
+            let key = egui::Id::unique(("dj-energy-lane", d));
+            let cached = ctx
+                .data(|data| data.get_temp::<Cached>(key))
+                .filter(|c| c.0 == track.path);
+            let (_, duration, curve, sections) = cached.unwrap_or_else(|| {
+                let profile = amp_core::energy_profile::read(&track.preparation);
+                let duration = profile
+                    .as_ref()
+                    .map(|p| p.duration)
+                    .or_else(|| track.preparation.analysis.as_ref().map(|a| a.duration))
+                    .unwrap_or(0.) as f32;
+                let (curve, sections) = profile.map_or((Vec::new(), Vec::new()), |p| {
+                    let max = p.curve.iter().copied().fold(0f64, f64::max).max(1e-9);
+                    let points = 240.min(p.curve.len());
+                    let curve = (0..points)
+                        .map(|i| {
+                            let a = i * p.curve.len() / points;
+                            let b = ((i + 1) * p.curve.len() / points).max(a + 1);
+                            let slice = &p.curve[a..b.min(p.curve.len())];
+                            (slice.iter().sum::<f64>() / slice.len().max(1) as f64 / max) as f32
+                        })
+                        .collect();
+                    let total = p.duration.max(1e-6);
+                    let sections = p
+                        .sections
+                        .iter()
+                        .map(|s| {
+                            (
+                                (s.start / total) as f32,
+                                (s.end / total) as f32,
+                                skin::section_color(&s.name),
+                            )
+                        })
+                        .collect();
+                    (curve, sections)
+                });
+                let entry: Cached = (track.path.clone(), duration, curve, sections);
+                ctx.data_mut(|data| data.insert_temp(key, entry.clone()));
+                entry
+            });
+            let position = self.audio.as_ref().map_or(0., |a| a.source_position(d)) as f32;
+            let remaining = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.remaining(d))
+                .map_or_else(
+                    || "--:--".to_owned(),
+                    |r| format!("-{}:{:02}", (r as u64) / 60, (r as u64) % 60),
+                );
+            lanes.push(skin::EnergyLane {
+                label: if side == 0 { "A" } else { "B" },
+                color: spectrum_color(d, self.rack.spectrum_palette),
+                curve,
+                sections,
+                position: if duration > 0. {
+                    position / duration
+                } else {
+                    0.
+                },
+                remaining,
+            });
+        }
+        lanes
     }
     pub(super) fn clock_settings(&mut self, ui: &mut egui::Ui) {
         let mut bpm = self.audio.as_ref().map_or(120., |a| {
@@ -1731,14 +1817,20 @@ mod tests {
                 .data(|data| data.get_temp::<bool>(egui::Id::unique("native-dj-card-layout")))
                 .unwrap_or(false);
             if cards {
+                // Stacked (compact cards) or side by side (full cards beside
+                // the centre mixer): never overlapping.
+                let apart = |k: egui::Rect, w: egui::Rect| {
+                    k.top() >= w.bottom() - 1.
+                        || k.bottom() <= w.top() + 1.
+                        || k.right() <= w.left() + 1.
+                        || k.left() >= w.right() - 1.
+                };
                 assert!(
-                    rect("rack-knobs", 0).top() >= a.bottom() - 1.
-                        || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
+                    apart(rect("rack-knobs", 0), a),
                     "Mixer controls and vinyl must not overlap in either responsive order"
                 );
                 assert!(
-                    rect("rack-knobs", 1).top() >= b.bottom() - 1.
-                        || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
+                    apart(rect("rack-knobs", 1), b),
                     "Both cards keep the same control hierarchy"
                 );
                 assert!(
@@ -1903,8 +1995,14 @@ mod tests {
                     .unwrap_or(false),
                     "Six-deck workspace must render full cards"
                 );
+                // Deck B mirrors deck A, so its CUE sits to the right of PLAY.
+                let together = if deck.is_multiple_of(2) {
+                    cue.right() <= play.left() + 1.
+                } else {
+                    play.right() <= cue.left() + 1.
+                };
                 assert!(
-                    cue.right() <= play.left() + 1.,
+                    together,
                     "Cue and Play stay together in every full-card transport"
                 );
                 let (main, layer) = ctx
@@ -1932,7 +2030,9 @@ mod tests {
                     phones.height() >= 37.
                         && main.expand(1.).contains_rect(phones)
                         && (knobs.expand(1.).contains_rect(phones)
-                            || phones.left() >= play.right() - 1.),
+                            || phones.left() >= play.right() - 1.
+                            // Mirrored deck B: phones sit on the outer (left) edge.
+                            || (!deck.is_multiple_of(2) && phones.right() <= play.left() + 1.)),
                     "Six-card private monitoring stays full size in its lower knob row: phones={phones:?}, play={play:?}, card={main:?}, knobs={knobs:?}"
                 );
                 assert!(phones.right() <= size.x && phones.bottom() <= size.y);

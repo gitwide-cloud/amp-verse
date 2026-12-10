@@ -63,14 +63,14 @@ jobs:
       MKL_NUM_THREADS: '2'
       OPENBLAS_NUM_THREADS: '2'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: CPJKU/beat_this
           ref: b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c
           path: upstream-beat-this
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Provision isolated developer CPU tools
@@ -109,7 +109,7 @@ jobs:
           python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
       - name: Export and compare reference CPU outputs
         run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json ${{ inputs.swr_experiment == true && '--swr-experiment' || '' }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
       - name: Check the bounded Rust audio frontend
@@ -191,7 +191,7 @@ jobs:
               '--ffmpeg','/usr/bin/ffmpeg','--ffprobe','/usr/bin/ffprobe',
               '--source-commit','${{ github.sha }}','--output',str(root/'production-caller')],check=True,timeout=720)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ inputs.linux_pack && !inputs.swr_experiment }}
         with:
           name: amp-structure-linux-candidate-${{ github.sha }}
@@ -205,7 +205,7 @@ jobs:
       - name: Stage licensed model and generated fixtures for explicit Windows probe
         if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
         run: python tools/beat_windows_candidate.py --source test-output/beat-this/parity --license upstream-beat-this/LICENSE --destination test-output/windows-candidate --commit "${{ github.sha }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
         with:
           name: beat-windows-candidate-${{ github.sha }}
@@ -214,7 +214,7 @@ jobs:
           if-no-files-found: error
       - name: Save evidence only, never a distributable model
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: beat-this-export-evidence-${{ github.sha }}
           path: |
@@ -243,17 +243,17 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       OMP_NUM_THREADS: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         id: checkout
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         id: python
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust
         with:
           components: clippy
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: transfer
         with:
           name: beat-windows-candidate-${{ github.sha }}
@@ -306,7 +306,7 @@ jobs:
           $failed=@($steps.Keys | Where-Object { $steps[$_] -eq 'failure' })
           $receipt=[ordered]@{schema=1;source_commit='${{ github.sha }}';status='${{ job.status }}';steps=$steps;failed_stages=$failed;logs='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}';installed=$false;owner_media_touched=$false}
           $receipt | ConvertTo-Json -Depth 5 | Set-Content test-output/windows-job.json -Encoding utf8
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: beat-windows-model-evidence-${{ github.sha }}

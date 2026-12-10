@@ -68,6 +68,41 @@ impl Panel {
         .on_hover_text("Filter: negative = low-pass; positive = high-pass; zero = off")
         .changed()
     }
+    /// Per-channel input trim (dB) for the centre mixer GAIN knob.
+    pub fn gain_knob(&mut self, ui: &mut egui::Ui, deck: usize, accent: egui::Color32) -> bool {
+        let value = self.gain[deck];
+        knob(
+            ui,
+            "GAIN",
+            &mut self.gain[deck],
+            -12. ..=12.,
+            0.,
+            accent,
+            34.,
+        )
+        .on_hover_text(format!(
+            "Gain {value:+.1} dB · input trim for this channel. Right-click resets."
+        ))
+        .changed()
+    }
+    /// Shared private headphone level for the centre mixer Phones knob.
+    pub fn phones_knob(&mut self, ui: &mut egui::Ui, accent: egui::Color32) -> bool {
+        let value = self.cue_volume;
+        knob(
+            ui,
+            "PHONES",
+            &mut self.cue_volume,
+            0. ..=1.,
+            0.5,
+            accent,
+            36.,
+        )
+        .on_hover_text(format!(
+            "Phones {:.0}% · private headphone level; speakers and cast are unchanged",
+            value * 100.
+        ))
+        .changed()
+    }
     pub fn phones_fader(&mut self, ui: &mut egui::Ui, accent: egui::Color32) -> bool {
         fader(
             ui,
@@ -114,6 +149,30 @@ pub(super) fn fader(
     unit: &str,
     accent: egui::Color32,
 ) -> egui::Response {
+    let slim = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(slim_faders_key()))
+        .unwrap_or(false);
+    fader_styled(ui, label, value, range, neutral, unit, accent, slim)
+}
+/// While set, `fader` draws slim faders (no readout/Reset) — used by the
+/// full deck card so its stems strip matches the centre mixer.
+pub(super) fn slim_faders_key() -> egui::Id {
+    egui::Id::unique("dj-slim-faders")
+}
+/// `slim` hides the value readout and Reset button (the centre mixer); the
+/// value stays in the tooltip and right-click/double-click still reset.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fader_styled(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    neutral: f32,
+    unit: &str,
+    accent: egui::Color32,
+    slim: bool,
+) -> egui::Response {
     ui.small(label);
     let display = if unit == "%" {
         format!("{:.0}%", *value * 100.)
@@ -127,15 +186,26 @@ pub(super) fn fader(
     } else {
         ui.visuals().text_color()
     };
-    ui.label(egui::RichText::new(display).small().color(value_color));
+    if !slim {
+        ui.label(
+            egui::RichText::new(display.clone())
+                .small()
+                .color(value_color),
+        );
+    }
     let neutral_fraction = (neutral - range.start()) / (range.end() - range.start());
-    let mut response = ui
-        .scope(|ui| {
+    let knobs = crate::theme::control_style(ui.ctx()) == crate::theme::ControlStyle::Knobs;
+    let mut response = if knobs {
+        let size = ui.spacing().slider_width.clamp(30., 46.);
+        knob(ui, label, value, range.clone(), neutral, accent, size)
+    } else {
+        ui.scope(|ui| {
             ui.spacing_mut().slider_width = ui.spacing().slider_width.max(24.);
             ui.visuals_mut().selection.bg_fill = accent;
             ui.add(egui::Slider::new(value, range).vertical().show_value(false))
         })
-        .inner;
+        .inner
+    };
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
         data.insert_temp(
@@ -149,15 +219,17 @@ pub(super) fn fader(
         response.rect.bottom()..=response.rect.top(),
         neutral_fraction,
     );
-    ui.painter().line_segment(
-        [
-            egui::pos2(response.rect.left() - 3., marker),
-            egui::pos2(response.rect.right() + 3., marker),
-        ],
-        egui::Stroke::new(1., accent.gamma_multiply(0.45)),
-    );
-    let reset = ui
-        .scope(|ui| {
+    if !knobs {
+        ui.painter().line_segment(
+            [
+                egui::pos2(response.rect.left() - 3., marker),
+                egui::pos2(response.rect.right() + 3., marker),
+            ],
+            egui::Stroke::new(1., accent.gamma_multiply(0.45)),
+        );
+    }
+    let reset = (!slim).then(|| {
+        ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 20.;
             ui.spacing_mut().button_padding.y = 1.;
             ui.spacing_mut().button_padding.x = 2.;
@@ -167,8 +239,9 @@ pub(super) fn fader(
             )
         })
         .inner
-        .on_hover_text(format!("Reset {label}"));
-    if reset.clicked()
+        .on_hover_text(format!("Reset {label}"))
+    });
+    if reset.is_some_and(|r| r.clicked())
         || response.hovered()
             && ui.input(|input| {
                 input.pointer.button_down(egui::PointerButton::Secondary)
@@ -183,8 +256,94 @@ pub(super) fn fader(
         response.mark_changed();
     }
     response.on_hover_text(format!(
-        "{label}: drag the fader or use arrow keys. Right-click, double-click or Home resets."
+        "{label} {display}: drag or use arrow keys. Right-click, double-click or Home resets."
     ))
+}
+/// Rotary control with a neutral detent. Drag up/down or scroll; arrows
+/// step; right-click, double-click or Home return to `neutral`.
+pub(super) fn knob(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    neutral: f32,
+    accent: egui::Color32,
+    size: f32,
+) -> egui::Response {
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click_and_drag());
+    if response.clicked() {
+        response.request_focus();
+    }
+    let old = *value;
+    let extent = range.end() - range.start();
+    if response.dragged() {
+        *value -= ui.input(|i| i.pointer.delta().y) * extent / 160.;
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll != 0. {
+            *value += scroll * extent / 1000.;
+            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.);
+        }
+    }
+    if response.has_focus() {
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowRight)) {
+            *value += extent / 100.;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowLeft))
+        {
+            *value -= extent / 100.;
+        }
+    }
+    if response.secondary_clicked() || response.double_clicked() {
+        *value = neutral;
+    }
+    *value = value.clamp(*range.start(), *range.end());
+    if old != *value {
+        response.mark_changed();
+    }
+    let center = rect.center();
+    let radius = size * 0.46;
+    let fraction = |v: f32| ((v - range.start()) / extent).clamp(0., 1.);
+    let angle = |f: f32| std::f32::consts::PI * (0.75 + 1.5 * f);
+    let painter = ui.painter();
+    painter.circle_filled(center, radius, egui::Color32::from_rgb(16, 16, 22));
+    // Value arc from the neutral detent to the current value.
+    let (from, to) = {
+        let a = fraction(neutral);
+        let b = fraction(*value);
+        (a.min(b), a.max(b))
+    };
+    let steps = 24;
+    let points: Vec<egui::Pos2> = (0..=steps)
+        .map(|i| {
+            let f = from + (to - from) * i as f32 / steps as f32;
+            let a = angle(f);
+            center + egui::vec2(a.cos(), a.sin()) * (radius - 1.5)
+        })
+        .collect();
+    painter.circle_stroke(
+        center,
+        radius - 1.5,
+        egui::Stroke::new(2., ui.visuals().widgets.inactive.bg_stroke.color),
+    );
+    if to > from {
+        painter.add(egui::Shape::line(points, egui::Stroke::new(3., accent)));
+    }
+    let a = angle(fraction(*value));
+    painter.line_segment(
+        [
+            center + egui::vec2(a.cos(), a.sin()) * radius * 0.25,
+            center + egui::vec2(a.cos(), a.sin()) * (radius - 4.),
+        ],
+        egui::Stroke::new(2.5, egui::Color32::from_rgb(232, 234, 237)),
+    );
+    if response.has_focus() {
+        painter.circle_stroke(center, radius + 1.5, egui::Stroke::new(1., accent));
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, label));
+    response
 }
 pub(super) fn dial(
     ui: &mut egui::Ui,
@@ -476,58 +635,63 @@ mod fader_interaction_tests {
     use super::*;
     #[test]
     fn fader_secondary_reset_uses_each_parameters_neutral() {
-        for (range, neutral, initial, unit) in [
-            (-24. ..=12., 0., -12., "dB"),
-            (-1. ..=1., 0., -0.7, "%"),
-            (0. ..=1., 1., 0.2, "%"),
-            (0. ..=1., 0.5, 0.9, "%"),
-        ] {
-            let ctx = egui::Context::default();
-            let mut value = initial;
-            let mut point = egui::Pos2::ZERO;
-            for frame in 0..4 {
-                let events = if frame == 1 || frame == 2 {
-                    vec![
-                        egui::Event::PointerMoved(point),
-                        egui::Event::PointerButton {
-                            pos: point,
-                            button: egui::PointerButton::Secondary,
-                            pressed: frame == 1,
-                            modifiers: Default::default(),
+        for knobs in [false, true] {
+            for (range, neutral, initial, unit) in [
+                (-24. ..=12., 0., -12., "dB"),
+                (-1. ..=1., 0., -0.7, "%"),
+                (0. ..=1., 1., 0.2, "%"),
+                (0. ..=1., 0.5, 0.9, "%"),
+            ] {
+                let ctx = egui::Context::default();
+                if knobs {
+                    crate::theme::set_control_style(&ctx, crate::theme::ControlStyle::Knobs);
+                }
+                let mut value = initial;
+                let mut point = egui::Pos2::ZERO;
+                for frame in 0..4 {
+                    let events = if frame == 1 || frame == 2 {
+                        vec![
+                            egui::Event::PointerMoved(point),
+                            egui::Event::PointerButton {
+                                pos: point,
+                                button: egui::PointerButton::Secondary,
+                                pressed: frame == 1,
+                                modifiers: Default::default(),
+                            },
+                        ]
+                    } else {
+                        vec![]
+                    };
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            events,
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(300., 240.),
+                            )),
+                            ..Default::default()
                         },
-                    ]
-                } else {
-                    vec![]
-                };
-                let mut output = ctx.run_ui(
-                    egui::RawInput {
-                        events,
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(300., 240.),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        point = fader(
-                            ui,
-                            "Control",
-                            &mut value,
-                            range.clone(),
-                            neutral,
-                            unit,
-                            egui::Color32::CYAN,
-                        )
-                        .rect
-                        .center();
-                    },
+                        |ui| {
+                            point = fader(
+                                ui,
+                                "Control",
+                                &mut value,
+                                range.clone(),
+                                neutral,
+                                unit,
+                                egui::Color32::CYAN,
+                            )
+                            .rect
+                            .center();
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+                assert_eq!(
+                    value, neutral,
+                    "Reset must restore the actual DSP parameter's neutral (knobs: {knobs})"
                 );
-                output.textures_delta.clear();
             }
-            assert_eq!(
-                value, neutral,
-                "Reset must restore the actual DSP parameter's neutral"
-            );
         }
     }
 }

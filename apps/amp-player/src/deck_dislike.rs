@@ -298,9 +298,9 @@ mod dislike_tests {
         let filename = player.loaded_track(0).unwrap().path.clone();
         player.library.as_mut().unwrap().tracks[0].path =
             std::path::PathBuf::from("Artist/Album").join(filename);
-        player.root = std::path::PathBuf::from(r"\\LAGnas\Public\plex\music");
+        player.root = std::path::PathBuf::from(r"\\HomeNas\Shared\media\music");
         player.loaded_origin[0] = Some(std::path::PathBuf::from(
-            r"\\?\UNC\LAGnas\Public\plex\music\Artist\Album",
+            r"\\?\UNC\HomeNas\Shared\media\music\Artist\Album",
         ));
         player.run.profile = Some(show::Settings::default().playlists[0].clone());
         assert!(player.can_dislike_deck(0));

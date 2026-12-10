@@ -1133,7 +1133,7 @@ mod tests {
             sync: None,
         };
         browser.playlists.push((
-            PathBuf::from(r"\\?\UNC\LAGnas\Public\plex\music\ampdj\playlists\kitty.json"),
+            PathBuf::from(r"\\?\UNC\HomeNas\Shared\media\music\ampdj\playlists\kitty.json"),
             old.clone(),
         ));
         browser.playlist = Some(0);
@@ -1143,7 +1143,7 @@ mod tests {
             crate::playlist_sync::SavedView {
                 settings: None,
                 normal: vec![(
-                    PathBuf::from(r"\\LAGNAS\Public\plex\music\ampdj\playlists\kitty.json"),
+                    PathBuf::from(r"\\HOMENAS\Shared\media\music\ampdj\playlists\kitty.json"),
                     fresh,
                 )],
             },

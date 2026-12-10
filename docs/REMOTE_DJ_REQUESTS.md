@@ -35,4 +35,4 @@ Local browser tests cover full-host search, identifying metadata, stale replies,
 
 This is source-only work. Cross-platform CI, packaged UI/device interaction and listening qualification must be recorded before release or claiming it is installed. No household app was restarted or updated for this change.
 
-The separate Task 24 on-load-volume WIP remains in `\\LAG-qnap\Dev\AMPVerse\Source` on `fix/shared-loudness`; it is not part of this branch. The Balanced duration fix is the parent branch. See `CLAUDE_HANDOFF_2026-12-04.md` for the prior engine and R&B data work still outstanding.
+The separate Task 24 on-load-volume WIP remains in the private development share on `fix/shared-loudness`; it is not part of this branch. The Balanced duration fix is the parent branch.
