@@ -403,7 +403,6 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
                     ("AMP Cast", Module::Cast),
                     ("AMP Lab", Module::LabSetup),
                     ("AMP Podcasts", Module::Podcasts),
-                    ("Plugin Manager", Module::Addons),
                 ] {
                     let button = ui.button(label);
                     #[cfg(test)]
@@ -434,6 +433,19 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
                         selected = Some(Module::Addons);
                         ui.close();
                     }
+                }
+                // Add-ons always last among modules (wish list: nav order).
+                let addons = ui.button("Plugin Manager");
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique(("module-menu-item", "Plugin Manager")),
+                        (addons.rect, ui.clip_rect(), ui.layer_id()),
+                    )
+                });
+                if addons.clicked() {
+                    selected = Some(Module::Addons);
+                    ui.close();
                 }
                 ui.separator();
                 ui.label("Appearance");

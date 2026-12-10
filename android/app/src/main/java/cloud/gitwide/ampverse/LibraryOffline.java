@@ -69,7 +69,7 @@ final class LibraryOffline {
     private static void changed(String key){synchronized(DIRTY){DIRTY.add(key);if(posted)return;posted=true;}MAIN.postDelayed(()->{synchronized(DIRTY){changedKeys=Collections.unmodifiableSet(new HashSet<>(DIRTY));DIRTY.clear();posted=false;}for(Runnable r:LISTENERS)r.run();},100);}
     static String key(JSONObject list)throws Exception{return PlaylistSync.hash(list.getString("_sync_binding")+"\n"+list.getJSONObject("_sync_envelope").getString("document_id"));}
     static Job job(JSONObject list)throws Exception{return JOBS.get(key(list));}
-    private static File root(Context c){return new File(c.getFilesDir(),"radio-offline");}
+    private static File root(Context c){return OfflineStorage.root(c);}
     private static AtomicFile index(Context c,String key){if(!key.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid offline key");return new AtomicFile(new File(c.getFilesDir(),"library-offline-index/"+key+".json"));}
     private static final Object INDEX=new Object();
     private static JSONObject read(AtomicFile file)throws Exception{synchronized(INDEX){try(InputStream in=file.openRead()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){bytes.write(buffer,0,n);if(bytes.size()>8192)throw new IOException("Offline index is invalid");}return new JSONObject(bytes.toString("UTF-8"));}catch(FileNotFoundException absent){return null;}}}
@@ -103,7 +103,7 @@ final class LibraryOffline {
     static synchronized void start(Context context,JSONObject original)throws Exception{
         Context c=context.getApplicationContext();JSONObject list=new JSONObject(original.toString());String key=key(list);
         if(JOBS.values().stream().anyMatch(j->!j.done))throw new IOException("Another playlist is downloading. Wait or cancel it first.");
-        JSONObject previous=saved(c,list);if(previous!=null&&inUse(c,folder(c,previous)))throw new IOException("Clear this offline copy from Player and DJ before updating it. Your current music is kept.");
+        OfflineStorage.requireRoom(c);JSONObject previous=saved(c,list);if(previous!=null&&inUse(c,folder(c,previous)))throw new IOException("Clear this offline copy from Player and DJ before updating it. Your current music is kept.");
         Job job=new Job();JOBS.put(key,job);changed(key);WORK.execute(()->download(c,list,key,job));
     }
     static void cancel(JSONObject list)throws Exception{String key=key(list);Job job=job(list);if(job!=null&&!job.done){job.cancel.set(true);job.message="Cancelling…";okhttp3.Call call=job.call;if(call!=null)call.cancel();changed(key);}}
@@ -122,7 +122,7 @@ final class LibraryOffline {
             JSONArray entries=new JSONArray(),conflicts=checkpoint.conflicts();Map<String,JSONObject> copied=checkpoint.items(job.cancel::get);List<Runnable> cueMigrations=new ArrayList<>();Set<String> migrated=new HashSet<>();long bytes=0;for(JSONObject item:copied.values())bytes+=item.getLong("bytes");int analyzed=0;
             while(job.completed<job.total&&copied.containsKey(plan.snapshot.paths.getString(job.completed)))job.completed++;changed(key);
             for(int n=0;n<job.total;n++){
-                check(c,plan,job);String path=plan.snapshot.paths.getString(n),trackKey=PlaylistSyncModel.trackKey(path);JSONObject item=copied.get(path);
+                check(c,plan,job);if(n%5==4)OfflineStorage.requireRoom(c);String path=plan.snapshot.paths.getString(n),trackKey=PlaylistSyncModel.trackKey(path);JSONObject item=copied.get(path);
                 job.message="Downloading · "+job.completed+" of "+job.total+" songs";changed(key);
                 if(item==null){
                     String extension=path.substring(path.lastIndexOf('.')+1);if(!extension.matches("[A-Za-z0-9]{1,8}"))extension="audio";

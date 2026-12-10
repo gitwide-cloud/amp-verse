@@ -105,7 +105,7 @@ final class PlaylistSyncMusic {
             Uri uri=item.localConfiguration.uri;
             // Private Cast/offline downloads are not phone Library originals.
             if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme())){cursor=next;continue;}
-            if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(new File(c.getFilesDir(),"radio-offline").getPath()+"/")){cursor=next;continue;}
+            if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/")){cursor=next;continue;}
             long[] stat=stat(c,uri);if(stat[0]<=0||stat[0]>MAX){cursor=next;continue;}
             String identity=PlaylistSync.hash(uri.toString()),binding=PlaylistSync.hash(server+"\n"+library);
             JSONObject cached=sources.optJSONObject(identity);

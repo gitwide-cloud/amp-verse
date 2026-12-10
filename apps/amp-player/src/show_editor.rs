@@ -464,6 +464,8 @@ impl Editor {
                 });
                 if let Some(energy)=&mut p.target_energy { ui.add(egui::Slider::new(energy,1. ..=10.).text("Energy")); }
                 ui.add_space(16.);
+                learning_panel(ui, root, &p.id);
+                ui.add_space(16.);
                 egui::CollapsingHeader::new("Advanced Options").id_salt("smart-advanced").show(ui, |ui| {
                     egui::ComboBox::from_id_salt("repeat-fallback")
                         .selected_text(match p.fallback {
@@ -1985,4 +1987,112 @@ mod additive_source_tests {
         assert_eq!(imported.playlist_sources.len(), 1);
         assert!(amp_core::show::eligible(&imported, &track("Extra/a.mp3")));
     }
+}
+
+/// "What this playlist learned" (wish list 3): the learned energy shift over
+/// the session, the main reasons, and Reset / Freeze. Reads and writes the
+/// playlist's own learning file only.
+fn learning_panel(ui: &mut egui::Ui, root: &std::path::Path, id: &str) {
+    use amp_core::playlist_learning::{Learning, SLOT_MINUTES};
+    egui::CollapsingHeader::new("What this playlist learned")
+        .id_salt(("smart-learning", id))
+        .show(ui, |ui| {
+            let mut learning = Learning::load(root, id);
+            if learning.has_learned() {
+                ui.label(format!("Learned from {} moments.", learning.events));
+            } else {
+                ui.weak("Nothing yet. While this playlist plays, skips, Dislike, \"Flag last mix · Energy jump\" and Hype/Steady/Chill presses teach it the energy you want.");
+            }
+            // Learned shift per 15-minute slot: up = more energy than planned.
+            let curve = learning.curve();
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width().min(420.), 90.),
+                egui::Sense::hover(),
+            );
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 3., crate::skin::BLACK);
+            let mid = rect.center().y;
+            painter.line_segment(
+                [egui::pos2(rect.left(), mid), egui::pos2(rect.right(), mid)],
+                egui::Stroke::new(1., egui::Color32::from_gray(70)),
+            );
+            let width = rect.width() / curve.len().max(1) as f32;
+            for (i, (_, shift)) in curve.iter().enumerate() {
+                let height = (*shift as f32 / 3.) * (rect.height() / 2. - 6.);
+                let x = rect.left() + i as f32 * width;
+                let bar = egui::Rect::from_two_pos(
+                    egui::pos2(x + 2., mid),
+                    egui::pos2(x + width - 2., mid - height),
+                );
+                let color = if *shift >= 0. {
+                    egui::Color32::from_rgb(245, 183, 0)
+                } else {
+                    egui::Color32::from_rgb(59, 130, 196)
+                };
+                painter.rect_filled(bar, 1., color);
+            }
+            let grey = egui::Color32::from_gray(160);
+            for (i, label) in ["0", "1h", "2h"].iter().enumerate() {
+                let x = rect.left() + (i as f32 * 60. / SLOT_MINUTES as f32) * width;
+                painter.text(
+                    egui::pos2(x + 3., rect.bottom() - 2.),
+                    egui::Align2::LEFT_BOTTOM,
+                    *label,
+                    egui::FontId::monospace(10.),
+                    grey,
+                );
+            }
+            painter.text(
+                rect.right_top() + egui::vec2(-4., 2.),
+                egui::Align2::RIGHT_TOP,
+                "more energy ↑",
+                egui::FontId::proportional(10.),
+                grey,
+            );
+            painter.text(
+                egui::pos2(rect.right() - 4., rect.bottom() - 2.),
+                egui::Align2::RIGHT_BOTTOM,
+                "less ↓",
+                egui::FontId::proportional(10.),
+                grey,
+            );
+            if let Some(max) = learning.max_jump {
+                ui.label(format!("Keeps energy jumps between songs under {max:.1}."));
+            }
+            let rested = learning
+                .songs
+                .values()
+                .filter(|s| s.skipped + s.disliked > s.played)
+                .count();
+            if rested > 0 {
+                ui.label(format!(
+                    "{rested} often-skipped songs play less (they stay in the playlist)."
+                ));
+            }
+            for reason in learning.reasons.iter().rev().take(5) {
+                ui.label(format!("• {reason}"));
+            }
+            ui.horizontal(|ui| {
+                let mut changed = false;
+                if ui
+                    .add_enabled(learning.has_learned(), egui::Button::new("Reset learning"))
+                    .on_hover_text("Forget everything this playlist learned")
+                    .clicked()
+                {
+                    learning.reset();
+                    changed = true;
+                }
+                if ui
+                    .checkbox(&mut learning.frozen, "Freeze learning")
+                    .on_hover_text("Keep what it learned but stop learning more")
+                    .changed()
+                {
+                    changed = true;
+                }
+                if changed && let Err(error) = learning.save(root) {
+                    ui.colored_label(egui::Color32::from_rgb(242, 162, 162), error);
+                }
+            });
+            ui.weak("Learning only changes energy targets and song order. It never adds or removes songs or relaxes clean/explicit rules.");
+        });
 }

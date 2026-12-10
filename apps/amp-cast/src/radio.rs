@@ -371,6 +371,8 @@ fn prepared_handoff(
 struct SmartSession {
     cycle: std::sync::Arc<std::sync::Mutex<amp_core::smart_cycle::SmartCycle>>,
     library: String,
+    /// Session clock for the playlist's learned energy curve.
+    started: std::time::Instant,
 }
 impl SmartSession {
     fn new(cast: &Cast) -> Self {
@@ -380,6 +382,7 @@ impl SmartSession {
                 .library_id
                 .clone()
                 .unwrap_or_else(|| cast.root.to_string_lossy().into_owned()),
+            started: std::time::Instant::now(),
         }
     }
     fn pick(
@@ -389,10 +392,27 @@ impl SmartSession {
         current: Option<usize>,
         target: Option<f64>,
     ) -> Result<usize, String> {
+        // Same learning file the desktop writes (shared library folder):
+        // learned energy for this point in the session, rested songs and
+        // flagged jumps. Never changes which songs are eligible.
+        let learning = amp_core::playlist_learning::Learning::load(&cast.root, &p.id);
+        let minute = self.started.elapsed().as_secs_f64() / 60.;
+        let target = learning.target(target, minute).or(target);
         self.cycle
             .lock()
             .unwrap()
-            .ranked(&self.library, p, &cast.tracks, current, target, None)
+            .ranked_with_context(
+                &self.library,
+                p,
+                &cast.tracks,
+                current,
+                target,
+                amp_core::show::RankingContext {
+                    preparation: None,
+                    outgoing_energy: None,
+                    learning: Some(&learning),
+                },
+            )
             .first()
             .copied()
             .ok_or_else(|| "No playable eligible songs remain in Smart Playlist".into())
