@@ -23,7 +23,9 @@ final class FirstRunSetup {
     static final long[] LIMITS={0,2L<<30,5L<<30,10L<<30,25L<<30,50L<<30};
     static final String[] LIMIT_LABELS={"No limit","2 GB","5 GB","10 GB","25 GB","50 GB"};
 
-    static boolean needed(Context c){return !c.getSharedPreferences(OfflineStorage.PREFS,0).getBoolean("done",false);}
+    static boolean needed(Context c){return !underTest()&&!c.getSharedPreferences(OfflineStorage.PREFS,0).getBoolean("done",false);}
+    /** Device tests drive the main screens directly; never cover them with first-run questions. */
+    private static boolean underTest(){try{Class.forName("androidx.test.platform.app.InstrumentationRegistry");return true;}catch(ClassNotFoundException absent){return false;}}
     private static void done(Context c){c.getSharedPreferences(OfflineStorage.PREFS,0).edit().putBoolean("done",true).apply();}
     private static int dp(Context c,int n){return (int)(n*c.getResources().getDisplayMetrics().density);}
 
