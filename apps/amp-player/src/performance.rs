@@ -122,6 +122,8 @@ pub struct Run {
     pub(crate) learning_skip: bool,
     /// Energies of the last handoff, for "Flag last mix · Energy jump".
     pub(crate) last_handoff_energy: (Option<f64>, Option<f64>),
+    /// Song just disliked: its own handoff is not counted again as a skip.
+    pub(crate) learning_disliked: Option<String>,
 }
 impl Default for Run {
     fn default() -> Self {
@@ -169,6 +171,7 @@ impl Default for Run {
             learning_started: None,
             learning_skip: false,
             last_handoff_energy: (None, None),
+            learning_disliked: None,
         }
     }
 }

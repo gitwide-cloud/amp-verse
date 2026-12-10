@@ -6,7 +6,7 @@ use super::*;
 
 /// Wide windows get the full centre mixer; the deck cards then only carry
 /// stems and filter. Narrower windows keep the per-deck EQ/volume pages.
-pub(super) const CENTER_MIXER_MIN_WIDTH: f32 = 1480.;
+pub(super) const CENTER_MIXER_MIN_WIDTH: f32 = 1300.;
 pub(super) fn center_mixer_key() -> egui::Id {
     egui::Id::unique("dj-center-mixer-active")
 }

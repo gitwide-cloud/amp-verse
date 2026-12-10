@@ -58,10 +58,12 @@ pub fn pads_count_named(
         heading,
         if count == 4 { 30. } else { 40. },
         false,
+        false,
     )
 }
 /// Hot cue pads at a chosen height. Tall pads (the DJ deck cards) use the
 /// Winamp LCD look; `mirror` lays pad 1 on the right for deck B.
+#[allow(clippy::too_many_arguments)]
 pub fn pads_styled(
     ui: &mut egui::Ui,
     p: Option<&Preparation>,
@@ -70,8 +72,9 @@ pub fn pads_styled(
     heading: bool,
     pad_height: f32,
     mirror: bool,
+    lcd: bool,
 ) -> Option<Action> {
-    let tall = pad_height >= 52.;
+    let tall = lcd;
     let mut action = None;
     if count == 8 && heading {
         ui.label("HOT CUES");
@@ -137,7 +140,7 @@ pub fn pads_styled(
                     },
                     format!("{number}"),
                     if tall {
-                        egui::FontId::monospace(20.)
+                        egui::FontId::monospace((pad_height * 0.38).clamp(13., 20.))
                     } else {
                         egui::FontId::proportional(if count == 4 { 13. } else { 11. })
                     },
@@ -158,8 +161,11 @@ pub fn pads_styled(
                         )
                     },
                 );
+                // Short LCD pads: number on top, time below; the name moves
+                // to the tooltip.
+                let roomy = !tall || pad_height >= 46.;
                 if count != 4 {
-                    if let Some(cue) = cue {
+                    if let Some(cue) = cue.filter(|_| roomy) {
                         painter.text(
                             response.rect.center(),
                             egui::Align2::CENTER_CENTER,

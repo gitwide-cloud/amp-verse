@@ -7,7 +7,9 @@ use super::*;
 const LCD_GREEN: egui::Color32 = egui::Color32::from_rgb(60, 255, 60);
 const LCD_LABEL: egui::Color32 = egui::Color32::from_rgb(168, 168, 192);
 /// Below this card height the compact tabbed layout is used instead.
-pub(super) const FULL_DECK_MIN_HEIGHT: f32 = 420.;
+pub(super) const FULL_DECK_MIN_HEIGHT: f32 = 350.;
+/// Below this card height the readouts, title and section bar shrink.
+const ROOMY_DECK_HEIGHT: f32 = 480.;
 
 fn lcd_frame() -> egui::Frame {
     egui::Frame::new()
@@ -74,21 +76,28 @@ impl Player {
         label: &str,
         value: &str,
         sub: Option<(&str, egui::Color32)>,
+        compact: bool,
     ) {
+        let outer = if compact { 42. } else { 56. };
         ui.allocate_ui_with_layout(
-            egui::vec2(width, 56.),
+            egui::vec2(width, outer),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 lcd_frame().show(ui, |ui| {
                     ui.set_width(width - 16.);
-                    ui.set_height(48.);
+                    ui.set_height(outer - 8.);
                     ui.spacing_mut().item_spacing.y = 0.;
                     ui.label(egui::RichText::new(label).size(10.).color(LCD_LABEL));
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(value)
                                 .monospace()
-                                .size(if sub.is_some() { 20. } else { 26. })
+                                .size(match (compact, sub.is_some()) {
+                                    (true, true) => 15.,
+                                    (true, false) => 20.,
+                                    (false, true) => 20.,
+                                    (false, false) => 26.,
+                                })
                                 .color(LCD_GREEN),
                         )
                         .truncate(),
@@ -103,7 +112,7 @@ impl Player {
             },
         );
     }
-    fn deck_card_readouts(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool) {
+    fn deck_card_readouts(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let track = self.loaded_track(d).cloned();
         let remaining = self
             .audio
@@ -155,21 +164,30 @@ impl Player {
         let width = ui.available_width();
         let gap = 6.;
         let unit = (width - 3. * gap) / 4.1;
-        ui.allocate_ui_with_layout(egui::vec2(width, 56.), row_layout(mirror), |ui| {
+        let row = if compact { 42. } else { 56. };
+        ui.allocate_ui_with_layout(egui::vec2(width, row), row_layout(mirror), |ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            Self::deck_readout(ui, unit * 1.3, "Remaining", &remaining, None);
-            Self::deck_readout(ui, unit, "BPM · pitch", &bpm, Some((&pitch, LCD_LABEL)));
-            Self::deck_readout(ui, unit, "Key", &key, Some((key_text, key_color)));
+            Self::deck_readout(ui, unit * 1.3, "Remaining", &remaining, None, compact);
+            Self::deck_readout(
+                ui,
+                unit,
+                "BPM · pitch",
+                &bpm,
+                Some((&pitch, LCD_LABEL)),
+                compact,
+            );
+            Self::deck_readout(ui, unit, "Key", &key, Some((key_text, key_color)), compact);
             Self::deck_readout(
                 ui,
                 unit * 0.8,
                 "Energy",
                 &energy,
                 Some((&energy_sub, LCD_LABEL)),
+                compact,
             );
         });
     }
-    fn deck_card_section_bar(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool) {
+    fn deck_card_section_bar(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let track = self.loaded_track(d).cloned();
         let position = self
             .audio
@@ -183,7 +201,7 @@ impl Player {
             .map_or((None, None), |(c, n)| (Some(c), n));
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
-            egui::vec2(width, 28.),
+            egui::vec2(width, if compact { 24. } else { 28. }),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 lcd_frame()
@@ -296,9 +314,10 @@ impl Player {
             },
         );
     }
-    fn deck_card_title(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool) {
+    fn deck_card_title(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let width = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(width, 32.), row_layout(mirror), |ui| {
+        let title_height = if compact { 28. } else { 32. };
+        ui.allocate_ui_with_layout(egui::vec2(width, title_height), row_layout(mirror), |ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             ui.label(
                 egui::RichText::new(format!(" {} ", NAMES[d]))
@@ -311,7 +330,7 @@ impl Player {
             self.card_clear_button(ui, d);
             let title_width = (ui.available_width() - 34.).max(60.);
             ui.allocate_ui_with_layout(
-                egui::vec2(title_width, 30.),
+                egui::vec2(title_width, title_height - 2.),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     lcd_frame()
@@ -371,32 +390,77 @@ impl Player {
         });
     }
     fn deck_card_side_column(&mut self, ui: &mut egui::Ui, d: usize, width: f32, height: f32) {
+        // One column of four when the pads are tall; a 2×2 block when short,
+        // so Dislike never falls below the card.
+        let stacked = (height - 12.) / 4. >= 22.;
+        let button = if stacked {
+            egui::vec2(width, (height - 12.) / 4.)
+        } else {
+            egui::vec2((width - 4.) / 2., (height - 4.) / 2.)
+        };
         ui.allocate_ui_with_layout(
             egui::vec2(width, height),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.spacing_mut().item_spacing.y = 4.;
+                ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
                 ui.spacing_mut().button_padding = egui::vec2(2., 1.);
-                let button = egui::vec2(width, ((height - 12.) / 4.).max(20.));
+                let rows: &[&[usize]] = if stacked {
+                    &[&[0], &[1], &[2], &[3]]
+                } else {
+                    &[&[0, 1], &[2, 3]]
+                };
+                for row in rows {
+                    ui.horizontal(|ui| {
+                        for &item in *row {
+                            self.deck_card_side_button(ui, d, item, button, !stacked);
+                        }
+                    });
+                }
+            },
+        );
+    }
+    fn deck_card_side_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        d: usize,
+        item: usize,
+        button: egui::Vec2,
+        short: bool,
+    ) {
+        match item {
+            0 => {
                 let key = egui::Id::unique(("card-pad-bank-sampler", d));
-                let samples = ui.ctx().data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
+                let samples = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<bool>(key))
+                    .unwrap_or(false);
                 let toggle = ui
                     .add(
-                        egui::Button::new(egui::RichText::new(if samples { "Hot cues" } else { "Sampler" }).size(11.))
-                            .min_size(button)
-                            .selected(samples),
+                        egui::Button::new(
+                            egui::RichText::new(if samples { "Hot cues" } else { "Sampler" })
+                                .size(11.),
+                        )
+                        .min_size(button)
+                        .selected(samples),
                     )
-                    .on_hover_text("Switch this deck's eight pads between hot cues and sampler sounds");
+                    .on_hover_text(
+                        "Switch this deck's eight pads between hot cues and sampler sounds",
+                    );
                 #[cfg(test)]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::unique(("card-pad-toggle", d)), toggle.rect);
-                    data.insert_temp(egui::Id::unique(("card-pad-toggle", d)).with("clip"), ui.clip_rect());
+                    data.insert_temp(
+                        egui::Id::unique(("card-pad-toggle", d)).with("clip"),
+                        ui.clip_rect(),
+                    );
                 });
                 if toggle.clicked() {
                     ui.ctx().data_mut(|data| data.insert_temp(key, !samples));
                 }
-                self.deck_save_to_playlist(ui, d, button);
-                self.deck_advisory_menu(ui, d, Some(button));
+            }
+            1 => self.deck_save_to_playlist(ui, d, button, short),
+            2 => self.deck_advisory_menu(ui, d, Some(button)),
+            _ => {
                 let dislike = ui
                     .add_enabled(
                         self.can_dislike_deck(d),
@@ -414,14 +478,25 @@ impl Player {
                 if dislike.clicked() {
                     self.dislike_deck(d);
                 }
-            },
-        );
+            }
+        }
     }
-    fn deck_save_to_playlist(&mut self, ui: &mut egui::Ui, d: usize, size: egui::Vec2) {
+    fn deck_save_to_playlist(
+        &mut self,
+        ui: &mut egui::Ui,
+        d: usize,
+        size: egui::Vec2,
+        short: bool,
+    ) {
+        let label = if short {
+            "Save to…"
+        } else {
+            "Save to playlist"
+        };
         let Some(track) = self.loaded_track(d).cloned() else {
             ui.add_enabled(
                 false,
-                egui::Button::new(egui::RichText::new("Save to playlist").size(11.)).min_size(size),
+                egui::Button::new(egui::RichText::new(label).size(11.)).min_size(size),
             );
             return;
         };
@@ -430,7 +505,7 @@ impl Player {
             .is_none_or(|o| o == &self.root);
         let mut chosen = None;
         egui::containers::menu::MenuButton::from_button(
-            egui::Button::new(egui::RichText::new("Save to playlist").size(11.)).min_size(size),
+            egui::Button::new(egui::RichText::new(label).size(11.)).min_size(size),
         )
         .ui(ui, |ui| {
             if !local {
@@ -499,15 +574,22 @@ impl Player {
                         ui.set_min_height(height - 20.);
                         ui.spacing_mut().item_spacing.y = 6.;
                         self.card_restore_samples(d);
-                        self.deck_card_title(ui, d, mirror);
-                        self.deck_card_readouts(ui, d, mirror);
-                        self.deck_card_section_bar(ui, d, mirror);
-                        let pad_height = 52.;
-                        let pads_block = 2. * pad_height + 6.;
+                        let compact = height < ROOMY_DECK_HEIGHT;
+                        if compact {
+                            ui.spacing_mut().item_spacing.y = 4.;
+                        }
+                        self.deck_card_title(ui, d, mirror, compact);
+                        self.deck_card_readouts(ui, d, mirror, compact);
+                        self.deck_card_section_bar(ui, d, mirror, compact);
                         let transport = 44.;
                         let used = ui.cursor().top() - ui.min_rect().top();
-                        let middle =
-                            (height - 20. - used - transport - pads_block - 3. * 6.).max(110.);
+                        let gaps = 3. * ui.spacing().item_spacing.y;
+                        // Pads shrink before the stems/platter row does.
+                        let middle_minimum = 96.;
+                        let room = height - 20. - used - transport - gaps;
+                        let pad_height = ((room - middle_minimum - 6.) / 2.).clamp(30., 52.);
+                        let pads_block = 2. * pad_height + 6.;
+                        let middle = (room - pads_block).max(middle_minimum);
                         let wheel = middle.min(inner * 0.32);
                         let pitch_width = 34.;
                         let stems_width = (inner - wheel - pitch_width - 2. * 10.).max(120.);

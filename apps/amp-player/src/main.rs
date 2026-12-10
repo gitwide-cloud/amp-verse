@@ -3352,9 +3352,16 @@ impl Player {
     ) {
         let prep = self.loaded_track(deck).map(|t| t.preparation.clone());
         let action = match style {
-            Some((height, mirror)) => {
-                hot_cues::pads_styled(ui, prep.as_ref(), accent, count, heading, height, mirror)
-            }
+            Some((height, mirror)) => hot_cues::pads_styled(
+                ui,
+                prep.as_ref(),
+                accent,
+                count,
+                heading,
+                height,
+                mirror,
+                true,
+            ),
             None => hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading),
         };
         if let Some(action) = action {
