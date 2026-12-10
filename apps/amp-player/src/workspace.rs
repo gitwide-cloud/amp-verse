@@ -342,6 +342,9 @@ impl Player {
                     self.lab_open = pane == 3;
                 }
             }
+            // Version stays as a small label just before the gear (the gear is
+            // still the last item).
+            ui.weak(env!("CARGO_PKG_VERSION"));
             let settings_menu = ui.menu_button("   ", |ui| {
                 ui.weak(concat!("AMP Verse ", env!("CARGO_PKG_VERSION")));
                 ui.separator();
@@ -528,7 +531,7 @@ mod tests {
             }
             assert!(
                 (cards[3].bottom() - size.y).abs() <= 2.,
-                "Queue should fill the remaining height at {size:?}: {:?}",
+                "Queue should fill the remaining height at {size:?} shell={shell}: {:?}",
                 cards[3]
             );
             let low = labels

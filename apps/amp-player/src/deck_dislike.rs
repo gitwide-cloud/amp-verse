@@ -111,6 +111,7 @@ impl Player {
             self.status = "Dislike already saved · next song is being prepared".into();
             return;
         }
+        self.learn_dislike(deck);
         let message = match self.remove_deck_song_from_playlist(deck) {
             Ok(message) => message,
             Err(error) => {

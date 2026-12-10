@@ -38,6 +38,7 @@ mod key_lock;
 mod lab;
 mod lab_audio;
 mod lab_editor;
+mod learning_hooks;
 mod library_cache;
 mod library_organizer;
 mod library_search;
@@ -2777,7 +2778,11 @@ impl Player {
         if settings.clicked() {
             self.open_dj_settings(ui.ctx());
         }
+        let jumps = self.reports.energy_jump_flags;
         self.reports.button(ui);
+        if self.reports.energy_jump_flags != jumps {
+            self.learn_energy_jump_flag();
+        }
     }
     fn performance_mix_options(&mut self, ui: &mut egui::Ui) {
         ui.weak("Auto Mix ON uses the engine. OFF leaves the decks under manual control.");

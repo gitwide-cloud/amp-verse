@@ -23,7 +23,7 @@ final class RadioOffline {
     /** Re-running with preparation=true catches up against existing audio without downloading it again. */
     static synchronized File save(Context context,CastClient client,JSONObject manifest,JSONObject playlist,Progress progress,boolean preparationRequested)throws Exception {
         LoudnessTarget.envelope(manifest);
-        File base=new File(context.getFilesDir(),"radio-offline");if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Cannot create offline storage");
+        File base=OfflineStorage.root(context);if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Cannot create offline storage");
         File previousFolder=null;JSONObject previous=null;String previousDocument=null;
         for(File folder:albums(context)){
             String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");JSONObject candidate=packed==null?album(folder):new JSONObject(packed);
@@ -116,7 +116,7 @@ final class RadioOffline {
         if(cues)dialog.setNeutralButton("Use desktop hot cues",(d,n)->{try{JSONArray keep=new JSONArray();android.content.SharedPreferences.Editor edit=activity.getSharedPreferences("phone-cues",0).edit();for(int i=0;i<conflicts.length();i++){JSONObject conflict=conflicts.getJSONObject(i);if(conflict.optString("field").equals("hot_cue")){String id=conflict.getString("media_id");int slot=conflict.getInt("slot");edit.remove(id+":"+slot).remove(id+":manual:"+slot);}else keep.put(conflict);}edit.commit();album.put("conflicts",keep);CatalogStore.put(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());}catch(Exception e){android.widget.Toast.makeText(activity,e.getMessage(),android.widget.Toast.LENGTH_LONG).show();}});dialog.show();
     }catch(Exception e){android.widget.Toast.makeText(activity,e.getMessage(),android.widget.Toast.LENGTH_LONG).show();}}
     private static void removeStage(File file){File[] children=file.listFiles();if(children!=null)for(File child:children)removeStage(child);file.delete();}
-    static List<File> albums(Context context){List<File> result=new ArrayList<>();File[] files=new File(context.getFilesDir(),"radio-offline").listFiles();if(files!=null)for(File file:files)if(!file.getName().startsWith(".")&&(new File(file,"playlist.json").isFile()||new File(file,"ampdj/catalog.ampdb").isFile())){if(LibraryOffline.isPublished(context,file))result.add(file);}return result;}
+    static List<File> albums(Context context){List<File> result=new ArrayList<>();File[] files=OfflineStorage.root(context).listFiles();if(files!=null)for(File file:files)if(!file.getName().startsWith(".")&&(new File(file,"playlist.json").isFile()||new File(file,"ampdj/catalog.ampdb").isFile())){if(LibraryOffline.isPublished(context,file))result.add(file);}return result;}
     static JSONObject album(File folder)throws Exception{String packed=CatalogStore.get(new File(folder,"ampdj/catalog.ampdb"),"offline-playlist");return new JSONObject(packed!=null?packed:new String(Files.readAllBytes(new File(folder,"playlist.json").toPath()),StandardCharsets.UTF_8));}
     static List<MediaItem> items(File folder)throws Exception {
         List<MediaItem> result=new ArrayList<>();JSONObject saved=album(folder);JSONArray entries=saved.getJSONArray("items");double target=LoudnessTarget.offline(saved);

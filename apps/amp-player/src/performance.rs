@@ -115,6 +115,13 @@ pub struct Run {
     transition: Option<usize>,
     recent: VecDeque<String>,
     ducked: Option<f32>,
+    /// Playlist learning (wish list 3): loaded per smart playlist.
+    pub(crate) learning: Option<amp_core::playlist_learning::Learning>,
+    pub(crate) learning_started: Option<Instant>,
+    /// Set when the owner cuts a song short (Mix now / Next).
+    pub(crate) learning_skip: bool,
+    /// Energies of the last handoff, for "Flag last mix · Energy jump".
+    pub(crate) last_handoff_energy: (Option<f64>, Option<f64>),
 }
 impl Default for Run {
     fn default() -> Self {
@@ -158,6 +165,10 @@ impl Default for Run {
             transition: None,
             recent: VecDeque::new(),
             ducked: None,
+            learning: None,
+            learning_started: None,
+            learning_skip: false,
+            last_handoff_energy: (None, None),
         }
     }
 }
@@ -1003,6 +1014,14 @@ impl Player {
                     / count.saturating_sub(1).max(1) as f64;
                 show::style_target(p.style, progress)
             });
+        // Learned energy for this point in the session (never overrides an
+        // explicit progression the owner is running).
+        let target = if self.run.progression.is_some() {
+            target
+        } else {
+            self.learned_target(&p, target)
+        };
+        let tracks = &self.library.as_ref().ok_or("Library unavailable")?.tracks;
         let cycle_candidates = self.run.smart_cycle.ranked(
             &self.root.to_string_lossy(),
             &p,
@@ -1041,6 +1060,7 @@ impl Player {
                     .insert("runtime_rank_next_key_lock".into(), json!(available));
             }
             let outgoing_energy = self.exit_energy();
+            let learning = self.run.learning.clone();
             let ranked = self.run.smart_cycle.ranked_with_context(
                 &self.root.to_string_lossy(),
                 &p,
@@ -1050,6 +1070,7 @@ impl Player {
                 show::RankingContext {
                     preparation: snapshot.as_ref(),
                     outgoing_energy,
+                    learning: learning.as_ref(),
                 },
             );
             let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
@@ -1867,6 +1888,9 @@ impl Player {
                 self.execute_control(Action::MixNext { immediate: true })?;
             }
             Action::MixNext { immediate } => {
+                if immediate && self.run.auto {
+                    self.run.learning_skip = true;
+                }
                 // Repeated requests must not restart or cancel the in-flight handoff.
                 // Keep its incoming track until completion, then refill the freed deck.
                 if self.run.transition.is_some() || self.audio.as_ref().is_some_and(|a| a.fading())
@@ -2070,6 +2094,9 @@ impl Player {
                 self.run.recognition_context = (!context.is_empty()).then(|| context.join(" · "));
             }
             Action::SetStyle { style } => {
+                if self.run.auto && style != self.run.style {
+                    self.learn_style(style);
+                }
                 self.run.style = style;
                 self.run.preloaded = None;
             }
@@ -3169,6 +3196,7 @@ impl Player {
         }
     }
     fn complete_change(&mut self, incoming: usize) {
+        self.learn_handoff(incoming);
         self.finish_transition_report(incoming);
         self.commit_regular(incoming);
         if self.run.auto

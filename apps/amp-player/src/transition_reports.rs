@@ -34,6 +34,8 @@ pub struct Reports {
     open: bool,
     picker: Option<mpsc::Receiver<Option<(PathBuf, ExportFormat)>>>,
     message: String,
+    /// Counts "Energy jump" flags so the playing playlist can learn from them.
+    pub energy_jump_flags: u32,
 }
 impl Default for Reports {
     fn default() -> Self {
@@ -47,6 +49,7 @@ impl Default for Reports {
             open: false,
             picker: None,
             message: String::new(),
+            energy_jump_flags: 0,
         }
     }
 }
@@ -192,6 +195,9 @@ impl Reports {
             ] {
                 if ui.button(label).clicked() {
                     let result = self.flag_last(Some(reason));
+                    if result.is_ok() && reason == Reason::EnergyJump {
+                        self.energy_jump_flags = self.energy_jump_flags.wrapping_add(1);
+                    }
                     self.result(result, "");
                     ui.close();
                 }

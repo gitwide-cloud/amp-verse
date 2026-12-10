@@ -29,6 +29,7 @@ pub mod local_host;
 pub mod music_annotations;
 pub mod music_location;
 pub mod network_events;
+pub mod playlist_learning;
 pub mod playlist_sync_contract;
 pub mod podcast_feed;
 pub mod server_registry;
