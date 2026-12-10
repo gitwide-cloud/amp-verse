@@ -299,7 +299,19 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
     } else {
         None
     };
-    if let Some(scope) = scope {
+    let lanes = if title == "AMP DJ" {
+        ui.ctx()
+            .data(|data| data.get_temp::<Vec<EnergyLane>>(egui::Id::unique("dj-header-energy")))
+    } else {
+        None
+    };
+    if let Some(lanes) = lanes.filter(|l| !l.is_empty()) {
+        let area = Rect::from_min_max(
+            egui::pos2(center_left, rect.top() + 4.),
+            egui::pos2(center_right - 48., rect.bottom() - 4.),
+        );
+        energy_lanes(ui.painter(), area, &lanes);
+    } else if let Some(scope) = scope {
         let area = Rect::from_min_max(
             egui::pos2(center_left, rect.top() + 6.),
             egui::pos2(center_right, rect.bottom() - 7.),
@@ -623,6 +635,117 @@ pub fn heading_mode(ui: &mut egui::Ui, title: &str, _purple: bool, native: bool)
         Stroke::new(2., p.accent.gamma_multiply(0.7)),
     );
     selected
+}
+/// One live deck's energy overview drawn in the DJ title bar in place of
+/// the old spectrum: section colours, the energy curve and the playhead.
+#[derive(Clone)]
+pub struct EnergyLane {
+    pub label: &'static str,
+    pub color: C,
+    pub curve: Vec<f32>,
+    pub sections: Vec<(f32, f32, C)>,
+    pub position: f32,
+    pub remaining: String,
+}
+/// Section colours shared by the deck section badge and the energy lanes.
+pub fn section_color(name: &str) -> C {
+    let name = name.to_ascii_lowercase();
+    if name.contains("intro") || name.contains("outro") {
+        C::from_rgb(91, 107, 127)
+    } else if name.contains("pre") {
+        C::from_rgb(142, 107, 216)
+    } else if name.contains("verse") {
+        C::from_rgb(63, 166, 107)
+    } else if name.contains("chorus") || name.contains("hook") {
+        C::from_rgb(224, 85, 154)
+    } else if name.contains("build") || name.contains("rise") {
+        C::from_rgb(224, 138, 46)
+    } else if name.contains("drop") || name.contains("peak") || name.contains("high") {
+        C::from_rgb(224, 71, 60)
+    } else if name.contains("break") || name.contains("low") {
+        C::from_rgb(59, 130, 196)
+    } else {
+        C::from_rgb(91, 107, 127)
+    }
+}
+fn energy_lanes(painter: &egui::Painter, area: Rect, lanes: &[EnergyLane]) {
+    painter.rect_filled(area, 3., BLACK);
+    let rows = lanes.len().max(1) as f32;
+    let row_height = area.height() / rows;
+    for (index, lane) in lanes.iter().enumerate() {
+        let row = Rect::from_min_size(
+            egui::pos2(area.left() + 4., area.top() + index as f32 * row_height),
+            Vec2::new(area.width() - 8., row_height),
+        );
+        painter.text(
+            egui::pos2(row.left(), row.center().y),
+            egui::Align2::LEFT_CENTER,
+            lane.label,
+            FontId::monospace(11.),
+            lane.color,
+        );
+        let track = Rect::from_min_max(
+            egui::pos2(row.left() + 14., row.top() + 1.),
+            egui::pos2(row.right() - 44., row.bottom() - 1.),
+        );
+        painter.text(
+            egui::pos2(row.right(), row.center().y),
+            egui::Align2::RIGHT_CENTER,
+            &lane.remaining,
+            FontId::monospace(11.),
+            C::from_rgb(200, 200, 220),
+        );
+        // Section colour band along the bottom of the lane.
+        let band = Rect::from_min_max(egui::pos2(track.left(), track.bottom() - 3.), track.max);
+        painter.rect_filled(band, 0., C::from_rgb(31, 36, 44));
+        for (start, end, color) in &lane.sections {
+            painter.rect_filled(
+                Rect::from_min_max(
+                    egui::pos2(egui::lerp(band.x_range(), *start), band.top()),
+                    egui::pos2(egui::lerp(band.x_range(), *end), band.bottom()),
+                ),
+                0.,
+                *color,
+            );
+        }
+        let wave = Rect::from_min_max(track.min, egui::pos2(track.right(), band.top() - 1.));
+        if lane.curve.len() > 1 {
+            let points: Vec<egui::Pos2> = lane
+                .curve
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    egui::pos2(
+                        egui::lerp(wave.x_range(), i as f32 / (lane.curve.len() - 1) as f32),
+                        egui::lerp(wave.bottom()..=wave.top(), v.clamp(0., 1.)),
+                    )
+                })
+                .collect();
+            let played = (lane.position * (points.len() - 1) as f32) as usize;
+            let dim = C::from_rgba_unmultiplied(lane.color.r(), lane.color.g(), lane.color.b(), 90);
+            painter.add(egui::Shape::line(
+                points[..=played.min(points.len() - 1)].to_vec(),
+                egui::Stroke::new(1.5, dim),
+            ));
+            painter.add(egui::Shape::line(
+                points[played.min(points.len() - 1)..].to_vec(),
+                egui::Stroke::new(1.5, lane.color),
+            ));
+        } else {
+            painter.line_segment(
+                [
+                    egui::pos2(wave.left(), wave.center().y),
+                    egui::pos2(wave.right(), wave.center().y),
+                ],
+                egui::Stroke::new(1., lane.color.gamma_multiply(0.4)),
+            );
+        }
+        let x = egui::lerp(track.x_range(), lane.position.clamp(0., 1.));
+        painter.line_segment(
+            [egui::pos2(x, track.top()), egui::pos2(x, track.bottom())],
+            egui::Stroke::new(2., C::WHITE),
+        );
+    }
 }
 pub fn label(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong().size(17.).color(accent(ui)));

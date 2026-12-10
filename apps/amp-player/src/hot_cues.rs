@@ -50,6 +50,28 @@ pub fn pads_count_named(
     count: usize,
     heading: bool,
 ) -> Option<Action> {
+    pads_styled(
+        ui,
+        p,
+        accent,
+        count,
+        heading,
+        if count == 4 { 30. } else { 40. },
+        false,
+    )
+}
+/// Hot cue pads at a chosen height. Tall pads (the DJ deck cards) use the
+/// Winamp LCD look; `mirror` lays pad 1 on the right for deck B.
+pub fn pads_styled(
+    ui: &mut egui::Ui,
+    p: Option<&Preparation>,
+    accent: egui::Color32,
+    count: usize,
+    heading: bool,
+    pad_height: f32,
+    mirror: bool,
+) -> Option<Action> {
+    let tall = pad_height >= 52.;
     let mut action = None;
     if count == 8 && heading {
         ui.label("HOT CUES");
@@ -63,17 +85,26 @@ pub fn pads_count_named(
         / columns as f32)
         .max(30.);
     for row in 0..count / columns {
-        ui.horizontal(|ui| {
+        let layout = if mirror {
+            egui::Layout::right_to_left(egui::Align::Center)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        let size = egui::vec2(ui.available_width(), pad_height);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
             for col in 0..columns {
                 let number = (row * columns + col + 1) as u16;
                 let cue = p.and_then(|p| slot(p, number));
                 let response = ui
                     .add_enabled_ui(p.is_some(), |ui| {
-                        ui.add_sized(
-                            egui::vec2(width, if count == 4 { 30. } else { 40. }),
-                            egui::Button::new("")
-                                .stroke(egui::Stroke::new(1., accent.gamma_multiply(0.6))),
-                        )
+                        let mut button = egui::Button::new("").stroke(egui::Stroke::new(
+                            if tall { 2. } else { 1. },
+                            accent.gamma_multiply(if tall { 0.9 } else { 0.6 }),
+                        ));
+                        if tall {
+                            button = button.fill(crate::skin::BLACK).corner_radius(3);
+                        }
+                        ui.add_sized(egui::vec2(width, pad_height), button)
                     })
                     .inner;
                 #[cfg(test)]
@@ -105,7 +136,11 @@ pub fn pads_count_named(
                         egui::Align2::CENTER_TOP
                     },
                     format!("{number}"),
-                    egui::FontId::proportional(if count == 4 { 13. } else { 11. }),
+                    if tall {
+                        egui::FontId::monospace(20.)
+                    } else {
+                        egui::FontId::proportional(if count == 4 { 13. } else { 11. })
+                    },
                     color,
                 );
                 let time = cue.map_or_else(
@@ -166,7 +201,9 @@ pub fn pads_count_named(
             }
         });
     }
-    if let Some(p) = p {
+    // Tall deck-card pads have no room below; extra cues live in the
+    // deck's cue tools ("···").
+    if let Some(p) = p.filter(|_| !tall) {
         let extra: Vec<_> = p
             .manual_cues
             .iter()

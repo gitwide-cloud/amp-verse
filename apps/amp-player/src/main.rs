@@ -3333,8 +3333,25 @@ impl Player {
         count: usize,
         heading: bool,
     ) {
+        self.main_hot_cues_styled(ui, deck, accent, count, heading, None);
+    }
+    /// `style`: optional (pad height, mirrored) for the large deck-card pads.
+    fn main_hot_cues_styled(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: usize,
+        accent: egui::Color32,
+        count: usize,
+        heading: bool,
+        style: Option<(f32, bool)>,
+    ) {
         let prep = self.loaded_track(deck).map(|t| t.preparation.clone());
-        let action = hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading);
+        let action = match style {
+            Some((height, mirror)) => {
+                hot_cues::pads_styled(ui, prep.as_ref(), accent, count, heading, height, mirror)
+            }
+            None => hot_cues::pads_count_named(ui, prep.as_ref(), accent, count, heading),
+        };
         if let Some(action) = action {
             let position = self.audio.as_ref().map_or(0., |a| a.source_position(deck));
             match action {
