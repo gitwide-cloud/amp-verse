@@ -49,6 +49,7 @@ pub struct Preparer {
     title: String,
     draft: Preparation,
     job: Option<mpsc::Receiver<Update>>,
+    job_library: Option<PathBuf>,
     queue: Option<amp_core::analysis_queue::Queue>,
     queue_init: Option<
         mpsc::Receiver<
@@ -862,6 +863,7 @@ impl Preparer {
         }
         let (tx, rx) = mpsc::sync_channel(8);
         self.job = Some(rx);
+        self.job_library = Some(root.clone());
         self.stop_queue = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = self.stop_queue.clone();
         let workers = crate::preparation_speed::Mode::Fast
@@ -980,6 +982,9 @@ impl Preparer {
 
         let (tx, rx) = mpsc::sync_channel(8);
         self.job = Some(rx);
+        self.job_library = Some(self.selection_root.clone());
+        self.stop_queue = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = self.stop_queue.clone();
         self.active_workers = amp_core::batch::workers(
             crate::preparation_speed::mode().workers(amp_core::batch::cpu_count()),
             tracks.len(),
@@ -994,14 +999,15 @@ impl Preparer {
         );
         std::thread::spawn(move || {
             amp_core::batch::for_each(&tracks, workers, |track| {
-                let Some(_permit) = crate::preparation_speed::analysis_permit(None) else {
+                let Some(_permit) = crate::preparation_speed::analysis_permit(Some(&stop)) else {
                     return false;
                 };
                 let mut skipped = false;
-                let result = match crate::engine::analyze(
+                let result = match crate::engine::analyze_cancellable(
                     &root,
                     &track.path,
                     selected.then_some(&track.preparation),
+                    &stop,
                 ) {
                     Ok(Some(p)) => Ok(p),
                     Ok(None) => {
@@ -1031,6 +1037,7 @@ impl Preparer {
         let ctx = ctx.clone();
         self.structure_stop = Some(control);
         self.job = Some(rx);
+        self.job_library = Some(self.selection_root.clone());
         self.total = 1;
         self.done = 0;
         self.failures = 0;
@@ -1058,7 +1065,9 @@ impl Preparer {
         });
     }
     pub fn poll(&mut self, root: &std::path::Path, library: Option<&mut Library>) {
-        if !self.queue_root.as_os_str().is_empty() && self.queue_root != root {
+        if (!self.queue_root.as_os_str().is_empty() && self.queue_root != root)
+            || self.job_library.as_ref().is_some_and(|owner| owner != root)
+        {
             // Queue claims and their relative paths belong to their original root.
             // A folder switch must not dispatch them against the new library.
             self.stop_queue();
@@ -1066,6 +1075,7 @@ impl Preparer {
             self.queue_discovery = None;
             self.queue = None;
             self.job = None;
+            self.job_library = None;
             self.structure_stop = None;
             self.queue_root.clear();
             self.total = 0;
@@ -1232,6 +1242,7 @@ impl Preparer {
             }
         }
         if finished {
+            self.job_library = None;
             if structure_job {
                 self.job = None;
                 self.structure_stop = None;
@@ -1914,7 +1925,7 @@ mod library_scope_tests {
             })
             .unwrap();
         let mut preparer = Preparer {
-            queue_root: PathBuf::from("old-library"),
+            job_library: Some(PathBuf::from("old-library")),
             job: Some(results),
             draft: Preparation {
                 cue_in: 7.,
@@ -1926,5 +1937,23 @@ mod library_scope_tests {
         assert!(preparer.job.is_none());
         assert_eq!(preparer.draft.cue_in, 7.);
         assert!(preparer.stop_queue.load(Relaxed));
+    }
+    #[test]
+    fn switching_libraries_cancels_standalone_structure_job_without_a_queue() {
+        let (control, _stop) = amp_structure_host::process::cancellation();
+        let (_sender, results) = mpsc::channel();
+        let mut preparer = Preparer {
+            job_library: Some(PathBuf::from("old-library")),
+            job: Some(results),
+            structure_stop: Some(control),
+            total: 1,
+            ..Default::default()
+        };
+        assert!(preparer.queue_root.as_os_str().is_empty());
+        preparer.poll(std::path::Path::new("new-library"), None);
+        assert!(preparer.structure_stop.is_none());
+        assert!(preparer.job.is_none());
+        assert!(preparer.job_library.is_none());
+        assert_eq!(preparer.progress(), (0, 0));
     }
 }
