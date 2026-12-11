@@ -16,6 +16,7 @@ import java.util.*;
 final class OfflineStorage {
     static final String PREFS="setup",VOLUME="offline-volume",LIMIT="offline-limit-bytes";
     static final String FOLDER="radio-offline";
+    private static final String MOVING=FOLDER+".moving-";
     /** Keep this much free on the device no matter what the limit says. */
     static final long RESERVE=300L*1024*1024;
 
@@ -78,9 +79,13 @@ final class OfflineStorage {
     }
 
     /**
-     * Switch storage. When moveExisting is true, the current downloads folder
-     * is copied to the new storage, then removed from the old one (only that
-     * AMP Verse folder). Run off the main thread; playback must be stopped.
+     * Switch storage. With moveExisting, downloads are copied to the new
+     * storage, every copied file is checked, and the copy is merged into
+     * whatever AMP Verse downloads are already there. Nothing on the new
+     * storage is deleted: a folder with the same name is set aside as
+     * ".kept-…" instead. Only after the merge succeeds is the setting
+     * switched and the old folder removed. Any failure leaves both sides as
+     * they were. Run off the main thread; playback must be stopped.
      */
     static void change(Context c,String volumeId,boolean moveExisting)throws IOException{
         Volume from=selected(c),to=null;
@@ -91,15 +96,56 @@ final class OfflineStorage {
         if(moveExisting&&source.isDirectory()){
             long needed=used(source);
             if(to.free()-RESERVE<needed)throw new IOException("Not enough space on "+to.label+": needs "+size(needed)+", "+size(to.free())+" free");
-            File staging=new File(to.base,FOLDER+".moving");
+            File staging=new File(to.base,MOVING+UUID.randomUUID());
+            try{
+                copyTree(source,staging);
+                verifyTree(source,staging);
+                merge(staging,target);
+            }catch(IOException|RuntimeException failure){
+                deleteTree(staging);
+                throw failure instanceof IOException?(IOException)failure:new IOException(failure.getMessage(),failure);
+            }
             deleteTree(staging);
-            copyTree(source,staging);
-            if(target.exists())deleteTree(target);
-            if(!staging.renameTo(target))throw new IOException("Could not finish moving downloads");
-            prefs(c).edit().putString(VOLUME,to.id).commit();
+            if(!prefs(c).edit().putString(VOLUME,to.id).commit())throw new IOException("Could not save the new storage choice; downloads were copied and the originals kept");
             deleteTree(source);
         }else{
             prefs(c).edit().putString(VOLUME,to.id).commit();
+        }
+    }
+    /** Every copied file must exist with the same size as its original. */
+    private static void verifyTree(File from,File to)throws IOException{
+        if(java.nio.file.Files.isSymbolicLink(from.toPath()))return;
+        if(from.isDirectory()){
+            if(!to.isDirectory())throw new IOException("Copy check failed: "+from.getName()+" is missing");
+            File[] children=from.listFiles();if(children!=null)for(File child:children)verifyTree(child,new File(to,child.getName()));
+            return;
+        }
+        if(!to.isFile()||to.length()!=from.length())throw new IOException("Copy check failed: "+from.getName()+" did not copy completely");
+    }
+    /**
+     * Moves each top-level entry of staging into target. An existing entry
+     * with the same name is renamed aside, never deleted. If any step fails,
+     * the steps already taken are undone in reverse order.
+     */
+    private static void merge(File staging,File target)throws IOException{
+        if(!target.isDirectory()&&!target.mkdirs())throw new IOException("Cannot create the downloads folder");
+        File[] children=staging.listFiles();if(children==null)return;
+        List<File[]> done=new ArrayList<>(); // {from,to} renames, in order
+        try{
+            for(File child:children){
+                File dest=new File(target,child.getName());
+                if(dest.exists()){
+                    File aside=new File(target,".kept-"+UUID.randomUUID()+"-"+child.getName());
+                    if(!dest.renameTo(aside))throw new IOException("Could not set aside "+child.getName());
+                    done.add(new File[]{dest,aside});
+                }
+                if(!child.renameTo(dest))throw new IOException("Could not finish moving "+child.getName());
+                done.add(new File[]{child,dest});
+            }
+        }catch(IOException failure){
+            for(int n=done.size()-1;n>=0;n--){File[] step=done.get(n);//noinspection ResultOfMethodCallIgnored
+                step[1].renameTo(step[0]);}
+            throw failure;
         }
     }
     private static void copyTree(File from,File to)throws IOException{
@@ -117,7 +163,7 @@ final class OfflineStorage {
     private static void deleteTree(File file){
         if(file==null||!file.exists())return;
         String name=file.getName();
-        if(!name.equals(FOLDER)&&!name.equals(FOLDER+".moving")&&!isInside(file))return;
+        if(!name.equals(FOLDER)&&!name.startsWith(MOVING)&&!isInside(file))return;
         File[] children=java.nio.file.Files.isSymbolicLink(file.toPath())?null:file.listFiles();
         if(children!=null)for(File child:children)deleteTree(child);
         //noinspection ResultOfMethodCallIgnored
@@ -125,7 +171,7 @@ final class OfflineStorage {
     }
     private static boolean isInside(File file){
         for(File p=file.getParentFile();p!=null;p=p.getParentFile()){
-            String n=p.getName();if(n.equals(FOLDER)||n.equals(FOLDER+".moving"))return true;
+            String n=p.getName();if(n.equals(FOLDER)||n.startsWith(MOVING))return true;
         }
         return false;
     }
