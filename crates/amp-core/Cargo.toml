@@ -16,7 +16,7 @@ url = "2"
 roxmltree = "=0.21.2"
 amp-dj-policy = { path = "../amp-dj-policy" }
 lofty = "0.25.5"
-rusqlite = { version = "0.37", features = ["bundled", "blob"] }
+rusqlite = { version = "0.41", features = ["bundled", "blob", "fallible_uint"] }
 serde.workspace = true
 # Preparation and content identities must retain measured f64 values on reload.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
