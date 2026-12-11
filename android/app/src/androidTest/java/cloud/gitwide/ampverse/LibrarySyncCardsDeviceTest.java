@@ -237,6 +237,37 @@ public class LibrarySyncCardsDeviceTest {
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }
     }
+    /** Away from home: a downloaded playlist still goes to the DJ or the Player when the server can't be reached. */
+    @Test public void downloadedPlaylistReachesDjAndPlayerWhenServerIsUnreachable()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
+        locals.edit().putString("lists","[]").commit();JSONObject edm=null;
+        try{
+            Fixture fixture=new Fixture();
+            try{
+                PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);edm=list(c,"edm");final JSONObject target=edm;
+                LibraryOffline.start(c,target);finish(c,target);assertTrue(LibraryOffline.job(target).error,LibraryOffline.job(target).error.isEmpty());assertEquals(2,LibraryOffline.saved(c,target).getInt("count"));
+                assertEquals("A fresh download is up to date",0,LibraryOffline.newOnServer(target,LibraryOffline.saved(c,target)));
+            }finally{fixture.close();}
+            final JSONObject target=edm;List<MediaItem> toDj=new CopyOnWriteArrayList<>(),toPlayer=new CopyOnWriteArrayList<>();AtomicReference<PhoneLibraryPanel> panel=new AtomicReference<>();
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->{panel.set(new PhoneLibraryPanel(a,new Appearance(a),new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){toPlayer.addAll(items);}public void dj(List<MediaItem> items,JSONObject rules){toDj.addAll(items);}}));a.setContentView(panel.get());});
+                await(()->{AtomicBoolean attached=new AtomicBoolean();screen.onActivity(a->attached.set(panel.get().isAttachedToWindow()));return attached.get();});
+                java.lang.reflect.Method play=PhoneLibraryPanel.class.getDeclaredMethod("play",JSONObject.class,int.class,boolean.class,boolean.class);play.setAccessible(true);
+                // "Stream to DJ" asks for the server first; with the server gone it must use the download.
+                screen.onActivity(a->{try{play.invoke(panel.get(),target,1,false,true);}catch(Exception e){throw new AssertionError(e);}});
+                await(()->toDj.size()==2);
+                for(MediaItem song:toDj)assertEquals("Only downloaded audio goes to DJ","file",song.localConfiguration.uri.getScheme());
+                assertTrue("DJ request must not reach the Player",toPlayer.isEmpty());
+                screen.onActivity(a->{try{play.invoke(panel.get(),target,0,false,true);}catch(Exception e){throw new AssertionError(e);}});
+                await(()->toPlayer.size()==2);
+                for(MediaItem song:toPlayer)assertEquals("file",song.localConfiguration.uri.getScheme());
+                CardScreenshots.capture("library-offline-away-from-home.png");
+            }
+        }finally{
+            if(edm!=null)try{LibraryOffline.remove(c,edm);}catch(Exception ignored){}
+            selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();
+        }
+    }
     @Test public void idleLibraryDoesNotPollAndReceivesActualPlaylistPush()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selected=c.getSharedPreferences("playlist-sync-selection",0),local=c.getSharedPreferences("phone-playlists",0);String old=selected.getString("active",""),drafts=local.getString("lists",null);local.edit().putString("lists","[]").commit();
         try(Fixture fixture=new Fixture()){

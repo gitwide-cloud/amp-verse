@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
-        try{CatalogStore.migrate(this);}catch(Exception error){message=error.getMessage();}
+        try{CatalogStore.migrate(this);}catch(Exception error){message=PlainError.message(error);}
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");libraryFolder=state.getString("libraryFolder","");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
         if(state==null&&getIntent().hasExtra("module")){module=getIntent().getStringExtra("module");library=module.equals("AMP Library");}
@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
                     @Override public void onMediaItemTransition(MediaItem item, int reason) { refresh(); }
                 });
                 draw();
-            } catch (Exception error) { message = "Playback service unavailable: " + error.getMessage(); refresh(); }
+            } catch (Exception error) { message = "Playback service unavailable: " + PlainError.message(error); refresh(); }
         }, getMainExecutor());
         handler.post(tick);
     }
@@ -252,7 +252,7 @@ public final class MainActivity extends Activity {
         LinearLayout queue=card();queue.setPadding(dp(4),dp(3),dp(4),dp(4));LinearLayout.LayoutParams layout=(LinearLayout.LayoutParams)queue.getLayoutParams();if(getResources().getConfiguration().screenHeightDp<520){layout.width=0;layout.height=-1;}else layout.height=0;layout.weight=1;
         TextView heading=label("Up next",14,Chrome.ink(appearance,false));heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(5),dp(4),dp(5),dp(4));heading.setBackground(Chrome.button(appearance,false));queue.addView(heading);
         ScrollView scroll=new ScrollView(this);queueScroll=scroll;int queueOffset=scrollPositions.getOrDefault("player-queue",0);scroll.post(()->scroll.scrollTo(0,queueOffset));scroll.setBackground(Chrome.panel(appearance,true));queue.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);
-        final boolean radio=isRadio();final List<MediaItem> items=new ArrayList<>();try{if(radio)items.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)items.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+error.getMessage();}
+        final boolean radio=isRadio();final List<MediaItem> items=new ArrayList<>();try{if(radio)items.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)items.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+PlainError.message(error);}
         if(items.isEmpty()){TextView empty=label("Your queue is empty · add music to get started",14,muted);empty.setPadding(dp(8),dp(10),dp(8),dp(10));rows.addView(empty);rows.addView(button("+ Add music",this::addMusic));}
         for(int i=0;i<Math.min(queueLimit,items.size());i++){final int index=i;MediaItem item=items.get(i);TextView song=label((i+1)+".  "+item.mediaMetadata.title,14,text);song.setSingleLine(true);song.setEllipsize(android.text.TextUtils.TruncateAt.END);song.setGravity(android.view.Gravity.CENTER_VERTICAL);song.setPadding(dp(8),0,dp(6),0);song.setContentDescription("Play "+item.mediaMetadata.title);song.setOnClickListener(v->{if(player==null)return;if(radio)player.setMediaItems(items);player.seekTo(index,0);player.prepare();player.play();refresh();});rows.addView(song,new LinearLayout.LayoutParams(-1,dp(48)));playerRows.add(song);}
         if(items.size()>queueLimit)rows.addView(button("Show 100 more songs",()->{queueLimit+=100;draw();}));
@@ -269,14 +269,14 @@ public final class MainActivity extends Activity {
         else if(libraryTab.equals("Offline")){
             LinearLayout downloads=card();downloads.addView(label("Offline playlists",16,accent));
             List<File> albums=RadioOffline.albums(this);if(albums.isEmpty())downloads.addView(label("Download a server playlist from Library to listen offline.",14,muted));
-            for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->{try{List<MediaItem> items=RadioOffline.items(folder);LibraryOffline.requireCurrent(this,items);if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();}}catch(Exception e){message=e.getMessage();refresh();}});offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton);}catch(Exception ignored){}
+            for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->{try{List<MediaItem> items=RadioOffline.items(folder);LibraryOffline.requireCurrent(this,items);if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();}}catch(Exception e){message=PlainError.message(e);refresh();}});offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton);}catch(Exception ignored){}
         }
         else page.addView(new PhoneLibraryPanel(this,appearance,new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();message="Playlist playing";}}public void dj(List<MediaItem> items,org.json.JSONObject rules){DjEngine engine=PlaybackService.dj();if(engine==null){Toast.makeText(MainActivity.this,"DJ is starting. Try again in a moment.",Toast.LENGTH_SHORT).show();return;}if(!engine.startPlaylist(items,rules))Toast.makeText(MainActivity.this,engine.message,Toast.LENGTH_LONG).show();selectModule("AMP DJ");}public void summary(int playlists,int offline,boolean synced){stats[1].setText(playlists+"\nPlaylists");stats[2].setText(offline+"\nOffline lists");stats[3].setText("Sync\n"+PlaylistSync.connectionLabel(MainActivity.this));}}));
     }
     private void drawQueue(boolean editable){
         LinearLayout queue=card();queue.addView(label(editable?"Songs":"Now Playing",16,accent));
         final boolean radio=isRadio();final List<MediaItem> localItems=new ArrayList<>();
-        try{if(radio||editable)localItems.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)localItems.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+error.getMessage();}
+        try{if(radio||editable)localItems.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)localItems.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+PlainError.message(error);}
         if(editable){LinearLayout browse=new LinearLayout(this);for(String facet:new String[]{"All songs","Artists","Albums"})browse.addView(button(facet,()->{if(facet.equals("All songs")){libraryFacet="";libraryValue="";draw();return;}java.util.SortedSet<String> values=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(MediaItem item:localItems){CharSequence v=facet.equals("Artists")?item.mediaMetadata.artist:item.mediaMetadata.albumTitle;values.add(v==null||v.toString().trim().isEmpty()?"Unknown":v.toString());}String[] names=values.toArray(new String[0]);new android.app.AlertDialog.Builder(this).setTitle(facet).setItems(names,(d,n)->{libraryFacet=facet;libraryValue=names[n];draw();}).setNegativeButton("Cancel",null).show();}),new LinearLayout.LayoutParams(0,dp(48),1));queue.addView(browse);if(!libraryFacet.isEmpty())queue.addView(label(libraryFacet+" · "+libraryValue,14,accent));}
         if(editable&&libraryTab.equals("Folders"))drawFolderNavigation(queue,localItems);
         EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Search your songs");search.setTextColor(text);search.setHintTextColor(muted);search.setContentDescription("Search phone music");search.setMinHeight(dp(48));search.setText(musicQuery);queue.addView(search);
@@ -305,7 +305,7 @@ public final class MainActivity extends Activity {
     private void playLibrarySong(List<MediaItem> items,int index,boolean replaceQueue){
         if(player==null){message="Player is starting. Try Play again in a moment.";Toast.makeText(this,message,Toast.LENGTH_SHORT).show();return;}
         try{LibraryOffline.requireCurrent(this,items);PlaybackService.switchToPlayer();if(replaceQueue)player.setMediaItems(items);player.seekTo(index,0);player.prepare();player.play();message="Playing "+items.get(index).mediaMetadata.title;refresh();}
-        catch(Exception error){message="Could not play this song: "+error.getMessage();Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
+        catch(Exception error){message="Could not play this song: "+PlainError.message(error);Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
     }
     private void librarySongMenu(MediaItem item,List<MediaItem> items,int index){
         new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Mark content…","Remove from library…"},(dialog,choice)->{
@@ -313,7 +313,7 @@ public final class MainActivity extends Activity {
             if(choice==1){if(player==null){Toast.makeText(this,"Player is starting. Try again shortly.",Toast.LENGTH_SHORT).show();return;}player.addMediaItem(item);Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show();}
             if(choice==2)PhoneLibraryPanel.trackDetails(this,item);
             if(choice==3)markLibraryContent(item);
-            if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}}).show();
+            if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).show();
         }).setNegativeButton("Close",null).show();
     }
     private void markLibraryContents(List<MediaItem> items){
@@ -332,12 +332,12 @@ public final class MainActivity extends Activity {
                         try{ContentReviewProtocol.SavedReview saved=review.save(labels[which]);handler.post(()->{
                             DjEngine dj=PlaybackService.existingDj();if(dj!=null)dj.applyContent(saved);
                             if(isFinishing()||isDestroyed())return;message="Marked "+saved.label+" "+saved.destination()+".";draw();Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
-                        });}catch(Exception error){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Content marking not confirmed: "+error.getMessage(),Toast.LENGTH_LONG).show();});}
+                        });}catch(Exception error){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Content marking not confirmed: "+PlainError.message(error),Toast.LENGTH_LONG).show();});}
                     });
                     Toast.makeText(this,"Saving content marking…",Toast.LENGTH_SHORT).show();
                 }catch(java.util.concurrent.RejectedExecutionException busy){Toast.makeText(this,"Another marking is still saving. Try again when it finishes.",Toast.LENGTH_LONG).show();}
             }).setNegativeButton("Cancel",null).show();
-        }catch(Exception error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}
+        }catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}
     }
     private void drawFolderNavigation(LinearLayout parent,List<MediaItem> items){
         Set<String> paths=new HashSet<>();for(MediaItem item:items)paths.add(PhoneLibraryFolders.of(this,item));
@@ -380,7 +380,7 @@ public final class MainActivity extends Activity {
             long position=player.getCurrentPosition(); boolean playing=player.getPlayWhenReady();
             player.setMediaItems(saved, index, position);
             if (playing && !saved.isEmpty()) { player.prepare(); player.play(); }
-        } catch (Exception error) { message = "Cannot load saved library: " + error.getMessage(); }
+        } catch (Exception error) { message = "Cannot load saved library: " + PlainError.message(error); }
     }
     private boolean isRadio(){return player!=null&&player.getCurrentMediaItem()!=null&&player.getCurrentMediaItem().mediaId.equals("amp-radio");}
     private void radio(){
@@ -456,10 +456,10 @@ public final class MainActivity extends Activity {
             List<MediaItem> added = new ArrayList<>(); String error = "";
             Map<String,String> importedSources=new HashMap<>(),importedFolders=new HashMap<>();int skipped=0;
             Set<String> savedIds=new HashSet<>();
-            try{for(MediaItem saved:LibraryStore.read(this))savedIds.add(saved.mediaId);}catch(Exception failure){error=failure.getMessage();}
+            try{for(MediaItem saved:LibraryStore.read(this))savedIds.add(saved.mediaId);}catch(Exception failure){error=PlainError.message(failure);}
             if(tree!=null){
-                try{uris.clear();uris.addAll(FolderScanner.scan(getContentResolver(),tree));}catch(Exception failure){error="Could not scan folder: "+failure.getMessage();uris.clear();}
-                if(!uris.isEmpty())try{FolderScanner.catalog(this,tree);}catch(Exception failure){error="Songs added without saved preparation: "+failure.getMessage();}
+                try{uris.clear();uris.addAll(FolderScanner.scan(getContentResolver(),tree));}catch(Exception failure){error="Could not scan folder: "+PlainError.message(failure);uris.clear();}
+                if(!uris.isEmpty())try{FolderScanner.catalog(this,tree);}catch(Exception failure){error="Songs added without saved preparation: "+PlainError.message(failure);}
             }
             final android.content.SharedPreferences sources=getSharedPreferences("import-sources",MODE_PRIVATE);
             for (Uri uri : uris) {
@@ -474,7 +474,7 @@ public final class MainActivity extends Activity {
                     added.add(item);
                     importedSources.put(uri.toString(),item.mediaId);if(tree!=null)importedFolders.put(item.mediaId,FolderScanner.folder(tree,uri));
                     final int count=added.size();runOnUiThread(()->{message="Indexing songs… "+count;refresh();});
-                } catch (Exception failure) { error = failure.getMessage(); }
+                } catch (Exception failure) { error = PlainError.message(failure); }
             }
             String failure = error; final int skippedCount=skipped;
             runOnUiThread(() -> {
@@ -486,7 +486,7 @@ public final class MainActivity extends Activity {
                     android.content.SharedPreferences.Editor sourceEditor=sources.edit();for(Map.Entry<String,String> entry:importedSources.entrySet())sourceEditor.putString(entry.getKey(),entry.getValue());sourceEditor.apply();
                     if (player != null && !isRadio()) player.addMediaItems(added);
                     message = "Added " + added.size() + " songs. Original files stay in place." + (skippedCount>0?" Skipped "+skippedCount+" already imported.":"") + (failure.isEmpty() ? "" : " "+failure);
-                } catch (Exception saveError) { message = "Could not save imports: " + saveError.getMessage(); }
+                } catch (Exception saveError) { message = "Could not save imports: " + PlainError.message(saveError); }
                 module="AMP Library";library = true; draw();
             }); worker.shutdown();
         });
@@ -499,7 +499,7 @@ public final class MainActivity extends Activity {
                 target=new File(folder,UUID.randomUUID()+".audio");
                 try(InputStream input=getContentResolver().openInputStream(uri);OutputStream output=new FileOutputStream(target)){if(input==null)throw new IOException("Cannot read effect");byte[] bytes=new byte[32768];int size,total=0;while((size=input.read(bytes))!=-1){total+=size;if(total>8*1024*1024)throw new IOException("Use a short sound effect under 8 MB");output.write(bytes,0,size);}}
                 android.media.MediaMetadataRetriever metadata=new android.media.MediaMetadataRetriever();try{metadata.setDataSource(target.getAbsolutePath());String duration=metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);if(duration!=null&&Long.parseLong(duration)>5000)throw new IOException("Sampler effects must be 5 seconds or shorter. Use AMP Lab to trim this sound.");}finally{metadata.release();}
-            }catch(Exception failure){error=failure.getMessage();if(target!=null)target.delete();target=null;}
+            }catch(Exception failure){error=PlainError.message(failure);if(target!=null)target.delete();target=null;}
             final File file=target;final String problem=error,title=name;
             runOnUiThread(()->{DjEngine engine=PlaybackService.dj();if(file!=null&&engine!=null){engine.assign(side,pad,file.getAbsolutePath(),title);if(djPanel!=null)djPanel.redraw();}else Toast.makeText(this,problem.isEmpty()?"Audio service unavailable":problem,Toast.LENGTH_LONG).show();});worker.shutdown();
         });
