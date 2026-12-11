@@ -23,7 +23,7 @@ WebView2; the console and browser controls work independently of it.
 For unattended installation:
 
 ```powershell
-.\install-windows-package.ps1 -MusicDirectory 'D:\Music' -NoStart
+.\install-windows-package.ps1 -MusicDirectory "$env:USERPROFILE\Music" -NoStart
 ```
 
 ## Producing the unpublished candidate packages
@@ -34,12 +34,12 @@ official Visual Studio Windows build runner, export the installed toolchain's
 redistributable CRT; this never installs the global redistributable:
 
 ```powershell
-.\tools\export_windows_crt.ps1 -Destination D:\staging\crt
-python tools/package_windows_installers.py --role Desktop --application D:\staging\desktop --engine D:\staging\engine --codec-archive D:\staging\ffmpeg-9.1-essentials_build.zip --crt-directory D:\staging\crt --output D:\staging\desktop-installer --run-id BUILD_RUN_ID
-python tools/package_windows_installers.py --role Server --application D:\staging\server --codec-archive D:\staging\ffmpeg-9.1-essentials_build.zip --crt-directory D:\staging\crt --output D:\staging\server-installer --run-id SERVER_RUN_ID
-Compress-Archive -Path D:\staging\desktop-installer\* -DestinationPath D:\staging\AMP-Verse-Windows-Desktop.zip
-Compress-Archive -Path D:\staging\server-installer\* -DestinationPath D:\staging\AMP-Verse-Windows-Server.zip
-Get-FileHash D:\staging\AMP-Verse-Windows-*.zip -Algorithm SHA256
+.\tools\export_windows_crt.ps1 -Destination $env:TEMP\amp-staging\crt
+python tools/package_windows_installers.py --role Desktop --application $env:TEMP\amp-staging\desktop --engine $env:TEMP\amp-staging\engine --codec-archive $env:TEMP\amp-staging\ffmpeg-9.1-essentials_build.zip --crt-directory $env:TEMP\amp-staging\crt --output $env:TEMP\amp-staging\desktop-installer --run-id BUILD_RUN_ID
+python tools/package_windows_installers.py --role Server --application $env:TEMP\amp-staging\server --codec-archive $env:TEMP\amp-staging\ffmpeg-9.1-essentials_build.zip --crt-directory $env:TEMP\amp-staging\crt --output $env:TEMP\amp-staging\server-installer --run-id SERVER_RUN_ID
+Compress-Archive -Path $env:TEMP\amp-staging\desktop-installer\* -DestinationPath $env:TEMP\amp-staging\AMP-Verse-Windows-Desktop.zip
+Compress-Archive -Path $env:TEMP\amp-staging\server-installer\* -DestinationPath $env:TEMP\amp-staging\AMP-Verse-Windows-Server.zip
+Get-FileHash $env:TEMP\amp-staging\AMP-Verse-Windows-*.zip -Algorithm SHA256
 ```
 
 The codec archive uses the existing pinned `setup_ci_ffmpeg.py` policy. Bundled

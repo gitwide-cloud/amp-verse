@@ -213,9 +213,8 @@ impl Queue {
                 .join(format!("analysis-{id:x}.ampdb")),
             root,
         )?;
-        if !crate::catalog_db::path(root).is_file() {
-            crate::catalog_db::compact(root)?;
-        }
+        // Another computer may be creating the same library's catalog right now.
+        crate::catalog_db::ensure(root)?;
         if crate::catalog_db::path(root).is_file() {
             q.shared = true;
             let initialized = q.access(false, |db| {

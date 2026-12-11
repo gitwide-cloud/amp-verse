@@ -36,5 +36,6 @@ tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
+ctor = "0.4"
 rcgen = "0.13"
 tempfile = "3"

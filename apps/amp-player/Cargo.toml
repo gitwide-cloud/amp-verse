@@ -44,6 +44,7 @@ rustls = {version="0.23",default-features=false,features=["ring","std","tls12"]}
 mdns-sd = "=0.21.7"
 
 [dev-dependencies]
+ctor = "0.4"
 amp-cast = { path = "../amp-cast" }
 
 [build-dependencies]

@@ -27,6 +27,12 @@ pub mod grid_review;
 pub mod knowledge;
 pub mod library_commits;
 pub mod local_host;
+pub mod test_profile;
+#[cfg(test)]
+#[ctor::ctor]
+fn isolate_test_profile() {
+    test_profile::isolate();
+}
 pub mod music_annotations;
 pub mod music_location;
 pub mod network_events;

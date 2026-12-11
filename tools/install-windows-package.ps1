@@ -30,7 +30,8 @@ foreach($entry in $m.support_files){
 }
 if($fixture){
  $FixtureRoot=Full $FixtureRoot
- if($FixtureRoot -notmatch  '^D:\\(?:CodexBuildCache|fixtures)\\[^\\]'){throw 'FixtureRoot must name an explicit disposable child of D:\CodexBuildCache or D:\fixtures.'}
+ $tempRoot=Full ([IO.Path]::GetTempPath())
+ if(!(Inside $FixtureRoot $tempRoot)){throw ('FixtureRoot must be a disposable folder inside '+$tempRoot+'.')}
  if($CreateShortcuts){throw 'Fixture installs do not create shortcuts.'}
  NoLinks $FixtureRoot
  $dest=Join-Path $FixtureRoot ('Programs\'+$m.role);$stateRoot=Join-Path $FixtureRoot ('State\'+$m.role)

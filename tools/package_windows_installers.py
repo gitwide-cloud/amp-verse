@@ -144,7 +144,7 @@ def package(role, application, engine, archive, crt, output, run_id):
         "Fresh server controls are code-free by default. -ProtectedMode explicitly enables a private access code.\n"
         "The server GUI needs Microsoft Edge WebView2; Run Server Console.cmd remains headless and independent.\n"
         "Nothing starts during installation unless -StartAfterInstall is explicitly supplied.\n"
-        "PowerShell: .\\install-windows-package.ps1 -MusicDirectory 'D:\\Music' -NoStart\n",
+        "PowerShell: .\\install-windows-package.ps1 -MusicDirectory \"$env:USERPROFILE\\Music\" -NoStart\n",
         encoding="utf-8")
     return installer
 
