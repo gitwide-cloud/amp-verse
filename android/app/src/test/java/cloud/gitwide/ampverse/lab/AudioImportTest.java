@@ -35,6 +35,17 @@ public class AudioImportTest {
         assertThrows(IOException.class, () -> AudioImport.copy(in, out, 1, cancelled::get));
         assertEquals(0, out.size());
     }
+    @Test public void cancellationAtEofIsStillReported() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        InputStream in = new InputStream() {
+            @Override public int read() { return -1; }
+            @Override public int read(byte[] bytes, int off, int length) {
+                cancelled.set(true);
+                return -1;
+            }
+        };
+        assertThrows(IOException.class, () -> AudioImport.copy(in, new ByteArrayOutputStream(), 1, cancelled::get));
+    }
     @Test public void invalidZeroProgressSourceIsRejected() {
         InputStream in = new InputStream() {
             @Override public int read() { return 0; }

@@ -18,12 +18,12 @@ final class AudioImport {
             if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
                 throw new IOException("Audio import cancelled; existing edit kept");
             int count = input.read(buffer);
+            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+                throw new IOException("Audio import cancelled; existing edit kept");
             if (count < 0) return;
             if (count == 0) throw new IOException("Audio source stopped providing data");
             if (count > limit - total)
                 throw new IOException("Source exceeds the 1 GB mobile import limit");
-            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
-                throw new IOException("Audio import cancelled; existing edit kept");
             output.write(buffer, 0, count);
             total += count;
         }
