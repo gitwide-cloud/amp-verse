@@ -257,7 +257,7 @@ pub fn routes() -> Router<Arc<Cast>> {
         .route("/api/devices/self", get(own).put(rename))
         .route("/api/devices/keys", get(keys))
         .route("/api/devices", get(list))
-        .route("/api/devices/settings", put(settings))
+        .route("/api/devices/settings", put(settings).post(settings))
         .route("/api/devices/{id}/{action}", post(manage))
 }
 
