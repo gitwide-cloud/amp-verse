@@ -122,6 +122,15 @@ pub fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn package_read_accepts_exact_limit_and_rejects_one_extra_byte() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("podcasts.ampplugin");
+        std::fs::write(&path, vec![b' '; 65536]).unwrap();
+        assert_eq!(bounded_read(&path, 65536).unwrap().len(), 65536);
+        std::fs::write(&path, vec![b' '; 65537]).unwrap();
+        assert!(bounded_read(&path, 65536).is_err());
+    }
+    #[test]
     fn migration_update_removal_and_reinstall_use_one_policy() {
         let temp = tempfile::tempdir().unwrap();
         let exe = temp.path().join("app");
