@@ -828,7 +828,37 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
             .map_err(|error| PlaylistReadFailure::parse("smart_settings_schema", error))?;
         let mut lists = sharing::lists(&cast)
             .map_err(|error| PlaylistReadFailure::catalog("playlist_listing", error))?;
+        // Which device made each playlist, so the Studio can group them.
+        let devices = cast
+            .config_dir
+            .lock()
+            .ok()
+            .and_then(|d| d.clone())
+            .map(|dir| cast.devices.summary(&dir))
+            .unwrap_or_default();
+        let smart_owners: std::collections::HashMap<String, Value> = settings["playlists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                Some((
+                    format!("smart_{}", r["id"].as_str()?),
+                    r.get(amp_core::playlist_sync_contract::OWNER)?.clone(),
+                ))
+            })
+            .collect();
+        let name_of = |owner: &Value| {
+            owner.as_str().map(|id| {
+                devices
+                    .get(id)
+                    .map_or_else(|| "Unknown device".to_owned(), |(name, _)| name.clone())
+            })
+        };
         for list in &mut lists {
+            if let Some(owner) = list["id"].as_str().and_then(|id| smart_owners.get(id)) {
+                list["owner_device"] = owner.clone();
+                list["owner_name"] = json!(name_of(owner));
+            }
             if let Some(id) = list["id"]
                 .as_str()
                 .and_then(|id| id.strip_prefix("normal_"))
@@ -849,6 +879,10 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
                         .collect::<Vec<_>>()
                 );
                 list["companion_available"] = json!(playlist.companion_available);
+                if let Some(owner) = raw.get(amp_core::playlist_sync_contract::OWNER) {
+                    list["owner_device"] = owner.clone();
+                    list["owner_name"] = json!(name_of(owner));
+                }
             }
         }
         Ok(json!({"playlists":lists,"smart_revision":settings}))
@@ -877,6 +911,7 @@ struct PlaylistEdit {
     rules: Option<Value>,
     revision: Option<Value>,
 }
+const NOT_OWNER: &str = "Only the device that made this playlist can change it.";
 async fn save_playlist(
     State(cast): State<Arc<Cast>>,
     headers: HeaderMap,
@@ -915,11 +950,17 @@ async fn save_playlist(
             rules["id"] = json!(id);
             // Validate a typed copy, but preserve the caller's full raw nested rules.
             let _:amp_core::show::SmartPlaylist=serde_json::from_value(rules.clone()).map_err(|e|e.to_string())?;
-            let rule_value = rules;
+            let mut rule_value = rules;
+            if let Some(map) = rule_value.as_object_mut() {
+                map.retain(|k, _| !k.starts_with("_amp_"));
+            }
             let entries = current["playlists"]
                 .as_array_mut()
                 .ok_or("Invalid Smart playlist container")?;
             if let Some(existing) = entries.iter_mut().find(|p| p["id"] == id) {
+                if amp_core::playlist_sync_contract::owner(existing).is_some() {
+                    return Err(NOT_OWNER.into());
+                }
                 existing
                     .as_object_mut()
                     .ok_or("Invalid Smart playlist")?
@@ -971,6 +1012,9 @@ async fn save_playlist(
             }
             let existing = if path.exists() || amp_core::catalog_db::read(&path)?.is_some() {
                 let (playlist,mut raw)=sharing::normal_playlist_data(&cast,&path)?;
+                if amp_core::playlist_sync_contract::owner(&raw).is_some() {
+                    return Err(NOT_OWNER.into());
+                }
                 amp_core::coordination::adopt_legacy(&mut raw)?;
                 Some((playlist,raw))
             } else {None};
@@ -1670,6 +1714,49 @@ mod api_tests {
             assert_eq!(write(&app,"/api/studio/playlists",json!({"id":"normal_retained","name":"Rejected","library_id":library,"track_paths":[unsafe_path],"revision":raw["_amp_sync"]})).await.status(),StatusCode::CONFLICT);
         }
         assert_eq!(sharing::normal_playlist_data(&cast, &file).unwrap().1, raw);
+    }
+    #[tokio::test]
+    async fn device_playlists_show_their_maker_and_stay_theirs() {
+        let (root, cast, app) = fixture();
+        let url = "/api/studio/playlists";
+        let response = write(
+            &app,
+            url,
+            json!({"id":"normal_kid","name":"Kid mix","tracks":[0]}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let file = root.path().join("ampdj/playlists/kid.json");
+        let mut raw: Value =
+            serde_json::from_slice(&match amp_core::catalog_db::read(&file).unwrap() {
+                Some(bytes) => bytes,
+                None => std::fs::read(&file).unwrap(),
+            })
+            .unwrap();
+        raw[amp_core::playlist_sync_contract::OWNER] = json!("kid-phone");
+        amp_core::coordination::save_document(&file, &raw, cast.library_id.as_deref().unwrap())
+            .unwrap();
+        let lists = value(read(&app, url).await).await;
+        let kid = lists["playlists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "normal_kid")
+            .unwrap()
+            .clone();
+        assert_eq!(kid["owner_device"], "kid-phone");
+        assert_eq!(kid["owner_name"], "Unknown device");
+        let response = write(
+            &app,
+            url,
+            json!({"id":"normal_kid","name":"Taken over","tracks":[0],"revision":kid["revision"]}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            amp_core::Playlist::load(&file, root.path()).unwrap().name,
+            "Kid mix"
+        );
     }
     #[tokio::test]
     async fn playlist_conflicts_and_traversal_preserve_existing_data() {
