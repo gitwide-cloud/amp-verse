@@ -105,8 +105,7 @@ fn inside_a_library(dir: &Path) -> bool {
 pub(crate) fn usable(root: &Path, folder: &Path) -> Result<PathBuf, String> {
     let mut sources = vec![root.to_path_buf()];
     sources.extend(
-        amp_core::music_sources::list(root)
-            .unwrap_or_default()
+        amp_core::music_sources::list(root)?
             .into_iter()
             .map(|s| s.root),
     );
@@ -135,12 +134,14 @@ fn usable_with(sources: &[PathBuf], folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// Claims the backup directory for this library, or refuses one that another
-/// library already uses. A library without an identity yet is "unidentified".
-fn claim(backup: &Path, owner: &str) -> Result<(), String> {
-    std::fs::create_dir_all(backup).map_err(|e| e.to_string())?;
+/// library already uses. The guard is retained until the pass finishes.
+fn claim(backup: &Path, owner: &str) -> Result<amp_core::coordination::Lock, String> {
+    // This sibling lock also serializes the first claim of an empty directory.
+    let lock = amp_core::coordination::Lock::acquire(backup)?;
+    amp_core::coordination::directory(backup)?;
     let marker = backup.join(OWNER_FILE);
     match std::fs::read_to_string(&marker) {
-        Ok(existing) if existing.trim() == owner => Ok(()),
+        Ok(existing) if existing.trim() == owner => Ok(lock),
         Ok(_) => Err("This backup folder is used by another library; choose another folder".into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // Only claim an empty directory, so files of another tool or an
@@ -155,7 +156,16 @@ fn claim(backup: &Path, owner: &str) -> Result<(), String> {
                     backup.display()
                 ));
             }
-            std::fs::write(&marker, owner).map_err(|e| e.to_string())
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&marker)
+                .map_err(|e| e.to_string())?;
+            file.write_all(owner.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|e| e.to_string())?;
+            Ok(lock)
         }
         Err(error) => Err(error.to_string()),
     }
@@ -166,29 +176,26 @@ fn transient(name: &str) -> bool {
     name.ends_with(".lock") || name.ends_with(".tmp") || name.contains(".tmp-")
 }
 
-/// A fingerprint of the library data folder (names, sizes, modification
-/// times). Playlist, cue and tag saves change it even when they do not change
-/// the library generation, so the backup runs after every committed change.
-fn data_stamp(root: &Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut files = Vec::new();
-    data_files(&root.join("ampdj"), &mut files);
-    files.sort();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for file in files {
-        if file
-            .file_name()
-            .is_some_and(|n| transient(&n.to_string_lossy()))
-        {
-            continue;
-        }
-        file.hash(&mut hasher);
-        if let Ok(meta) = std::fs::metadata(&file) {
-            meta.len().hash(&mut hasher);
-            meta.modified().ok().hash(&mut hasher);
+/// Coalesced notifications from successful metadata commits, never filesystem polling.
+struct MetadataChanges {
+    receiver: amp_core::library_commits::Receiver,
+    revisions: std::collections::BTreeMap<PathBuf, u64>,
+}
+impl Default for MetadataChanges {
+    fn default() -> Self {
+        Self {
+            receiver: amp_core::library_commits::subscribe(),
+            revisions: Default::default(),
         }
     }
-    hasher.finish()
+}
+impl MetadataChanges {
+    fn revision(&mut self, root: &Path) -> u64 {
+        while let Some(commit) = self.receiver.try_recv() {
+            self.revisions.insert(commit.root, commit.sequence);
+        }
+        self.revisions.get(root).copied().unwrap_or(0)
+    }
 }
 
 /// One pass: library songs, then the library data folder (`ampdj`).
@@ -207,9 +214,9 @@ pub(crate) fn pass(
         None if root.join("ampdj/library.json").exists() => {
             return Err("The library identity could not be read; backup paused".into());
         }
-        None => "unidentified".into(),
+        None => return Err("The library identity is not available; backup paused".into()),
     };
-    claim(&folder, &owner)?;
+    let _claim = claim(&folder, &owner)?;
     let mut sources: Vec<(PathBuf, PathBuf, bool)> = tracks
         .iter()
         .filter_map(|relative| {
@@ -248,13 +255,9 @@ pub(crate) fn pass(
 #[derive(Default)]
 pub(crate) struct Backup {
     worker: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
-    started: Option<(PathBuf, u64, u64)>,
-    finished: Option<(PathBuf, u64, u64)>,
-    /// The data folder fingerprint, read on a helper thread (a NAS walk may
-    /// be slow) at most every 15 seconds.
-    stamp: Arc<std::sync::atomic::AtomicU64>,
-    stamp_busy: Arc<AtomicBool>,
-    stamp_read: Option<std::time::Instant>,
+    started: Option<(PathBuf, PathBuf, u64, u64)>,
+    finished: Option<(PathBuf, PathBuf, u64, u64)>,
+    metadata: MetadataChanges,
     pub status: Arc<Mutex<String>>,
 }
 impl Drop for Backup {
@@ -284,24 +287,13 @@ impl Backup {
             }
             return;
         };
-        if self
-            .stamp_read
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(15))
-            && !self.stamp_busy.swap(true, Ordering::AcqRel)
-        {
-            self.stamp_read = Some(std::time::Instant::now());
-            let (stamp, busy, root) = (
-                self.stamp.clone(),
-                self.stamp_busy.clone(),
-                root.to_path_buf(),
-            );
-            std::thread::spawn(move || {
-                stamp.store(data_stamp(&root), Ordering::Release);
-                busy.store(false, Ordering::Release);
-            });
-        }
-        let stamp = self.stamp.load(Ordering::Acquire);
-        let key = (folder.to_path_buf(), generation, stamp);
+        let revision = self.metadata.revision(root);
+        let key = (
+            root.to_path_buf(),
+            folder.to_path_buf(),
+            generation,
+            revision,
+        );
         if self.worker.as_ref().is_some_and(|(_, h)| h.is_finished()) {
             self.worker = None;
             self.finished = self.started.take();
@@ -385,15 +377,46 @@ mod tests {
         assert!(!copy_one(&source, &target, true).unwrap());
     }
     #[test]
-    fn data_stamp_changes_when_a_playlist_is_saved() {
+    fn metadata_commit_invalidates_backup_without_size_or_time_checks() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("ampdj/playlists")).unwrap();
-        let before = data_stamp(root.path());
-        std::fs::write(root.path().join("ampdj/playlists/p.json"), b"[]").unwrap();
-        assert_ne!(before, data_stamp(root.path()));
-        let saved = data_stamp(root.path());
-        std::fs::write(root.path().join("ampdj/playlists/p.json.lock"), b"").unwrap();
-        assert_eq!(saved, data_stamp(root.path()), "lock files are ignored");
+        std::fs::create_dir_all(root.path().join("ampdj")).unwrap();
+        std::fs::write(
+            root.path().join("ampdj/library.json"),
+            br#"{"version":1,"id":"6b1f0c3e-1d7a-4f2b-9a5e-0c1d2e3f4a5b"}"#,
+        )
+        .unwrap();
+        amp_core::storage::register(root.path());
+        let mut changes = MetadataChanges::default();
+        let before = changes.revision(root.path());
+        let path = root.path().join("ampdj/playlists/p.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        amp_core::coordination::atomic_write(&path, &serde_json::json!([1])).unwrap();
+        let first = changes.revision(root.path());
+        assert!(first > before);
+        amp_core::coordination::atomic_write(&path, &serde_json::json!([2])).unwrap();
+        assert!(changes.revision(root.path()) > first);
+    }
+    #[test]
+    fn unreadable_source_registry_pauses_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("ampdj")).unwrap();
+        std::fs::write(root.path().join("ampdj/music-sources.json"), b"invalid").unwrap();
+        assert!(usable(root.path(), target.path()).is_err());
+        assert!(!target.path().join(BACKUP_DIR).exists());
+    }
+    #[test]
+    fn destination_claim_is_exclusive_until_the_pass_finishes() {
+        let target = tempfile::tempdir().unwrap();
+        let backup = target.path().join(BACKUP_DIR);
+        let first = claim(&backup, "first").unwrap();
+        assert!(claim(&backup, "second").is_err());
+        drop(first);
+        assert!(claim(&backup, "second").is_err());
+        assert_eq!(
+            std::fs::read_to_string(backup.join(OWNER_FILE)).unwrap(),
+            "first"
+        );
     }
     #[test]
     fn copies_new_and_changed_files_and_never_deletes() {

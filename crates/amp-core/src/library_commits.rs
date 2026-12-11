@@ -70,6 +70,16 @@ pub struct Receiver {
     mailbox: Arc<Mailbox>,
 }
 impl Receiver {
+    /// Drain committed changes without blocking the UI or walking the filesystem.
+    pub fn try_recv(&self) -> Option<Commit> {
+        self.mailbox
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .pop_first()
+            .map(|(_, commit)| commit)
+    }
     pub fn recv(&self) -> Option<Commit> {
         let mut state = self.mailbox.state.lock().unwrap();
         loop {

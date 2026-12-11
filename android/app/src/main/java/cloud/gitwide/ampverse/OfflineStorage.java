@@ -102,8 +102,9 @@ final class OfflineStorage {
                 verifyTree(source,staging);
                 merge(staging,target);
             }catch(IOException|RuntimeException failure){
-                deleteTree(staging);
-                throw failure instanceof IOException?(IOException)failure:new IOException(failure.getMessage(),failure);
+                // Retain staging if publication or rollback could not finish.
+                // The original downloads have not been removed.
+                throw new IOException("Could not move downloads; originals and recovery copies were kept",failure);
             }
             deleteTree(staging);
             if(!prefs(c).edit().putString(VOLUME,to.id).commit())throw new IOException("Could not save the new storage choice; downloads were copied and the originals kept");
@@ -117,7 +118,7 @@ final class OfflineStorage {
         if(java.nio.file.Files.isSymbolicLink(from.toPath()))return;
         if(from.isDirectory()){
             if(!to.isDirectory())throw new IOException("Copy check failed: "+from.getName()+" is missing");
-            File[] children=from.listFiles();if(children!=null)for(File child:children)verifyTree(child,new File(to,child.getName()));
+            File[] children=entries(from);for(File child:children)verifyTree(child,new File(to,child.getName()));
             return;
         }
         if(!to.isFile()||to.length()!=from.length())throw new IOException("Copy check failed: "+from.getName()+" did not copy completely");
@@ -129,7 +130,7 @@ final class OfflineStorage {
      */
     private static void merge(File staging,File target)throws IOException{
         if(!target.isDirectory()&&!target.mkdirs())throw new IOException("Cannot create the downloads folder");
-        File[] children=staging.listFiles();if(children==null)return;
+        File[] children=entries(staging);
         List<File[]> done=new ArrayList<>(); // {from,to} renames, in order
         try{
             for(File child:children){
@@ -144,15 +145,20 @@ final class OfflineStorage {
             }
         }catch(IOException failure){
             for(int n=done.size()-1;n>=0;n--){File[] step=done.get(n);//noinspection ResultOfMethodCallIgnored
-                step[1].renameTo(step[0]);}
+                if(!step[1].renameTo(step[0]))failure.addSuppressed(new IOException("Recovery copy retained: "+step[1].getName()));}
             throw failure;
         }
+    }
+    private static File[] entries(File folder)throws IOException{
+        File[] files=folder.listFiles();
+        if(files==null)throw new IOException("Cannot read downloads folder: "+folder.getName());
+        return files;
     }
     private static void copyTree(File from,File to)throws IOException{
         if(java.nio.file.Files.isSymbolicLink(from.toPath()))return;
         if(from.isDirectory()){
             if(!to.isDirectory()&&!to.mkdirs())throw new IOException("Cannot create "+to.getName());
-            File[] children=from.listFiles();if(children!=null)for(File child:children)copyTree(child,new File(to,child.getName()));
+            File[] children=entries(from);for(File child:children)copyTree(child,new File(to,child.getName()));
             return;
         }
         try(InputStream in=new FileInputStream(from);OutputStream out=new FileOutputStream(to)){

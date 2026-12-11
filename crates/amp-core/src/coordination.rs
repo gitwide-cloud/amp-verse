@@ -222,8 +222,8 @@ fn identity(path: &Path) -> Result<String, String> {
             }
         }
     };
-    if let Some(id) = read::<Identity>(path)? {
-        return Ok(id.id);
+    if let Some(id) = existing_identity(path)? {
+        return Ok(id);
     }
     let id = token();
     atomic_write(
