@@ -158,6 +158,10 @@ impl Browser {
             self.upsert_playlist(path, playlist);
         }
     }
+    pub(super) fn remove_playlist(&mut self, path: &Path) {
+        let key = playlist_key(path);
+        self.playlists.retain(|(old, _)| playlist_key(old) != key);
+    }
     pub(super) fn upsert_playlist(&mut self, path: PathBuf, playlist: Playlist) -> usize {
         let key = playlist_key(&path);
         if let Some(index) = self

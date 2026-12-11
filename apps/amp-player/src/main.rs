@@ -1540,6 +1540,32 @@ impl Player {
         );
         Ok(())
     }
+    /// Deletes a saved playlist here and, when it syncs with a server, there too.
+    fn delete_saved_playlist(&mut self, path: &Path) -> Result<String, String> {
+        let folder = self.root.join("ampdj/playlists");
+        if path.parent() != Some(folder.as_path()) {
+            return Err("Only playlists saved in this music library can be deleted here.".into());
+        }
+        let id = format!(
+            "normal_{}",
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("This playlist's file name isn't usable.")?
+        );
+        Playlist::delete(path, &self.root).map_err(|e| e.to_string())?;
+        self.dj_browser.remove_playlist(path);
+        if self
+            .playlist_snapshot
+            .as_ref()
+            .is_some_and(|(open, _)| open == path)
+        {
+            self.playlist_snapshot = None;
+        }
+        Ok(match self.playlist_sync.delete_from_server(&id) {
+            Ok(()) => "Playlist deleted. Synced devices remove it on their next sync.".into(),
+            Err(_) => "Playlist deleted.".into(),
+        })
+    }
     fn save_playlist(&mut self) {
         if self.queue_has_remote_assets() {
             self.status="Download this server playlist in Library before saving a local copy; temporary playback files are not local library sources.".into();

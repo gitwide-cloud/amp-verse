@@ -191,6 +191,17 @@ impl Registry {
             .flatten()
     }
 
+    /// Every known device's name and status, for labelling playlists.
+    pub(crate) fn summary(&self, dir: &Path) -> BTreeMap<String, (String, Status)> {
+        self.with(dir, |s| {
+            s.devices
+                .iter()
+                .map(|(id, d)| (id.clone(), (d.name.clone(), d.status)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Public keys of every paired device.
     fn keys(&self, dir: &Path) -> Result<Vec<serde_json::Value>, String> {
         self.with(dir, |s| {

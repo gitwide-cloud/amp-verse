@@ -117,7 +117,8 @@ pub fn safe_existing_id(value: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
 }
 impl Operation {
-    /// Pure validation only. Delete remains unsupported until transactional tombstones exist.
+    /// Pure validation only. A delete names its baseline and carries no document;
+    /// the server keeps a tombstone so every device removes its copy.
     pub fn validate(&self, server: &str, library: &str) -> Result<(), String> {
         self.validate_using(server, library, PROTOCOL, |track| track.validate(library))
     }
@@ -179,7 +180,13 @@ impl Operation {
             return Err("Update requires a baseline".into());
         }
         if self.action == Action::Delete {
-            return Err("Deletion unsupported until atomic tombstones are implemented".into());
+            if self.base_revision.as_ref().is_none_or(|r| !r.is_object()) {
+                return Err("Delete requires a baseline".into());
+            }
+            if self.document.is_some() {
+                return Err("Delete carries no document".into());
+            }
+            return Ok(());
         }
         if self.kind == Kind::Normal
             && (self.action == Action::Create) != self.base_revision.is_none()
@@ -284,6 +291,23 @@ pub enum Receipt {
 }
 
 /// Internal phone source-membership documents stay in sync history, not user playlist menus.
+/// The device that made a playlist. Only it may change or delete the
+/// playlist. Playlists without an owner are server playlists.
+pub const OWNER: &str = "_amp_owner";
+/// Marks a deleted playlist. The record stays so every device learns of the
+/// delete and removes its own copy instead of putting it back.
+pub const DELETED: &str = "_amp_deleted";
+/// Deleted Smart Playlist rule IDs, kept in the Smart Playlist settings.
+pub const DELETED_RULES: &str = "_amp_deleted_rules";
+
+pub fn is_deleted(document: &Value) -> bool {
+    document.get(DELETED).is_some()
+}
+
+pub fn owner(document: &Value) -> Option<&str> {
+    document.get(OWNER).and_then(Value::as_str)
+}
+
 pub fn is_phone_source_document(document: &Value) -> bool {
     let Some(marker) = document.get("phone_sync") else {
         return false;
@@ -445,10 +469,18 @@ mod tests {
         ));
     }
     #[test]
-    fn deletes_and_missing_baselines_are_not_accidentally_enabled() {
+    fn deletes_need_a_baseline_and_no_document() {
         let mut op = operation();
         op.action = Action::Delete;
-        assert!(op.validate("server", "library").is_err());
+        assert!(op.validate("server", "library").is_err(), "no baseline");
+        op.base_revision = Some(json!({"revision":1}));
+        assert!(
+            op.validate("server", "library").is_err(),
+            "delete needs no document"
+        );
+        op.document = None;
+        op.validate("server", "library").unwrap();
+        let mut op = operation();
         op.action = Action::Update;
         assert!(op.validate("server", "library").is_err());
         op.base_revision = Some(json!({"revision":1}));

@@ -988,6 +988,26 @@ impl Player {
                 .extend(self.queue.iter().copied());
             ui.close();
         }
+        if let Some((path, list)) = self.playlist_preview.snapshot.clone() {
+            ui.menu_button("Delete playlist…", |ui| {
+                ui.label(format!(
+                    "Delete “{}”? It's removed from this computer and from every device that syncs it. Songs stay in the library.",
+                    list.name
+                ));
+                if ui.button("Delete").clicked() {
+                    self.status = match self.delete_saved_playlist(&path) {
+                        Ok(message) => {
+                            self.playlist_preview.snapshot = None;
+                            self.playlist_preview.queue.clear();
+                            self.playlist_preview.paths.clear();
+                            message
+                        }
+                        Err(error) => error,
+                    };
+                    ui.close();
+                }
+            });
+        }
         if ui
             .add_enabled(
                 !self.playlist_preview.queue.is_empty(),
