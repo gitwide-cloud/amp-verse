@@ -1,6 +1,7 @@
 """Explicitly selected physical receiver test. Quiet generated audio; no personal library."""
 import json,math,os,socket,struct,subprocess,sys,tempfile,time,urllib.request,wave
 from pathlib import Path
+from smoke_profile import isolated_env, spawn, stop
 player,cast,receiver_name=map(str,sys.argv[1:4]);player=str(Path(player).resolve());cast=str(Path(cast).resolve())
 def port():
  with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
@@ -12,8 +13,8 @@ with tempfile.TemporaryDirectory(prefix='amp-google-') as temp:
  root=Path(temp);music=root/'music';music.mkdir();pp=port();sp=port();base=f'http://127.0.0.1:{pp}';station=f'http://127.0.0.1:{sp}'
  with wave.open(str(music/'Quiet receiver test.wav'),'wb') as audio:
   audio.setparams((1,2,8000,0,'NONE','not compressed'));audio.writeframes(b''.join(struct.pack('<h',int(3*math.sin(i*2*math.pi*440/8000))) for i in range(8000*30)))
- env=os.environ.copy();server_env=dict(env,AMP_CAST_BIND=f'0.0.0.0:{sp}',AMP_CAST_CONFIG_DIR=str(root/'server'),AMP_ANALYSIS_ENABLED='0');player_env=dict(env,AMP_CONTROL_BIND=f'127.0.0.1:{pp}',AMP_VERSE_CONFIG_DIR=str(root/'settings'))
- flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0;servers=[subprocess.Popen([cast,str(music)],env=server_env,creationflags=flags,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL),subprocess.Popen([player,str(music)],env=player_env,creationflags=flags,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)]
+ env=isolated_env(root);server_env=dict(env,AMP_CAST_BIND=f'0.0.0.0:{sp}',AMP_CAST_CONFIG_DIR=str(root/'server'),AMP_ANALYSIS_ENABLED='0');player_env=dict(env,AMP_CONTROL_BIND=f'127.0.0.1:{pp}',AMP_VERSE_CONFIG_DIR=str(root/'settings'))
+ flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0;servers=[spawn([cast,str(music)],server_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL),spawn([player,str(music)],player_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)]
  def wait(read,predicate,seconds=15):
   until=time.monotonic()+seconds;last=None
   while time.monotonic()<until:
@@ -43,7 +44,4 @@ with tempfile.TemporaryDirectory(prefix='amp-google-') as temp:
   except Exception:pass
   try:http(station,'/api/stop',{})
   except Exception:pass
-  for process in servers:
-   process.terminate()
-   try:process.wait(timeout=5)
-   except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+  for process in servers:stop(process)

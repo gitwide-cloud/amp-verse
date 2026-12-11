@@ -4715,3 +4715,25 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod window_tests;
+
+#[cfg(test)]
+#[ctor::ctor]
+fn isolate_test_profile() {
+    amp_core::test_profile::isolate();
+}
+
+#[cfg(test)]
+mod profile_isolation_tests {
+    #[test]
+    fn tests_use_a_temporary_profile() {
+        let temp = std::env::temp_dir();
+        for path in [
+            amp_core::coordination::device_config_dir().unwrap(),
+            std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap()),
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()),
+        ] {
+            assert!(path.starts_with(&temp), "{}", path.display());
+        }
+        assert!(crate::theme::settings_path().unwrap().starts_with(&temp));
+    }
+}

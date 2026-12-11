@@ -2,10 +2,11 @@
 import json, math, os, struct, subprocess, sys, tempfile, wave
 from pathlib import Path
 from fixture_catalog import read,write
+from smoke_profile import isolated_env, spawn, stop
 binary=str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'music';root.mkdir()
-    env=dict(os.environ,AMP_DEVICE_CONFIG_DIR=str(Path(tmp)/'device'))
+    env=isolated_env(tmp,AMP_DEVICE_CONFIG_DIR=str(Path(tmp)/'device'))
     for name,opening in [('drop',False),('opening',True)]:
         with wave.open(str(root/(name+'.wav')),'wb') as audio:
             audio.setparams((1,2,11025,0,'NONE','not compressed'))
