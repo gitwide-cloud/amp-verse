@@ -96,11 +96,14 @@ pub(crate) fn pass(
         }
         progress(&summary, tracks.len());
         summary.checked += 1;
-        let key = relative.to_string_lossy().replace('\\', "/");
         let (Ok(file), Some(ext)) = (amp_core::resolve(root, relative), extension(relative)) else {
             summary.skipped += 1;
             continue;
         };
+        // resolve() supplies the canonical physical file. Relative names are not
+        // unique across libraries sharing this server's upload cache. Old relative
+        // entries intentionally miss once, so another root cannot inherit a receipt.
+        let key = file.to_string_lossy().into_owned();
         let Ok(meta) = std::fs::metadata(&file) else {
             summary.skipped += 1;
             continue;
@@ -425,6 +428,39 @@ mod tests {
         // Originals are untouched.
         assert_eq!(std::fs::read(root.path().join("b.mp3")).unwrap(), b"song b");
     }
+    #[test]
+    fn same_relative_name_in_another_library_does_not_reuse_upload_receipt() {
+        let roots = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let state = tempfile::tempdir().unwrap();
+        let cache = state.path().join("cache.json");
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for (root, bytes) in roots.iter().zip([b"song a", b"song b"]) {
+            let path = root.path().join("a.mp3");
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+        }
+        let tracks = [PathBuf::from("a.mp3")];
+        let fake = Fake::default();
+        let cancel = AtomicBool::new(false);
+        for root in &roots {
+            let result = pass(root.path(), &tracks, &fake, &cache, &cancel, |_, _| {}).unwrap();
+            assert_eq!((result.sent, result.already_there), (1, 0));
+        }
+        assert_eq!(fake.server.borrow().len(), 2);
+        let lookups = *fake.lookups.borrow();
+        let again = pass(roots[1].path(), &tracks, &fake, &cache, &cancel, |_, _| {}).unwrap();
+        assert_eq!((again.sent, again.already_there), (0, 1));
+        assert_eq!(*fake.lookups.borrow(), lookups);
+        for (root, bytes) in roots.iter().zip([b"song a", b"song b"]) {
+            assert_eq!(std::fs::read(root.path().join("a.mp3")).unwrap(), bytes);
+        }
+    }
+
     #[test]
     fn stops_when_cancelled() {
         let root = tempfile::tempdir().unwrap();
