@@ -23,6 +23,8 @@ jobs:
       - run: python3 tools/smoke_cast.py target/release/amp-cast
       - run: python3 tools/smoke_discovery.py target/release/amp-cast
   images:
+    # Shared edge tags are reserved for the integrated main source.
+    if: github.ref == 'refs/heads/main'
     needs: linux-foundation
     runs-on: ubuntu-24.04
     strategy:
