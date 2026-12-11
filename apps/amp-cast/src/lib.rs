@@ -11,6 +11,7 @@ mod ingestion;
 mod knowledge;
 mod library_events;
 mod library_peers;
+mod library_read;
 mod live;
 mod player_control;
 mod playlist_sync;

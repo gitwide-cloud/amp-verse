@@ -178,7 +178,12 @@ impl Catalog {
                     if public_audio && [("x-amp-server", &cast.server_id), ("x-amp-station", &cast.station_id)].iter().any(|(key, expected)| request.headers().get(*key).is_some_and(|v| v.to_str().ok() != Some(expected.as_str()))) {
                         return Ok(StatusCode::CONFLICT.into_response());
                     }
-                    if !public_audio && !matches!(path, "/api/status" | "/api/status/events" | "/api/playlist" | "/listen.mp3" | "/amp-protected.mp3") && !cast.authorized(request.headers()) {
+                    let permitted = if super::library_read::route(request.method(), path) {
+                        cast.can_read(request.headers())
+                    } else {
+                        cast.authorized(request.headers())
+                    };
+                    if !public_audio && !matches!(path, "/api/status" | "/api/status/events" | "/api/playlist" | "/listen.mp3" | "/amp-protected.mp3") && !permitted {
                         return Ok(StatusCode::UNAUTHORIZED.into_response());
                     }
                     let failed = host.failed.load(std::sync::atomic::Ordering::Relaxed);
@@ -294,6 +299,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::Request;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     async fn get(address: std::net::SocketAddr, path: &str) -> String {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -381,6 +387,73 @@ mod tests {
         let mut invalid = library(&["B"]).tracks;
         invalid[0].path = "../outside.wav".into();
         assert!(appended_tracks(&before, invalid).is_err());
+    }
+    #[tokio::test]
+    async fn loading_library_reads_use_read_access_and_writes_keep_control_access() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Catalog::loading(
+            root.path().into(),
+            Some("control-code".into()),
+            "server".into(),
+            "station".into(),
+            "Radio".into(),
+        );
+        let app = host.router();
+        for path in [
+            "/api/sync/v1/playlists",
+            "/api/player/audio",
+            "/api/player/metadata",
+            "/api/player/playlist",
+            "/api/library/playback",
+            "/api/library/content",
+            "/api/smart/manifest",
+            "/api/smart/tracks/2/preparation",
+            "/api/station/playlists",
+        ] {
+            for method in [axum::http::Method::GET, axum::http::Method::HEAD] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(path)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(path)
+                        .header("x-amp-password", "wrong")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
+        for (method, path) in [
+            (axum::http::Method::POST, "/api/library/playback"),
+            (axum::http::Method::POST, "/api/player/play"),
+            (axum::http::Method::GET, "/api/studio/tracks"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
     #[tokio::test]
     async fn health_answers_while_production_loader_is_blocked() {
