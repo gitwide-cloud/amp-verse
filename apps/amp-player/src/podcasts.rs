@@ -674,15 +674,7 @@ impl Podcasts {
         if let Some(rx) = &self.art_job
             && let Ok(Event::Artwork(key, result)) = rx.try_recv()
         {
-            if let Ok(data) = result
-                && let Ok(image) = crate::media_lookup::color_image(&data)
-            {
-                let texture = ctx.load_texture(&key, image, Default::default());
-                if self.artwork.len() > 48 {
-                    self.artwork.clear();
-                }
-                self.artwork.insert(key.clone(), texture);
-            }
+            self.complete_artwork(ctx, key, result);
             self.art_job = None;
         }
         if self.art_job.is_some() {
@@ -940,11 +932,43 @@ impl Podcasts {
             ));
         });
     }
+    fn complete_artwork(
+        &mut self,
+        ctx: &egui::Context,
+        key: String,
+        result: Result<Vec<u8>, String>,
+    ) {
+        match result.and_then(|data| crate::media_lookup::color_image(&data)) {
+            Ok(image) => {
+                let texture = ctx.load_texture(&key, image, Default::default());
+                if self.artwork.len() > 48 {
+                    self.artwork.clear();
+                }
+                self.art_failed.remove(&key);
+                self.artwork.insert(key, texture);
+            }
+            Err(_) => {
+                // A completed failure is stable until an explicit retry. Rendering
+                // a missing cover must not repeatedly contact the publisher.
+                self.art_failed.insert(key);
+            }
+        }
+    }
     fn cover(&mut self, ui: &mut egui::Ui, url: &str, size: f32) {
         if let Some(texture) = self.artwork.get(url) {
             ui.image((texture.id(), egui::vec2(size, size)));
         } else {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+            if self.art_failed.contains(url) {
+                response.context_menu(|ui| {
+                    ui.label("Artwork could not be loaded.");
+                    if ui.button("Retry artwork").clicked() {
+                        self.art_failed.remove(url);
+                        ui.close();
+                    }
+                });
+            }
             ui.painter()
                 .rect_filled(rect, 3., ui.visuals().extreme_bg_color);
             let center = rect.center();
@@ -1194,6 +1218,29 @@ if let Some((a,b))=swap{self.queue.swap(a,b);self.persist_listening();}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_artwork_failure_does_not_reschedule_on_following_frames() {
+        let ctx = egui::Context::default();
+        let mut podcasts = Podcasts::default();
+        let key = "https://example.invalid/cover.png";
+        for result in [Err("unavailable".into()), Ok(vec![])] {
+            podcasts.complete_artwork(&ctx, key.into(), result);
+            assert!(podcasts.art_failed.contains(key));
+            assert!(!podcasts.artwork.contains_key(key));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                podcasts.cover(ui, key, 48.);
+            });
+            output.textures_delta.clear();
+            assert!(
+                podcasts.art_job.is_none(),
+                "failure must not schedule network work"
+            );
+        }
+        assert!(podcasts.job.is_none());
+        assert!(podcasts.feeds.is_empty());
+        assert!(podcasts.downloads_index.is_empty());
+    }
+
     #[test]
     fn opening_feed_does_not_subscribe_and_state_preserves_queue_and_downloads() {
         let source = "https://example.org/feed";
