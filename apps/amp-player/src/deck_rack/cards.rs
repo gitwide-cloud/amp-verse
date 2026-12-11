@@ -347,11 +347,17 @@ impl Player {
         let available = (ui.available_width() - 40.).max(1.);
         let total = available;
         let gap = 8.;
-        let full_mixer = total >= center_mixer::CENTER_MIXER_MIN_WIDTH;
+        // The centre mixer only appears with the full deck cards; otherwise EQ
+        // and volume would show twice (in the compact cards and the mixer).
+        // Judge by what is actually visible: with a tall library the rack
+        // scrolls, and the full cards need their whole height on screen.
+        let visible = height.min(ui.clip_rect().bottom() - ui.cursor().top());
+        let full_mixer = total >= center_mixer::CENTER_MIXER_MIN_WIDTH
+            && visible >= deck_card::FULL_DECK_MIN_HEIGHT;
         ui.ctx()
             .data_mut(|d| d.insert_temp(center_mixer::center_mixer_key(), full_mixer));
         let center = if full_mixer {
-            (total * 0.16).clamp(250., 300.)
+            (total * 0.16).clamp(220., 300.)
         } else if total < 1250. {
             94.
         } else {
@@ -401,7 +407,7 @@ impl Player {
             }
             let a = self.rack.live[0];
             let b = self.rack.live[1];
-            let full_cards = full_mixer && height >= deck_card::FULL_DECK_MIN_HEIGHT;
+            let full_cards = full_mixer;
             ui.push_id(("live-jog", a), |ui| {
                 if full_cards {
                     self.card_main_deck_full(ui, a, main, height)

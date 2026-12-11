@@ -159,9 +159,10 @@ impl Player {
                 Classification::Unknown => egui::RichText::new("?").small(),
             };
             let badge = match sized {
-                Some(_) => egui::RichText::new(match advisory {
+                Some(size) => egui::RichText::new(match advisory {
                     Classification::Explicit => "Explicit · E",
                     Classification::Clean => "Clean · C",
+                    Classification::Unknown if size.x < 90. => "Explicit?",
                     Classification::Unknown => "Mark explicit",
                 })
                 .size(11.),

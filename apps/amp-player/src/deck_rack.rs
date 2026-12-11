@@ -487,7 +487,7 @@ impl Player {
             .data_mut(|d| d.get_persisted::<f32>(library_id))
             .unwrap_or(if workspace_height < 400. {
                 workspace_height * 0.23
-            } else if rack_width >= 1500. {
+            } else if rack_width >= 1300. {
                 // Beside the centre mixer the deck cards need the room.
                 (workspace_height * 0.27).max(220.)
             } else {
