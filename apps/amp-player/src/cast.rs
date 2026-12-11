@@ -172,7 +172,6 @@ impl Client {
             Some(
                 self.agent
                     .get(format!("{}/api/smart/manifest", self.base))
-                    .header("x-amp-password", &self.password)
                     .call()
                     .map_err(failure)?
                     .body_mut()
@@ -1808,6 +1807,18 @@ mod tests {
                 .contains("Access denied")
         );
         let client = Client::new(&address, "test-password".into()).unwrap();
+        client.control("smart/enable").unwrap();
+        let reader = Client::new(&address, "wrong".into()).unwrap();
+        assert!(
+            reader.read().unwrap().manifest.is_some(),
+            "Public shared playlists must read without a control code"
+        );
+        assert!(
+            reader
+                .control("stop")
+                .unwrap_err()
+                .contains("Access denied")
+        );
         assert!(client.control("start").unwrap_err().contains("empty"));
         client.control("stop").unwrap();
         shutdown.send(()).unwrap();
