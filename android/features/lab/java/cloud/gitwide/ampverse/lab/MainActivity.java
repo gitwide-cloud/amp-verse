@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
                 try(InputStream in=getContentResolver().openInputStream(uri);
                     FileOutputStream out=new FileOutputStream(file)){
                     if(in==null)throw new IOException("Cannot open file");
-                    copy(in,out);out.getFD().sync();
+                    AudioImport.copy(in,out,AudioImport.MAX_BYTES,this::isDestroyed);out.getFD().sync();
                 }
                 MediaMetadataRetriever r=new MediaMetadataRetriever();String length;
                 try{r.setDataSource(file.getAbsolutePath());length=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);}finally{r.release();}
