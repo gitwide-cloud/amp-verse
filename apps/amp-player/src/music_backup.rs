@@ -254,9 +254,10 @@ pub(crate) fn pass(
 /// Runs a pass in the background after each library change while enabled.
 #[derive(Default)]
 pub(crate) struct Backup {
-    worker: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
+    worker: Option<(Arc<AtomicBool>, std::thread::JoinHandle<bool>)>,
     started: Option<(PathBuf, PathBuf, u64, u64)>,
     finished: Option<(PathBuf, PathBuf, u64, u64)>,
+    paused: Option<(PathBuf, PathBuf, u64, u64)>,
     metadata: MetadataChanges,
     pub status: Arc<Mutex<String>>,
 }
@@ -270,8 +271,23 @@ impl Backup {
         if let Some((cancel, _)) = &self.worker {
             cancel.store(true, Ordering::Relaxed);
         }
-        self.worker = None;
-        self.started = None;
+    }
+    fn reap(&mut self) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|(_, handle)| handle.is_finished())
+        {
+            let (cancel, handle) = self.worker.take().unwrap();
+            let cancelled = cancel.load(Ordering::Relaxed);
+            if handle.join().unwrap_or(false) && !cancelled {
+                self.finished = self.started.take();
+            } else if cancelled {
+                self.started = None;
+            } else {
+                self.paused = self.started.take();
+            }
+        }
     }
     pub(crate) fn tick(
         &mut self,
@@ -280,11 +296,14 @@ impl Backup {
         library: Option<&amp_core::Library>,
         generation: u64,
     ) {
+        self.reap();
         let (Some(folder), Some(library)) = (folder, library) else {
             if self.worker.is_some() {
                 self.stop();
                 *self.status.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
             }
+            self.finished = None;
+            self.paused = None;
             return;
         };
         let revision = self.metadata.revision(root);
@@ -294,14 +313,13 @@ impl Backup {
             generation,
             revision,
         );
-        if self.worker.as_ref().is_some_and(|(_, h)| h.is_finished()) {
-            self.worker = None;
-            self.finished = self.started.take();
-        }
         if self.worker.is_some() && self.started.as_ref() != Some(&key) {
             self.stop();
         }
-        if self.worker.is_some() || self.finished.as_ref() == Some(&key) {
+        if self.worker.is_some()
+            || self.finished.as_ref() == Some(&key)
+            || self.paused.as_ref() == Some(&key)
+        {
             return;
         }
         let tracks: Vec<PathBuf> = library.tracks.iter().map(|t| t.path.clone()).collect();
@@ -317,17 +335,22 @@ impl Backup {
                     s.copied
                 ))
             }) {
-                Ok(s) if !stop.load(Ordering::Relaxed) => set(format!(
-                    "Backup up to date ({} copied this time{})",
-                    s.copied,
-                    if s.failed > 0 {
-                        format!(", {} could not be copied", s.failed)
-                    } else {
-                        String::new()
-                    }
-                )),
-                Ok(_) => {}
-                Err(e) => set(format!("Backup paused: {e}")),
+                Ok(s) if !stop.load(Ordering::Relaxed) && s.failed == 0 => {
+                    set(format!("Backup up to date ({} copied this time)", s.copied));
+                    true
+                }
+                Ok(s) if !stop.load(Ordering::Relaxed) => {
+                    set(format!(
+                        "Backup paused: {} files could not be copied; toggle backup to retry",
+                        s.failed
+                    ));
+                    false
+                }
+                Ok(_) => false,
+                Err(e) => {
+                    set(format!("Backup paused: {e}; toggle backup to retry"));
+                    false
+                }
             }
         });
         self.started = Some(key);
@@ -395,6 +418,59 @@ mod tests {
         assert!(first > before);
         amp_core::coordination::atomic_write(&path, &serde_json::json!([2])).unwrap();
         assert!(changes.revision(root.path()) > first);
+    }
+    #[test]
+    fn learning_saves_invalidate_backup() {
+        let root = library("6b1f0c3e-1d7a-4f2b-9a5e-0c1d2e3f4a5b");
+        amp_core::storage::register(root.path());
+        let mut changes = MetadataChanges::default();
+        let before = changes.revision(root.path());
+        amp_core::playlist_learning::Learning::new("test")
+            .save(root.path())
+            .unwrap();
+        assert!(changes.revision(root.path()) > before);
+    }
+    #[test]
+    fn cancelled_worker_is_retained_until_it_releases_the_destination() {
+        let root = library("6b1f0c3e-1d7a-4f2b-9a5e-0c1d2e3f4a5b");
+        let destination = tempfile::tempdir().unwrap();
+        let old = (
+            root.path().to_path_buf(),
+            destination.path().to_path_buf(),
+            1,
+            0,
+        );
+        let (release, wait) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            false
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut backup = Backup::default();
+        backup.worker = Some((cancel.clone(), handle));
+        backup.started = Some(old.clone());
+        let library = amp_core::Library {
+            tracks: vec![],
+            tree: amp_core::Folder {
+                name: "test".into(),
+                folders: vec![],
+                tracks: vec![],
+            },
+        };
+        backup.tick(Some(destination.path()), root.path(), Some(&library), 2);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(backup.worker.is_some());
+        assert_eq!(backup.started, Some(old));
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !backup.worker.as_ref().unwrap().1.is_finished() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        backup.reap();
+        assert!(backup.worker.is_none());
+        assert!(backup.finished.is_none());
+        assert!(backup.paused.is_none());
     }
     #[test]
     fn unreadable_source_registry_pauses_backup() {

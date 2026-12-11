@@ -154,10 +154,7 @@ impl Learning {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+        crate::coordination::atomic_write(&path, self)
     }
     pub fn reset(&mut self) {
         let frozen = self.frozen;
