@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
     private int bg, panel, text, muted, accent;
     private String message = "";
     private final Runnable tick = new Runnable() { public void run() { AppUpdate.installPending(MainActivity.this);refresh(); handler.postDelayed(this, 500); } };
-    @Override public void onCreate(Bundle state) {
+    @Override public void onCreate(Bundle state) {DeviceKey.init(this);
         super.onCreate(state);
         if(!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
         try{CatalogStore.migrate(this);}catch(Exception error){message=PlainError.message(error);}

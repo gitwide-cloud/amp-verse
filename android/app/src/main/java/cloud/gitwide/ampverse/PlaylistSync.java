@@ -112,7 +112,7 @@ final class PlaylistSync {
         if(verified.passwordRequired&&password.isEmpty())throw new IOException("This library server requires its configured password");
         String server=verified.server,library=verified.library;
         PlaylistSyncHttp http=new PlaylistSyncHttp(normalized,password,server,library);JSONObject snapshot=http.snapshot();String key=hash(server+"\n"+library);
-        boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,UUID.randomUUID().toString());PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("server_name",verified.name).put("enabled",true);selectionGeneration++;bindingGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));ServerConnections connections=ServerConnections.get(c);connections.remember(verified);connections.registry.select("library",server);if(!c.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",false).commit())throw new IOException("Could not save Library selection");}return true;});
+        boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,DeviceKey.id(c));PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("server_name",verified.name).put("enabled",true);selectionGeneration++;bindingGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));ServerConnections connections=ServerConnections.get(c);connections.remember(verified);connections.registry.select("library",server);if(!c.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",false).commit())throw new IOException("Could not save Library selection");}return true;});
         if(!committed)return;closePush();phase=Phase.CONNECTING;status="Library sync enabled. Connecting…";requestConnection(c,false);changed();
     }
     static boolean reconnectPaired(Context context,LibraryDiscovery.Host host)throws Exception {
@@ -149,6 +149,9 @@ final class PlaylistSync {
                 if(sourceChanged){state.put("base",verified.base).put("server_name",verified.name);write(c,key,state);}
                 c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();
             }
+            // Paired phones sync their own playlists without the server password.
+            if(DeviceKey.ensurePaired(c,sealed.getString("base"),state.getString("server_id")))
+                synchronized(LOCK){state=read(c,key);String device=DeviceKey.id(c);if(!device.equals(state.optString("device_id"))){state.put("device_id",device);write(c,key,state);}}
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
             JSONArray phoneLists=PhonePlaylists.local(c);
