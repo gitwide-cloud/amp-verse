@@ -94,6 +94,31 @@ pub fn migrate(root: &Path, force: bool) -> Result<(), String> {
     index
         .execute_batch(crate::analysis_queue::SCHEMA)
         .map_err(err)?;
+    let has_queue: bool = source
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='analysis_jobs')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if has_queue {
+        let mut jobs = source
+            .prepare("SELECT seq,path,stamp,state,token,error,attempts,expires,device FROM analysis_jobs ORDER BY seq")
+            .map_err(err)?;
+        let mut rows = jobs.query([]).map_err(err)?;
+        while let Some(row) = rows.next().map_err(err)? {
+            // Preserve the live queue exactly, including claim ownership and FIFO
+            // sequence. Inferred completed records only fill absent entries below.
+            index.execute(
+                "INSERT INTO analysis_jobs(seq,path,stamp,state,token,error,attempts,expires,device) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![row.get::<_, i64>(0).map_err(err)?, row.get::<_, String>(1).map_err(err)?,
+                    row.get::<_, String>(2).map_err(err)?, row.get::<_, String>(3).map_err(err)?,
+                    row.get::<_, Option<String>>(4).map_err(err)?, row.get::<_, Option<String>>(5).map_err(err)?,
+                    row.get::<_, i64>(6).map_err(err)?, row.get::<_, i64>(7).map_err(err)?,
+                    row.get::<_, String>(8).map_err(err)?],
+            ).map_err(err)?;
+        }
+    }
     let mut q = source
         .prepare("SELECT key,document FROM records ORDER BY key")
         .map_err(err)?;
@@ -143,7 +168,7 @@ pub fn migrate(root: &Path, force: bool) -> Result<(), String> {
             {
                 index
                     .execute(
-                        "INSERT INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,'done')",
+                        "INSERT OR IGNORE INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,'done')",
                         params![path, format!("{size}:{modified}")],
                     )
                     .map_err(err)?;
@@ -342,6 +367,109 @@ fn preparations_with_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conversion_preserves_queue_history_order_and_running_claim() {
+        let root = tempfile::tempdir().unwrap();
+        crate::storage::register(root.path());
+        fs::create_dir(root.path().join("ampdj")).unwrap();
+        let db = records(&crate::catalog_db::path(root.path())).unwrap();
+        db.execute_batch(crate::analysis_queue::SCHEMA).unwrap();
+        for (seq, path, state, token, error, attempts, expires, device) in [
+            (3, "pending.mp3", "pending", None, None, 0, 0, ""),
+            (
+                8,
+                "running.mp3",
+                "running",
+                Some("claim"),
+                None,
+                2,
+                90000,
+                "peer",
+            ),
+            (
+                13,
+                "failed.mp3",
+                "failed",
+                None,
+                Some("decode failed"),
+                4,
+                0,
+                "peer",
+            ),
+            (21, "done.mp3", "done", None, None, 1, 0, "peer"),
+        ] {
+            db.execute("INSERT INTO analysis_jobs(seq,path,stamp,state,token,error,attempts,expires,device) VALUES(?1,?2,'5:1234',?3,?4,?5,?6,?7,?8)",
+                params![seq,path,state,token,error,attempts,expires,device]).unwrap();
+        }
+        let prepared = serde_json::json!({"cue_in":0.,
+            "analysis":{"engine":crate::engine_api::ENGINE_ID,"duration":10.,"tempo_confidence":0.8,"key_confidence":0.8,"reviewed":false},
+            "source_sha256":"a".repeat(64),"analysis_source_stat":{"size":5,"modified_ns":"1234"}}).to_string();
+        // Completed metadata must not replace an existing running claim.
+        for path in ["running.mp3", "completed.mp3"] {
+            db.execute(
+                "INSERT INTO records VALUES(?1,?2)",
+                params![format!("tracks/{path}.json"), prepared],
+            )
+            .unwrap();
+        }
+        let queue = |db: &Connection| {
+            db.prepare("SELECT seq,path,stamp,state,token,error,attempts,expires,device FROM analysis_jobs ORDER BY seq").unwrap()
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?,row.get::<_, String>(1)?,row.get::<_, String>(2)?,row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,row.get::<_, Option<String>>(5)?,row.get::<_, i64>(6)?,row.get::<_, i64>(7)?,row.get::<_, String>(8)?)))
+                .unwrap().collect::<Result<Vec<_>,_>>().unwrap()
+        };
+        let before = queue(&db);
+        drop(db);
+        let _guard =
+            crate::coordination::Lock::acquire(&root.path().join("ampdj/catalog-publication"))
+                .unwrap();
+        migrate(root.path(), true).unwrap();
+        let index = read_db(&crate::catalog_db::path(root.path())).unwrap();
+        let after = queue(&index);
+        assert_eq!(&after[..before.len()], before.as_slice());
+        assert_eq!(after.len(), 5);
+        assert_eq!(after[4].1, "completed.mp3");
+        assert_eq!(after[4].3, "done");
+        assert!(after[4].0 > 21);
+    }
+
+    #[test]
+    fn failed_conversion_keeps_the_original_queue_and_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("ampdj")).unwrap();
+        let file = crate::catalog_db::path(root.path());
+        let db = records(&file).unwrap();
+        db.execute_batch(crate::analysis_queue::SCHEMA).unwrap();
+        db.execute(
+            "INSERT INTO analysis_jobs(path,stamp,state) VALUES('pending.mp3','1:2','pending')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO records VALUES('tracks/incomplete.mp3.json','null')",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        let before = fs::read(&file).unwrap();
+        let _guard =
+            crate::coordination::Lock::acquire(&root.path().join("ampdj/catalog-publication"))
+                .unwrap();
+        assert!(migrate(root.path(), true).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert!(!active(root.path()).unwrap());
+        let original = read_db(&file).unwrap();
+        assert_eq!(
+            original
+                .query_row(
+                    "SELECT state FROM analysis_jobs WHERE path='pending.mp3'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "pending"
+        );
+    }
     #[test]
     fn full_scan_releases_publication_and_reads_current_future_shards() {
         let root = tempfile::tempdir().unwrap();
