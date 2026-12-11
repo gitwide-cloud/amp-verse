@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  packages: write
 jobs:
   linux-foundation:
     runs-on: ubuntu-24.04
@@ -25,6 +24,9 @@ jobs:
   images:
     # Shared edge tags are reserved for the integrated main source.
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
     needs: linux-foundation
     runs-on: ubuntu-24.04
     strategy:
