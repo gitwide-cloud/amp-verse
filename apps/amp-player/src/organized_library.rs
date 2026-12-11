@@ -988,7 +988,23 @@ impl Player {
                 .extend(self.queue.iter().copied());
             ui.close();
         }
-        if let Some((path, list)) = self.playlist_preview.snapshot.clone() {
+        let owner = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .and_then(|(path, _)| {
+                let stem = path.file_stem()?.to_str()?;
+                self.playlist_sync.other_owner(&format!("normal_{stem}"))
+            });
+        if let (Some((path, _)), Some(owner)) = (self.playlist_preview.snapshot.clone(), owner) {
+            ui.weak(format!("Made on {owner}. Only that device can change it."));
+            if ui.button("Copy to my playlists").clicked() {
+                self.status = self
+                    .copy_saved_playlist(&path, &owner)
+                    .unwrap_or_else(|error| error);
+                ui.close();
+            }
+        } else if let Some((path, list)) = self.playlist_preview.snapshot.clone() {
             ui.menu_button("Delete playlist…", |ui| {
                 ui.label(format!(
                     "Delete “{}”? It's removed from this computer and from every device that syncs it. Songs stay in the library.",

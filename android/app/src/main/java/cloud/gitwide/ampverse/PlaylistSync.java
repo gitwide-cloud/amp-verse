@@ -204,6 +204,18 @@ final class PlaylistSync {
             closePush();phase=Phase.DISCONNECTED;status="Library sync disconnected: "+(e.getMessage()==null?"connection unavailable":e.getMessage());changed();
         }
     }
+    /** Makes an editable copy of another device's playlist, owned by this phone. */
+    static String copyToMine(Context c,JSONObject list)throws Exception{
+        String key=list.getString("_sync_binding");JSONObject source=list.getJSONObject("_sync_envelope");
+        String from=source.isNull("owner_name")?"another device":source.optString("owner_name","another device");
+        boolean smart="smart".equals(source.getString("kind"));String id=UUID.randomUUID().toString();
+        synchronized(LOCK){JSONObject s=read(c,key);if(!selected(c,key,s))throw new IOException("Turn on playlist sync with this server first");
+            JSONObject entry=s.getJSONObject("documents").optJSONObject(source.getString("document_id"));if(entry==null)throw new IOException("This playlist is not on the server");
+            JSONObject d=PlaylistSyncModel.copy(PlaylistSyncModel.visible(entry).getJSONObject("document"));String name=d.optString("name")+" (copied from "+from+")";d.put("name",name);if(smart)d.put("id",id);
+            JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id).put("kind",smart?"smart":"normal").put("document_version",smart?Math.max(2,PhoneSmartRules.requiredVersion(d)):1).put("new_document",true).put("revision",smart?s.opt("smart_revision"):JSONObject.NULL).put("document",d);
+            PlaylistSyncModel.save(s,envelope,d);write(c,key,s);
+            changed();wake(c);return name;}
+    }
     /** Deletes a synced playlist from the server and every device. Songs stay in the library. */
     static void deleteFromServer(Context c,JSONObject list)throws Exception{
         String key=list.getString("_sync_binding");String id=list.getJSONObject("_sync_envelope").getString("document_id");
