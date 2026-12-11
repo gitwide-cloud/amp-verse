@@ -81,7 +81,7 @@ async fn add(
     headers: HeaderMap,
     Json(request): Json<Request>,
 ) -> Response {
-    if !cast.authorized(&headers) {
+    if !cast.device_write_allowed(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let station = cast.station.lock().await;

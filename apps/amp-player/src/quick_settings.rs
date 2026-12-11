@@ -80,6 +80,8 @@ impl Player {
                     }
                     "Library & sync" => {
                         ui.heading("Library & sync");
+                        crate::device_pairing::name_controls(ui);
+                        ui.separator();
                         egui::CollapsingHeader::new("Genius API & lyrics")
                             .show(ui, |ui| self.genius_api_settings(ui));
                         if ui.button("Server playlists & sync…").clicked() {

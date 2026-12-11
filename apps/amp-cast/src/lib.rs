@@ -4,6 +4,7 @@ mod casting;
 pub mod catalog;
 mod catalog_reload;
 pub mod config;
+mod devices;
 mod google_cast;
 mod hls;
 mod ingest_analysis;
@@ -32,9 +33,9 @@ use axum::{
     Json, Router,
     body::Body,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use bytes::Bytes;
 use serde::Serialize;
@@ -90,6 +91,7 @@ pub struct Cast {
     /// Network locations of the music folder, for clients that can open it directly.
     music_locations: Vec<String>,
     pub config_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
+    devices: Arc<devices::Registry>,
     reports: Arc<transition_reports::Reports>,
     station_id: String,
     station_name: String,
@@ -170,6 +172,7 @@ impl Cast {
             music_locations: amp_core::music_location::advertised(&root),
             library_id,
             config_dir,
+            devices: Arc::new(Default::default()),
             reports,
             server_id,
             station_id,
@@ -235,6 +238,12 @@ impl Cast {
                     .is_some_and(|provided| amp_core::credential::matches(p, provided))
                     || browser_session::authorized(self, headers)
             })
+    }
+    /// Syncing playlists to the server and sending it music: allowed with the
+    /// server password or from a paired device.
+    pub(crate) fn device_write_allowed(&self, headers: &HeaderMap) -> bool {
+        self.authorized(headers)
+            || (self.request_allowed(headers) && devices::verified(headers).is_some())
     }
     /// Reads (listening, syncing from the server, downloading songs) need no
     /// access code. A supplied code must still be correct, so clients learn
@@ -366,6 +375,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(knowledge::routes())
         .merge(station_control::routes())
         .merge(song_requests::routes())
+        .merge(devices::routes())
         .route("/api/status", get(status))
         .merge(status_events::routes())
         .route(
@@ -387,8 +397,12 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .route("/api/start", post(start))
         .route("/api/stop", post(stop))
         .route("/listen.mp3", get(listen))
-        .with_state(cast)
+        .with_state(cast.clone())
         .layer(axum::middleware::from_fn(local_host_only))
+        .layer(axum::middleware::from_fn_with_state(
+            cast,
+            devices::verify_device,
+        ))
 }
 async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
     let station = cast.station.lock().await;
