@@ -37,14 +37,15 @@ final class PhoneAudioStream implements PhoneLiveSession.Transport, AutoCloseabl
         Socket socket=server.accept();InetAddress peer=socket.getInetAddress();
         if(!(peer.isSiteLocalAddress()||peer.isLinkLocalAddress()||peer.isLoopbackAddress())){socket.close();continue;}
         socket.setSoTimeout(3000);sockets.add(socket);
-        try{workers.execute(()->serve(socket));}catch(RejectedExecutionException busy){sockets.remove(socket);socket.close();}
+        final long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(3500);
+        try{workers.execute(()->serve(socket,deadline));}catch(RejectedExecutionException busy){sockets.remove(socket);socket.close();}
     }catch(IOException failure){if(!closed)close();}}
     private static String line(InputStream in)throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();int n;
         while((n=in.read())!=-1){if(n=='\n')return bytes.toString("US-ASCII").trim();if(bytes.size()>=2048)throw new IOException("Request too long");bytes.write(n);}throw new EOFException();
     }
-    private void serve(Socket socket){BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(32);
-        try(socket){InputStream in=socket.getInputStream();String first=line(in);boolean head=first.equals("HEAD "+path+" HTTP/1.1")||first.equals("HEAD "+path+" HTTP/1.0");boolean get=first.equals("GET "+path+" HTTP/1.1")||first.equals("GET "+path+" HTTP/1.0");
+    private void serve(Socket socket,long deadline){BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(32);
+        try(socket){InputStream in=new RequestInput(socket,deadline);String first=line(in);boolean head=first.equals("HEAD "+path+" HTTP/1.1")||first.equals("HEAD "+path+" HTTP/1.0");boolean get=first.equals("GET "+path+" HTTP/1.1")||first.equals("GET "+path+" HTTP/1.0");
             int headers=0;while(!line(in).isEmpty())if(++headers>40)throw new IOException("Too many headers");
             OutputStream out=socket.getOutputStream();
             if(!get&&!head){out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));return;}

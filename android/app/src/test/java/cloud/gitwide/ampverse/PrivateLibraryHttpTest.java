@@ -33,8 +33,8 @@ public class PrivateLibraryHttpTest {
   try(Fixture f=new Fixture(true)){
    String base="http://127.0.0.1:"+f.server.getLocalPort(),target=base+"/api/player/audio?library_id=library-A&path=Album%2Fsong.mp3";
    OkHttpClient http=PrivateLibraryHttp.create(base,"private-fixture-code","server-A","library-A",target);
-   try(Response response=http.newCall(new Request.Builder().url(target).header("Range","bytes=1-2").build()).execute()){assertEquals("audio",response.body().string());}
-   f.done.get(5,TimeUnit.SECONDS);assertEquals(2,f.requests.size());assertTrue(f.requests.get(0).startsWith("get /api/status "));assertFalse(f.requests.get(0).contains("private-fixture-code"));String request=f.requests.get(1);assertTrue(request.startsWith("get /api/player/audio?"));assertTrue(request.contains("x-amp-password: private-fixture-code"));assertTrue(request.contains("x-amp-server: server-a"));assertTrue(request.contains("x-amp-library: library-a"));assertTrue(request.contains("range: bytes=1-2"));assertFalse(request.contains("/api/player/play"));assertFalse(http.followRedirects());assertFalse(http.followSslRedirects());
+   try(Response response=http.newCall(new Request.Builder().url(target).header("Range","bytes=1-2").header("x-amp-password","private-fixture-code").build()).execute()){assertEquals("audio",response.body().string());}
+   f.done.get(5,TimeUnit.SECONDS);assertEquals(2,f.requests.size());assertTrue(f.requests.get(0).startsWith("get /api/status "));assertFalse(f.requests.get(0).contains("private-fixture-code"));String request=f.requests.get(1);assertTrue(request.startsWith("get /api/player/audio?"));assertFalse(request.contains("x-amp-password"));assertFalse(request.contains("private-fixture-code"));assertTrue(request.contains("x-amp-server: server-a"));assertTrue(request.contains("x-amp-library: library-a"));assertTrue(request.contains("range: bytes=1-2"));assertFalse(request.contains("/api/player/play"));assertFalse(http.followRedirects());assertFalse(http.followSslRedirects());
   }
  }
  @Test public void wrongOriginResourceLibraryOrRedirectTargetIsRejectedBeforeNetwork()throws Exception {
@@ -43,6 +43,11 @@ public class PrivateLibraryHttpTest {
    try{PrivateLibraryHttp.create(base,"secret","server-A","library-A",target).newCall(new Request.Builder().url(target).build()).execute();fail(target);}catch(IOException expected){assertTrue(expected.getMessage().contains("selected authority"));}
   }
   try{PrivateLibraryHttp.create(base,"secret","server-A","library-A",valid).newCall(new Request.Builder().url(base+"/other").build()).execute();fail();}catch(IOException expected){assertTrue(expected.getMessage().contains("selected authority"));}
+ }
+ @Test public void transferFactoryRejectsWritesBeforeNetwork()throws Exception {
+  String base="http://127.0.0.1:1",target=base+"/api/player/audio?library_id=library-A&path=song.mp3";
+  try{PrivateLibraryHttp.create(base,"secret","server-A","library-A",target).newCall(new Request.Builder().url(target).post(RequestBody.create(new byte[0],null)).build()).execute();fail();}
+  catch(IOException expected){assertTrue(expected.getMessage().contains("selected authority"));}
  }
  @Test public void openLanFileReadAllowsEmptyCredentialWithExactAuthorityHeaders()throws Exception {
   try(Fixture f=new Fixture(true)){

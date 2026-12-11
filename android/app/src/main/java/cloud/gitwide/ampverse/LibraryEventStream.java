@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.*;
 import org.json.*;
 
-/** One authenticated push subscription. Failure closes it; there is no polling or retry loop. */
+/** One identity-scoped public push subscription; no control code, polling or retry loop. */
 final class LibraryEventStream implements AutoCloseable {
     interface Listener {
         void ready(JSONObject state);
@@ -40,15 +40,15 @@ final class LibraryEventStream implements AutoCloseable {
             revision=next;changes=new JSONObject(counters.toString());return any?(definitions?2:1):0;
         }
     }
-    private static final OkHttpClient HTTP=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(0,TimeUnit.MILLISECONDS).build();
+    private static final OkHttpClient HTTP=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(0,TimeUnit.MILLISECONDS).build();
     private final AtomicBoolean closed=new AtomicBoolean();
     private final Listener listener;
     private final LibraryDiscovery.Probe probe;
-    private final String base,password,server,library;
+    private final String base,server,library;
     private volatile Call call;
     private volatile boolean ready;
     LibraryEventStream(String base,String password,String server,String library,Listener listener){this(base,password,server,library,listener,LibraryDiscovery::probe);}
-    LibraryEventStream(String base,String password,String server,String library,Listener listener,LibraryDiscovery.Probe probe){this.base=base;this.password=password;this.server=server;this.library=library;this.listener=listener;this.probe=probe;}
+    LibraryEventStream(String base,String password,String server,String library,Listener listener,LibraryDiscovery.Probe probe){this.base=base;this.server=server;this.library=library;this.listener=listener;this.probe=probe;}
     boolean active(){return !closed.get();}
     boolean ready(){return ready&&!closed.get();}
     void start(){
@@ -58,7 +58,6 @@ final class LibraryEventStream implements AutoCloseable {
                 if(!verified.matches(server,library))throw new IOException("Selected Library identity changed; saved password was not sent");
                 if(closed.get())return;
                 Request.Builder request=new Request.Builder().url(base+"/api/library/events").header("Accept","text/event-stream").header("x-amp-server",server).header("x-amp-library",library);
-                if(!password.isEmpty())request.header("x-amp-password",password);
                 Call pending=HTTP.newCall(request.build());call=pending;if(closed.get()){pending.cancel();return;}
                 try(Response response=pending.execute()){
                     if(response.code()!=200||response.body()==null){boolean unsupported=response.code()==404||response.code()==426||response.code()==501;fail(unsupported?"Update this server to sync your Library.":"Library connection failed (HTTP "+response.code()+").",unsupported);return;}

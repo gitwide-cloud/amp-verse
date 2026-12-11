@@ -11,6 +11,7 @@ mod ingestion;
 mod knowledge;
 mod library_events;
 mod library_peers;
+mod library_read;
 mod live;
 mod player_control;
 mod playlist_sync;
@@ -228,7 +229,10 @@ impl Cast {
     fn authorized(&self, headers: &HeaderMap) -> bool {
         self.request_allowed(headers)
             && self.password.as_ref().is_none_or(|p| {
-                headers.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str())
+                headers
+                    .get("x-amp-password")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|provided| amp_core::credential::matches(p, provided))
                     || browser_session::authorized(self, headers)
             })
     }
@@ -242,7 +246,11 @@ impl Cast {
                 headers
                     .get("x-amp-password")
                     .filter(|v| !v.is_empty())
-                    .is_none_or(|v| v.to_str().ok() == Some(p.as_str()))
+                    .is_none_or(|v| {
+                        v.to_str()
+                            .ok()
+                            .is_some_and(|provided| amp_core::credential::matches(p, provided))
+                    })
             })
     }
     /// Identity and cross-site checks shared by reads and writes.

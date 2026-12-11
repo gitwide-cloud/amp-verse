@@ -12,6 +12,10 @@ final class PreparationJsonBounds {
     private boolean rootSeen;
     private PreparationJsonBounds(String raw) { this.raw=raw; }
     static void check(String raw) { new PreparationJsonBounds(raw).check(); }
+    static org.json.JSONObject object(String raw) throws org.json.JSONException {
+        check(raw);
+        return new org.json.JSONObject(raw);
+    }
     private void check() {
         while(true) {
             whitespace();
