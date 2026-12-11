@@ -37,7 +37,7 @@ final class PlaylistSyncMusic {
     private static void check(BooleanSupplier wanted)throws IOException {if(!wanted.getAsBoolean())throw new IOException("Music backup paused; originals retained");}
     private static AtomicFile file(Context c){return new AtomicFile(new File(c.getNoBackupFilesDir(),"music-backup-state.json"));}
     private static JSONObject read(Context c)throws Exception {
-        try(InputStream in=file(c).openRead()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(bytes.size()+n>16*1024*1024)throw new IOException("Backup state limit");bytes.write(b,0,n);}return new JSONObject(bytes.toString("UTF-8"));}
+        try(InputStream in=file(c).openRead()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(bytes.size()+n>16*1024*1024)throw new IOException("Backup state limit");bytes.write(b,0,n);}return PreparationJsonBounds.object(bytes.toString("UTF-8"));}
         catch(FileNotFoundException absent){return new JSONObject().put("sources",new JSONObject()).put("cursor",0);}
     }
     private static void save(Context c,JSONObject state)throws Exception {
@@ -68,7 +68,7 @@ final class PlaylistSyncMusic {
             if(response.code()!=200||response.body()==null)throw new IOException("Library identity is unavailable; backup retained for retry");
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
             try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>65536)throw new IOException("Invalid Library identity");bytes.write(buffer,0,n);}}
-            JSONObject identity=new JSONObject(bytes.toString("UTF-8"));
+            JSONObject identity=PreparationJsonBounds.object(bytes.toString("UTF-8"));
             if(!Objects.equals(selected.header("x-amp-server"),identity.optString("server_id"))||!Objects.equals(selected.header("x-amp-library"),identity.optString("library_id")))throw new IOException("Library identity changed; saved access code was not sent");
         }finally{active=null;}
         check(wanted);
@@ -79,7 +79,7 @@ final class PlaylistSyncMusic {
             if(response.code()==404)throw new IOException("This Library server does not support music backup; no alternate route was used");
             if(response.code()!=200||response.body()==null)throw new IOException("Music backup HTTP "+response.code());
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>8192)throw new IOException("Invalid backup response");bytes.write(buffer,0,n);}}
-            check(wanted);return new JSONObject(bytes.toString("UTF-8"));
+            check(wanted);return PreparationJsonBounds.object(bytes.toString("UTF-8"));
         }finally{active=null;}
     }
     private static String extension(Context c,Uri uri){

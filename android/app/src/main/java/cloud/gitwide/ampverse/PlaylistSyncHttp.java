@@ -25,7 +25,7 @@ final class PlaylistSyncHttp {
             int code=c.getResponseCode();if(code>=300&&code<400)throw new IOException("Redirect refused; saved server binding was retained");
             InputStream stream=code<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
             if(stream!=null)try(InputStream in=stream){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>(path.startsWith("/api/player/playlist?")?16:4)*1024*1024)throw new IOException("Server response exceeds sync limit");out.write(b,0,n);}}
-            return new Reply(code,out.size()==0?new JSONObject():new JSONObject(out.toString(StandardCharsets.UTF_8.name())));
+            return new Reply(code,out.size()==0?new JSONObject():PreparationJsonBounds.object(out.toString(StandardCharsets.UTF_8.name())));
         }finally{if(cancel!=null)cancel.detach(c);c.disconnect();}
     }
     static String snapshotFailure(int code,JSONObject body) {
