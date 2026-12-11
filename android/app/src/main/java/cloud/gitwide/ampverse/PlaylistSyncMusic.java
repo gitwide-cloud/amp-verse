@@ -61,7 +61,7 @@ final class PlaylistSyncMusic {
         try(InputStream in=open(c,uri)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){check(wanted);size+=n;if(size>MAX)throw new IOException("Song exceeds backup limit");digest.update(buffer,0,n);}}
         StringBuilder value=new StringBuilder();for(byte b:digest.digest())value.append(String.format(Locale.ROOT,"%02x",b&255));return value.toString();
     }
-    private static void verifyIdentity(OkHttpClient client,Request selected,BooleanSupplier wanted)throws Exception{
+    private static void verifyIdentity(Context c,OkHttpClient client,Request selected,BooleanSupplier wanted)throws Exception{
         check(wanted);Request publicRequest=new Request.Builder().url(selected.url().newBuilder().encodedPath("/api/status").query(null).build()).get().build();
         Call call=client.newCall(publicRequest);active=call;
         try(Response response=call.execute()){
@@ -70,11 +70,13 @@ final class PlaylistSyncMusic {
             try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>65536)throw new IOException("Invalid Library identity");bytes.write(buffer,0,n);}}
             JSONObject identity=PreparationJsonBounds.object(bytes.toString("UTF-8"));
             if(!Objects.equals(selected.header("x-amp-server"),identity.optString("server_id"))||!Objects.equals(selected.header("x-amp-library"),identity.optString("library_id")))throw new IOException("Library identity changed; saved access code was not sent");
+            // Pair only with servers that offer it; a paired phone needs no password here.
+            JSONObject caps=identity.optJSONObject("capabilities");if(caps!=null&&caps.optInt("device_pairing")>0)DeviceKey.ensurePaired(c,selected.url().newBuilder().encodedPath("/").query(null).build().toString().replaceAll("/+$",""),identity.optString("server_id"));
         }finally{active=null;}
         check(wanted);
     }
-    private static JSONObject exchange(OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{
-        verifyIdentity(client,request,wanted);check(wanted);Call call=client.newCall(request);active=call;
+    private static JSONObject exchange(Context c,OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{
+        verifyIdentity(c,client,request,wanted);check(wanted);Call call=client.newCall(request);active=call;
         try(Response response=call.execute()){
             if(response.code()==404)throw new IOException("This Library server does not support music backup; no alternate route was used");
             if(response.code()!=200||response.body()==null)throw new IOException("Music backup HTTP "+response.code());
@@ -118,14 +120,14 @@ final class PlaylistSyncMusic {
             String hash=same&&stat[1]>0?cached.getString("sha256"):digest(c,uri,wanted);
             JSONObject query=new JSONObject().put("sha256",hash).put("size",stat[0]);
             Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
-            JSONObject reply=exchange(client,headers.url(origin.newBuilder().encodedPath("/api/library/ingest/lookup").build()).post(RequestBody.create(MediaType.parse("application/json"),query.toString())).build(),wanted);
+            JSONObject reply=exchange(c,client,signed(headers,"POST","/api/library/ingest/lookup").url(origin.newBuilder().encodedPath("/api/library/ingest/lookup").build()).post(RequestBody.create(MediaType.parse("application/json"),query.toString())).build(),wanted);
             if(!reply.optBoolean("present")){
                 RequestBody audio=new RequestBody(){
                     @Override public MediaType contentType(){return MediaType.parse("application/octet-stream");}
                     @Override public long contentLength(){return stat[0];}
                     @Override public void writeTo(okio.BufferedSink sink)throws IOException{long sent=0;try(InputStream in=open(c,uri)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){check(wanted);sent+=n;if(sent>stat[0])throw new IOException("Phone source changed");sink.write(buffer,0,n);}if(sent!=stat[0])throw new IOException("Phone source changed");}}
                 };
-                reply=exchange(client,headers.url(origin.newBuilder().encodedPath("/api/library/ingest/"+hash).build()).header("x-amp-content-size",Long.toString(stat[0])).header("x-amp-extension",ext).put(audio).build(),wanted);
+                reply=exchange(c,client,signed(headers,"PUT","/api/library/ingest/"+hash).url(origin.newBuilder().encodedPath("/api/library/ingest/"+hash).build()).header("x-amp-content-size",Long.toString(stat[0])).header("x-amp-extension",ext).put(audio).build(),wanted);
             }
             if(reply==null||!reply.optBoolean("present")||!hash.equals(reply.optString("sha256"))||!library.equals(reply.optString("library_id"))||!server.equals(reply.optString("server_id")))throw new IOException("Backup identity changed");
             // Content publication is confirmed independently from preparation. A
@@ -140,5 +142,10 @@ final class PlaylistSyncMusic {
             if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}
         }
         state.put("cursor",cursor);if(transfers>0)save(c,state);
+    }
+    /** Signs the next request built from {@code headers} (each call replaces the last signature). */
+    private static Request.Builder signed(Request.Builder headers,String method,String path){
+        for(java.util.Map.Entry<String,String> h:DeviceKey.headers(method,path).entrySet())headers.header(h.getKey(),h.getValue());
+        return headers;
     }
 }

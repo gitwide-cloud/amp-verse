@@ -248,10 +248,10 @@ impl Http {
 impl Ingest for Http {
     fn present(&self, sha256: &str, size: u64) -> Result<bool, String> {
         let a = &self.authority;
+        crate::device_pairing::ensure(&self.agent, &a.base, &a.server);
         let value = self.retry(|| {
-            let response = self
-                .agent
-                .post(self.url("/api/library/ingest/lookup"))
+            let url = self.url("/api/library/ingest/lookup");
+            let response = crate::device_pairing::sign(self.agent.post(&url), "POST", &url)
                 .header("x-amp-password", &a.password)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)
@@ -265,9 +265,8 @@ impl Ingest for Http {
         let a = &self.authority;
         let value = self.retry(|| {
             let mut reader = std::fs::File::open(file).map_err(|e| e.to_string())?;
-            let response = self
-                .agent
-                .put(self.url(&format!("/api/library/ingest/{sha256}")))
+            let url = self.url(&format!("/api/library/ingest/{sha256}"));
+            let response = crate::device_pairing::sign(self.agent.put(&url), "PUT", &url)
                 .header("x-amp-password", &a.password)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)

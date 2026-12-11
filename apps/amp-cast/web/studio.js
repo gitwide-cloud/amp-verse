@@ -24,7 +24,7 @@ function renderCastIdentity(s){
   if(info?.target){control.href=info.target==='player'?'/?control=source#player':'/#cast';control.textContent=info.target==='cast'?'Control source · Station ↗':'Control source · Player ↗';}else control.removeAttribute('href');
  }
 }
-const modules=['Player','Library','DJ','Lab','Podcasts','Cast','Add-ons'];
+const modules=['Player','Library','DJ','Lab','Podcasts','Cast','Devices','Add-ons'];
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
 function run(fn){return async e=>{try{await fn(e);}catch(err){message(err.message||String(err),true);}};}
@@ -48,7 +48,7 @@ async function audioURL(track){const url='/api/player/audio?library_id='+encodeU
 const name=t=>t.title||t.name||'Untitled song';
 const seconds=n=>n!==null&&n!==undefined&&Number.isFinite(+n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
 function action(text,fn){const b=node('button',text);b.type='button';b.onclick=run(fn);return b;}
-function view(id){for(const s of document.querySelectorAll('.module'))s.hidden=s.id!==id;for(const b of $('navigation').children)b.setAttribute('aria-current',b.dataset.module===id?'page':'false');if(id==='dj'){createDecks();run(openDjRequests)();}else if(djRequests)djRequests.close();if(id==='cast')run(loadPlaylists)();if(id==='podcasts')run(loadPodcasts)();history.replaceState(null,'','#'+id);const heading=$(id).querySelector?.('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
+function view(id){for(const s of document.querySelectorAll('.module'))s.hidden=s.id!==id;for(const b of $('navigation').children)b.setAttribute('aria-current',b.dataset.module===id?'page':'false');if(id==='dj'){createDecks();run(openDjRequests)();}else if(djRequests)djRequests.close();if(id==='cast')run(loadPlaylists)();if(id==='podcasts')run(loadPodcasts)();if(id==='devices')run(loadDevices)();history.replaceState(null,'','#'+id);const heading=$(id).querySelector?.('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
 for(const label of modules){const id=label.toLowerCase().replace('-','');const b=action(label,()=>view(id));b.dataset.module=id;$('navigation').append(b);}
 const remoteSourceControl=new URLSearchParams(location.search).get('control')==='source';
 $('remote-source-stop').hidden=!remoteSourceControl;$('remote-source-stop').disabled=true;if(remoteSourceControl)$('player-server-stop').hidden=true;
@@ -182,4 +182,24 @@ view(modules.map(x=>x.toLowerCase().replace('-','')).includes(location.hash.slic
 async function readServerUpdate(force=false){if(!state.signedIn||!statusStream?.active||(!force&&updateInitialized))return;if(updateReading){updateQueued|=force;return;}updateReading=true;updateInitialized=true;try{const result=await api('update');$('server-update').disabled=result.busy||!result.available;$('server-update-cancel').hidden=!result.busy;$('server-update-status').textContent=result.update?.status||('Installed '+result.version+'. Update checks the official release channel.');}catch(error){$('server-update-status').textContent='Update status unavailable: '+error.message;}finally{updateReading=false;if(updateQueued){updateQueued=false;readServerUpdate(true);}}}
 $('server-update').onclick=run(async()=>{requireServerEvents();$('server-update').disabled=true;await api('update/install',{});message('Update requested · waiting for server events.');});
 $('server-update-cancel').onclick=run(async()=>{requireServerEvents();await api('update/cancel',{});message('Update cancellation requested · waiting for server events.');});
+// Devices: pairing is automatic; every change here needs the server password (Sign in).
+let deviceTab='paired',deviceRows=[];
+const deviceActions={pending:[['approve','Approve'],['block','Block']],paired:[['ban','Ban'],['block','Block'],['unpair','Unpair']],banned:[['unban','Unban'],['block','Block']],blocked:[['unblock','Unblock']]};
+const deviceConfirm={ban:'Ban this device? Its playlists disappear for everyone else until you unban it. It can still back up its own playlists.',block:'Block this device? It stops working with this server at once and can’t pair again until you unblock it.',unpair:'Unpair this device? It’s removed from this server. With automatic pairing on, it pairs again next time it connects.'};
+function lastSeen(at){if(!at)return 'never';const minutes=Math.round((Date.now()/1000-at)/60);return minutes<1?'just now':minutes<60?minutes+' min ago':minutes<1440?Math.round(minutes/60)+' h ago':new Date(at*1000).toLocaleDateString();}
+function drawDevices(){
+ for(const b of document.querySelectorAll('[data-devices]')){const tab=b.dataset.devices,count=deviceRows.filter(d=>d.status===tab).length;b.textContent=tab[0].toUpperCase()+tab.slice(1)+' ('+count+')';b.setAttribute('aria-selected',String(tab===deviceTab));}
+ const shown=deviceRows.filter(d=>d.status===deviceTab);
+ $('device-list').replaceChildren(...shown.map(d=>{const li=node('li');li.append(node('strong',d.name),node('span',' · '+(d.platform==='android'?'phone':d.platform==='desktop'?'computer':d.platform||'device')+' · last seen '+lastSeen(d.last_seen)+' '));for(const [act,label] of deviceActions[deviceTab])li.append(action(label,()=>manageDevice(d,act)),' ');return li;}));
+ $('devices-note').textContent=shown.length?'':'No '+deviceTab+' devices.';
+}
+async function loadDevices(){
+ $('devices-open-note').hidden=!!state.liveStatus?.password_required;
+ try{const data=await api('devices');deviceRows=data.devices;$('auto-pairing').checked=data.auto_pairing;}
+ catch(error){deviceRows=[];drawDevices();$('devices-note').textContent=error.message;return;}
+ drawDevices();
+}
+async function manageDevice(device,act){if(deviceConfirm[act]&&!confirm(deviceConfirm[act]))return;await api('devices/'+encodeURIComponent(device.device_id)+'/'+act,{});await loadDevices();}
+$('auto-pairing').onchange=run(async()=>{try{await api('devices/settings',{auto_pairing:$('auto-pairing').checked});}finally{await loadDevices();}});
+for(const b of document.querySelectorAll('[data-devices]'))b.onclick=()=>{deviceTab=b.dataset.devices;drawDevices();};
 })();

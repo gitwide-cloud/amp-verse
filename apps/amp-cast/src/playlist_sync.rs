@@ -35,7 +35,7 @@ fn access_failure(c: &Cast, h: &HeaderMap, read: bool) -> Option<Response> {
     let granted = if read {
         c.can_read(&credentials)
     } else {
-        c.authorized(&credentials)
+        c.device_write_allowed(&credentials)
     };
     if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !granted {
         return Some(
@@ -582,6 +582,13 @@ async fn apply(State(c): State<Arc<Cast>>, h: HeaderMap, Json(op): Json<Operatio
     if let Err(e) = op.validate(&c.server_id, c.library_id.as_deref().unwrap()) {
         return error(StatusCode::BAD_REQUEST, e);
     }
+    // A paired device writes only under its own ID.
+    if !c.authorized(&h) && devices::verified(&h).is_some_and(|device| device != op.device_id) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "This device can only change its own playlists.",
+        );
+    }
     match tokio::task::spawn_blocking(move || execute(&c, op)).await {
         Ok(Ok((code, v))) => (code, Json(v)).into_response(),
         Ok(Err(e)) => error(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -899,6 +906,65 @@ mod tests {
         assert!(!f.config.join("playlist-sync").exists());
     }
 
+    #[tokio::test]
+    async fn paired_devices_sync_their_own_playlists_without_the_password() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let keys = tempfile::tempdir().unwrap();
+        let phone =
+            amp_core::device_auth::DeviceKey::load_from(keys.path(), "phone".into()).unwrap();
+        let signed = |method: &str, path: &str, body: Vec<u8>| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("x-amp-server", "server")
+                .header("x-amp-library", c.library_id.clone().unwrap());
+            for (name, value) in phone.headers(method, path) {
+                request = request.header(name, value);
+            }
+            request.body(Body::from(body)).unwrap()
+        };
+        let op = f.op("paired");
+        let post = |op: &Operation| {
+            signed(
+                "POST",
+                "/api/sync/v1/playlist-operations",
+                serde_json::to_vec(op).unwrap(),
+            )
+        };
+        // Not paired yet: the password is still needed.
+        assert_eq!(
+            router(c.clone()).oneshot(post(&op)).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let pair = json!({"name":"Phone","public_key":phone.public_key()})
+            .to_string()
+            .into_bytes();
+        assert_eq!(
+            router(c.clone())
+                .oneshot(signed("POST", "/api/devices/pair", pair))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            router(c.clone()).oneshot(post(&op)).await.unwrap().status(),
+            StatusCode::OK
+        );
+        // A paired device can't write under another device's name.
+        let mut other = f.op("other");
+        other.device_id = "laptop".into();
+        assert_eq!(
+            router(c.clone())
+                .oneshot(post(&other))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
     #[tokio::test]
     async fn auth_authority_and_delete_reject_before_ledger_writes() {
         let f = Fixture::new();

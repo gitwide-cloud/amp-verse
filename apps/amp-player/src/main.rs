@@ -18,6 +18,7 @@ mod controllers;
 mod crossfade_settings;
 mod deck_advisory;
 mod deck_rack;
+mod device_pairing;
 mod dj_browser;
 #[path = "mixer.rs"]
 mod dj_engine;

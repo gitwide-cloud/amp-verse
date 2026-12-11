@@ -349,24 +349,27 @@ impl Transport {
                 Err(error) => return Err(error),
             }
         };
-        if binding.password_required && password.is_empty() {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(5)))
+            .max_redirects(0)
+            .proxy(None)
+            .build()
+            .into();
+        // A paired device syncs its own playlists without the password.
+        let paired = crate::device_pairing::ensure(&agent, &binding.base, &binding.server_id)
+            == crate::device_pairing::Pairing::Paired;
+        if binding.password_required && password.is_empty() && !paired {
             return Err("The selected protected station requires its access code".into());
         }
         Ok(Self {
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(std::time::Duration::from_secs(5)))
-                .max_redirects(0)
-                .proxy(None)
-                .build()
-                .into(),
+            agent,
             binding: binding.clone(),
             password,
         })
     }
     fn get(&self) -> Result<Snapshot, String> {
-        let mut response = self
-            .agent
-            .get(format!("{}/api/sync/v1/playlists", self.binding.base))
+        let url = format!("{}/api/sync/v1/playlists", self.binding.base);
+        let mut response = crate::device_pairing::sign(self.agent.get(&url), "GET", &url)
             .header("x-amp-password", &self.password)
             .header("x-amp-server", &self.binding.server_id)
             .header("x-amp-library", &self.binding.library_id)
@@ -403,12 +406,8 @@ impl Transport {
         Ok(result)
     }
     fn post(&self, operation: &Operation) -> Result<Value, String> {
-        let response = self
-            .agent
-            .post(format!(
-                "{}/api/sync/v1/playlist-operations",
-                self.binding.base
-            ))
+        let url = format!("{}/api/sync/v1/playlist-operations", self.binding.base);
+        let response = crate::device_pairing::sign(self.agent.post(&url), "POST", &url)
             .header("x-amp-password", &self.password)
             .header("x-amp-server", &self.binding.server_id)
             .header("x-amp-library", &self.binding.library_id)
@@ -1797,6 +1796,12 @@ mod tests {
     fn protected_servers_share_playlists_but_refuse_changes_without_the_code() {
         for password in [Some("test-secret"), Some("")] {
             let server = Server::start_password(password);
+            // With automatic pairing off, this computer waits unpaired.
+            std::fs::write(
+                server.directory.join("devices.json"),
+                r#"{"version":1,"auto_pairing":false,"devices":{}}"#,
+            )
+            .unwrap();
             let mut no_code = server.binding.clone();
             no_code.password_required = false;
             no_code.secret.clear();
@@ -1813,6 +1818,16 @@ mod tests {
             assert!(transport.post(&create).is_err());
             assert!(!server.directory.join("playlist-sync/operations").exists());
         }
+        // Once paired (automatic pairing is on by default), no code is needed.
+        let server = Server::start_password(Some("test-secret"));
+        let mut no_code = server.binding.clone();
+        no_code.password_required = true;
+        no_code.secret.clear();
+        let transport = Transport::new(&no_code).unwrap();
+        let doc = normal(&no_code, "paired", "Paired");
+        transport
+            .post(&operation(&no_code, &doc, Value::Null, Action::Create))
+            .unwrap();
     }
     #[test]
     fn wrong_server_or_library_binding_never_publishes() {

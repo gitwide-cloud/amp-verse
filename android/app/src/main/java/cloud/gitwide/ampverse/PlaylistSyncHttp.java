@@ -21,6 +21,7 @@ final class PlaylistSyncHttp {
         HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(4000);c.setReadTimeout(8000);if(!password.isEmpty()&&!LibraryReadPolicy.anonymous(body==null?"GET":"POST",path))c.setRequestProperty("x-amp-password",password);
         if(!server.isEmpty())c.setRequestProperty("x-amp-server",server);if(!library.isEmpty())c.setRequestProperty("x-amp-library",library);
+        DeviceKey.sign(c,body==null?"GET":"POST",path);
         try{if(cancel!=null)cancel.attach(c);if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>1024*1024)throw new IOException("Playlist edit exceeds server limit");try(OutputStream o=c.getOutputStream()){o.write(bytes);}}
             int code=c.getResponseCode();if(code>=300&&code<400)throw new IOException("Redirect refused; saved server binding was retained");
             InputStream stream=code<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();

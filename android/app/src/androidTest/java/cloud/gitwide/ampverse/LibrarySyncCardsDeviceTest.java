@@ -54,6 +54,12 @@ public class LibrarySyncCardsDeviceTest {
             }
             else if(path.equals("/api/status"))body=status();
             else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",5).put("smart_revision","smart-r1").put("documents",documents());
+            else if(path.equals("/api/devices/pair")){
+                // The phone pairs itself with a signed request; the fixture accepts it.
+                assertTrue(first.startsWith("POST "));assertNotNull("Pairing is signed",headers.get("x-amp-device-signature"));
+                int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture pairing size");for(int n=0;n<length;n++)input.read();
+                body=new JSONObject().put("status","paired").put("devices",new JSONArray());
+            }
             else if(path.equals("/api/sync/v1/playlist-operations")){
                 assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
                 int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture operation size");StringBuilder encoded=new StringBuilder();for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}
@@ -233,7 +239,7 @@ public class LibrarySyncCardsDeviceTest {
                 await(()->{AtomicBoolean shown=new AtomicBoolean();screen.onActivity(a->{View card=a.getWindow().getDecorView().findViewWithTag("library-playlist-"+edm.optString("id"));if(card!=null&&card.isLaidOut()){card.requestRectangleOnScreen(new android.graphics.Rect(0,0,card.getWidth(),card.getHeight()),true);android.graphics.Rect bounds=new android.graphics.Rect();shown.set(described(a.getWindow().getDecorView(),"Manage offline edm").getGlobalVisibleRect(bounds));}});return shown.get();});Thread.sleep(2200); // Let the short preparation toast finish before visual evidence.
                 CardScreenshots.capture("library-playlist-offline-ready.png");
                 screen.onActivity(a->{try{LibraryOffline.remove(a,edm);LibraryOffline.remove(a,office);}catch(Exception e){throw new AssertionError(e);}});assertNull(LibraryOffline.saved(c,edm));
-                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations "))));
+                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations ")&&!x.startsWith("POST /api/devices/pair "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }
     }

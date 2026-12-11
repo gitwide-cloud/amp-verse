@@ -28,6 +28,11 @@ public final class SettingsActivity extends Activity {
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(8),dp(18),dp(24));scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});setContentView(scroll);
         button("‹ AMP VERSE",this::finish);label("Settings",28,colors.accent);
+        label("This phone",20,colors.text);
+        EditText deviceName=new EditText(this);deviceName.setSingleLine(true);deviceName.setText(DeviceKey.name(this));deviceName.setTextColor(colors.text);deviceName.setTag("device-name");deviceName.setContentDescription("This phone's name");
+        deviceName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(DeviceSigning.MAX_NAME)});page.addView(deviceName);
+        button("Save name",()->{try{deviceName.setText(DeviceKey.rename(this,deviceName.getText().toString()));Toast.makeText(this,"Saved. Servers see the new name next time this phone connects.",Toast.LENGTH_LONG).show();}catch(java.io.IOException error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}});
+        TextView nameHint=new TextView(this);nameHint.setText("Other devices and the server see your playlists under this name.");nameHint.setTextSize(14);nameHint.setTextColor(colors.muted);page.addView(nameHint);
         label("Appearance",20,colors.text);
         RadioGroup themes=new RadioGroup(this);String[] names={"Classic","Modern Light","Modern Dark"},ids={"classic","modern-light","modern-dark"};
         for(int i=0;i<names.length;i++){final String id=ids[i];RadioButton radio=new RadioButton(this);radio.setId(android.view.View.generateViewId());radio.setText(names[i]);radio.setTag(id);radio.setTextColor(colors.text);radio.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));themes.addView(radio);radio.setChecked(prefs.getString("theme","classic").equals(id));radio.setOnClickListener(v->{prefs.edit().putString("theme",id).apply();draw();});}page.addView(themes);
