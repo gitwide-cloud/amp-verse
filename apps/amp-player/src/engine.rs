@@ -19,15 +19,6 @@ fn path_in(roots: &crate::addon_root::Roots, explicit: Option<PathBuf>) -> Optio
         .or_else(|| roots.winner(crate::engine_download::engine_name()))
         .filter(|p| p.is_file())
 }
-pub fn analyze(
-    root: &Path,
-    relative: &Path,
-    draft: Option<&Preparation>,
-) -> Result<Option<Preparation>, String> {
-    let (owner, path_in_source) =
-        amp_core::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
-    analyze_with(path(), &owner, &path_in_source, draft)
-}
 pub fn analyze_cancellable(
     root: &Path,
     relative: &Path,
@@ -38,6 +29,7 @@ pub fn analyze_cancellable(
         amp_core::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
     analyze_with_cancel(path(), &owner, &path_in_source, draft, Some(cancel))
 }
+#[cfg(test)]
 fn analyze_with(
     executable: Option<PathBuf>,
     root: &Path,
