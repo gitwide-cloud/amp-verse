@@ -21,6 +21,7 @@ serde.workspace = true
 # Preparation and content identities must retain measured f64 values on reload.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.10"
+subtle = "2.6"
 tempfile = "3"
 tokio = { workspace = true, optional = true }
 uuid = { version = "1", features = ["v4"] }

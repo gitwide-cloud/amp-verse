@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{oneshot, watch};
+const COMMAND_BYTES: usize = 16 * 1024;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Deck {
@@ -480,7 +481,10 @@ impl Control {
                     .route("/api/v1/resources", get(resources))
                     .route("/api/v1/resources/playlists", get(resource_playlists))
                     .route("/api/v1/resources/scenes", get(resource_scenes))
-                    .route("/api/v1/command", post(command))
+                    .route(
+                        "/api/v1/command",
+                        post(command).layer(axum::extract::DefaultBodyLimit::max(COMMAND_BYTES)),
+                    )
                     .route("/api/v1/events", get(events))
                     .with_state(server)
                     .layer(axum::middleware::from_fn(local_host_only));
@@ -659,9 +663,11 @@ fn authorized(s: &Shared, h: &HeaderMap) -> bool {
             return false;
         }
     }
-    s.password
-        .as_ref()
-        .is_none_or(|p| h.get("x-amp-password").and_then(|v| v.to_str().ok()) == Some(p.as_str()))
+    s.password.as_ref().is_none_or(|p| {
+        h.get("x-amp-password")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|provided| amp_core::credential::matches(p, provided))
+    })
 }
 async fn request_page() -> axum::response::Html<&'static str> {
     axum::response::Html(include_str!("../web/requests.html"))
@@ -888,6 +894,10 @@ async fn events(
         }
     }).into_response()
 }
+fn command_body(request: &Request) -> Option<String> {
+    let body = serde_json::to_string(request).ok()?;
+    (body.len() <= COMMAND_BYTES).then_some(body)
+}
 async fn command(
     State(s): State<Arc<Shared>>,
     h: HeaderMap,
@@ -903,7 +913,13 @@ async fn command(
         )
             .into_response();
     }
-    let body = serde_json::to_string(&request).unwrap_or_default();
+    let Some(body) = command_body(&request) else {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Control command exceeds its size limit",
+        )
+            .into_response();
+    };
     let mut receiver = {
         let mut cache = match s.cache.lock() {
             Ok(c) => c,
@@ -994,6 +1010,23 @@ async fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_cache_admission_bounds_bytes_without_changing_normal_requests() {
+        let mut request = Request {
+            id: "request".into(),
+            command: Action::SaveMusicScene {
+                name: "Meeting".into(),
+            },
+        };
+        assert_eq!(
+            command_body(&request).unwrap(),
+            serde_json::to_string(&request).unwrap()
+        );
+        request.command = Action::SaveMusicScene {
+            name: "x".repeat(COMMAND_BYTES),
+        };
+        assert!(command_body(&request).is_none());
+    }
     #[test]
     fn source_events_are_idle_until_one_semantic_intent_changes_and_close_without_retry() {
         let control =
