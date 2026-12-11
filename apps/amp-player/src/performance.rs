@@ -2075,13 +2075,13 @@ impl Player {
                 })?;
                 if let Some(song) = assigned {
                     let i = self.find_song(&song)?;
+                    // LoadSmartPlaylist accepts both saved IDs and display names.
+                    // Its resolved profile is the authority for this recognition.
                     let p = self
                         .run
-                        .settings
-                        .playlists
-                        .iter()
-                        .find(|p| p.id == playlist)
-                        .unwrap();
+                        .profile
+                        .as_ref()
+                        .ok_or("Recognition playlist unavailable")?;
                     if !show::eligible(p, &self.library.as_ref().unwrap().tracks[i]) {
                         return Err("Assigned recognition song is excluded by Library rules".into());
                     }
