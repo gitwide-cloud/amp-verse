@@ -959,7 +959,7 @@ impl Podcasts {
             ui.image((texture.id(), egui::vec2(size, size)));
         } else {
             let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+                ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
             if self.art_failed.contains(url) {
                 response.context_menu(|ui| {
                     ui.label("Artwork could not be loaded.");
