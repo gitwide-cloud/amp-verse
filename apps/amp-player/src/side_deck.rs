@@ -60,6 +60,7 @@ pub struct SideDeck {
     outputs: Vec<String>,
     cached: Vec<u8>,
     pending: Option<PathBuf>,
+    restore_attempted: Option<PathBuf>,
 }
 /// Playback copy only: cue guidance and the saved preparation remain available to the UI.
 fn runtime_track(track: &amp_core::Track, cue: Option<f64>) -> Result<amp_core::Track, String> {
@@ -93,6 +94,7 @@ impl SideDeck {
             outputs: Vec::new(),
             cached: Vec::new(),
             pending: None,
+            restore_attempted: None,
         }
     }
     pub fn ensure(&mut self) -> Result<(), String> {
@@ -287,18 +289,38 @@ impl SideDeck {
             });
         }
     }
+    fn restore_saved(&mut self) {
+        if self.track.is_some() || self.audio.is_some() {
+            return;
+        }
+        let Some(path) = self.config.path.clone() else {
+            return;
+        };
+        if self.restore_attempted.as_ref() == Some(&path) {
+            return;
+        }
+        self.restore_attempted = Some(path.clone());
+        if let Err(error) = self.load(path) {
+            self.status = format!(
+                "Saved cue track unavailable: {error}. Its assignment was kept; retry when storage is connected."
+            );
+        }
+    }
+    fn retry_saved(&mut self) {
+        self.restore_attempted = None;
+        self.restore_saved();
+    }
     pub fn show_cue(
         &mut self,
         ui: &mut egui::Ui,
         accent: egui::Color32,
     ) -> Option<(PathBuf, f64, usize)> {
+        self.restore_saved();
         if self.track.is_none()
             && self.config.path.is_some()
-            && self.audio.is_none()
-            && let Err(error) = self.load(self.config.path.clone().unwrap())
+            && ui.button("Retry saved cue track").clicked()
         {
-            self.status = error;
-            self.config.path = None;
+            self.retry_saved();
         }
         let mut send = None;
         if ui.button("Load song...").clicked()
@@ -483,6 +505,27 @@ fn config_path(side: usize) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_saved_cue_assignment_survives_frames_and_explicit_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("temporarily-unavailable.wav");
+        let mut deck = SideDeck::new(0);
+        deck.config.path = Some(path.clone());
+        let before = serde_json::to_value(&deck.config).unwrap();
+        deck.restore_saved();
+        assert!(deck.status.contains("assignment was kept"));
+        assert_eq!(serde_json::to_value(&deck.config).unwrap(), before);
+        assert!(deck.audio.is_none());
+        deck.status = "Existing error remains visible".into();
+        deck.restore_saved();
+        assert_eq!(deck.status, "Existing error remains visible");
+        deck.retry_saved();
+        assert!(deck.status.contains("assignment was kept"));
+        assert_eq!(deck.config.path, Some(path));
+        assert_eq!(serde_json::to_value(&deck.config).unwrap(), before);
+        assert!(deck.audio.is_none());
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
     #[test]
     fn cue_runtime_load_and_seek_ignore_generated_crop_without_changing_guidance() {
         let mut track = amp_core::Track {
