@@ -851,7 +851,8 @@ impl Preparer {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.status = "Stopping analysis; unfinished songs remain queued.".into();
     }
-    fn start_queue(&mut self, root: PathBuf) {
+    fn start_queue(&mut self) {
+        let root = self.queue_root.clone();
         self.queue_retry_at = None;
         let Some(q) = self.queue.clone() else { return };
         if crate::engine::path().is_none() {
@@ -1057,6 +1058,22 @@ impl Preparer {
         });
     }
     pub fn poll(&mut self, root: &std::path::Path, library: Option<&mut Library>) {
+        if !self.queue_root.as_os_str().is_empty() && self.queue_root != root {
+            // Queue claims and their relative paths belong to their original root.
+            // A folder switch must not dispatch them against the new library.
+            self.stop_queue();
+            self.queue_init = None;
+            self.queue_discovery = None;
+            self.queue = None;
+            self.job = None;
+            self.structure_stop = None;
+            self.queue_root.clear();
+            self.total = 0;
+            self.done = 0;
+            self.failures = 0;
+            self.skipped = 0;
+            self.status = "Previous library analysis stopped; completed work was kept.".into();
+        }
         let structure_job = self.structure_stop.is_some();
         let initialized = self.queue_init.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(value) => Some(value),
@@ -1074,7 +1091,7 @@ impl Preparer {
                     self.done = stats.done + stats.failed;
                     self.failures = stats.failed;
                     if self.queue_enabled && self.job.is_none() && stats.pending > 0 {
-                        self.start_queue(root.into());
+                        self.start_queue();
                     }
                 }
                 Err(e) => {
@@ -1102,7 +1119,7 @@ impl Preparer {
                         self.done = stats.done + stats.failed;
                         self.failures = stats.failed;
                         if self.queue_enabled && stats.pending > 0 {
-                            self.start_queue(root.into());
+                            self.start_queue();
                         }
                     }
                 }
@@ -1257,7 +1274,7 @@ impl Preparer {
                 .is_some_and(|at| std::time::Instant::now() >= at)
         {
             self.queue_retry_at = None;
-            self.start_queue(root.into());
+            self.start_queue();
         }
     }
     pub fn show(
@@ -1838,5 +1855,76 @@ mod constant_grid_save_regressions {
             saved.extensions[amp_core::beat_timeline::FIELD],
             original.extensions[amp_core::beat_timeline::FIELD]
         );
+    }
+}
+
+#[cfg(test)]
+mod library_scope_tests {
+    use super::*;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn switching_libraries_discards_pending_queue_initialization_and_discovery() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        let q = amp_core::analysis_queue::Queue::open(&old.path().join("queue.ampdb"), old.path())
+            .unwrap();
+        let (initialized, init) = mpsc::sync_channel(1);
+        initialized
+            .send(Ok((q, amp_core::analysis_queue::Stats::default())))
+            .unwrap();
+        let (discovered, discovery) = mpsc::sync_channel(1);
+        discovered
+            .send(Ok(amp_core::analysis_queue::Stats::default()))
+            .unwrap();
+        let mut preparer = Preparer {
+            queue_root: old.path().into(),
+            queue_init: Some(init),
+            queue_discovery: Some(discovery),
+            queue_enabled: true,
+            total: 12,
+            done: 3,
+            ..Default::default()
+        };
+        let stop = preparer.stop_queue.clone();
+        preparer.poll(new.path(), None);
+        assert!(stop.load(Relaxed));
+        assert!(preparer.queue.is_none());
+        assert!(preparer.queue_init.is_none());
+        assert!(preparer.queue_discovery.is_none());
+        assert!(!preparer.queue_enabled);
+        assert_eq!(preparer.progress(), (0, 0));
+        assert!(std::fs::read_dir(new.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn switching_libraries_ignores_old_queue_results_and_keeps_unsaved_draft() {
+        let (sender, results) = mpsc::sync_channel(1);
+        sender
+            .send(Update {
+                root: PathBuf::from("old-library"),
+                path: PathBuf::from("same-name.mp3"),
+                result: Ok(Preparation {
+                    cue_in: 99.,
+                    ..Default::default()
+                }),
+                selected: true,
+                skipped: false,
+                saved_revision: None,
+            })
+            .unwrap();
+        let mut preparer = Preparer {
+            queue_root: PathBuf::from("old-library"),
+            job: Some(results),
+            draft: Preparation {
+                cue_in: 7.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        preparer.poll(std::path::Path::new("new-library"), None);
+        assert!(preparer.job.is_none());
+        assert_eq!(preparer.draft.cue_in, 7.);
+        assert!(preparer.stop_queue.load(Relaxed));
     }
 }
