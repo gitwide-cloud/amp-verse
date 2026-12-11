@@ -31,7 +31,8 @@ struct Entry {
     track: amp_core::Track,
     baseline: amp_core::Preparation,
 }
-/// Implementations must refuse redirects and must not put credentials in URLs.
+/// Public read transports refuse redirects and never send control credentials.
+/// `private` requests keep the selected server/library context headers.
 pub trait Source {
     fn json(&self, authority: &Authority, path: &str, private: bool) -> Result<Value, String>;
     fn audio(
@@ -100,7 +101,6 @@ impl Source for Http {
         let request = agent.get(format!("{}{}", a.base.trim_end_matches('/'), path));
         let mut response = if private {
             request
-                .header("x-amp-password", &a.password)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)
                 .call()
@@ -130,7 +130,6 @@ impl Source for Http {
         let mut response = self
             .agent
             .get(format!("{}{}", a.base.trim_end_matches('/'), path))
-            .header("x-amp-password", &a.password)
             .header("x-amp-server", &a.server)
             .header("x-amp-library", &a.library)
             .call()
@@ -696,7 +695,7 @@ mod tests {
             base: "http://192.168.1.2:8787".into(),
             server: "s".into(),
             library: "l".into(),
-            password: "secret".into(),
+            password: "unrelated-control-context".into(),
         }
     }
     fn item() -> Item {
@@ -856,7 +855,7 @@ mod tests {
             base,
             server: String::new(),
             library: String::new(),
-            password: "secret".into(),
+            password: "unrelated-control-context".into(),
         };
         let before = http.json(&a, "/api/status", false).unwrap();
         a.server = before["server_id"].as_str().unwrap().into();
