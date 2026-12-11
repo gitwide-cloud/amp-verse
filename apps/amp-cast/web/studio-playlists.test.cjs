@@ -28,7 +28,7 @@ function page(){
  vm.runInNewContext(fs.readFileSync(__dirname+'/studio.js','utf8'),context);
  return {get,requests,data,rules,normal,setReject:value=>rejectSave=value,setConfirm:value=>confirm=value,settle:async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));}};
 }
-const edits=p=>p.get('saved-playlists').children.map(row=>row.children.find(n=>n.onclick));
+const edits=p=>p.get('saved-playlists').children.flatMap(card=>card.children).filter(row=>row.children).map(row=>row.children.find(n=>n.onclick)).filter(Boolean);
 const posts=p=>p.requests.filter(r=>r.url==='/api/studio/playlists'&&r.options.method==='POST').map(r=>JSON.parse(r.options.body));
 
 test('Library lists saved playlists before songs and normal edit retains every path, order and duplicate across refresh/conflict',async()=>{

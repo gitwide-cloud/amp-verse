@@ -8,3 +8,4 @@
 #dj-requests-results{max-height:50vh;overflow:auto}#dj-requests-results>div{display:flex;align-items:center;gap:12px;border-bottom:1px solid #73777d;padding:8px 0}#dj-requests-results p{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}#dj-requests-results button,#dj-requests-search,#dj-requests-refresh,#requests-open{min-height:48px}#dj-requests-search{width:100%;margin:8px 0}
 
 .device-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.device-tabs button[aria-selected="true"]{border-color:var(--cyan);color:var(--cyan)}#device-list{list-style:none;padding:0}#device-list li{padding:8px 0;border-bottom:1px solid var(--line)}#device-list li span{color:var(--muted)}
+.playlist-device{border-top:1px solid var(--line,#333);padding-top:.4rem;margin-top:.6rem}.playlist-device h3{margin:.2rem 0;font-size:1rem}

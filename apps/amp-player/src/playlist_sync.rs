@@ -39,6 +39,11 @@ struct Document {
     document_version: u32,
     revision: Value,
     document: Value,
+    /// The device that made this playlist, as the server reports it.
+    #[serde(default, skip_serializing)]
+    owner_device: Option<String>,
+    #[serde(default, skip_serializing)]
+    owner_name: Option<String>,
 }
 fn legacy_smart_version() -> u32 {
     2
@@ -52,6 +57,13 @@ struct Snapshot {
     library_id: String,
     documents: Vec<Document>,
     smart_revision: Value,
+    /// Playlists deleted on the server; every device removes its copy.
+    #[serde(default)]
+    deleted: Vec<Deleted>,
+}
+#[derive(Deserialize)]
+struct Deleted {
+    document_id: String,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Record {
@@ -67,6 +79,12 @@ struct Record {
 #[derive(Serialize, Deserialize, Default)]
 struct State {
     records: BTreeMap<String, Record>,
+    /// Playlists this computer asked to delete from the server.
+    #[serde(default)]
+    deletes: BTreeSet<String>,
+    /// Who made each synced playlist: device ID and name.
+    #[serde(default)]
+    owners: BTreeMap<String, (String, String)>,
 }
 #[derive(Default)]
 pub struct Client {
@@ -272,6 +290,9 @@ fn local(binding: &Binding) -> Result<BTreeMap<String, Document>, String> {
         let Some(value) = read(&path(&binding.root, &id)?)? else {
             continue;
         };
+        if amp_core::playlist_sync_contract::is_deleted(&value) {
+            continue;
+        }
         let mut document = clean(value.clone());
         document["tracks"] = json!(
             value["tracks"]
@@ -293,6 +314,8 @@ fn local(binding: &Binding) -> Result<BTreeMap<String, Document>, String> {
         result.insert(
             id.clone(),
             Document {
+                owner_device: None,
+                owner_name: None,
                 document_id: id,
                 kind: Kind::Normal,
                 document_version: 1,
@@ -317,6 +340,8 @@ fn local(binding: &Binding) -> Result<BTreeMap<String, Document>, String> {
             result.insert(
                 id.clone(),
                 Document {
+                    owner_device: None,
+                    owner_name: None,
                     document_id: id,
                     kind: Kind::Smart,
                     document_version: settings["version"].as_u64().unwrap_or(1) as u32,
@@ -417,6 +442,9 @@ impl Transport {
             Err(ureq::Error::StatusCode(409)) => {
                 return Err("Playlist conflict or uncertain receipt; retained for review".into());
             }
+            Err(ureq::Error::StatusCode(403)) => {
+                return Err("This playlist belongs to another device, or it's a server playlist that needs the server password. Your copy is kept.".into());
+            }
             Err(_) => return Err("Playlist publication unacknowledged; retained for review".into()),
         };
         let result: Value = response.body_mut().read_json().map_err(err)?;
@@ -427,8 +455,10 @@ impl Transport {
             || result["server_id"] != self.binding.server_id
             || result["library_id"] != self.binding.library_id
             || result["operation_id"] != operation.operation_id
-            || semantic(&result["canonical"]["document"])
-                != semantic(operation.document.as_ref().unwrap())
+            || match operation.document.as_ref() {
+                Some(document) => semantic(&result["canonical"]["document"]) != semantic(document),
+                None => result["canonical"]["deleted"] != true,
+            }
         {
             return Err("Playlist receipt did not match request; retained for review".into());
         }
@@ -541,6 +571,44 @@ fn hydrate(binding: &Binding, doc: &Document, expected: Option<&Document>) -> Re
     amp_core::coordination::save_document(&target, &value, &binding.library_id)
 }
 
+/// Removes this computer's copy of a playlist deleted on the server.
+fn remove_local(binding: &Binding, id: &str, kind: &Kind) -> Result<(), String> {
+    let target = match kind {
+        Kind::Normal => path(&binding.root, id)?,
+        Kind::Smart => binding.root.join("ampdj/smart-playlists.json"),
+    };
+    checked(&binding.root, &target)?;
+    let Some(mut before) = read(&target)? else {
+        return Ok(());
+    };
+    amp_core::coordination::adopt_legacy(&mut before)?;
+    let mut value = match kind {
+        Kind::Normal => {
+            if amp_core::playlist_sync_contract::is_deleted(&before) {
+                return Ok(());
+            }
+            json!({"version":1,"name":before["name"],"tracks":[],
+                amp_core::playlist_sync_contract::DELETED:{"at":amp_core::coordination::now().unwrap_or(0)}})
+        }
+        Kind::Smart => {
+            let mut value = before.clone();
+            let entries = value["playlists"]
+                .as_array_mut()
+                .ok_or("Invalid local Smart Playlists")?;
+            let count = entries.len();
+            entries.retain(|e| e["id"].as_str() != id.strip_prefix("smart_"));
+            if entries.len() == count {
+                return Ok(());
+            }
+            value
+        }
+    };
+    if let Some(revision) = before.get("_amp_sync") {
+        value["_amp_sync"] = revision.clone();
+    }
+    amp_core::coordination::save_document(&target, &value, &binding.library_id)
+}
+
 fn load_state(path: &Path) -> Result<State, String> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -574,10 +642,85 @@ fn cycle(binding: &Binding, directory: &Path) -> Result<String, String> {
         .into_iter()
         .map(|d| (d.document_id.clone(), d))
         .collect();
+    state.owners = remote_docs
+        .iter()
+        .filter_map(|(id, d)| {
+            Some((
+                id.clone(),
+                (
+                    d.owner_device.clone()?,
+                    d.owner_name.clone().unwrap_or_default(),
+                ),
+            ))
+        })
+        .collect();
+    save(&state_file, &state)?;
+    let mut removed = 0;
+    let mut settled = BTreeSet::new();
+    // Deletes asked for on this computer.
+    for id in std::mem::take(&mut state.deletes) {
+        settled.insert(id.clone());
+        let Some(doc) = remote_docs.get(&id) else {
+            continue;
+        };
+        let fresh = transport.get()?;
+        let revision = if doc.kind == Kind::Smart {
+            fresh.smart_revision.clone()
+        } else {
+            fresh
+                .documents
+                .iter()
+                .find(|d| d.document_id == id)
+                .map_or(Value::Null, |d| d.revision.clone())
+        };
+        let mut op = operation(binding, doc, revision, Action::Delete);
+        op.document = None;
+        op.validate(&binding.server_id, &binding.library_id)?;
+        match transport.post(&op) {
+            Ok(_) => {
+                remove_local(binding, &id, &doc.kind)?;
+                state.records.remove(&id);
+                removed += 1;
+            }
+            Err(error) => state.records.entry(id).or_default().conflict = Some(error),
+        }
+        save(&state_file, &state)?;
+    }
+    // Deleted on the server: remove this computer's copy unless it was changed here.
+    for gone in &remote.deleted {
+        let id = &gone.document_id;
+        if remote_docs.contains_key(id) || !settled.insert(id.clone()) {
+            continue;
+        }
+        match mine.get(id) {
+            None => {
+                state.records.remove(id);
+            }
+            Some(local) => {
+                let unchanged = state
+                    .records
+                    .get(id)
+                    .and_then(|r| r.baseline.as_ref())
+                    .is_some_and(|b| semantic(b) == semantic(&local.document));
+                if unchanged {
+                    remove_local(binding, id, &local.kind)?;
+                    state.records.remove(id);
+                    removed += 1;
+                } else {
+                    state.records.entry(id.clone()).or_default().conflict = Some(
+                        "Deleted on the server, but changed on this computer. Your copy is kept."
+                            .into(),
+                    );
+                }
+            }
+        }
+        save(&state_file, &state)?;
+    }
     let ids: BTreeSet<_> = mine
         .keys()
         .chain(remote_docs.keys())
         .chain(state.records.keys())
+        .filter(|id| !settled.contains(*id))
         .cloned()
         .collect();
     let mut synchronized = 0;
@@ -704,8 +847,13 @@ fn cycle(binding: &Binding, directory: &Path) -> Result<String, String> {
         .values()
         .filter(|r| r.conflict.is_some() || r.attempted)
         .count();
+    let removed = if removed > 0 {
+        format!(" {removed} deleted.")
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "{synchronized} saved playlists synchronized; {conflicts} need review. Playing music and unsaved drafts unchanged."
+        "{synchronized} saved playlists synchronized;{removed} {conflicts} need review. Playing music and unsaved drafts unchanged."
     ))
 }
 fn view(binding: &Binding) -> Result<SavedView, String> {
@@ -969,6 +1117,37 @@ impl Client {
     pub fn saved_locally(&mut self) {
         self.dirty = true;
     }
+    /// Deletes a synced playlist from the server on the next sync. Every
+    /// device removes its copy; the songs stay in the library.
+    pub fn delete_from_server(&mut self, document_id: &str) -> Result<(), String> {
+        let binding = self
+            .binding
+            .clone()
+            .ok_or("Turn on playlist sync with this server first.")?;
+        let directory = config()?;
+        let file = state_path(&binding, &directory);
+        private_dir(&directory)?;
+        let _guard = amp_core::coordination::Lock::acquire(&file)?;
+        let mut state = load_state(&file)?;
+        state.deletes.insert(document_id.to_owned());
+        save(&file, &state)?;
+        self.dirty = true;
+        Ok(())
+    }
+    /// The other device that made this playlist, if it wasn't this computer.
+    pub fn other_owner(&self, document_id: &str) -> Option<String> {
+        let binding = self.binding.as_ref()?;
+        let state = load_state(&state_path(binding, &config().ok()?)).ok()?;
+        let (device, name) = state.owners.get(document_id)?.clone();
+        let me = amp_core::device_auth::DeviceKey::load().ok()?;
+        (device != me.id()).then(|| {
+            if name.is_empty() {
+                "another device".into()
+            } else {
+                name
+            }
+        })
+    }
     pub fn poll(&mut self, root: &Path) -> Option<SavedView> {
         if !self.initialized {
             self.initialized = true;
@@ -1028,7 +1207,7 @@ impl Client {
     pub fn show(&mut self, ui: &mut eframe::egui::Ui, candidate: Option<Candidate>, root: &Path) {
         ui.separator();
         ui.strong("Playlist sync");
-        ui.label("Sync saved playlists with this server. Music and unsaved edits stay unchanged. Deletions are not synced.");
+        ui.label("Sync saved playlists with this server. Music and unsaved edits stay unchanged. A playlist deleted on the server is removed here too, unless you changed it here.");
         if self.binding.is_some() {
             if ui
                 .add_enabled(
@@ -1245,6 +1424,8 @@ mod tests {
     fn normal(binding: &Binding, id: &str, name: &str) -> Document {
         let relative_path = "missing/song.mp3";
         Document {
+            owner_device: None,
+            owner_name: None,
             document_id: format!("normal_{id}"),
             kind: Kind::Normal,
             document_version: 1,
@@ -1471,6 +1652,8 @@ mod tests {
         rules["genres"] = json!(["R&B"]);
         rules["future_setting"] = json!({"retain":[1,2,3]});
         let doc = Document {
+            owner_device: None,
+            owner_name: None,
             document_id: "smart_demo".into(),
             kind: Kind::Smart,
             document_version: 1,
@@ -1687,6 +1870,8 @@ mod tests {
         rules["genres"] = json!(["Gospel"]);
         rules["filters"] = json!([{"type":"Number","field":"Bpm","min":90.,"max":130.}]);
         let smart = Document {
+            owner_device: None,
+            owner_name: None,
             document_id: "smart_phone-filtered".into(),
             kind: Kind::Smart,
             document_version: 2,
@@ -1793,6 +1978,65 @@ mod tests {
         );
     }
     #[test]
+    fn deletes_reach_the_server_and_every_synced_copy() {
+        let server = Server::start_password(None);
+        let copy = |name: &str| {
+            let root = server._dir.path().join(name);
+            std::fs::create_dir_all(root.join("ampdj")).unwrap();
+            std::fs::copy(
+                server.binding.root.join("ampdj/library.json"),
+                root.join("ampdj/library.json"),
+            )
+            .unwrap();
+            let mut binding = server.binding.clone();
+            binding.root = root.canonicalize().unwrap();
+            binding.ui_root = binding.root.clone();
+            binding
+        };
+        let (desktop, other) = (copy("desktop"), copy("other"));
+        let (desktop_state, other_state) = (
+            server._dir.path().join("desktop-state"),
+            server._dir.path().join("other-state"),
+        );
+        let doc = normal(&desktop, "going", "Going away");
+        hydrate(&desktop, &doc, None).unwrap();
+        cycle(&desktop, &desktop_state).unwrap();
+        cycle(&other, &other_state).unwrap();
+        assert!(local(&other).unwrap().contains_key(&doc.document_id));
+        // Every computer learns which device made the playlist.
+        let owners = load_state(&state_path(&other, &other_state))
+            .unwrap()
+            .owners;
+        assert!(
+            owners
+                .get(&doc.document_id)
+                .is_some_and(|(device, _)| !device.is_empty())
+        );
+        // This computer asks to delete it from the server.
+        let file = state_path(&desktop, &desktop_state);
+        let mut state = load_state(&file).unwrap();
+        state.deletes.insert(doc.document_id.clone());
+        save(&file, &state).unwrap();
+        let status = cycle(&desktop, &desktop_state).unwrap();
+        assert!(status.contains("1 deleted"), "{status}");
+        assert!(!local(&desktop).unwrap().contains_key(&doc.document_id));
+        assert!(
+            !local(&server.binding)
+                .unwrap()
+                .contains_key(&doc.document_id)
+        );
+        // The other computer removes its unchanged copy instead of putting it back.
+        let status = cycle(&other, &other_state).unwrap();
+        assert!(status.contains("1 deleted"), "{status}");
+        assert!(!local(&other).unwrap().contains_key(&doc.document_id));
+        cycle(&other, &other_state).unwrap();
+        assert!(
+            !local(&server.binding)
+                .unwrap()
+                .contains_key(&doc.document_id)
+        );
+    }
+    #[test]
     fn protected_servers_share_playlists_but_refuse_changes_without_the_code() {
         for password in [Some("test-secret"), Some("")] {
             let server = Server::start_password(password);
@@ -1864,6 +2108,8 @@ mod tests {
         let server = Server::start();
         let rules = amp_core::show::Settings::default().playlists.remove(0);
         let existing = Document {
+            owner_device: None,
+            owner_name: None,
             document_id: "smart_demo".into(),
             kind: Kind::Smart,
             document_version: 2,
@@ -1912,6 +2158,8 @@ mod tests {
         binding.root = root.canonicalize().unwrap();
         let rules = amp_core::show::Settings::default().playlists.remove(0);
         let doc = Document {
+            owner_device: None,
+            owner_name: None,
             document_id: "smart_demo".into(),
             kind: Kind::Smart,
             document_version: 1,
@@ -1975,6 +2223,8 @@ mod tests {
         rules["source_library"] = json!(server.binding.library_id);
         rules["source_root_hint"] = json!("original-server-hint");
         let doc = Document {
+            owner_device: None,
+            owner_name: None,
             document_id: "smart_demo".into(),
             kind: Kind::Smart,
             document_version: 1,

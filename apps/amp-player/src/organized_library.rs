@@ -988,6 +988,42 @@ impl Player {
                 .extend(self.queue.iter().copied());
             ui.close();
         }
+        let owner = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .and_then(|(path, _)| {
+                let stem = path.file_stem()?.to_str()?;
+                self.playlist_sync.other_owner(&format!("normal_{stem}"))
+            });
+        if let (Some((path, _)), Some(owner)) = (self.playlist_preview.snapshot.clone(), owner) {
+            ui.weak(format!("Made on {owner}. Only that device can change it."));
+            if ui.button("Copy to my playlists").clicked() {
+                self.status = self
+                    .copy_saved_playlist(&path, &owner)
+                    .unwrap_or_else(|error| error);
+                ui.close();
+            }
+        } else if let Some((path, list)) = self.playlist_preview.snapshot.clone() {
+            ui.menu_button("Delete playlist…", |ui| {
+                ui.label(format!(
+                    "Delete “{}”? It's removed from this computer and from every device that syncs it. Songs stay in the library.",
+                    list.name
+                ));
+                if ui.button("Delete").clicked() {
+                    self.status = match self.delete_saved_playlist(&path) {
+                        Ok(message) => {
+                            self.playlist_preview.snapshot = None;
+                            self.playlist_preview.queue.clear();
+                            self.playlist_preview.paths.clear();
+                            message
+                        }
+                        Err(error) => error,
+                    };
+                    ui.close();
+                }
+            });
+        }
         if ui
             .add_enabled(
                 !self.playlist_preview.queue.is_empty(),

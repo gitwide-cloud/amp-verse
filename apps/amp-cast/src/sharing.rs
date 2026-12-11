@@ -49,6 +49,9 @@ pub(crate) fn normal_playlist_data(
     }
     let value: Value =
         serde_json::from_slice(&bytes).map_err(|_| "Playlist metadata is invalid")?;
+    if amp_core::playlist_sync_contract::is_deleted(&value) {
+        return Err("This playlist was deleted".into());
+    }
     let mut playlist: amp_core::Playlist =
         serde_json::from_value(value.clone()).map_err(|_| "Playlist metadata is invalid")?;
     if playlist.version != 1 || playlist.tracks.len() > 20000 {

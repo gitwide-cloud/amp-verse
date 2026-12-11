@@ -104,7 +104,14 @@ function openPlaylistEditor(playlist,data){
 }
 function renderSavedPlaylists(data){
  $('saved-playlists').replaceChildren();const lists=data.playlists||[];$('saved-playlists-status').textContent=lists.length?lists.length+' saved playlists. Choose Edit to change a saved version.':'No saved playlists yet. Create one below.';
- for(const playlist of lists){const row=node('div',undefined,'toolbar'),count=playlist.kind==='smart'?(playlist.tracks?.length||0):(playlist.track_paths?.length??playlist.tracks?.length??0);const title=node('p',playlist.name+' · '+count+' songs'+(playlist.kind==='smart'?' · Smart':''));title.style&&(title.style.overflowWrap='anywhere');const edit=action('Edit',()=>openPlaylistEditor(playlist,data));edit.setAttribute('aria-label','Edit saved playlist '+playlist.name);row.append(title,edit);$('saved-playlists').append(row);}
+ // One card per device: "Pedro's phone · 6 playlists". Playlists made on the server come first.
+ const groups=new Map();for(const playlist of lists){const owner=playlist.owner_device?(playlist.owner_name||'Unknown device'):'';if(!groups.has(owner))groups.set(owner,[]);groups.get(owner).push(playlist);}
+ const order=[...groups.keys()].sort((a,b)=>a===''?-1:b===''?1:a.localeCompare(b));
+ for(const owner of order){const items=groups.get(owner),card=node('section',undefined,'playlist-device');card.append(node('h3',(owner||'This server')+' · '+items.length+(items.length===1?' playlist':' playlists')));
+  for(const playlist of items){const row=node('div',undefined,'toolbar'),count=playlist.kind==='smart'?(playlist.tracks?.length||0):(playlist.track_paths?.length??playlist.tracks?.length??0);const title=node('p',playlist.name+' · '+count+' songs'+(playlist.kind==='smart'?' · Smart':''));title.style&&(title.style.overflowWrap='anywhere');row.append(title);
+   if(playlist.owner_device)row.append(node('small','Only '+owner+' can change it.'));else{const edit=action('Edit',()=>openPlaylistEditor(playlist,data));edit.setAttribute('aria-label','Edit saved playlist '+playlist.name);row.append(edit);}
+   card.append(row);}
+  $('saved-playlists').append(card);}
 }
 for(const id of ['saved-playlist-name','saved-playlist-genres','saved-playlist-energy'])$(id).oninput=()=>{if(state.playlistEdit)state.playlistEdit.dirty=true;};$('saved-playlist-style').onchange=()=>{if(state.playlistEdit)state.playlistEdit.dirty=true;};
 $('saved-playlists-refresh').onclick=run(loadPlaylists);
