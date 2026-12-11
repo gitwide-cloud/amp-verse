@@ -67,6 +67,14 @@ fn extension(path: &Path) -> Option<String> {
         .map(str::to_ascii_lowercase)
         .filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
+fn receipt_key(file: &Path) -> String {
+    // Native paths may not be UTF-8. Hash their lossless OS encoding rather
+    // than merging distinct names through replacement characters.
+    format!(
+        "file:v1:{:x}",
+        Sha256::digest(file.as_os_str().as_encoded_bytes())
+    )
+}
 fn load_cache(path: &Path) -> BTreeMap<String, Known> {
     std::fs::read(path)
         .ok()
@@ -103,7 +111,7 @@ pub(crate) fn pass(
         // resolve() supplies the canonical physical file. Relative names are not
         // unique across libraries sharing this server's upload cache. Old relative
         // entries intentionally miss once, so another root cannot inherit a receipt.
-        let key = file.to_string_lossy().into_owned();
+        let key = receipt_key(&file);
         let Ok(meta) = std::fs::metadata(&file) else {
             summary.skipped += 1;
             continue;
@@ -459,6 +467,21 @@ mod tests {
         for (root, bytes) in roots.iter().zip([b"song a", b"song b"]) {
             assert_eq!(std::fs::read(root.path().join("a.mp3")).unwrap(), bytes);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn receipt_keys_preserve_distinct_non_utf8_paths() {
+        use std::os::unix::ffi::OsStringExt;
+        let a = PathBuf::from(std::ffi::OsString::from_vec(
+            b"/music/a\xff/song.mp3".to_vec(),
+        ));
+        let b = PathBuf::from(std::ffi::OsString::from_vec(
+            b"/music/a\xfe/song.mp3".to_vec(),
+        ));
+        assert_eq!(a.to_string_lossy(), b.to_string_lossy());
+        assert_ne!(receipt_key(&a), receipt_key(&b));
+        assert_eq!(receipt_key(&a), receipt_key(&a));
     }
 
     #[test]
