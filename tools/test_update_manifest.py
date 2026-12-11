@@ -89,7 +89,11 @@ class UpdateManifestTests(unittest.TestCase):
                 path.write_bytes(edition.encode())
                 editions[f"android-{edition}-arm64"] = {"name":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"size":path.stat().st_size,"version_code":55}
             editions["android-arm64"] = editions["android-full-arm64"]
-            (root / "android-packages.json").write_text(json.dumps({"packages":editions}))
+            (root / "android-packages.json").write_text(json.dumps({"version":"1.1.0-rc.10","packages":editions}))
+            with self.assertRaises(ValueError):
+                generate(root, "1.1.0-rc.11")
+            self.assertFalse((root / "amp-update.json").exists(), "Android from another build must not be published")
+            (root / "android-packages.json").write_text(json.dumps({"version":"1.1.0-rc.11","packages":editions}))
             result = generate(root, "1.1.0-rc.11")
             self.assertEqual(len(result["packages"]), 13)
             self.assertIn("android-dj-arm64", result["packages"])
