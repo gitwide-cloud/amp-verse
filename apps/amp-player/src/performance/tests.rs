@@ -2251,3 +2251,61 @@ fn native_show_control_preserves_music_and_approved_metadata() {
     assert!(player.audio.as_ref().unwrap().playing(active));
     assert!(player.audio.as_ref().unwrap().take_error().is_none());
 }
+
+#[test]
+fn recognition_by_playlist_display_name_uses_resolved_eligibility_without_audio() {
+    let mut player = Player::default();
+    let tracks: Vec<_> = ["assigned.mp3", "other.mp3"]
+        .into_iter()
+        .map(|path| amp_core::Track {
+            path: path.into(),
+            title: path.into(),
+            preparation: Default::default(),
+        })
+        .collect();
+    let assigned = show::song_id(&tracks[0]);
+    let before = serde_json::to_value(&tracks).unwrap();
+    player.library = Some(amp_core::Library {
+        tracks,
+        tree: amp_core::Folder {
+            name: String::new(),
+            folders: vec![],
+            tracks: vec![0, 1],
+        },
+    });
+    let mut profile = player.run.settings.playlists[0].clone();
+    profile.id = "recognition-id".into();
+    profile.name = "Recognition Display Name".into();
+    profile.genres.clear();
+    profile.filters.clear();
+    profile.folders.clear();
+    profile.allowed.clear();
+    profile.restrict_allowed = false;
+    profile.restrict_folders = false;
+    profile.source_unavailable = false;
+    profile.playlist_sources.clear();
+    profile.excluded = vec![assigned.clone()];
+    player.run.settings.playlists = vec![profile];
+    let error = player
+        .execute_control(Action::Recognition {
+            song: Some(assigned),
+            playlist: Some("recognition display name".into()),
+            recipient: None,
+            team: None,
+            milestone: None,
+            cue: None,
+            execution: Execution::LoadOnly,
+        })
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "Assigned recognition song is excluded by Library rules"
+    );
+    assert_eq!(player.run.playlist.as_deref(), Some("recognition-id"));
+    assert!(player.audio.is_none());
+    assert!(!player.run.auto);
+    assert_eq!(
+        serde_json::to_value(&player.library.as_ref().unwrap().tracks).unwrap(),
+        before
+    );
+}
