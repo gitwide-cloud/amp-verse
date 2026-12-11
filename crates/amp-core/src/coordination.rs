@@ -206,21 +206,8 @@ struct Identity {
 fn identity(path: &Path) -> Result<String, String> {
     directory(path.parent().ok_or("Identity needs a parent")?)?;
     // Existing identities are immutable; avoid lock contention for ordinary reads.
-    if let Some(id) = read::<Identity>(path)? {
-        let supported = id.version == 1
-            || (id.version == 2
-                && path
-                    .parent()
-                    .is_some_and(|p| p.join("catalog.ampdb").is_file()))
-            || (id.version == 3
-                && path.file_name().is_some_and(|name| name == "library.json")
-                && path.parent().and_then(Path::parent).is_some_and(|root| {
-                    crate::song_registry::uses_registered_preparation(root).unwrap_or(false)
-                }));
-        if !supported || uuid::Uuid::parse_str(&id.id).is_err() {
-            return Err("Unsupported identity record".into());
-        }
-        return Ok(id.id);
+    if let Some(id) = existing_identity(path)? {
+        return Ok(id);
     }
     let mut attempts = 0;
     let _lock = loop {
@@ -235,8 +222,8 @@ fn identity(path: &Path) -> Result<String, String> {
             }
         }
     };
-    if let Some(id) = read::<Identity>(path)? {
-        return Ok(id.id);
+    if let Some(id) = existing_identity(path)? {
+        return Ok(id);
     }
     let id = token();
     atomic_write(
@@ -249,9 +236,30 @@ fn identity(path: &Path) -> Result<String, String> {
     Ok(id)
 }
 /// The library identity already stored under `root`, without creating one.
+/// Reads and validates an identity record without ever creating one. The one
+/// validator that both `identity` and `existing_library_id` use, so a record
+/// of an unsupported schema or activation state is refused the same way.
+fn existing_identity(path: &Path) -> Result<Option<String>, String> {
+    let Some(id) = read::<Identity>(path)? else {
+        return Ok(None);
+    };
+    let supported = id.version == 1
+        || (id.version == 2
+            && path
+                .parent()
+                .is_some_and(|p| p.join("catalog.ampdb").is_file()))
+        || (id.version == 3
+            && path.file_name().is_some_and(|name| name == "library.json")
+            && path.parent().and_then(Path::parent).is_some_and(|root| {
+                crate::song_registry::uses_registered_preparation(root).unwrap_or(false)
+            }));
+    if !supported || uuid::Uuid::parse_str(&id.id).is_err() {
+        return Err("Unsupported identity record".into());
+    }
+    Ok(Some(id.id))
+}
 pub fn existing_library_id(root: &Path) -> Option<String> {
-    let id = read::<Identity>(&root.join("ampdj/library.json")).ok()??;
-    uuid::Uuid::parse_str(&id.id).ok().map(|_| id.id)
+    existing_identity(&root.join("ampdj/library.json")).ok()?
 }
 pub fn library_id(root: &Path) -> Result<String, String> {
     if !root.is_dir() {

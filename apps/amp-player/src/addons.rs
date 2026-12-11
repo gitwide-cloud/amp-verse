@@ -1172,8 +1172,7 @@ impl Manager {
                         .pick_file()
                 {
                     self.local_dirty = true;
-                    self.status = std::fs::read(path)
-                        .map_err(|e| e.to_string())
+                    self.status = crate::addon_root::bounded_read(&path, 65536)
                         .and_then(|b| crate::podcast_plugin::install(&b))
                         .map_or_else(|e| e, |_| "AMP Podcasts installed".into());
                 }

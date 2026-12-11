@@ -122,6 +122,8 @@ pub struct Run {
     pub(crate) learning_skip: bool,
     /// Energies of the last handoff, for "Flag last mix · Energy jump".
     pub(crate) last_handoff_energy: (Option<f64>, Option<f64>),
+    /// Song just disliked: its own handoff is not counted again as a skip.
+    pub(crate) learning_disliked: Option<String>,
 }
 impl Default for Run {
     fn default() -> Self {
@@ -169,6 +171,7 @@ impl Default for Run {
             learning_started: None,
             learning_skip: false,
             last_handoff_energy: (None, None),
+            learning_disliked: None,
         }
     }
 }
@@ -2075,13 +2078,13 @@ impl Player {
                 })?;
                 if let Some(song) = assigned {
                     let i = self.find_song(&song)?;
+                    // LoadSmartPlaylist accepts both saved IDs and display names.
+                    // Its resolved profile is the authority for this recognition.
                     let p = self
                         .run
-                        .settings
-                        .playlists
-                        .iter()
-                        .find(|p| p.id == playlist)
-                        .unwrap();
+                        .profile
+                        .as_ref()
+                        .ok_or("Recognition playlist unavailable")?;
                     if !show::eligible(p, &self.library.as_ref().unwrap().tracks[i]) {
                         return Err("Assigned recognition song is excluded by Library rules".into());
                     }

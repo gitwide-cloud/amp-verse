@@ -23,11 +23,11 @@ public class CastHostReconnectTest {
    f.done.get(5,TimeUnit.SECONDS);assertEquals(1,f.requests.size());assertFalse(f.requests.get(0).contains("private-fixture-code"));assertTrue(f.requests.get(0).startsWith("GET /api/status "));
   }
  }
- @Test public void unchangedHostReusesMemoryAccessOnlyAfterPublicIdentityProbe()throws Exception {
+ @Test public void unchangedHostKeepsControlAccessButReadsAnonymously()throws Exception {
   try(CastLibraryApiTest.Fixture f=new CastLibraryApiTest.Fixture(CastLibraryApiTest.status("station-A"),CastLibraryApiTest.status("station-A"),CastLibraryApiTest.status("station-A"))){
    CastClient memory=f.client();memory.connect();
    CastHostReconnect.Verified v=CastHostReconnect.restore(memory.base,"server-A/station-A",memory,base->publicClient(f));
-   f.done.get(5,TimeUnit.SECONDS);assertSame(memory,v.client);assertFalse(f.requests.get(1).contains("x-amp-password:"));assertTrue(f.requests.get(2).contains("private-fixture-code"));
+   f.done.get(5,TimeUnit.SECONDS);assertSame(memory,v.client);assertFalse(f.requests.get(1).contains("x-amp-password:"));assertFalse(f.requests.get(2).contains("x-amp-password:"));assertFalse(f.requests.get(2).contains("private-fixture-code"));assertTrue(v.client.hasPassword());
    for(String request:f.requests)assertTrue(request.startsWith("GET /api/status "));
   }
  }

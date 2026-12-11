@@ -50,7 +50,9 @@ jobs:
           ffmpeg -version
       - name: Windows codec fixtures
         if: runner.os == 'Windows'
-        run: choco install ffmpeg --yes --no-progress
+        run: |
+          python tools/setup_ci_ffmpeg.py --self-test
+          python tools/setup_ci_ffmpeg.py
       - name: Complete server library regressions including real TLS Cast fixtures
         run: cargo test --locked -p amp-cast --lib
       - name: Web server-owned control flow and source noninterference

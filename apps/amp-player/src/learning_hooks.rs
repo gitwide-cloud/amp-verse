@@ -107,7 +107,8 @@ impl Player {
             out.as_ref().and_then(|(_, e)| *e),
             inc.as_ref().and_then(|(_, e)| *e),
         );
-        if let Some((song, energy)) = out {
+        let disliked = self.run.learning_disliked.take();
+        if let Some((song, energy)) = out.filter(|(song, _)| disliked.as_ref() != Some(song)) {
             self.learn(|minute| {
                 if skipped {
                     Event::Skipped {
@@ -127,6 +128,7 @@ impl Player {
     }
     pub(crate) fn learn_dislike(&mut self, deck: usize) {
         if let Some((song, energy)) = self.song_energy_at(deck) {
+            self.run.learning_disliked = Some(song.clone());
             self.learn(|minute| Event::Disliked {
                 song,
                 energy,

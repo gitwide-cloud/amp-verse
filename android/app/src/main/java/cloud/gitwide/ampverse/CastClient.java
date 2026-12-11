@@ -71,7 +71,6 @@ final class CastClient {
         if(expected<0||expected>2L*1024*1024*1024)throw new IOException("Track exceeds download limit");
         HttpURLConnection connection=(HttpURLConnection)new URL(base+"/api/smart/tracks/"+id+"/audio").openConnection();
         connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(5000);connection.setReadTimeout(20000);
-        if(!password.isEmpty())connection.setRequestProperty("x-amp-password",password);
         java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
         Thread watcher=new Thread(()->{while(!done.get()){if(cancelled.getAsBoolean()){connection.disconnect();return;}try{Thread.sleep(100);}catch(InterruptedException e){return;}}},"amp-offline-cancel");watcher.setDaemon(true);watcher.start();
         try {
@@ -95,7 +94,7 @@ final class CastClient {
         HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection();
         connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(4000);connection.setReadTimeout(path.equals("/api/player/play")?PLAYER_START_READ_TIMEOUT_MS:6000);
         try {
-            if(!password.isEmpty())connection.setRequestProperty("x-amp-password",password);
+            if(!password.isEmpty()&&!LibraryReadPolicy.anonymous(command?"POST":"GET",path))connection.setRequestProperty("x-amp-password",password);
             if(path.startsWith("/api/sync/")||path.startsWith("/api/player/")||path.equals("/api/library/content")){connection.setRequestProperty("x-amp-server",serverId);connection.setRequestProperty("x-amp-library",libraryId);}
             if(command){connection.setRequestMethod("POST");connection.setRequestProperty("x-amp-server",serverId);connection.setRequestProperty("x-amp-station",stationId);if(!password.isEmpty())connection.setRequestProperty("x-amp-password",password);connection.setDoOutput(true);if(body!=null)connection.setRequestProperty("Content-Type","application/json");try(OutputStream output=connection.getOutputStream()){if(body!=null)output.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
             int code=connection.getResponseCode();

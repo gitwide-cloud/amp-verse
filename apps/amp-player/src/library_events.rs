@@ -1,4 +1,4 @@
-//! Authenticated Library notifications. One stream, no timed requests or reconnect fallback.
+//! Selected Library notifications. Public identity fields are consistency checks, not peer authentication.
 use crate::library_assets::{Authority, Http, Source};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
@@ -113,7 +113,6 @@ pub fn subscribe(
             a.base.trim_end_matches('/')
         ))
         .header("Accept", "text/event-stream")
-        .header("x-amp-password", &a.password)
         .header("x-amp-server", &a.server)
         .header("x-amp-library", &a.library)
         .call()

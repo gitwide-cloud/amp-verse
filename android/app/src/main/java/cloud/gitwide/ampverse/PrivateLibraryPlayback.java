@@ -49,7 +49,6 @@ final class PrivateLibraryPlayback {
  static JSONObject prepare(JSONObject args)throws Exception {
   String password=args.getString("password");
   CastClient c=new CastClient(args.getString("base"),password);JSONObject status=c.connect();
-  CastLibraryModel.requireAccess(status,password);
   String server=args.getString("server_id"),library=args.getString("library_id");
   if(!server.equals(status.optString("server_id"))||!library.equals(status.optString("library_id")))throw new IllegalStateException("Selected server/library changed");
   JSONObject capabilities=status.optJSONObject("capabilities");if(capabilities==null||!"library_path_v1".equals(capabilities.optString("private_audio")))throw new IllegalStateException("Update the selected server for private library streaming");

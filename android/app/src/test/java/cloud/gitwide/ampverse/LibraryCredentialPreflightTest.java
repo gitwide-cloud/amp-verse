@@ -20,5 +20,5 @@ public class LibraryCredentialPreflightTest {
   }finally{worker.shutdownNow();}
  }
  @Test public void wrongAuthorityReceivesOnlyAnonymousRead()throws Exception{List<String> requests=requests(false);assertEquals(1,requests.size());assertTrue(requests.get(0).startsWith("GET /api/status "));assertFalse(requests.get(0).toLowerCase(Locale.ROOT).contains("x-amp-password"));assertFalse(requests.get(0).contains("secret"));}
- @Test public void matchingAuthorityIsVerifiedBeforeCredentialRequest()throws Exception{List<String> requests=requests(true);assertEquals(2,requests.size());assertFalse(requests.get(0).toLowerCase(Locale.ROOT).contains("x-amp-password"));assertTrue(requests.get(1).toLowerCase(Locale.ROOT).contains("x-amp-password: secret"));}
+ @Test public void matchingAuthorityReadsWithoutControlPassword()throws Exception{List<String> requests=requests(true);assertEquals(2,requests.size());assertFalse(requests.get(0).toLowerCase(Locale.ROOT).contains("x-amp-password"));assertFalse(requests.get(1).toLowerCase(Locale.ROOT).contains("x-amp-password"));assertFalse(requests.get(1).contains("secret"));}
 }
