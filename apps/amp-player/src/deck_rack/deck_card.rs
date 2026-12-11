@@ -30,8 +30,13 @@ fn clock(seconds: f64) -> String {
 fn keys_compatible(a: &str, b: &str) -> Option<bool> {
     let parse = |k: &str| {
         let k = k.trim();
-        let (n, letter) = k.split_at(k.len().checked_sub(1)?);
-        Some((n.parse::<i32>().ok()?, letter.to_ascii_uppercase()))
+        let (number, mode) = if let Some(number) = k.strip_suffix(['A', 'a']) {
+            (number, b'A')
+        } else {
+            (k.strip_suffix(['B', 'b'])?, b'B')
+        };
+        let number = number.parse::<i32>().ok()?;
+        (1..=12).contains(&number).then_some((number, mode))
     };
     let (na, la) = parse(a)?;
     let (nb, lb) = parse(b)?;
@@ -617,6 +622,28 @@ impl Player {
             && let Err(error) = self.safe_load_path(d, path, None)
         {
             self.status = error;
+        }
+    }
+}
+
+#[cfg(test)]
+mod key_readout_tests {
+    use super::keys_compatible;
+
+    #[test]
+    fn key_readout_keeps_camelot_relationships() {
+        assert_eq!(keys_compatible(" 8a ", "8B"), Some(true));
+        assert_eq!(keys_compatible("12A", "1A"), Some(true));
+        assert_eq!(keys_compatible("8A", "9A"), Some(true));
+        assert_eq!(keys_compatible("8A", "11A"), Some(false));
+        assert_eq!(keys_compatible("8A", "9B"), Some(false));
+    }
+
+    #[test]
+    fn non_camelot_key_text_is_unknown() {
+        for key in ["", "C♯", "F♭", "Unknown", "0A", "13B", "8C", "2147483647A"] {
+            assert_eq!(keys_compatible(key, "8A"), None);
+            assert_eq!(keys_compatible("8A", key), None);
         }
     }
 }
