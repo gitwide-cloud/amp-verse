@@ -15,7 +15,7 @@ final class PlaylistSyncPublishUi {
             .setNeutralButton("Matched phone selection",(d,n)->match(a,local,state,false,new JSONObject(),0)).setNegativeButton("Cancel",null).show();
         else match(a,local,state,false,new JSONObject(),0);
     }catch(Exception error){error(a,error);}}
-    private static void error(Activity a,Exception error){Toast.makeText(a,error.getMessage(),Toast.LENGTH_LONG).show();}
+    private static void error(Activity a,Exception error){Toast.makeText(a,PlainError.message(error),Toast.LENGTH_LONG).show();}
     private static void match(Activity a,JSONObject local,JSONObject state,boolean all,JSONObject selected,int at){try{
         JSONArray required=PlaylistSyncDraft.required(local,all);
         if(at>=required.length()){review(a,local,state,all,selected);return;}
