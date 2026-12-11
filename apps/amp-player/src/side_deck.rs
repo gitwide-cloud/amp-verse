@@ -290,7 +290,7 @@ impl SideDeck {
         }
     }
     fn restore_saved(&mut self) {
-        if self.track.is_some() || self.audio.is_some() {
+        if self.track.is_some() {
             return;
         }
         let Some(path) = self.config.path.clone() else {
