@@ -33,10 +33,33 @@ fn same(source: &std::fs::Metadata, target: &Path) -> bool {
 /// Library data (playlists, cues, tags) is small and can change without its
 /// size or a coarse timestamp changing, so it is compared by content.
 fn same_content(source: &Path, target: &Path) -> bool {
-    match (std::fs::read(source), std::fs::read(target)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
+    let (Ok(left), Ok(right)) = (std::fs::File::open(source), std::fs::File::open(target)) else {
+        return false;
+    };
+    let (Ok(a), Ok(b)) = (left.metadata(), right.metadata()) else {
+        return false;
+    };
+    a.len() == b.len() && same_readers(left, right, a.len())
+}
+// Catalog databases can be large. Memory and work are bounded by fixed buffers
+// and the observed file length, even if a writer appends during comparison.
+fn same_readers(
+    mut left: impl std::io::Read,
+    mut right: impl std::io::Read,
+    mut remaining: u64,
+) -> bool {
+    let (mut a, mut b) = ([0; 65536], [0; 65536]);
+    while remaining > 0 {
+        let count = remaining.min(a.len() as u64) as usize;
+        if left.read_exact(&mut a[..count]).is_err()
+            || right.read_exact(&mut b[..count]).is_err()
+            || a[..count] != b[..count]
+        {
+            return false;
+        }
+        remaining -= count as u64;
     }
+    matches!(left.read(&mut a[..1]), Ok(0)) && matches!(right.read(&mut b[..1]), Ok(0))
 }
 
 fn copy_one(source: &Path, target: &Path, by_content: bool) -> Result<bool, String> {
@@ -376,6 +399,43 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("identity"), "{error}");
+    }
+    #[test]
+    fn large_metadata_comparison_uses_bounded_reads() {
+        struct Generated {
+            remaining: u64,
+            largest_read: usize,
+        }
+        impl std::io::Read for Generated {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.largest_read = self.largest_read.max(buffer.len());
+                let n = self.remaining.min(buffer.len() as u64) as usize;
+                buffer[..n].fill(42);
+                self.remaining -= n as u64;
+                Ok(n)
+            }
+        }
+        let size = 16 * 1024 * 1024;
+        let mut a = Generated {
+            remaining: size,
+            largest_read: 0,
+        };
+        let mut b = Generated {
+            remaining: size,
+            largest_read: 0,
+        };
+        assert!(same_readers(&mut a, &mut b, size));
+        assert!(a.largest_read <= 65536 && b.largest_read <= 65536);
+        assert!(!same_readers(
+            std::io::Cursor::new(b"abc"),
+            std::io::Cursor::new(b"abd"),
+            3
+        ));
+        assert!(!same_readers(
+            std::io::Cursor::new(b"abcx"),
+            std::io::Cursor::new(b"abc"),
+            3
+        ));
     }
     #[test]
     fn library_data_is_compared_by_content() {
