@@ -30,59 +30,62 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
-## Current delivery and source — RC45 published, December 8, 2026
+## Current delivery and source — RC47 published
 
-[RC45 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.45)
-is published: release474842560, source85522dc92fad908d1417719b610742454e203ad0,
-tested merge49d9bc3d6d1783dbbc27e2ad2554ecc9aa65ac00, identical tree
-2863d80f59db8e11242849d5219e4710817949c8. PR154 merged e7b3139.
-Includes ready main through7be44e7: PR144 desktop event launch, PR146/151 explicit
-manual-grid precedence, PR148 shared clock policy, PR149 Android JNI planning,
-and PR153 actual-event waveform lines. Downloader0.1.4 remains unchanged.
+[RC47 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)
+is published: release479365222, pinned source/tag
+5457b779dd5c106fbfd1fc353bbbf825f8ee38df, Android91. PR169 integrated the release
+source into main at e1041f2ba3a8c82d69e8ba0ae2d2df230df82406 by normal merge,
+preserving the later engine changes. The owner resumed this already-qualified
+cut after deferral; it was not silently rebuilt from advanced main.
 
-All seven exact-source workflows passed: full48241321352, engines48241321317,
-UI48241321458, native48241321228 (25 actual emulator tests), beta48241321278,
-unsigned48241786197 and model48241319442. Windows/Linux workspace tests, strict
-lint, release builds and update/restart/rollback passed. Seven historically
-signed Android89 APKs, 14 updater packages, 41 public assets; six of132 actual
-captures inspected. Public catalogs/hashes/asset availability verified. Independent
-public-feed checks select45 from36/44 across four native roles; this is not a
-replay of the installed Rust resolver or occupied desktop UI.
+The cut includes Claude's changes through PR164–168: laptop deck layout,
+backup/storage preservation, offline Player/DJ routing, device pairing and
+playlist ownership/sync/deletion behavior. Update servers, computers and phones
+together; older clients do not support the new pairing/deletion contract.
+See the release notes for the shipped scope and five suggested device checks.
 
-Fresh Linux packaged model caller passes four generated MP3s at0ms event error.
-Fresh Windows worker/host passes5/9 generated cases, but its packaged caller was
-not rerun: Windows optional archive is explicitly retained unchanged with RC44
-qualification. Earlier plan requested both fresh packaged callers; this remaining
-Windows check is disclosed, not relabeled as passed. Optional models remain
-experiments; no hand-annotated musical accuracy or automatic activation.
+All six required source workflows passed: full48922644191, server48922655246,
+engines48922649640 attempt2, native48922646770, UI48922652623 and beta48922540982.
+Windows/Linux tests, strict lint, builds, update/restart/rollback and sustained
+CPU stem-worker checks passed, as did both container architectures,25checked-JNI
+native tests and81Android interactions. Original engine attempt1 timed out in
+javac startup before assertions; the one owner-authorized retry passed. The first
+local signing attempt stopped before completion; the replacement signed and
+verified all seven apps against the unchanged historical identity. No new Android
+or update-signing key was created.
 
-Evidence: V:/AMPVerse/Build/rc45-delivery-r1/FULL-RELEASE-VERIFICATION.json,
-PUBLIC-VERIFICATION.json and PUBLIC-UPDATER-FEED.json. RC44 staging/publication
-remains immutable. No household installation, music/tag/cue/playlist writes,
-owner ID activation, unsolicited analysis or occupied screen used.
+All41public assets match staged hashes/sizes;14updater packages and Android91
+catalogs are verified. Unauthenticated catalog/download checks and an independent
+public-feed check select47from36/46 for all four native roles. This is not an
+installed-app UI/resolver or physical listening test. Evidence is the release's
+[FULL-RELEASE-VERIFICATION.json](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/FULL-RELEASE-VERIFICATION.json).
+RC46 and RC47 staging/publication remain immutable. Private audit findings and
+provider bundles were not published.
 
-Next source: PR155 constant-grid editor preview, rebased2298fdb onto PR154;
-Spec/Standards source reviews clear, runtime/style CI pending. Not in RC45.
-Then actual Android render-boundary scheduler/current verified identity and
-owner-generation integration, remaining display/status/cue readers and local-rate
-planning. Task6 annotated accuracy and Task7 full inference/export remain open.
-Model-grid approval stays disabled.
+### Library Codex status
 
-Task24 strict real-music remains19/21, not passed (10/10 blends,0 underruns;
-two solo windows0.1LU outside tolerance). No threshold patch masks it. Physical
-Android/LAN/stream listening and endurance remain open. Concurrent new-root Cast
-startup baseline run48237714511 may fail Shared record busy; retry after reloading;
-container/unattended startup acceptance is not claimed. Library lane owns that
-root-coordination issue and mixed/nested-source identity activation. Owner IDs
-remain inactive/unqueued; Task0 waits full Task32; PartB stays with Library Codex.
+Publisher checkpoint: RC47 is live at the pinned cut above. Post-cut PR155
+(constant-grid preview), PR170 (honest periodic beat readouts), PR171 (scalar
+native-attention proof) and PR172 (actual checkpoint head-shape coverage) are
+merged for the next update, not included in RC47. PR172 passed34numerical cases,
+including17with the actual two12-wide heads; older17case evidence covered broader
+three32-wide-head controls only. PR173 merged at9136e68e after its complete original-package numerical gate and
+Windows/Linux/Android checks passed. Its six API cases use the normal CPU build
+flags; the earlier240s compile timeout is retained in its experiment notes.
+PR174's genuine full-model/fold/ensemble comparison is in progress, not qualified.
+Neither proof establishes musical accuracy or enables model approval.
 
-All project source/tools/caches/logs/artifacts use the private development share. Local D: is the
-owner's action-camera card; no access or tool fallback. NAS Rust tooling is not
-provisioned, so local Cargo helpers fail early and source checks use GitHub CI.
-The owner handles card cleanup. Staging has about100MB remaining; budget the
-next build before allocating, with no fallback to owner drives.
+PartB remains the Library lane; Task0 follows the owner's shared-Library
+coordination rule. This engine lane made no owner-library activation, music,
+tag, cue, playlist or household-install changes. Task6 annotations and production
+Android event scheduling, Task7 full-model/export/runtime work, physical LAN and
+listening/endurance remain open. Task24 strict real-music loudness remains19/21,
+not passed; no threshold patch hides it.
 
-For prior failures/checkpoints read
+All local source/tools/caches/artifacts use the NAS development share. The NAS
+formatter works; complete builds remain on GitHub CI. Never use the owner's D:
+camera card as a tool/cache fallback. For earlier checkpoints read the
 [history](history/ENGINE_CHECKPOINTS_RC37_RC44_20261208.md).
 
 **Owner UI direction (2026-12-07):** size panels and faders dynamically from
