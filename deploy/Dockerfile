@@ -27,7 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
     && rm -rf /var/lib/apt/lists/* && mkdir /data /music && chown 1000:1000 /data /music
 COPY --from=build /out/ /usr/local/bin/
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/amp-verse/
-ENV AMP_CAST_BIND=0.0.0.0:8787 AMP_CAST_CONFIG_DIR=/data/cast AMP_DEVICE_CONFIG_DIR=/data/device
+# Keep device-local queues writable for the unprivileged runtime user.
+ENV AMP_CAST_BIND=0.0.0.0:8787 AMP_CAST_CONFIG_DIR=/data/cast AMP_DEVICE_CONFIG_DIR=/data/device XDG_DATA_HOME=/data
 EXPOSE 8787
 USER 1000:1000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD curl --fail --silent http://127.0.0.1:8787/health || exit 1
