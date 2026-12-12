@@ -3,9 +3,9 @@ use std::{fs, io, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
+    #[default]
     Classic,
     ModernLight,
-    #[default]
     ModernDark,
     MaterialDark,
     MaterialLight,
@@ -49,7 +49,7 @@ impl Theme {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Classic => "Classic",
+            Self::Classic => "Classic (Winamp)",
             Self::ModernLight => "Modern Light",
             Self::ModernDark => "Modern Dark",
             Self::MaterialDark => "Material 3 Dark",
@@ -94,15 +94,17 @@ impl Theme {
                 signal: C::from_rgb(54, 100, 51),
                 muted: C::from_rgb(79, 70, 57),
             },
+            // Winamp-inspired classic skin: metallic grey panels, light bevel
+            // edges and bright green LCD readouts.
             Self::Classic => Palette {
-                background: C::from_rgb(7, 8, 12),
-                surface: C::from_rgb(24, 28, 34),
-                elevated: C::from_rgb(44, 50, 58),
-                border: C::from_rgb(98, 108, 120),
-                text: C::from_rgb(235, 235, 242),
-                accent: C::from_rgb(255, 194, 26),
-                signal: C::from_rgb(130, 245, 61),
-                muted: C::from_rgb(164, 164, 182),
+                background: C::from_rgb(28, 28, 38),
+                surface: C::from_rgb(46, 46, 60),
+                elevated: C::from_rgb(74, 74, 94),
+                border: C::from_rgb(122, 122, 150),
+                text: C::from_rgb(232, 234, 237),
+                accent: C::from_rgb(245, 183, 0),
+                signal: C::from_rgb(60, 255, 60),
+                muted: C::from_rgb(200, 200, 220),
             },
             Self::ModernLight => Palette {
                 background: C::from_rgb(241, 243, 247),
@@ -310,6 +312,74 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
         ctx.request_repaint_of(id);
     }
 }
+/// How the DJ mixer draws its EQ, stem, filter and volume controls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlStyle {
+    #[default]
+    Faders,
+    Knobs,
+}
+impl ControlStyle {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Faders => "faders",
+            Self::Knobs => "knobs",
+        }
+    }
+}
+fn control_style_path() -> Option<PathBuf> {
+    settings_path().map(|p| p.with_file_name("dj-controls.txt"))
+}
+pub fn control_style(ctx: &egui::Context) -> ControlStyle {
+    let key = egui::Id::unique("amp-control-style");
+    if let Some(style) = ctx.data(|d| d.get_temp::<ControlStyle>(key)) {
+        return style;
+    }
+    let style = if cfg!(test) {
+        ControlStyle::Faders
+    } else {
+        control_style_path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .map_or(ControlStyle::Faders, |v| {
+                if v.trim() == "knobs" {
+                    ControlStyle::Knobs
+                } else {
+                    ControlStyle::Faders
+                }
+            })
+    };
+    ctx.data_mut(|d| d.insert_temp(key, style));
+    style
+}
+pub fn set_control_style(ctx: &egui::Context, style: ControlStyle) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("amp-control-style"), style));
+    if !cfg!(test)
+        && let Some(path) = control_style_path()
+    {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, style.id());
+    }
+}
+fn control_style_selector(ui: &mut egui::Ui) {
+    let current = control_style(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label("DJ mixer controls:");
+        for (style, label) in [
+            (ControlStyle::Faders, "Faders"),
+            (ControlStyle::Knobs, "Knobs"),
+        ] {
+            if ui
+                .selectable_label(current == style, label)
+                .on_hover_text("Draw EQ, stem, filter and volume controls as faders or knobs")
+                .clicked()
+            {
+                set_control_style(ui.ctx(), style);
+            }
+        }
+    });
+}
 pub fn selector(ui: &mut egui::Ui) {
     let previous = current(ui.ctx());
     let mut selected = previous;
@@ -349,6 +419,7 @@ pub fn selector(ui: &mut egui::Ui) {
     {
         ui.label(format!("Theme active; could not save: {error}"));
     }
+    control_style_selector(ui);
 }
 
 #[cfg(test)]

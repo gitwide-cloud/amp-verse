@@ -438,6 +438,12 @@ impl Publisher {
         }
     }
     fn start(&mut self) {
+        self.start_with_outbox(
+            amp_core::coordination::device_config_dir()
+                .map(|directory| directory.join("library-change-outbox.json")),
+        );
+    }
+    fn start_with_outbox(&mut self, path: Result<PathBuf, String>) {
         let (tx, rx) = mpsc::channel();
         self.tx = Some(tx.clone());
         let receiver = self.receiver.clone();
@@ -458,8 +464,7 @@ impl Publisher {
         let agent = self.agent.clone();
         self.worker = Some(std::thread::spawn(move || {
             let result = (|| -> Result<(), String> {
-                let path =
-                    amp_core::coordination::device_config_dir()?.join("library-change-outbox.json");
+                let path = path?;
                 let mut outbox = Outbox::load(&path)?;
                 let http = Http::with_agent(agent.clone());
                 while let Ok(command) = rx.recv() {
@@ -521,6 +526,9 @@ impl Publisher {
                         *status.lock().unwrap() = format!(
                             "Library updates could not be saved: {e}. Send again explicitly."
                         );
+                        if stopped {
+                            return Err(e);
+                        }
                         continue;
                     }
                     if stopped {
@@ -609,7 +617,7 @@ impl Drop for Publisher {
         if let Some(forward) = self.forward.take() {
             let _ = forward.join();
         }
-        if let Some(tx) = &self.tx {
+        if let Some(tx) = self.tx.take() {
             let _ = tx.send(Command::Stop);
         }
         // Shutdown cancels the dedicated HTTP pool first, so this waits only for
@@ -623,6 +631,37 @@ impl Drop for Publisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stop_finishes_after_outbox_publication_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("outbox.json");
+        let mut publisher = Publisher::default();
+        publisher.start_with_outbox(Ok(path.clone()));
+        publisher.tx.as_ref().unwrap().send(Command::Roots).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !path.is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            path.is_file(),
+            "worker must load and publish before injecting a save failure"
+        );
+        std::fs::rename(&path, directory.path().join("saved-outbox.json")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let status = publisher.status.clone();
+        let (done, finished) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            drop(publisher);
+            let _ = done.send(());
+        });
+        finished
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("outbox failure must not consume Stop and block shutdown");
+        worker.join().unwrap();
+        assert!(status.lock().unwrap().contains("publication stopped"));
+        assert!(path.is_dir());
+        assert!(directory.path().join("saved-outbox.json").is_file());
+    }
     #[test]
     fn selected_private_hostname_is_pinned_without_asking_for_an_ip() {
         let base = pin_named_base_with("http://OFFICECOMP:8787", |host, port| {

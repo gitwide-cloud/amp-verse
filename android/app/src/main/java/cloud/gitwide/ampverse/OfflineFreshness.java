@@ -1,0 +1,50 @@
+package cloud.gitwide.ampverse;
+
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Compares a playlist download with the server's current version of that playlist. */
+final class OfflineFreshness {
+    private OfflineFreshness() {}
+
+    /** Songs on the server that the download doesn't have: 0 when up to date, -1 when changed but uncountable. */
+    static int newOnServer(JSONObject list, JSONObject saved) {
+        JSONObject envelope = list == null ? null : list.optJSONObject("_sync_envelope");
+        JSONObject document = envelope == null ? null : envelope.optJSONObject("document");
+        if (document == null || saved == null
+                || canonical(envelope.opt("revision")).equals(canonical(saved.opt("revision")))) return 0;
+        JSONArray tracks = document.optJSONArray("tracks"), have = saved.optJSONArray("track_keys");
+        // Smart playlists and downloads saved before this version can't be counted.
+        if (tracks == null || have == null) return -1;
+        Set<String> kept = new HashSet<>();
+        for (int n = 0; n < have.length(); n++) kept.add(have.optString(n));
+        int missing = 0;
+        for (int n = 0; n < tracks.length(); n++) {
+            JSONObject ref = tracks.optJSONObject(n);
+            if (ref != null && !kept.contains(ref.optString("track_key"))) missing++;
+        }
+        return missing;
+    }
+
+    /** Same value regardless of the order its fields were saved in. */
+    static String canonical(Object value) {
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            java.util.TreeMap<String, String> sorted = new java.util.TreeMap<>();
+            for (java.util.Iterator<String> keys = object.keys(); keys.hasNext();) {
+                String key = keys.next();
+                sorted.put(key, canonical(object.opt(key)));
+            }
+            return "{" + sorted + "}";
+        }
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            StringBuilder out = new StringBuilder("[");
+            for (int n = 0; n < array.length(); n++) out.append(n == 0 ? "" : ",").append(canonical(array.opt(n)));
+            return out.append(']').toString();
+        }
+        return value == null || value == JSONObject.NULL ? "null" : value.getClass().getSimpleName() + ":" + value;
+    }
+}

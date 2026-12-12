@@ -33,6 +33,38 @@ public class PlaylistSyncHttpTest {
             } finally { worker.shutdownNow(); }
         }
     }
+    @Test public void snapshotOmitsControlCodeAndExplicitWriteKeepsIt() throws Exception {
+        try(ServerSocket listener=new ServerSocket(0,2,InetAddress.getLoopbackAddress())) {
+            listener.setSoTimeout(5000);
+            ExecutorService worker=Executors.newSingleThreadExecutor();
+            try {
+                Future<java.util.List<String>> served=worker.submit(()->{
+                    java.util.List<String> requests=new java.util.ArrayList<>();
+                    for(int n=0;n<2;n++)try(Socket socket=listener.accept()) {
+                        socket.setSoTimeout(5000);
+                        BufferedReader in=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+                        StringBuilder headers=new StringBuilder();String line;int length=0;
+                        while((line=in.readLine())!=null&&!line.isEmpty()) {
+                            headers.append(line).append("\n");
+                            if(line.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());
+                        }
+                        for(int i=0;i<length;i++)if(in.read()<0)throw new EOFException();
+                        requests.add(headers.toString().toLowerCase(java.util.Locale.ROOT));
+                        socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".getBytes(StandardCharsets.US_ASCII));
+                    }
+                    return requests;
+                });
+                String base="http://127.0.0.1:"+listener.getLocalPort();
+                PlaylistSyncHttp client=new PlaylistSyncHttp(base,"fixture-control","server","library",address->new LibraryDiscovery.Host(address,"server","library","Fixture",true));
+                assertEquals(200,client.request("/api/sync/v1/playlists",null).code);
+                assertEquals(200,client.request("/api/sync/v1/playlist-operations",new org.json.JSONObject()).code);
+                java.util.List<String> requests=served.get(5,TimeUnit.SECONDS);
+                assertFalse(requests.get(0).contains("x-amp-password"));
+                assertTrue(requests.get(0).contains("x-amp-server: server"));
+                assertTrue(requests.get(1).contains("x-amp-password: fixture-control"));
+            } finally {worker.shutdownNow();}
+        }
+    }
     @Test public void stalePairingHasReconnectInstructionsInsteadOfPrivateCodeDemand() throws Exception {
         String message = failedSnapshot(403, "{\"code\":\"playlist_binding_changed\"}");
         assertTrue(message.contains("pairing changed"));

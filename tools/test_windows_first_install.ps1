@@ -1,5 +1,6 @@
+# Disposable installs live under the temporary folder, never a removable drive such as D:.
 [CmdletBinding()]
-param([string]$FixtureParent='D:\CodexBuildCache\amp-installer-tests')
+param([string]$FixtureParent=(Join-Path ([IO.Path]::GetTempPath()) 'amp-installer-tests'))
 $ErrorActionPreference='Stop'
 $root=Join-Path $FixtureParent ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root -Force|Out-Null
@@ -23,6 +24,7 @@ Assert ($launch.music -eq $music) 'Unicode/space/ampersand music path changed'
 Rejected {& $installer -FixtureRoot $destination -MusicDirectory $music -NoStart} 'Existing fixture was overwritten'
 Rejected {& $installer -FixtureRoot '\\server\share\fixture' -MusicDirectory $music -NoStart} 'UNC fixture destination accepted'
 Rejected {& $installer -FixtureRoot 'C:\Windows\fixture' -MusicDirectory $music -NoStart} 'Unsafe fixture destination accepted'
+if(!([IO.Path]::GetTempPath()).StartsWith('D:',[StringComparison]::OrdinalIgnoreCase)){Rejected {& $installer -FixtureRoot 'D:\CodexBuildCache\fixture' -MusicDirectory $music -NoStart} 'Fixture outside the temporary folder accepted'}
 Rejected {& $installer -FixtureRoot (Join-Path $root 'shortcut') -MusicDirectory $music -NoStart -CreateShortcuts} 'Fixture shortcuts accepted'
 $manifest.files[0].path='../escaped.exe';Json (Join-Path $package 'install-manifest.json') $manifest
 Rejected {& $installer -FixtureRoot (Join-Path $root 'traversal') -MusicDirectory $music -NoStart} 'Traversal accepted'

@@ -1,6 +1,7 @@
 """Real six-deck desktop HTTP regression; isolated generated silent fixtures only."""
 import json, os, socket, subprocess, sys, tempfile, time, urllib.request, urllib.error, uuid, wave
 from pathlib import Path
+from smoke_profile import isolated_env, spawn, stop
 binary=str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory(prefix="amp-six-") as folder:
  root=Path(folder); music=root/"music";music.mkdir();(music/".ampverse").mkdir()
@@ -12,9 +13,9 @@ with tempfile.TemporaryDirectory(prefix="amp-six-") as folder:
   (music/f"Track {number+1}.wav.amp.json").write_text(json.dumps(preparation))
  (music/".ampverse/show.json").write_text(json.dumps({"version":1,"playlists":[{"id":"demo","name":"Demo","style":"steady","companion_available":True}]}))
  port_socket=socket.socket();port_socket.bind(("127.0.0.1",0));port=port_socket.getsockname()[1];port_socket.close();base=f"http://127.0.0.1:{port}"
- env=os.environ.copy();env.update(AMP_CONTROL_BIND=f"{os.environ.get('AMP_SMOKE_BIND','127.0.0.1')}:{port}",AMP_VERSE_CONFIG_DIR=str(root/"settings"))
+ env=isolated_env(root,AMP_CONTROL_BIND=f"{os.environ.get('AMP_SMOKE_BIND','127.0.0.1')}:{port}",AMP_VERSE_CONFIG_DIR=str(root/"settings"))
  for key in ("AMP_CONTROL_DISABLE","AMP_SCREENSHOT","AMP_SCREENSHOT_VIEW"):env.pop(key,None)
- process=subprocess.Popen([binary,str(music)],env=env,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
+ process=spawn([binary,str(music)],env)
  def read(path,body=None):
   request=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={"Content-Type":"application/json"})
   try:
@@ -126,6 +127,4 @@ with tempfile.TemporaryDirectory(prefix="amp-six-") as folder:
   command("stop_all_decks");wait(lambda s:not any(d["playing"] for d in s["deck_layers"]))
   print("PASS: six actual decoders, focus/routing isolation, independent fade, Auto DJ handoff/pause/resume with background layers, scoped resources, emergency stop")
  finally:
-  process.terminate()
-  try:process.wait(timeout=5)
-  except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+  stop(process)

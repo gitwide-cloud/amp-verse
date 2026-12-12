@@ -76,7 +76,7 @@ container/unattended startup acceptance is not claimed. Library lane owns that
 root-coordination issue and mixed/nested-source identity activation. Owner IDs
 remain inactive/unqueued; Task0 waits full Task32; PartB stays with Library Codex.
 
-All project source/tools/caches/logs/artifacts use \\LAG-qnap\Dev. Local D: is the
+All project source/tools/caches/logs/artifacts use the private development share. Local D: is the
 owner's action-camera card; no access or tool fallback. NAS Rust tooling is not
 provisioned, so local Cargo helpers fail early and source checks use GitHub CI.
 The owner handles card cleanup. Staging has about100MB remaining; budget the
@@ -94,14 +94,14 @@ clipping. Continue compact-layout polishing without shrinking usable controls. P
 remains owned by Library Codex; coordinate shared surfaces through its handoff.
 
 
-**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
+**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in this file. These instructions override older Task0/release sequencing below.
 
 Baseline status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
 (grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
 Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
 review) is in Codex's own queue and is folded into Task 37 below.
 
-Previous delivery checkpoint (2026-12-07): RC36 was published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. That legacy shared-output increment subsequently shipped in RC37; physical listening remains open. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence in docs/CLAUDE_HANDOFF_CURRENT.md.
+Previous delivery checkpoint (2026-12-07): RC36 was published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. That legacy shared-output increment subsequently shipped in RC37; physical listening remains open. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence is in git history (docs/CLAUDE_HANDOFF_CURRENT.md before its removal).
 
 This file is the single work queue. Work top to bottom.
 

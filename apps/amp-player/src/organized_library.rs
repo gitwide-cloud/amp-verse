@@ -212,7 +212,7 @@ impl Player {
                     }
                     ui.separator();self.controllers.show(ui);ui.separator();ui.heading("AMP Cast devices");self.cast.show(ui, &self.root, self.library.is_some());});},
                     4 => {ui.heading("Playback history");ui.weak("Tracks started by this desktop session. A start does not mean the full track was played.");egui::ScrollArea::vertical().max_height(height-80.).show(ui,|ui|{for (deck,title) in self.playback_history.iter().rev(){ui.label(format!("Deck {}    {title}",deck+1));}if self.playback_history.is_empty(){ui.weak("Play a song to begin your session history.");}});},
-                    5 => {egui::ScrollArea::vertical().id_salt("library-sources").max_height((height-50.).max(180.)).show(ui,|ui|{if ui.button("Server playlists & sync").clicked(){self.library_page=12;}ui.weak("Browse server music, stream playlists and manage sync in Server playlists.");ui.separator();ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);});},
+                    5 => {egui::ScrollArea::vertical().id_salt("library-sources").max_height((height-50.).max(180.)).show(ui,|ui|{if ui.button("Server playlists & sync").clicked(){self.library_page=12;}ui.weak("Browse server music, stream playlists and manage sync in Server playlists.");ui.separator();ui.heading("Music sources");ui.label("Local folders and mounted network libraries");self.music_source_controls(ui);ui.separator();self.library_setup_section(ui);ui.separator();self.remote_access_button(ui);theme::selector(ui);});},
                     7 => self.library_equalizer(ui),
                     9 => {if self.selected.is_none() && self.library.as_ref().is_some_and(|l|!l.tracks.is_empty()){self.selected=Some(0);}egui::ScrollArea::vertical().id_salt("tags-artwork-page").max_height((height-60.).max(180.)).show(ui,|ui|{
                         self.lookup.batch_controls(ui,&self.root,self.library.as_ref());
@@ -987,6 +987,42 @@ impl Player {
                 .queue
                 .extend(self.queue.iter().copied());
             ui.close();
+        }
+        let owner = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .and_then(|(path, _)| {
+                let stem = path.file_stem()?.to_str()?;
+                self.playlist_sync.other_owner(&format!("normal_{stem}"))
+            });
+        if let (Some((path, _)), Some(owner)) = (self.playlist_preview.snapshot.clone(), owner) {
+            ui.weak(format!("Made on {owner}. Only that device can change it."));
+            if ui.button("Copy to my playlists").clicked() {
+                self.status = self
+                    .copy_saved_playlist(&path, &owner)
+                    .unwrap_or_else(|error| error);
+                ui.close();
+            }
+        } else if let Some((path, list)) = self.playlist_preview.snapshot.clone() {
+            ui.menu_button("Delete playlist…", |ui| {
+                ui.label(format!(
+                    "Delete “{}”? It's removed from this computer and from every device that syncs it. Songs stay in the library.",
+                    list.name
+                ));
+                if ui.button("Delete").clicked() {
+                    self.status = match self.delete_saved_playlist(&path) {
+                        Ok(message) => {
+                            self.playlist_preview.snapshot = None;
+                            self.playlist_preview.queue.clear();
+                            self.playlist_preview.paths.clear();
+                            message
+                        }
+                        Err(error) => error,
+                    };
+                    ui.close();
+                }
+            });
         }
         if ui
             .add_enabled(

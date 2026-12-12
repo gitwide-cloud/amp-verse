@@ -2,8 +2,10 @@
 import json, math, os, struct, subprocess, sys, tempfile, wave, shutil, hashlib
 from pathlib import Path
 from fixture_catalog import read,write,raw
+from smoke_profile import isolated_env, spawn, stop
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
+    env = isolated_env(tmp)
     folder = Path(tmp) / "music"; folder.mkdir()
     audio = folder / "C-major-120.wav"
     rate = 11025; frames = []
@@ -19,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
     copies = [folder / "parallel-a.wav", folder / "parallel-b.wav"]
     for other in copies: shutil.copyfile(audio, other)
     source_hash = hashlib.sha256(audio.read_bytes()).hexdigest()
-    subprocess.run([binary, str(folder), "--jobs", "3"], check=True)
+    subprocess.run([binary, str(folder), "--jobs", "3"], env=env, check=True)
     assert hashlib.sha256(audio.read_bytes()).hexdigest() == source_hash
     for other in copies:
         parallel = read(folder,"tracks/"+other.name+".json")
@@ -35,23 +37,23 @@ with tempfile.TemporaryDirectory() as tmp:
     prep["manual_override"] = True; prep["cue_in"] = 2.; prep["cue_out"] = 8.
     prep["vendor_extension"] = {"preserved":True}
     write(folder,sidecar,prep)
-    subprocess.run([binary, str(folder), "--jobs", "3", "--force"], check=True)
+    subprocess.run([binary, str(folder), "--jobs", "3", "--force"], env=env, check=True)
     prep = read(folder,sidecar)
     assert prep["cue_in"] == 2 and prep["cue_out"] == 8
     assert prep["manual_cues"][0]["id"] == "my-drop" and prep["vendor_extension"]["preserved"]
     manual_audio = folder / "manual-first.wav"; shutil.copyfile(audio, manual_audio)
     manual_sidecar = "tracks/manual-first.wav.json"
     write(folder,manual_sidecar,{"cue_in":2.,"cue_out":8.,"bpm":127.,"manual_override":True})
-    subprocess.run([binary,str(folder),"--jobs","3"],check=True)
+    subprocess.run([binary,str(folder),"--jobs","3"],env=env,check=True)
     manual = read(folder,manual_sidecar)
     assert manual["bpm"] == 127 and manual["source_sha256"] == source_hash
     assert manual["analysis_recommendation"]["analysis"]["engine"] == "amp-prep-heuristic-6"
     del manual["analysis_recommendation"]; write(folder,manual_sidecar,manual)
     declined_bytes = raw(folder,manual_sidecar)
-    subprocess.run([binary,str(folder),"--jobs","3"],check=True)
+    subprocess.run([binary,str(folder),"--jobs","3"],env=env,check=True)
     assert raw(folder,manual_sidecar) == declined_bytes, "Declined proposals must not be repeatedly recomputed"
     moved = Path(tmp) / "relocated"; moved.mkdir()
     shutil.copyfile(audio, moved / audio.name); shutil.copytree(folder / "ampdj", moved / "ampdj")
-    subprocess.run([binary, str(moved)], check=True)
+    subprocess.run([binary, str(moved)], env=env, check=True)
     assert read(moved,sidecar)["source_sha256"] == prep["source_sha256"]
 print("PASS: parallel song analysis, tempo/key, silence trim, manual cues, extensions and relocated metadata")

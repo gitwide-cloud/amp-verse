@@ -47,7 +47,13 @@ impl Organizer {
                     Event::Progress(status) => self.status = status,
                     Event::Scanned(result) => {
                         match result {
-                            Ok(plan) => {
+                            Ok(mut plan) => {
+                                // Start from the choice made in Library setup; the preview still decides.
+                                let setup = crate::library_setup::load();
+                                for file in &mut plan.files {
+                                    file.organize_names = setup.organize;
+                                    file.layout = setup.layout;
+                                }
                                 self.status = format!(
                                     "{} songs · {} unique files · {} extra exact copies",
                                     plan.files.len(),
@@ -109,8 +115,18 @@ impl Organizer {
             if busy{ui.horizontal(|ui|{ui.spinner();if ui.button("Cancel").clicked(){self.cancel.store(true,Ordering::Relaxed);}});}
             if let Some(plan)=&mut self.plan {
                 let mut organize=plan.files.first().is_some_and(|f|f.organize_names);
-                if ui.add_enabled(!busy&&!self.destination.join("ampdj/consolidation.ampdb").exists(),egui::Checkbox::new(&mut organize,"Organize as Artist / Album / Title (rename files)")).changed(){for file in &mut plan.files{file.organize_names=organize;}self.confirmed=false;}
-                ui.weak("Renaming uses saved or embedded tags, with a short content ID to prevent filename collisions. Preview below before moving.");
+                let editable=!busy&&!self.destination.join("ampdj/consolidation.ampdb").exists();
+                if ui.add_enabled(editable,egui::Checkbox::new(&mut organize,"Rename and file songs into folders")).changed(){for file in &mut plan.files{file.organize_names=organize;}self.confirmed=false;}
+                if organize{
+                    let mut layout=plan.files.first().map_or(amp_core::consolidate::Layout::default(),|f|f.layout);
+                    let before=layout;
+                    ui.add_enabled_ui(editable,|ui|{ui.horizontal(|ui|{
+                        ui.radio_value(&mut layout,amp_core::consolidate::Layout::ArtistAlbum,"Artist / Album / Title");
+                        ui.radio_value(&mut layout,amp_core::consolidate::Layout::GenreArtistAlbum,"Genre / Artist / Album / Title");
+                    });});
+                    if layout!=before{for file in &mut plan.files{file.layout=layout;}self.confirmed=false;}
+                }
+                ui.weak("Renaming uses reviewed details first (including approved Genius and MusicBrainz lookups), then the file's own tags, with a short content ID to prevent filename collisions. Preview below before moving.");
                 if !plan.left_in_place.is_empty(){ui.label(format!("{} spoken-audio files stay in their original folders and are excluded from these moves.",plan.left_in_place.len()));}
                 let bytes:u64=plan.groups.iter().map(|g|plan.files[g.keeper].bytes).sum();
                 ui.strong(format!("Move preview: {} unique songs · {:.2} GiB",plan.groups.len(),bytes as f64/1073741824.));

@@ -1,6 +1,7 @@
 """HTTP/WS regression against the actual desktop process; generates its own silent music."""
 import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request, urllib.error, uuid, wave
 from pathlib import Path
+from smoke_profile import isolated_env, spawn, stop
 binary = str(Path(sys.argv[1]).resolve())
 def http(base, path, body=None, password="test-secret"):
     data = None if body is None else json.dumps(body).encode()
@@ -45,9 +46,10 @@ with tempfile.TemporaryDirectory() as folder:
         audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(8000);audio.writeframes(bytes(8000*2))
     port_socket=socket.socket();port_socket.bind(("127.0.0.1",0));port=port_socket.getsockname()[1];port_socket.close()
     base=f"http://127.0.0.1:{port}"
-    env=os.environ.copy();env.update(AMP_CONTROL_BIND=f"127.0.0.1:{port}",AMP_CONTROL_PASSWORD="test-secret",AMP_CONTROL_AUTOSTART="1",AMP_VERSE_CONFIG_DIR=str(root/"settings"))
+    # The music folder is the temp folder itself, so the profile lives in its own temp folder.
+    env=isolated_env(AMP_CONTROL_BIND=f"127.0.0.1:{port}",AMP_CONTROL_PASSWORD="test-secret",AMP_CONTROL_AUTOSTART="1")
     for name in ("AMP_CONTROL_DISABLE","AMP_SCREENSHOT","AMP_SCREENSHOT_VIEW","AMP_DOCK_SMOKE"):env.pop(name,None)
-    process=subprocess.Popen([binary,str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
+    process=spawn([binary,str(root)],env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         until=time.monotonic()+20
         while True:
@@ -102,6 +104,4 @@ with tempfile.TemporaryDirectory() as folder:
         assert state["amp"]["target_energy"]==3 and state["amp"]["connected"]
         print("PASS: native desktop HTTP, authenticated feedback, retries/conflicts, single playback owner, legacy command compatibility and passive WebSocket reconnect")
     finally:
-        process.terminate()
-        try:process.wait(timeout=5)
-        except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+        stop(process)

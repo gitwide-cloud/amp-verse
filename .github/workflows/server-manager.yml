@@ -15,8 +15,8 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project apps/amp-server-manager/Tests -c Release
@@ -32,7 +32,7 @@ jobs:
         run: |
           $files = @(Get-ChildItem manager-candidate -File -Recurse | ForEach-Object { @{ path=[IO.Path]::GetRelativePath((Resolve-Path manager-candidate), $_.FullName); sha256=(Get-FileHash $_.FullName).Hash.ToLowerInvariant(); size=$_.Length } })
           @{source_commit='${{ github.sha }}'; installed=$false; files=$files} | ConvertTo-Json -Depth 5 | Set-Content manager-candidate/build.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: runner.os == 'Windows'
         with:
           name: amp-server-manager-Windows-${{ github.sha }}

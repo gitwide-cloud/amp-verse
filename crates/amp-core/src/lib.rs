@@ -1,4 +1,5 @@
 //! Offline-first library, preparation data and process audio adapter. No GUI or network dependency.
+pub mod device_auth;
 pub mod dj_engine;
 pub mod dj_logic;
 pub mod library_engine;
@@ -17,6 +18,7 @@ pub mod lab_processing;
 pub(crate) use library_engine::catalog_shards;
 pub mod content_advisory;
 pub mod coordination;
+pub mod credential;
 pub mod cue_policy;
 pub mod discovery;
 pub mod energy_profile;
@@ -25,8 +27,17 @@ pub mod genius;
 pub mod grid_review;
 pub mod knowledge;
 pub mod library_commits;
+pub mod local_host;
+pub mod test_profile;
+#[cfg(test)]
+#[ctor::ctor]
+fn isolate_test_profile() {
+    test_profile::isolate();
+}
 pub mod music_annotations;
+pub mod music_location;
 pub mod network_events;
+pub mod playlist_learning;
 pub mod playlist_sync_contract;
 pub mod podcast_feed;
 pub mod server_registry;
@@ -421,6 +432,12 @@ impl Playlist {
         };
         let mut value: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        if playlist_sync_contract::is_deleted(&value) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "This playlist was deleted",
+            ));
+        }
         coordination::adopt_legacy(&mut value).map_err(io::Error::other)?;
         song_registry::resolve_playlist_document(root, &mut value).map_err(io::Error::other)?;
         let mut list: Self = serde_json::from_value(value).map_err(io::Error::other)?;
@@ -434,6 +451,38 @@ impl Playlist {
             resolve(root, p)?;
         }
         Ok(list)
+    }
+    /// Deletes a saved playlist. A small record stays behind so synced
+    /// devices learn of the delete and remove their copies; every reader
+    /// treats it as gone. Songs are never touched.
+    pub fn delete(path: &Path, root: &Path) -> io::Result<()> {
+        let bytes = match catalog_db::read(path).map_err(io::Error::other)? {
+            Some(bytes) => bytes,
+            None => match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            },
+        };
+        let mut current: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        if playlist_sync_contract::is_deleted(&current) {
+            return Ok(());
+        }
+        coordination::adopt_legacy(&mut current).map_err(io::Error::other)?;
+        let library = coordination::library_id(root).map_err(io::Error::other)?;
+        let mut tombstone = serde_json::json!({
+            "version": 1,
+            "name": current["name"],
+            "tracks": [],
+            playlist_sync_contract::DELETED: {"at": coordination::now().unwrap_or(0)},
+        });
+        for key in [playlist_sync_contract::OWNER, "_amp_sync"] {
+            if let Some(value) = current.get(key) {
+                tombstone[key] = value.clone();
+            }
+        }
+        coordination::save_document(path, &tombstone, &library).map_err(io::Error::other)
     }
     pub fn save(&self, path: &Path) -> io::Result<()> {
         self.save_in_library(
@@ -674,6 +723,14 @@ mod tests {
         );
         assert!(resolve(root, Path::new("../outside.mp3")).is_err());
         assert!(resolve(root, &root.join("Albums/a.MP3")).is_err());
+        // Deleting leaves a record every reader treats as gone; songs stay.
+        let saved = root.join("ampdj/playlists/evening.json");
+        list.save_in_library(&saved, root).unwrap();
+        Playlist::delete(&saved, root).unwrap();
+        let gone = Playlist::load(&saved, root).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+        Playlist::delete(&saved, root).unwrap();
+        assert!(root.join("Albums/a.MP3").exists());
     }
     #[test]
     fn windows_playlist_paths_enroll_as_portable_paths() {

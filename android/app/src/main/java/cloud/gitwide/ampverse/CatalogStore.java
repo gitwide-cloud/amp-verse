@@ -8,7 +8,7 @@ import java.io.*;
 final class CatalogStore {
     static void migrate(Context context){
         migrateFolder(context.getFilesDir(),false);
-        File[] albums=new File(context.getFilesDir(),"radio-offline").listFiles();
+        File[] albums=OfflineStorage.root(context).listFiles();
         if(albums!=null)for(File album:albums)if(album.isDirectory()&&!album.getName().startsWith("."))migrateFolder(album,true);
     }
     static void migrateFolder(File folder,boolean offline){

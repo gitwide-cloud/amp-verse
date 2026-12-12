@@ -36,10 +36,13 @@ fn normalized(value: &str) -> String {
         .join(" ")
 }
 fn tag<'a>(p: &'a Preparation, manual: &str, embedded: &str) -> Option<&'a str> {
-    p.extensions
+    let value = p
+        .extensions
         .get(manual)
-        .or_else(|| p.extensions.get("embedded_tags")?.get(embedded))?
+        .or_else(|| p.extensions.get("embedded_tags")?.get(embedded))?;
+    value
         .as_str()
+        .or_else(|| value.as_array()?.first()?.as_str())
 }
 fn hash<'a>(p: &'a Preparation, key: &str) -> Option<&'a str> {
     p.extensions
@@ -119,5 +122,68 @@ mod tests {
             &Preparation::default(),
             &Preparation::default()
         ));
+    }
+}
+
+#[cfg(test)]
+mod embedded_identity_tests {
+    use super::*;
+
+    fn embedded(title: &str) -> Preparation {
+        let mut p = Preparation::default();
+        p.extensions.insert(
+            "embedded_tags".into(),
+            serde_json::json!({
+                "TrackArtist":["Example Artist"], "TrackTitle":[title]
+            }),
+        );
+        p
+    }
+
+    #[test]
+    fn normal_embedded_arrays_identify_alternate_edits_without_hashes() {
+        let a = Track {
+            path: "one.mp3".into(),
+            title: "unhelpful filename one".into(),
+            preparation: embedded("Example Song (Radio Edit)"),
+        };
+        let b = Track {
+            path: "two.mp3".into(),
+            title: "unhelpful filename two".into(),
+            preparation: embedded("Example Song (Extended Mix)"),
+        };
+        assert!(same_song(&a, &b));
+        assert!(matches_preparation(&a, &b.preparation));
+        assert!(same_preparation(&a.preparation, &b.preparation));
+        assert!(!same_preparation(
+            &a.preparation,
+            &embedded("Different Song")
+        ));
+    }
+
+    #[test]
+    fn older_embedded_string_tags_match_current_array_tags() {
+        let current = embedded("Example Song");
+        let mut older = Preparation::default();
+        older.extensions.insert(
+            "embedded_tags".into(),
+            serde_json::json!({
+                "TrackArtist":"Example Artist", "TrackTitle":"Example Song"
+            }),
+        );
+        assert!(same_preparation(&current, &older));
+    }
+
+    #[test]
+    fn manual_metadata_keeps_priority_over_embedded_arrays() {
+        let a = embedded("Example Song");
+        let mut b = a.clone();
+        b.extensions.insert("artist".into(), "Other Artist".into());
+        assert!(!same_preparation(&a, &b));
+        b.extensions
+            .insert("artist".into(), "Example Artist".into());
+        assert!(same_preparation(&a, &b));
+        b.extensions.insert("title".into(), "Different Song".into());
+        assert!(!same_preparation(&a, &b));
     }
 }

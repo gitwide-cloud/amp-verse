@@ -28,6 +28,11 @@ public final class SettingsActivity extends Activity {
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(18),dp(8),dp(18),dp(24));scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});setContentView(scroll);
         button("‹ AMP VERSE",this::finish);label("Settings",28,colors.accent);
+        label("This phone",20,colors.text);
+        EditText deviceName=new EditText(this);deviceName.setSingleLine(true);deviceName.setText(DeviceKey.name(this));deviceName.setTextColor(colors.text);deviceName.setTag("device-name");deviceName.setContentDescription("This phone's name");
+        deviceName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(DeviceSigning.MAX_NAME)});page.addView(deviceName);
+        button("Save name",()->{try{deviceName.setText(DeviceKey.rename(this,deviceName.getText().toString()));Toast.makeText(this,"Saved. Servers see the new name next time this phone connects.",Toast.LENGTH_LONG).show();}catch(java.io.IOException error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}});
+        TextView nameHint=new TextView(this);nameHint.setText("Other devices and the server see your playlists under this name.");nameHint.setTextSize(14);nameHint.setTextColor(colors.muted);page.addView(nameHint);
         label("Appearance",20,colors.text);
         RadioGroup themes=new RadioGroup(this);String[] names={"Classic","Modern Light","Modern Dark"},ids={"classic","modern-light","modern-dark"};
         for(int i=0;i<names.length;i++){final String id=ids[i];RadioButton radio=new RadioButton(this);radio.setId(android.view.View.generateViewId());radio.setText(names[i]);radio.setTag(id);radio.setTextColor(colors.text);radio.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));themes.addView(radio);radio.setChecked(prefs.getString("theme","classic").equals(id));radio.setOnClickListener(v->{prefs.edit().putString("theme",id).apply();draw();});}page.addView(themes);
@@ -61,6 +66,11 @@ public final class SettingsActivity extends Activity {
         CheckBox repeat=new CheckBox(this);repeat.setText("Repeat queue");repeat.setTag("repeat");repeat.setTextColor(colors.text);repeat.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{colors.accent,colors.muted}));repeat.setChecked(prefs.getBoolean("repeat",false));repeat.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("repeat",checked).apply());page.addView(repeat);
         label("Sequential playback uses locally saved songs. Changes apply when you return to the player.",14,colors.muted);
         button("Android notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        label("Music and downloads",20,colors.text);
+        OfflineStorage.Volume storage=OfflineStorage.selected(this);long limit=OfflineStorage.limit(this),used=OfflineStorage.used(this);
+        label("Offline downloads: "+storage.label+" · "+OfflineStorage.size(used)+" used"+(limit>0?" of "+OfflineStorage.size(limit):"")+" · "+OfflineStorage.size(storage.free())+" free",14,OfflineStorage.nearlyFull(this)?colors.accent:colors.muted);
+        if(OfflineStorage.nearlyFull(this))label("Downloads are close to your space limit. Raise the limit or remove an offline playlist.",14,colors.accent);
+        button("Change where music comes from and where downloads go",()->startActivity(new Intent(this,MainActivity.class).putExtra("music-setup",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         label("Local storage",20,colors.text);label("Phone-folder music stays separate from station downloads. In AMP Cast, connect to a Smart Station and save its playlists with cues for offline listening. Offline cue changes stay local.",14,colors.muted);
         label("About",20,colors.text);button("GitHub",()->open(AppUpdate.GITHUB));label("AMP Verse "+BuildConfig.VERSION_NAME+" · Integrated Android app · No plugin loader",14,colors.muted);
     }

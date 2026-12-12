@@ -60,7 +60,7 @@ Use existing library subscriptions for later changes; do not add polling.
 The temporary-library route test covers authentication, library/path/body
 bounds, stale marking, changed audio, unanalysed refusal, concurrent cue
 preservation, and absent-vs-null marking. It checks that station generation
-and selection stay unchanged. Exact receipts are in `CLAUDE_HANDOFF.md`.
+and selection stay unchanged.
 
 The Android client validates the selected host capability and issues one
 authenticated field-only POST, then validates receipt identity and revision.

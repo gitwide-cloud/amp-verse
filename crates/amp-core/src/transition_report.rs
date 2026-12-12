@@ -238,7 +238,7 @@ impl Journal {
             let flag = record.flag.as_ref().ok_or("Missing transition flag")?;
             let number = |value: Option<f64>| value.map(|v| v.to_string()).unwrap_or_default();
             let fields = vec![
-                record.id.clone(),
+                csv_text(record.id.clone()),
                 record.timestamp_ms.to_string(),
                 match record.phase {
                     Phase::Active => "active",
@@ -246,17 +246,17 @@ impl Journal {
                     Phase::Cancelled => "cancelled",
                 }
                 .into(),
-                record.outgoing.id.clone(),
-                record.outgoing.title.clone(),
-                record.outgoing.artist.clone().unwrap_or_default(),
-                record.outgoing.path.clone(),
-                record.incoming.id.clone(),
-                record.incoming.title.clone(),
-                record.incoming.artist.clone().unwrap_or_default(),
-                record.incoming.path.clone(),
-                record.style.clone(),
-                record.technique.clone().unwrap_or_default(),
-                record.technique_reason.clone(),
+                csv_text(record.outgoing.id.clone()),
+                csv_text(record.outgoing.title.clone()),
+                csv_text(record.outgoing.artist.clone().unwrap_or_default()),
+                csv_text(record.outgoing.path.clone()),
+                csv_text(record.incoming.id.clone()),
+                csv_text(record.incoming.title.clone()),
+                csv_text(record.incoming.artist.clone().unwrap_or_default()),
+                csv_text(record.incoming.path.clone()),
+                csv_text(record.style.clone()),
+                csv_text(record.technique.clone().unwrap_or_default()),
+                csv_text(record.technique_reason.clone()),
                 serde_json::to_string(&record.skipped_techniques).map_err(|e| e.to_string())?,
                 number(record.target_energy),
                 number(record.outgoing_energy),
@@ -266,7 +266,7 @@ impl Journal {
                 number(record.outgoing_gain_db),
                 number(record.incoming_gain_db),
                 serde_json::to_string(&record.candidates).map_err(|e| e.to_string())?,
-                record.selection_reason.clone(),
+                csv_text(record.selection_reason.clone()),
                 flag.reason.map(|r| r.id().to_owned()).unwrap_or_default(),
                 flag.timestamp_ms.to_string(),
             ];
@@ -280,6 +280,16 @@ impl Journal {
             csv.push_str("\r\n");
         }
         Ok(csv)
+    }
+}
+
+// Only text fields use this guard: negative numeric gain must remain numeric.
+fn csv_text(value: String) -> String {
+    if value.starts_with(['\t', '\r', '\n']) || value.trim_start().starts_with(['=', '+', '-', '@'])
+    {
+        format!("'{value}")
+    } else {
+        value
     }
 }
 
@@ -317,6 +327,50 @@ mod tests {
             selection_reason: "Closest prepared entry energy".into(),
             flag: None,
         }
+    }
+    #[test]
+    fn csv_keeps_text_literal_without_changing_history_or_numeric_gain() {
+        for title in [
+            "=1+1",
+            "+title",
+            "-12",
+            "@title",
+            "  =1+1",
+            "\u{a0}=1+1",
+            "\tTitle",
+            "\rTitle",
+            "\nTitle",
+        ] {
+            let mut record = transition(0);
+            record.outgoing.title = title.into();
+            record.incoming.artist = Some(title.into());
+            record.selection_reason = title.into();
+            let mut journal = Journal::default();
+            journal.record(record).unwrap();
+            journal.flag("mix-0", None, 1).unwrap();
+            let before = journal.flagged_json().unwrap();
+            let csv = journal.flagged_csv().unwrap();
+            let literal = format!("\"'{}\"", title.replace('"', "\"\""));
+            assert!(csv.matches(&literal).count() >= 3, "{title:?}");
+            assert!(csv.contains("\"-2\""));
+            assert!(!csv.contains("\"'-2\""));
+            assert_eq!(journal.flagged_json().unwrap(), before);
+            assert_eq!(journal.records[0].outgoing.title, title);
+        }
+    }
+    #[test]
+    fn csv_preserves_ordinary_text_and_escapes_quotes_and_commas() {
+        let mut record = transition(0);
+        record.outgoing.title = "Song, \"quoted\"\nnext line".into();
+        let mut journal = Journal::default();
+        journal.record(record).unwrap();
+        journal.flag("mix-0", None, 1).unwrap();
+        assert!(
+            journal
+                .flagged_csv()
+                .unwrap()
+                .contains("\"Song, \"\"quoted\"\"\nnext line\"")
+        );
     }
     #[test]
     fn explicit_download_reads_flags_in_event_order_without_an_export_file() {

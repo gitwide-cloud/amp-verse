@@ -8,22 +8,25 @@ import org.json.*;
 /** Direct selected authority only. Credentials never enter URLs, redirects, or playback items. */
 final class PlaylistSyncHttp {
     final String base,password,server,library;
+    private final LibraryDiscovery.Probe probe;
     static final class Reply {final int code;final JSONObject body;Reply(int c,JSONObject b){code=c;body=b;}}
-    PlaylistSyncHttp(String base,String password,String server,String library){this.base=base;this.password=password;this.server=server;this.library=library;}
+    PlaylistSyncHttp(String base,String password,String server,String library){this(base,password,server,library,LibraryDiscovery::probe);}
+    PlaylistSyncHttp(String base,String password,String server,String library,LibraryDiscovery.Probe probe){this.base=base;this.password=password;this.server=server;this.library=library;this.probe=probe;}
     Reply request(String path,JSONObject body)throws Exception {return request(path,body,null);}
     Reply request(String path,JSONObject body,PlaylistSyncSearch.Cancel cancel)throws Exception {
         if(!password.isEmpty()){
-            LibraryDiscovery.Host verified=LibraryDiscovery.probe(base);
+            LibraryDiscovery.Host verified=probe.read(base);
             if(!verified.matches(server,library))throw new IOException("Selected library identity changed; saved password was not sent");
         }
         HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(4000);c.setReadTimeout(8000);if(!password.isEmpty())c.setRequestProperty("x-amp-password",password);
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(4000);c.setReadTimeout(8000);if(!password.isEmpty()&&!LibraryReadPolicy.anonymous(body==null?"GET":"POST",path))c.setRequestProperty("x-amp-password",password);
         if(!server.isEmpty())c.setRequestProperty("x-amp-server",server);if(!library.isEmpty())c.setRequestProperty("x-amp-library",library);
+        DeviceKey.sign(c,body==null?"GET":"POST",path);
         try{if(cancel!=null)cancel.attach(c);if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>1024*1024)throw new IOException("Playlist edit exceeds server limit");try(OutputStream o=c.getOutputStream()){o.write(bytes);}}
             int code=c.getResponseCode();if(code>=300&&code<400)throw new IOException("Redirect refused; saved server binding was retained");
             InputStream stream=code<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();
             if(stream!=null)try(InputStream in=stream){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>(path.startsWith("/api/player/playlist?")?16:4)*1024*1024)throw new IOException("Server response exceeds sync limit");out.write(b,0,n);}}
-            return new Reply(code,out.size()==0?new JSONObject():new JSONObject(out.toString(StandardCharsets.UTF_8.name())));
+            return new Reply(code,out.size()==0?new JSONObject():PreparationJsonBounds.object(out.toString(StandardCharsets.UTF_8.name())));
         }finally{if(cancel!=null)cancel.detach(c);c.disconnect();}
     }
     static String snapshotFailure(int code,JSONObject body) {

@@ -48,12 +48,18 @@ public class LibrarySyncCardsDeviceTest {
         JSONArray documents()throws Exception{JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));for(JSONObject entry:published.values())docs.put(entry);return docs;}
         void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
             if(path.equals("/api/library/events")){
-                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
+                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",1).put("changes",new JSONObject().put("playlists",0).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));
                 OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>();subscribers.add(queue);try{while(true){JSONObject update=queue.take();if(!update.has("version"))break;out.write(("event: changed\ndata: "+update+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();}}finally{subscribers.remove(queue);}return;
             }
             else if(path.equals("/api/status"))body=status();
             else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",5).put("smart_revision","smart-r1").put("documents",documents());
+            else if(path.equals("/api/devices/pair")){
+                // The phone pairs itself with a signed request; the fixture accepts it.
+                assertTrue(first.startsWith("POST "));assertNotNull("Pairing is signed",headers.get("x-amp-device-signature"));
+                int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture pairing size");for(int n=0;n<length;n++)input.read();
+                body=new JSONObject().put("status","paired").put("devices",new JSONArray());
+            }
             else if(path.equals("/api/sync/v1/playlist-operations")){
                 assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
                 int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture operation size");StringBuilder encoded=new StringBuilder();for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}
@@ -63,7 +69,7 @@ public class LibrarySyncCardsDeviceTest {
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
             else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
-                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
+                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
                 body=new JSONObject().put("server_id",identity).put("library_id",library).put("path",song).put("track_key",PlaylistSyncModel.trackKey(song))
                     .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(audio(song))))
@@ -72,7 +78,7 @@ public class LibrarySyncCardsDeviceTest {
             }
             else if(path.startsWith("/api/player/audio?")){
                 if(first.startsWith("GET ")&&failAfter>=0&&audioReads.getAndIncrement()>=failAfter)return;
-                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertEquals("fixture-secret",headers.get("x-amp-password"));
+                assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");boolean second="b.wav".equals(song);if(second&&failSecond){code=503;body=new JSONObject().put("error","Fixture song unavailable");}else{audio=audio(song);if(second&&slowSecond){OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: "+audio.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();blocked.countDown();release.await(12,TimeUnit.SECONDS);try{out.write(audio);out.flush();}catch(IOException cancelled){}return;}}
             }else{failure.compareAndSet(null,new AssertionError("Unexpected request "+first));code=404;body=new JSONObject();}
             byte[] payload=audio!=null?audio:body.toString().getBytes(StandardCharsets.UTF_8);OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 "+code+" OK\r\nContent-Type: "+(audio==null?"application/json":"audio/wav")+"\r\nContent-Length: "+payload.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));if(!first.startsWith("HEAD "))out.write(payload);out.flush();
@@ -233,8 +239,39 @@ public class LibrarySyncCardsDeviceTest {
                 await(()->{AtomicBoolean shown=new AtomicBoolean();screen.onActivity(a->{View card=a.getWindow().getDecorView().findViewWithTag("library-playlist-"+edm.optString("id"));if(card!=null&&card.isLaidOut()){card.requestRectangleOnScreen(new android.graphics.Rect(0,0,card.getWidth(),card.getHeight()),true);android.graphics.Rect bounds=new android.graphics.Rect();shown.set(described(a.getWindow().getDecorView(),"Manage offline edm").getGlobalVisibleRect(bounds));}});return shown.get();});Thread.sleep(2200); // Let the short preparation toast finish before visual evidence.
                 CardScreenshots.capture("library-playlist-offline-ready.png");
                 screen.onActivity(a->{try{LibraryOffline.remove(a,edm);LibraryOffline.remove(a,office);}catch(Exception e){throw new AssertionError(e);}});assertNull(LibraryOffline.saved(c,edm));
-                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations "))));
+                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations ")&&!x.startsWith("POST /api/devices/pair "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
+        }
+    }
+    /** Away from home: a downloaded playlist still goes to the DJ or the Player when the server can't be reached. */
+    @Test public void downloadedPlaylistReachesDjAndPlayerWhenServerIsUnreachable()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0),locals=c.getSharedPreferences("phone-playlists",0);String previous=selection.getString("active",""),previousLocal=locals.getString("lists",null);
+        locals.edit().putString("lists","[]").commit();JSONObject edm=null;
+        try{
+            Fixture fixture=new Fixture();
+            try{
+                PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);edm=list(c,"edm");final JSONObject target=edm;
+                LibraryOffline.start(c,target);finish(c,target);assertTrue(LibraryOffline.job(target).error,LibraryOffline.job(target).error.isEmpty());assertEquals(2,LibraryOffline.saved(c,target).getInt("count"));
+                assertEquals("A fresh download is up to date",0,LibraryOffline.newOnServer(target,LibraryOffline.saved(c,target)));
+            }finally{fixture.close();}
+            final JSONObject target=edm;List<MediaItem> toDj=new CopyOnWriteArrayList<>(),toPlayer=new CopyOnWriteArrayList<>();AtomicReference<PhoneLibraryPanel> panel=new AtomicReference<>();
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->{panel.set(new PhoneLibraryPanel(a,new Appearance(a),new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){toPlayer.addAll(items);}public void dj(List<MediaItem> items,JSONObject rules){toDj.addAll(items);}}));a.setContentView(panel.get());});
+                await(()->{AtomicBoolean attached=new AtomicBoolean();screen.onActivity(a->attached.set(panel.get().isAttachedToWindow()));return attached.get();});
+                java.lang.reflect.Method play=PhoneLibraryPanel.class.getDeclaredMethod("play",JSONObject.class,int.class,boolean.class,boolean.class);play.setAccessible(true);
+                // "Stream to DJ" asks for the server first; with the server gone it must use the download.
+                screen.onActivity(a->{try{play.invoke(panel.get(),target,1,false,true);}catch(Exception e){throw new AssertionError(e);}});
+                await(()->toDj.size()==2);
+                for(MediaItem song:toDj)assertEquals("Only downloaded audio goes to DJ","file",song.localConfiguration.uri.getScheme());
+                assertTrue("DJ request must not reach the Player",toPlayer.isEmpty());
+                screen.onActivity(a->{try{play.invoke(panel.get(),target,0,false,true);}catch(Exception e){throw new AssertionError(e);}});
+                await(()->toPlayer.size()==2);
+                for(MediaItem song:toPlayer)assertEquals("file",song.localConfiguration.uri.getScheme());
+                CardScreenshots.capture("library-offline-away-from-home.png");
+            }
+        }finally{
+            if(edm!=null)try{LibraryOffline.remove(c,edm);}catch(Exception ignored){}
+            selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();
         }
     }
     @Test public void idleLibraryDoesNotPollAndReceivesActualPlaylistPush()throws Exception{

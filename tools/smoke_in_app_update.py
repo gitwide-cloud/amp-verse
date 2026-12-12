@@ -1,5 +1,6 @@
 # Native transaction acceptance fixture. No user application/state is touched.
 import argparse, hashlib, json, os, pathlib, shutil, subprocess, tempfile, time
+from smoke_profile import isolated_env, spawn, stop
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def compile_fixture(root, label):
@@ -21,7 +22,7 @@ def exercise(helper,server):
             marker=case/'restart.txt';music='Existing music folder with spaces';files=[executable]+(['missing-file'] if broken else [])
             plan={'parent':0,'destination':str(app),'stage':str(stage),'files':files,'result':str(updates/'last-result.txt'),'server':server,'arguments':[str(marker),music]}
             job=jobroot/'job.json';job.write_text(json.dumps(plan));runner=jobroot/helper.name;shutil.copy2(helper,runner)
-            env=os.environ.copy();env['AMP_UPDATE_FIXTURE_IDENTITY']='existing-identity-fixture';env['TEMP']=str(case);env['TMPDIR']=str(case)
+            env=isolated_env(case);env['AMP_UPDATE_FIXTURE_IDENTITY']='existing-identity-fixture';env['TEMP']=str(case);env['TMPDIR']=str(case)
             run=subprocess.run([str(runner),str(job)],env=env,timeout=30,capture_output=True)
             assert run.returncode==(1 if broken else 0),(run.returncode,run.stdout,run.stderr)
             end=time.monotonic()+10
@@ -58,9 +59,9 @@ def headless_server(server):
         root=pathlib.Path(name);music=root/'music';music.mkdir()
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
-        env=os.environ.copy();env.update(AMP_CAST_BIND=f'127.0.0.1:{port}',AMP_CAST_CONFIG_DIR=str(root/'config'),AMP_DEVICE_CONFIG_DIR=str(root/'device'),AMP_ANALYSIS_ENABLED='0',AMP_CAST_DISCOVERY_PORT='0',AMP_CAST_PASSWORD='fixture-control')
+        env=isolated_env(root,AMP_CAST_BIND=f'127.0.0.1:{port}',AMP_CAST_CONFIG_DIR=str(root/'config'),AMP_DEVICE_CONFIG_DIR=str(root/'device'),AMP_ANALYSIS_ENABLED='0',AMP_CAST_DISCOVERY_PORT='0',AMP_CAST_PASSWORD='fixture-control')
         with (root/'server.log').open('wb') as log:
-            process=subprocess.Popen([str(server.resolve()),str(music)],env=env,stdout=log,stderr=log,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+            process=spawn([str(server.resolve()),str(music)],env,stdout=log,stderr=log)
             try:
                 end=time.monotonic()+20;status=None
                 while time.monotonic()<end:
@@ -77,9 +78,7 @@ def headless_server(server):
                 except urllib.error.HTTPError as error:assert error.code==401
                 print('real headless server stays online and rejects cross-site update installation',flush=True)
             finally:
-                if process.poll() is None:process.terminate()
-                try:process.wait(timeout=10)
-                except subprocess.TimeoutExpired:process.kill();process.wait();raise
+                stop(process,timeout=10)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--helper',type=pathlib.Path);parser.add_argument('--server-helper',type=pathlib.Path);parser.add_argument('--server',type=pathlib.Path);args=parser.parse_args()

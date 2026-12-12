@@ -147,6 +147,8 @@ fn refine_boundary(
         let c = spectra.partition_point(|s| s.seconds < time + window);
         if a < b && b < c {
             let mut shape = 0.;
+            // The index addresses three rows of `spectral` at once.
+            #[allow(clippy::needless_range_loop)]
             for dimension in 0..16 {
                 let before = (spectral[b][dimension] - spectral[a][dimension]) / (b - a) as f64;
                 let after = (spectral[c][dimension] - spectral[b][dimension]) / (c - b) as f64;

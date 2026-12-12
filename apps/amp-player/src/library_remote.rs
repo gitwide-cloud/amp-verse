@@ -193,6 +193,7 @@ fn probe_record(base: &str) -> Result<(Host, amp_core::server_registry::Server),
     };
     let status = Http::default().json(&public, "/api/status", false)?;
     let found = host(base.clone(), status.clone())?;
+    crate::server_folder::learn(&found.authority.server, &found.authority.library, &status);
     Ok((found, crate::saved_servers::library(&base, &status)?))
 }
 fn probe(base: &str) -> Result<Host, String> {

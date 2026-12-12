@@ -70,6 +70,16 @@ pub struct Receiver {
     mailbox: Arc<Mailbox>,
 }
 impl Receiver {
+    /// Drain committed changes without blocking the UI or walking the filesystem.
+    pub fn try_recv(&self) -> Option<Commit> {
+        self.mailbox
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .pop_first()
+            .map(|(_, commit)| commit)
+    }
     pub fn recv(&self) -> Option<Commit> {
         let mut state = self.mailbox.state.lock().unwrap();
         loop {
@@ -123,7 +133,10 @@ pub fn kind(document: &Path) -> Option<(PathBuf, Kind)> {
         Kind::Preparation
     } else if text == "music-sources.json" || text == "song-registry.json" {
         Kind::Catalog
-    } else if text == "library.json" || text == "playback.json" {
+    } else if text == "library.json"
+        || text == "playback.json"
+        || (text.starts_with("playlist-learning/") && text.ends_with(".json"))
+    {
         Kind::Library
     } else {
         return None;
