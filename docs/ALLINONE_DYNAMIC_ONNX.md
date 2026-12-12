@@ -29,7 +29,9 @@ and cyclic exporter graph before runtime loading, and releases each completed
 case before allocating the next. The memory ceiling and numerical thresholds
 are unchanged; the initial failure receipt is retained.
 
-Acceptance is pending: all six eager/reference/runtime comparisons and resource
-gates pass. This does not qualify all eight exported folds, Rust runtime parity,
+Qualification passed at source548da95fded789bf907c6dce149cfa90143fa22d in
+run48994307078; all six eager/reference/runtime comparisons passed, maximum
+runtime difference7.62939453125e-6 and lifetime peak1520070656bytes. All required
+Windows/Linux/Android checks passed before PR176 merged. This does not qualify all eight exported folds, Rust runtime parity,
 model packaging, real stems or musical accuracy. Model approval stays disabled;
 RC47 remains unchanged.
