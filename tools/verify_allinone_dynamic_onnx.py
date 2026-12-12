@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from allinone_dynamic_export import create_model
+from allinone_onnx_cases import ENSEMBLE_LENGTHS, LENGTHS
 from inspect_allinone_checkpoints import BYTES, FOLDS, REVISION, archive_inventory, download, load_checked_weights
 from verify_allinone_attention_indices import SOURCES, fingerprint
 from verify_allinone_full_model import comparison_record, tensor_hash
@@ -16,6 +17,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--fold", type=int, choices=range(8), default=0)
+    parser.add_argument("--ensemble-evidence", action="store_true",
+                        help="Save bounded synthetic logits for independent eight-fold aggregation")
     args = parser.parse_args()
     if sys.platform != "linux" or not args.output.is_absolute():
         raise ValueError("Choose a fresh absolute Linux developer output")
@@ -65,7 +68,7 @@ def main():
             torch.onnx.export(candidate, (trace,), str(model_path), input_names=["spec"],
                               output_names=["logits"], dynamic_axes={"spec": {2: "frames"}, "logits": {1: "frames"}},
                               opset_version=17, dynamo=False)
-        # Release the tracing input and cyclic exporter graph before loading ORT.
+        # Release the tracing input and unreachable exporter objects before loading ORT.
         # Neither is needed for the independent runtime cases.
         del trace
         gc.collect()
@@ -83,7 +86,7 @@ def main():
         if session.get_providers() != ["CPUExecutionProvider"]:
             raise ValueError("Unexpected runtime provider")
         with torch.inference_mode():
-            for length in (1, 17, 65, 10240, 10241, 16387):
+            for length in LENGTHS:
                 sample = torch.rand((1, 4, length, 81), generator=generator) * 2
                 before = tensor_hash(sample)
                 expected = reference(sample)
@@ -91,7 +94,15 @@ def main():
                 eager_result = comparison_record(torch, expected, eager, before)
                 actual = torch.from_numpy(session.run(["logits"], {"spec": sample.numpy()})[0])
                 result = comparison_record(torch, expected, actual, before)
-                report["cases"].append(dict(frames=length, candidate_eager=eager_result, runtime=result))
+                record = dict(frames=length, candidate_eager=eager_result, runtime=result)
+                if args.ensemble_evidence and length in ENSEMBLE_LENGTHS:
+                    record["ensemble_arrays"] = {}
+                    for role, value in (("reference", expected), ("runtime", actual)):
+                        output = args.output / f"{role}-{length}.npy"
+                        np.save(output, value.numpy(), allow_pickle=False)
+                        record["ensemble_arrays"][role] = dict(file=output.name,
+                            sha256=fingerprint(output), bytes=output.stat().st_size)
+                report["cases"].append(record)
                 if tensor_hash(sample) != before:
                     raise ValueError("Export/runtime changed the synthetic input")
                 # Do not retain the previous case while allocating the next one.

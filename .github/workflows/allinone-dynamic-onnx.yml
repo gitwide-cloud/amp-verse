@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tools/allinone_dynamic_export.py'
+      - 'tools/allinone_onnx_cases.py'
       - 'tools/verify_allinone_dynamic_onnx.py'
       - 'tools/test_allinone_dynamic_export.py'
       - 'tools/verify_allinone_full_model.py'
