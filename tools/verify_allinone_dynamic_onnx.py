@@ -69,6 +69,7 @@ def main():
             raise ValueError("Pilot model unexpectedly uses external tensor files")
         onnx.checker.check_model(model)
         del model
+        model_digest = fingerprint(model_path)
         options = ort.SessionOptions()
         options.intra_op_num_threads, options.inter_op_num_threads = 2, 1
         options.enable_cpu_mem_arena = False
@@ -90,10 +91,12 @@ def main():
                     raise ValueError("Export/runtime changed the synthetic input")
         if fingerprint(checkpoint) != digest or fingerprint(candidate_file) != report["candidate_sha256"]:
             raise ValueError("Checkpoint/candidate changed")
+        if fingerprint(model_path) != model_digest:
+            raise ValueError("Exported model changed after runtime loading")
         for name, _, _, expected in sources:
             if fingerprint(args.output / name) != expected:
                 raise ValueError("Qualified gather source changed")
-        report.update(status="passed", model_sha256=fingerprint(model_path), model_bytes=model_path.stat().st_size,
+        report.update(status="passed", model_sha256=model_digest, model_bytes=model_path.stat().st_size,
                       references_unchanged=True, musical_accuracy_qualified=False, all_eight_folds_qualified=False)
     except Exception as error:
         report["status"], report["error"] = "failed", str(error)
