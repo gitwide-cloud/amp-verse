@@ -1,7 +1,6 @@
 use ort::{
-    execution_providers::CPUExecutionProvider,
-    session::Session,
-    value::{Tensor, TensorElementType},
+    execution_providers::CPUExecutionProvider, session::Session, tensor::TensorElementType,
+    value::Tensor,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
