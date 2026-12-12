@@ -19,11 +19,20 @@ the checkpoint's two12-wide heads, including dilation2048 and specialized/generi
 outputs must fail; original source/exporter/compiler/helper hashes must remain
 unchanged. Retain MIT notices with the archive; no package goes into the base app.
 
-The external supervisor enforces300s and owns the child process group. Original
-build has a240s limit, one compiler job and inherited8GiB virtual-address ceiling;
+The external supervisor's explicit native-build mode enforces900s and owns the
+child process group. Ordinary analysis proofs retain their300s default ceiling.
+Original build has an840s limit, one compiler job and inherited8GiB virtual-address ceiling;
 Python peak RSS must stay below2GiB, child peak is reported separately. Preserve
 compile logs and failure receipts, including API/build incompatibility. Abrupt
 runner loss can still prevent final receipts. No checkpoint or owner media.
+Interrupted-run child RSS accounts only for reaped descendants and can omit a live
+compiler; it is not proof of whole-group peak memory.
+
+Initial source2dedce4d/run48987961716 hit the former240s compiler deadline while
+the second of five unchanged -O3 compilation units was in progress. No numerical
+assertion ran. Artifact16622472468 and failed receipts/logs are preserved; this is
+not a parity pass. The explicit longer build budget addresses that measured
+compilation requirement without changing source, optimization or tolerances.
 
 Acceptance: unchanged original package builds/imports with its normal CPU flags,
 all six public-API comparisons pass and resource/hash gates pass. Qualification

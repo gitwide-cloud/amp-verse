@@ -11,6 +11,21 @@ from run_bounded_analysis import run
 
 @unittest.skipUnless(sys.platform == "linux", "Linux process-group proof")
 class BoundedAnalysisTests(unittest.TestCase):
+    def test_native_build_budget_is_explicit_and_still_bounded(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            command = [sys.executable, "-c", "pass"]
+            with self.assertRaises(ValueError):
+                run(root / "ordinary-too-long", command, 301)
+            with self.assertRaises(ValueError):
+                run(root / "build-too-long", command, 901, native_build=True)
+            self.assertFalse((root / "ordinary-too-long").exists())
+            self.assertFalse((root / "build-too-long").exists())
+            self.assertEqual(run(root / "build", command, 301, native_build=True), 0)
+            status = json.loads((root / "build/job-status.json").read_text())
+            self.assertEqual(status["deadline_scope"], "native-build")
+            self.assertEqual(status["deadline_seconds"], 301)
+
     def assert_stopped(self, pid):
         try:
             handle = os.pidfd_open(pid)

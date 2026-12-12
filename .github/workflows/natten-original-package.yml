@@ -18,7 +18,7 @@ concurrency:
 jobs:
   original-package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       CUDA_VISIBLE_DEVICES: ''
       OMP_NUM_THREADS: '2'
@@ -40,12 +40,13 @@ jobs:
         run: |
           python -B -m unittest discover -s tools -p test_verify_natten_original_package.py
           python -B -m unittest discover -s tools -p test_verify_allinone_native_activations.py
+          python -B -m unittest discover -s tools -p test_run_bounded_analysis.py
       - name: Build and import original package without reference patches
         run: |
           compiler=$(realpath "$(command -v g++)")
           compiler_sha=$(sha256sum "$compiler" | cut -d' ' -f1)
           ulimit -v 8388608
-          python -B tools/run_bounded_analysis.py --output "$GITHUB_WORKSPACE/test-output/original-package-job" --seconds 300 -- python -B tools/verify_natten_original_package.py --output "$GITHUB_WORKSPACE/test-output/original-package" --compiler "$compiler" --compiler-sha256 "$compiler_sha"
+          python -B tools/run_bounded_analysis.py --output "$GITHUB_WORKSPACE/test-output/original-package-job" --native-build --seconds 900 -- python -B tools/verify_natten_original_package.py --output "$GITHUB_WORKSPACE/test-output/original-package" --compiler "$compiler" --compiler-sha256 "$compiler_sha"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

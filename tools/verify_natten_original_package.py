@@ -105,7 +105,7 @@ def main():
         report["build_command"] = command
         with (args.output / "compile.log").open("x", encoding="utf-8") as log:
             subprocess.run(command, cwd=source, env=environment, stdout=log,
-                           stderr=subprocess.STDOUT, check=True, timeout=240)
+                           stderr=subprocess.STDOUT, check=True, timeout=840)
         build_log = (args.output / "compile.log").read_text(encoding="utf-8")
         for marker in (str(args.compiler), "-DAVX_INT=1", "-DTORCH_113=1", "-O3"):
             if marker not in build_log:
@@ -158,6 +158,7 @@ def main():
         import resource
         report["python_peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
         report["child_peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
+        report["child_peak_rss_scope"] = "Reaped descendant accounting; may omit a live compiler on interruption"
         exceeded = report["python_peak_rss_bytes"] > 2 * 1024 ** 3
         if exceeded:
             report["status"], report["error"] = "failed", "Python worker exceeded2GiB RSS budget"
