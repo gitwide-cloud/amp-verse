@@ -41,6 +41,15 @@ pub struct BeatInfo {
     pub phrase_beats: Option<u64>,
 }
 pub fn beat_info(p: &Preparation, position: f64) -> Option<BeatInfo> {
+    // An explicit event record is never permission to reconstruct a periodic grid.
+    if amp_core::beat_timeline::present(p)
+        || p.extensions
+            .get("sync_source_changed")
+            .and_then(|v| v.as_bool())
+            == Some(true)
+    {
+        return None;
+    }
     let bpm = p
         .bpm
         .filter(|v| v.is_finite() && (40. ..=300.).contains(v))?;
@@ -370,6 +379,71 @@ mod tests {
         assert_eq!(beat_info(&p, 2.).unwrap().phrase_beats, Some(3));
         assert_eq!(remaining(60., 60.1).as_deref(), Some("−0:00"));
         assert!(remaining(f64::NAN, 0.).is_none());
+    }
+    #[test]
+    fn periodic_readout_never_reinterprets_an_explicit_event_record() {
+        let source = "a".repeat(64);
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.25),
+            source_sha256: Some(source.clone()),
+            manual_override: true,
+            ..Default::default()
+        };
+        p.extensions
+            .insert("mix_bar_anchor".into(), serde_json::json!(1.25));
+        p.extensions
+            .insert("grid_reviewed".into(), serde_json::json!(true));
+        let valid = serde_json::json!({"version":1,"reviewed":true,"source_sha256":source,
+            "grid":{"duration":8.,"beats":[0.5,1.03,1.6,2.3,3.1,4.2],"downbeats":[0.5,3.1]}});
+        p.extensions
+            .insert(amp_core::beat_timeline::FIELD.into(), valid.clone());
+        assert!(
+            amp_core::beat_timeline::Timeline::read(&p)
+                .unwrap()
+                .is_some()
+        );
+        for record in [
+            valid,
+            serde_json::json!({"version":99,"reviewed":true}),
+            serde_json::json!({"version":1,"reviewed":false}),
+            serde_json::Value::Null,
+        ] {
+            p.extensions
+                .insert(amp_core::beat_timeline::FIELD.into(), record);
+            let saved = serde_json::to_value(&p).unwrap();
+            assert!(
+                beat_info(&p, 2.).is_none(),
+                "Never substitute median BPM for explicit events"
+            );
+            assert_eq!(serde_json::to_value(&p).unwrap(), saved);
+        }
+    }
+    #[test]
+    fn periodic_readout_refuses_changed_audio_without_editing_metadata() {
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.25),
+            ..Default::default()
+        };
+        p.extensions
+            .insert("sync_source_changed".into(), serde_json::json!(true));
+        let saved = serde_json::to_value(&p).unwrap();
+        assert!(beat_info(&p, 2.).is_none());
+        assert_eq!(serde_json::to_value(&p).unwrap(), saved);
+    }
+    #[test]
+    fn bar_count_starts_at_supplied_bar_one_not_the_first_beat() {
+        let mut p = Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.25),
+            ..Default::default()
+        };
+        p.extensions
+            .insert("mix_bar_anchor".into(), serde_json::json!(1.25));
+        assert_eq!(beat_info(&p, 0.8).unwrap().beat_in_bar, None);
+        assert_eq!(beat_info(&p, 1.6).unwrap().beat_in_bar, Some(1));
+        assert_eq!(beat_info(&p, 2.1).unwrap().beat_in_bar, Some(2));
     }
     #[test]
     fn current_section_energy_is_distinct_from_whole_track_and_legacy_unknown() {
