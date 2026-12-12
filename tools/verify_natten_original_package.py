@@ -19,13 +19,16 @@ ARCHIVE_SHA256 = "04f37b8a0f6fc9e330bc47f9d3608c807dfa95a8052058211e45dafe59ad28
 SETUP_SHA256 = "02c27a8a6954636a0e23746dcb114951de3f52ea8f439de928d80c563c1f48eb"
 
 
-def validate_members(members):
+def validate_members(members, *, expected_top=TOP):
+    if (not expected_top or expected_top in (".", "..") or ":" in expected_top
+            or "\\" in expected_top or PurePosixPath(expected_top).parts != (expected_top,)):
+        raise ValueError("Choose one explicit source archive root name")
     if not 1 <= len(members) <= 512 or sum(m.size for m in members) > 16 * 1024 ** 2:
         raise ValueError("Original source archive exceeds inventory bounds")
     names = set()
     for member in members:
         path = PurePosixPath(member.name)
-        if (path.is_absolute() or not path.parts or path.parts[0] != TOP
+        if (path.is_absolute() or not path.parts or path.parts[0] != expected_top
                 or ".." in path.parts or ":" in member.name or "\\" in member.name
                 or path.as_posix() != member.name.rstrip("/")
                 or (len(path.parts) == 1 and not member.isdir())
@@ -35,12 +38,12 @@ def validate_members(members):
         names.add(path.as_posix())
 
 
-def extract(archive, destination):
+def extract(archive, destination, *, expected_top=TOP):
     destination.mkdir()
     hashes = {}
     with tarfile.open(archive) as source:
         members = source.getmembers()
-        validate_members(members)
+        validate_members(members, expected_top=expected_top)
         for member in members:
             target = destination.joinpath(*PurePosixPath(member.name).parts)
             if member.isdir():
@@ -50,7 +53,7 @@ def extract(archive, destination):
                 with source.extractfile(member) as incoming, target.open("xb") as output:
                     output.write(incoming.read())
                 hashes[member.name] = fingerprint(target)
-    return destination / TOP, hashes
+    return destination / expected_top, hashes
 
 
 def cases():

@@ -93,7 +93,7 @@ def plain(value, depth=0, budget=None):
     raise ValueError("Checkpoint config is not a bounded plain mapping/list")
 
 
-def inspect_weights(path, torch):
+def load_checked_weights(path, torch):
     unsafe = torch.serialization.get_unsafe_globals_in_checkpoint(path)
     if unsafe:
         raise ValueError("Restricted loading requires unsupported globals: " + repr(unsafe))
@@ -118,10 +118,16 @@ def inspect_weights(path, torch):
         if value.is_floating_point() and not bool(torch.isfinite(value).all()):
             raise ValueError("Checkpoint has non-finite weights")
         tensors.append(dict(name=name, shape=list(value.shape), dtype=str(value.dtype)))
-    return dict(config_keys=sorted(config), config_sha256=hashlib.sha256(encoded).hexdigest(),
+    metadata = dict(config_keys=sorted(config), config_sha256=hashlib.sha256(encoded).hexdigest(),
                 model_config={k: config[k] for k in MODEL_CONFIG if k in config},
                 tensors=sorted(tensors, key=lambda t: t["name"]), tensor_bytes=total,
                 unsafe_globals=unsafe, weights_only=True, inference_executed=False)
+    return dict(config=config, state_dict=state), metadata
+
+
+def inspect_weights(path, torch):
+    _, metadata = load_checked_weights(path, torch)
+    return metadata
 
 
 def main():
