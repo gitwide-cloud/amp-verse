@@ -151,3 +151,9 @@ unchanged four CPU QK/AV kernels from that same MIT NATTEN revision and compares
 their outputs with that same unchanged MIT ClubCraft exporter. The source and
 notices are downloaded at pinned hashes into experiment output. No kernels,
 model or compiled extension are shipped in the base application.
+
+The developer-only original-package gate additionally builds and imports the
+complete, unchanged MIT NATTEN0.14.6 source archive at that same revision, using
+its own CPU setup.py. The pinned archive retains upstream source and notices in
+developer output. Neither this dependency nor its compiled package is shipped
+in AMP's base application.
