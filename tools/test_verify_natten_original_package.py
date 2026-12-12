@@ -54,6 +54,16 @@ class OriginalPackageTests(unittest.TestCase):
         self.assertIn(("1d", (1, 2, 10241, 12), 2048), cases)
         self.assertIn(("2d", (1, 2, 10, 11, 12), 2), cases)
 
+    def test_another_explicit_archive_root_does_not_weaken_path_validation(self):
+        entries = [member("all-in-one-reference", tarfile.DIRTYPE),
+                   member("all-in-one-reference/setup.py", size=5)]
+        with self.assertRaises(ValueError):
+            subject.validate_members(entries)
+        subject.validate_members(entries, expected_top="all-in-one-reference")
+        for root in ("", "..", "../escape", "C:drive", "a\\b"):
+            with self.subTest(root=root), self.assertRaises(ValueError):
+                subject.validate_members(entries, expected_top=root)
+
 
 if __name__ == "__main__":
     unittest.main()
