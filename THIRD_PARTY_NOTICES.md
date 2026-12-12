@@ -157,3 +157,11 @@ complete, unchanged MIT NATTEN0.14.6 source archive at that same revision, using
 its own CPU setup.py. The pinned archive retains upstream source and notices in
 developer output. Neither this dependency nor its compiled package is shipped
 in AMP's base application.
+
+The developer-only dynamic-padding export candidate adapts the pinned ClubCraft
+MIT model classes (copyright2026 The ClubCraft contributors), derived from the
+MIT All-In-One architecture (copyright2023 Taejun Kim). Full ClubCraft notice is
+in tools/allinone_frontend_check/LICENSE-CLUBCRAFT-MIT. Both complete MIT notices
+are hash-pinned and retained beside developer model artifacts. Original reference
+modules remain unchanged; no exported model is automatically installed or added
+to AMP's base player.
