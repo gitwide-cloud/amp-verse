@@ -81,6 +81,12 @@ def tensor_hash(value):
     return hashlib.sha256(value.detach().contiguous().numpy().tobytes()).hexdigest()
 
 
+def comparison_record(torch, reference, actual, input_sha256, *, probability=False):
+    return dict(**compare(torch, reference, actual, probability=probability),
+                input_sha256=input_sha256, output_shape=list(actual.shape),
+                original_output_sha256=tensor_hash(reference), gather_output_sha256=tensor_hash(actual))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -151,20 +157,19 @@ def main():
         with torch.inference_mode():
             for reference, candidate, record in zip(models, gathered, report["folds"], strict=True):
                 expected, actual = logits(torch, reference(sample)), candidate(sample)
-                record["comparison"] = compare(torch, expected, actual)
-                record["output_shape"] = list(actual.shape)
-                record["original_logits_sha256"] = tensor_hash(expected)
-                record["gather_logits_sha256"] = tensor_hash(actual)
-            report["ensemble"] = compare(torch, probabilities(torch, logits(torch, Ensemble(models).eval()(sample))),
-                                          gather.Ensemble(gathered).eval()(sample), probability=True)
+                record["comparison"] = comparison_record(torch, expected, actual, before)
+            expected = probabilities(torch, logits(torch, Ensemble(models).eval()(sample)))
+            actual = gather.Ensemble(gathered).eval()(sample)
+            report["ensemble"] = comparison_record(torch, expected, actual, before, probability=True)
             if tensor_hash(sample) != before:
                 raise ValueError("Model changed the synthetic input")
             report["synthetic_input_sha256"] = before
             for length in (17, 10241):
                 sample = torch.rand((1, 4, length, 81), generator=generator) * 2
                 before = tensor_hash(sample)
+                expected, actual = logits(torch, models[0](sample)), gathered[0](sample)
                 report["extra_lengths"].append(dict(fold=0, frames=length,
-                    **compare(torch, logits(torch, models[0](sample)), gathered[0](sample))))
+                    **comparison_record(torch, expected, actual, before)))
                 if tensor_hash(sample) != before:
                     raise ValueError("Model changed a short/full-window synthetic input")
         for name, digest in FOLDS:

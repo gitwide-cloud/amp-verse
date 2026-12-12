@@ -37,6 +37,11 @@ class FullModelTests(unittest.TestCase):
         self.assertEqual(tuple(values.shape), (1, 5, 13))
         self.assertEqual(values[0, 0].tolist(), [1., 2., 3.] + [4.] * 10)
         self.assertEqual(subject.compare(torch, values, values)["max_abs"], 0.)
+        record = subject.comparison_record(torch, values, values.clone(), subject.tensor_hash(values))
+        self.assertEqual(record["input_sha256"], subject.tensor_hash(values))
+        self.assertEqual(record["output_shape"], [1, 5, 13])
+        self.assertEqual(record["original_output_sha256"], subject.tensor_hash(values))
+        self.assertEqual(record["gather_output_sha256"], subject.tensor_hash(values))
         probabilities = subject.probabilities(torch, values)
         self.assertTrue(torch.allclose(probabilities[..., 3:].sum(-1), torch.ones(1, 5)))
         for changed in (values + 0.01, values[..., :12], torch.full_like(values, float("nan"))):
