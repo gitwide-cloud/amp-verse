@@ -41,6 +41,15 @@ pub struct BeatInfo {
     pub phrase_beats: Option<u64>,
 }
 pub fn beat_info(p: &Preparation, position: f64) -> Option<BeatInfo> {
+    // An explicit event record is never permission to reconstruct a periodic grid.
+    if amp_core::beat_timeline::present(p)
+        || p.extensions
+            .get("sync_source_changed")
+            .and_then(|v| v.as_bool())
+            == Some(true)
+    {
+        return None;
+    }
     let bpm = p
         .bpm
         .filter(|v| v.is_finite() && (40. ..=300.).contains(v))?;

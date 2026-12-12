@@ -265,14 +265,11 @@ impl Player {
                                     }
                                 }
                                 // Beat counter on the far side.
-                                let beat = bpm.map(|b| {
-                                    let offset = track
-                                        .as_ref()
-                                        .and_then(|t| t.preparation.beat_offset)
-                                        .unwrap_or(0.);
-                                    (((position - offset) * b / 60.).floor() as i64).rem_euclid(4)
-                                        as usize
-                                });
+                                let beat = track
+                                    .as_ref()
+                                    .and_then(|t| crate::manual_mix_info::beat_info(&t.preparation, position))
+                                    .and_then(|info| info.beat_in_bar)
+                                    .map(|beat| usize::from(beat - 1));
                                 let far = if mirror {
                                     egui::Layout::left_to_right(egui::Align::Center)
                                 } else {
@@ -287,10 +284,14 @@ impl Player {
                                     };
                                     for i in order {
                                         let on = beat == Some(i);
-                                        let (rect, _) = ui.allocate_exact_size(
+                                        let (rect, response) = ui.allocate_exact_size(
                                             egui::vec2(18., 18.),
                                             egui::Sense::hover(),
                                         );
+                                        response.on_hover_text(match beat {
+                                            Some(beat) => format!("Beat {}/4 from the saved bar-one marker", beat + 1),
+                                            None => "Beat count unavailable: a saved bar-one marker and a supported grid are required".into(),
+                                        });
                                         ui.painter().rect_filled(
                                             rect,
                                             3,
