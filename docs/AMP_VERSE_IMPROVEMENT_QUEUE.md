@@ -70,8 +70,9 @@ Publisher checkpoint: RC47 is live at the pinned cut above. Post-cut PR155
 native-attention proof) and PR172 (actual checkpoint head-shape coverage) are
 merged for the next update, not included in RC47. PR172 passed34numerical cases,
 including17with the actual two12-wide heads; older17case evidence covered broader
-three32-wide-head controls only. PR173's complete original-package numerical gate
-passed with its normal CPU build flags; remaining platform packaging is pending.
+three32-wide-head controls only. PR173 merged at9136e68e after its complete original-package numerical gate and
+Windows/Linux/Android checks passed. Its six API cases use the normal CPU build
+flags; the earlier240s compile timeout is retained in its experiment notes.
 PR174's genuine full-model/fold/ensemble comparison is in progress, not qualified.
 Neither proof establishes musical accuracy or enables model approval.
 
