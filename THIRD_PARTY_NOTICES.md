@@ -145,3 +145,9 @@ developer output. No NATTEN implementation, trained checkpoint or resulting
 probe is linked into or distributed with the base player by this experiment.
 References: https://github.com/SHI-Labs/NATTEN/tree/3b54c76185904f3cb59a49fff7bc044e4513d106
 and the pinned ClubCraft exporter cited above.
+
+The developer-only native-activation experiment also compiles the complete,
+unchanged four CPU QK/AV kernels from that same MIT NATTEN revision and compares
+their outputs with that same unchanged MIT ClubCraft exporter. The source and
+notices are downloaded at pinned hashes into experiment output. No kernels,
+model or compiled extension are shipped in the base application.
