@@ -442,6 +442,7 @@ impl Editor {
                     }
                 }
                 self.overview.overview = true;
+                self.overview.constant_grid_preview = true;
                 self.overview.height = Some(65.);
                 self.overview.frequency_colors = true;
                 self.overview.hide_caption = true;
@@ -469,6 +470,7 @@ impl Editor {
                     ui.weak("Low = red · Mid = green · High = blue. Gold lines start bars.");
                 });
                 self.wave.height = Some(240.);
+                self.wave.constant_grid_preview = true;
                 self.wave.frequency_colors = true;
                 self.wave.hide_caption = true;
                 self.wave
