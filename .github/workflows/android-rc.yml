@@ -1,7 +1,9 @@
 name: Signed Android release candidate
 on:
   push:
-    tags: ['android-rc-build-v*-rc.*', 'v*-rc.*']
+    # Ordinary RC tags use unsigned CI artifacts and owner-entered local signing.
+    # CI signing remains an explicit artifact-build tag or manual dispatch.
+    tags: ['android-rc-build-v*-rc.*']
   workflow_dispatch:
     inputs:
       release_tag:
@@ -91,7 +93,7 @@ jobs:
 
   publish-prerelease:
     needs: signed-build
-    if: needs.signed-build.outputs.artifact_only != 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    if: needs.signed-build.outputs.artifact_only != 'true' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     permissions:
       contents: write
