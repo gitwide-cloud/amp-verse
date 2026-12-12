@@ -23,6 +23,12 @@ and2GiB Python peak RSS. Retain failure evidence; no silent short-input substitu
 or tolerance widening. Model artifacts are developer candidates, never an app
 release or automatic deployment. No owner audio or preparation is opened.
 
+The initial run48993013304 matched all six numerical cases but failed its
+2GiB RSS budget (2180276224bytes). The verifier now releases its tracing input
+and cyclic exporter graph before runtime loading, and releases each completed
+case before allocating the next. The memory ceiling and numerical thresholds
+are unchanged; the initial failure receipt is retained.
+
 Acceptance is pending: all six eager/reference/runtime comparisons and resource
 gates pass. This does not qualify all eight exported folds, Rust runtime parity,
 model packaging, real stems or musical accuracy. Model approval stays disabled;

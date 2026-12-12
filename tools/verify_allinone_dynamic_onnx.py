@@ -1,5 +1,6 @@
 """Developer-only single-fold dynamic ONNX pilot; no app deployment or owner audio."""
 import argparse
+import gc
 import importlib.util
 import json
 from pathlib import Path
@@ -64,6 +65,10 @@ def main():
             torch.onnx.export(candidate, (trace,), str(model_path), input_names=["spec"],
                               output_names=["logits"], dynamic_axes={"spec": {2: "frames"}, "logits": {1: "frames"}},
                               opset_version=17, dynamo=False)
+        # Release the tracing input and cyclic exporter graph before loading ORT.
+        # Neither is needed for the independent runtime cases.
+        del trace
+        gc.collect()
         model = onnx.load(str(model_path), load_external_data=False)
         if any(t.data_location == onnx.TensorProto.EXTERNAL for t in model.graph.initializer):
             raise ValueError("Pilot model unexpectedly uses external tensor files")
@@ -89,6 +94,8 @@ def main():
                 report["cases"].append(dict(frames=length, candidate_eager=eager_result, runtime=result))
                 if tensor_hash(sample) != before:
                     raise ValueError("Export/runtime changed the synthetic input")
+                # Do not retain the previous case while allocating the next one.
+                del sample, expected, eager, actual
         if fingerprint(checkpoint) != digest or fingerprint(candidate_file) != report["candidate_sha256"]:
             raise ValueError("Checkpoint/candidate changed")
         if fingerprint(model_path) != model_digest:
