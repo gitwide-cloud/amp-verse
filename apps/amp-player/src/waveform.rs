@@ -1016,38 +1016,98 @@ mod active_timing_render_tests {
     #[test]
     fn explicit_constant_editor_preview_keeps_saved_events_and_restores_the_active_view() {
         for invalid in [false, true] {
-            let (mut output, _, mut track, mut lane) = render(500., invalid);
-            output.textures_delta.clear();
-            track.preparation.bpm = Some(90.);
-            let saved = serde_json::to_value(&track.preparation).unwrap();
-            lane.constant_grid_preview = true;
-            let (mut output, rect) = redraw(&mut lane, &track, 2., 4., 500.);
-            let scalar = time_x(60. / 90., 2., 4., rect);
-            assert!(amp_core::grid_review::click(60. / 90. + 0.0003, 90., 0.).abs() > 0.01);
-            assert_eq!(amp_core::grid_review::click(1.03, 90., 0.), 0.);
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == Color32::WHITE.gamma_multiply(0.35)
-                        && (points[0].x - scalar).abs() < 0.01)));
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.job.text == "constant grid preview")));
-            assert!(!lane.timing.present());
-            output.textures_delta.clear();
-            lane.constant_grid_preview = false;
-            let (mut output, rect) = redraw(&mut lane, &track, 2., 4., 500.);
-            if invalid {
-                assert!(lane.timing.error.is_some());
-                assert!(lane.timing.beats(0., 4.).is_empty());
-            } else {
-                let actual = time_x(1.03, 2., 4., rect);
+            for (width, overview) in [(300., false), (800., false), (300., true), (800., true)] {
+                let (mut output, _, mut track, mut lane) = render(width, invalid);
+                output.textures_delta.clear();
+                let bpm = 90.;
+                let anchor = 1.2;
+                let beat = 60. / bpm;
+                track.preparation.bpm = Some(bpm);
+                amp_core::grid_review::set_bar_one(&mut track.preparation, anchor).unwrap();
+                track.preparation.cue_in = 0.1;
+                track.preparation.cue_out = Some(3.9);
+                track
+                    .preparation
+                    .manual_cues
+                    .push(amp_core::preparation::Cue {
+                        id: "keep-manual-cue".into(),
+                        label: "Keep this cue".into(),
+                        seconds: 1.7,
+                        kind: "manual".into(),
+                        number: Some(3),
+                        ..Default::default()
+                    });
+                let saved = serde_json::to_value(&track.preparation).unwrap();
+                lane.overview = overview;
+                lane.constant_grid_preview = true;
+                let (mut output, rect) = redraw(&mut lane, &track, 2., 4., width);
+                let ticks: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::LineSegment { points, stroke }
+                            if (stroke.color == Color32::GOLD && stroke.width == 2.)
+                                || (stroke.color == Color32::WHITE.gamma_multiply(0.35)
+                                    && stroke.width == 1.) =>
+                        {
+                            Some((points[0].x, stroke.color))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    ticks.len(),
+                    6,
+                    "Only the six draft beats in the visible window"
+                );
+                let epsilon = 0.0003;
+                let accented = amp_core::grid_review::click(anchor + epsilon, bpm, anchor);
+                let ordinary = amp_core::grid_review::click(anchor + beat + epsilon, bpm, anchor);
+                assert!((accented - ordinary).abs() > 0.01);
+                for (number, bar) in [
+                    (-1, false),
+                    (0, true),
+                    (1, false),
+                    (2, false),
+                    (3, false),
+                    (4, true),
+                ] {
+                    let time = anchor + number as f64 * beat;
+                    let x = time_x(time, 2., 4., rect);
+                    let color = if bar {
+                        Color32::GOLD
+                    } else {
+                        Color32::WHITE.gamma_multiply(0.35)
+                    };
+                    assert!(
+                        ticks
+                            .iter()
+                            .any(|(tick, actual)| (tick - x).abs() < 0.01 && *actual == color)
+                    );
+                    let click = amp_core::grid_review::click(time + epsilon, bpm, anchor);
+                    assert!((click - if bar { accented } else { ordinary }).abs() < 0.0001);
+                    assert_eq!(amp_core::grid_review::click(time + 0.1, bpm, anchor), 0.);
+                }
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                    egui::Shape::LineSegment { points, stroke }
-                        if stroke.color == Color32::WHITE.gamma_multiply(0.35)
-                            && (points[0].x - actual).abs() < 0.01)));
+                    egui::Shape::Text(text) if text.galley.job.text == "constant grid preview")));
+                assert!(!lane.timing.present());
+                output.textures_delta.clear();
+                lane.constant_grid_preview = false;
+                let (mut output, rect) = redraw(&mut lane, &track, 2., 4., width);
+                if invalid {
+                    assert!(lane.timing.error.is_some());
+                    assert!(lane.timing.beats(0., 4.).is_empty());
+                } else {
+                    let actual = time_x(1.03, 2., 4., rect);
+                    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::LineSegment { points, stroke }
+                            if stroke.color == Color32::WHITE.gamma_multiply(0.35)
+                                && (points[0].x - actual).abs() < 0.01)));
+                }
+                assert_eq!(serde_json::to_value(&track.preparation).unwrap(), saved);
+                assert!(lane.rx.is_none());
+                output.textures_delta.clear();
             }
-            assert_eq!(serde_json::to_value(&track.preparation).unwrap(), saved);
-            assert!(lane.rx.is_none());
-            output.textures_delta.clear();
         }
     }
     #[test]

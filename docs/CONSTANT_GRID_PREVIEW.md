@@ -35,3 +35,5 @@ the complete toolchain for qualification.
 - Only the grid editor's overview and zoomed lanes opt into preview. Normal Player/DJ/Library waveforms retain saved timing.
 
 The existing rendered regression exercises valid and future-version event records, both directions of the preview toggle, metronome tick positions and preparation preservation. Current Windows/Linux workspace tests, strict lint and generated UI capture will qualify the refreshed source. No owner music or installed application is used. Owner listening and model accuracy are separate tasks.
+
+Review follow-up: the rendered regression now covers nonzero bar-one anchor1.2s at90BPM, all six visible beats and both gold downbeats, accented/non-accented metronome samples, overview/zoom at300/800px, saved manual cue3 and in/out points, plus valid/future timing restoration. Current execution remains pending.
