@@ -9,13 +9,15 @@ import sys
 import threading
 
 
-def run(output, command, seconds):
+def run(output, command, seconds, *, native_build=False):
     if sys.platform != "linux":
         raise ValueError("Bounded developer proofs require Linux")
-    if not output.is_absolute() or not command or not 0.05 <= seconds <= 300:
-        raise ValueError("Choose fresh absolute output, an explicit command and deadline up to300s")
+    ceiling = 900 if native_build else 300
+    if not output.is_absolute() or not command or not 0.05 <= seconds <= ceiling:
+        raise ValueError(f"Choose fresh absolute output, an explicit command and deadline up to{ceiling}s")
     output.mkdir(parents=True, exist_ok=False)
     status = dict(status="running", deadline_seconds=seconds, deadline_exceeded=False,
+                  deadline_scope="native-build" if native_build else "analysis",
                   exit_code=None, command=command, model_or_owner_data_accessed_by_supervisor=False)
     receipt = output / "job-status.json"
     receipt.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
@@ -77,10 +79,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=300)
+    parser.add_argument("--native-build", action="store_true",
+                        help="Explicit native compiler budget up to900s; ordinary proofs stay capped at300s")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    return run(args.output, command, args.seconds)
+    return run(args.output, command, args.seconds, native_build=args.native_build)
 
 
 if __name__ == "__main__":
