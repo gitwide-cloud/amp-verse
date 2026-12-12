@@ -10,7 +10,10 @@ from verify_allinone_attention_indices import fingerprint
 from verify_allinone_full_model import comparison_record, tensor_hash
 
 MODEL = "e14ba67972487c79224c0d7871d29f4caa69dbdd769b4f432534796849c8222d"
-RUNTIME = "ad9665887025474170d3e71cd28021e7e811c5bf201bc365f953e34a2c4989cc"
+# Official CPython3.11 manylinux x86_64 wheel SHA-256:
+# b978aa63a9a22095479c38371a9b359d4c15173cbb164eaad5f2cd27d666aa65.
+# This is1.22.0, deliberately separate from the BeatThis pack's1.22.1 pin.
+RUNTIME = "7520bc1b4f649ee8fa956442a66ded303e8fd3b465b0159b7e893bdc87df4e38"
 
 
 def main():
@@ -38,7 +41,9 @@ def main():
             raise ValueError("Current-source Python runtime prerequisite is not qualified")
         model = args.proof / "fold0.onnx"
         runtime = Path(ort.__file__).parent / "capi/libonnxruntime.so.1.22.0"
-        if fingerprint(model) != MODEL or fingerprint(runtime) != RUNTIME or not args.runner.is_file():
+        report["component_identity"] = dict(model_sha256=fingerprint(model),
+            runtime_sha256=fingerprint(runtime), runner_present=args.runner.is_file())
+        if report["component_identity"] != dict(model_sha256=MODEL, runtime_sha256=RUNTIME, runner_present=True):
             raise ValueError("Qualified model/runtime/runner identity differs")
         runner_digest = fingerprint(args.runner)
         report.update(model_sha256=MODEL, runtime_sha256=RUNTIME, runner_sha256=runner_digest,
