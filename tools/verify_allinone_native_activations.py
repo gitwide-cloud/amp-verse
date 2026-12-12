@@ -22,12 +22,15 @@ RTOL = 1e-5
 
 
 def cases():
-    # Actual model kernel5, three heads of width32, including its largest dilation.
-    result = [("1d", (1, 3, 5 * d + 1, 32), d)
-              for d in (1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)]
-    # Four stems padded to five exercise the specialized gather; d2 exercises generic 2D.
-    result += [("2d", (1, 3, 5, length, 32), 1) for length in (5, 6, 17)]
-    result.append(("2d", (1, 3, 10, 11, 32), 2))
+    result = []
+    # Pinned fold configs: dim_embed24 / num_heads2 = head width12.
+    # Retain the earlier three32-wide-head cases as broader controls.
+    for heads, width in ((2, 12), (3, 32)):
+        result += [("1d", (1, heads, 5 * d + 1, width), d)
+                   for d in (1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)]
+        # Four stems padded to five exercise specialized gather; d2 tests generic2D.
+        result += [("2d", (1, heads, 5, length, width), 1) for length in (5, 6, 17)]
+        result.append(("2d", (1, heads, 10, 11, width), 2))
     return result
 
 
@@ -77,9 +80,10 @@ def main():
         report["bindings_sha256"] = fingerprint(bindings)
         build = args.output / "build"
         build.mkdir()
+        report["native_compile_flags"] = ["-O1"]
         native = load(name="amp_original_natten_attention", sources=[str(bindings)] +
                       [str(args.output / n) for n, _, _ in KERNELS],
-                      extra_include_paths=[str(args.output)], extra_cflags=["-O1"],
+                      extra_include_paths=[str(args.output)], extra_cflags=report["native_compile_flags"],
                       build_directory=str(build), with_cuda=False, verbose=True)
         report["native_extension_sha256"] = fingerprint(Path(native.__file__))
         spec = importlib.util.spec_from_file_location("verified_allinone_exporter", args.output / "export_allin1.py")
@@ -90,7 +94,8 @@ def main():
             for kind, shape, dilation in cases():
                 q, k, v = [torch.randn(shape, generator=generator) for _ in range(3)]
                 q = (q / math.sqrt(shape[-1])).contiguous()
-                rpb = torch.randn((3, 9) if kind == "1d" else (3, 9, 9), generator=generator)
+                heads = shape[1]
+                rpb = torch.randn((heads, 9) if kind == "1d" else (heads, 9, 9), generator=generator)
                 if kind == "1d":
                     reference = native.av1(native.qk1(q, k, rpb, dilation).softmax(-1), v, dilation)
                     gathered = module.na1d(q, k, v, rpb, 5, dilation)
