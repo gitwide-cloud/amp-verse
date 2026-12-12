@@ -73,13 +73,30 @@ including17with the actual two12-wide heads; older17case evidence covered broade
 three32-wide-head controls only. PR173 merged at9136e68e after its complete original-package numerical gate and
 Windows/Linux/Android checks passed. Its six API cases use the normal CPU build
 flags; the earlier240s compile timeout is retained in its experiment notes.
-PR174's genuine full-model/fold/ensemble comparison is in progress, not qualified.
-Neither proof establishes musical accuracy or enables model approval.
+PR174 merged at72db1acb after genuine original eight-fold/ensemble parity passed
+run48990593606 plus Windows/Linux/Android checks. Original/gather logits differed
+by at most5.7220458984375e-6, ensemble probabilities by8.940696716308594e-8.
+PR176 merged at428cc8bd after all platform checks and dynamic ONNX proof48994307078
+passed six lengths; releasing completed tensors reduced peak RSS from a failed
+2180276224bytes to1520070656bytes without changing the2GiB ceiling or tolerances.
+PR177 merged at5a4dab8e after all platform checks and eight-fold workflow48995151177
+passed48cases plus two ensemble comparisons. All eight artifacts were independently
+re-aggregated; largest probability difference was2.384185791015625e-7. One fold
+reached2132500480bytes, close to2GiB; keep that memory-margin risk visible.
+PR178 merged atf441e05b after Rust workflow48997591425 passed compilation, tests,
+strict Clippy and six actual inference comparisons with zero output difference.
+The new isolated crate is outside the base-player workspace. Its six added files
+leave app/Android/platform-test source identical to fully qualified PR177; those
+platform checks were reused. The separate PR178 platform rerun was still running
+at this checkpoint and is not claimed passed. Initial import and runtime-pin
+failures are retained; the corrected1.22.0 library pin came from the verified
+official wheel, not a substituted runtime. These are developer qualification
+results, not musical-accuracy validation or model approval.
 
 PartB remains the Library lane; Task0 follows the owner's shared-Library
 coordination rule. This engine lane made no owner-library activation, music,
 tag, cue, playlist or household-install changes. Task6 annotations and production
-Android event scheduling, Task7 full-model/export/runtime work, physical LAN and
+Android event scheduling, Task7 optional-worker/model-pack integration and accuracy, physical LAN and
 listening/endurance remain open. Task24 strict real-music loudness remains19/21,
 not passed; no threshold patch hides it.
 

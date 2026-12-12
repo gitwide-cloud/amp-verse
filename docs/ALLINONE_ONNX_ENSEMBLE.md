@@ -17,6 +17,11 @@ All eight folds must pass their own six-length execution before aggregation runs
 Persist numerical and memory receipts plus failure logs; never replace a failed
 fold with another fold or relabel a scalar/reference result as ONNX execution.
 
-Acceptance pending. This does not qualify Rust integration, real stem input,
+Qualification passed at sourceba91bd73d58c766fce17106eb2fc68e9e0796e74 in
+run48995151177:48per-fold cases and both ensemble lengths. Largest probability
+difference2.384185791015625e-7; independent aggregation of downloaded fold outputs
+also passed. Peak foldRSS2132500480bytes was close to2GiB; this is a resource-margin
+risk, not robust device qualification. Windows/Linux/Android checks passed before
+PR177 merged. This does not qualify Rust integration, real stem input,
 section/beat accuracy, model pack deployment or automatic library reanalysis.
 RC47 stays immutable and model approval remains disabled. No owner media used.

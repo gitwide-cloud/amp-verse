@@ -26,7 +26,15 @@ b978aa63a9a22095479c38371a9b359d4c15173cbb164eaad5f2cd27d666aa65;
 its shared library SHA-256 is7520bc1b4f649ee8fa956442a66ded303e8fd3b465b0159b7e893bdc87df4e38.
 Retain both failures; do not relax identity checks or retry a different runtime.
 
-Acceptance pending. Rust inference is not claimed until corrected-source CI passes.
+Binding qualification passed at source2d86f0ce4f8b7739cc89f50b9e9b8fae299e51b5
+in run48997591425: compilation, unit test, strict Clippy and all six actual Rust
+inference comparisons passed with zero numerical difference. Reported Python and
+child-process lifetime high-water RSS were1918394368bytes; child accounting can
+include inherited pre-exec memory, so this is a conservative resource gate, not
+an isolated native-memory benchmark. PR178 reused PR177's fully passed platform
+checks after verifying its six added files leave application/Android source
+unchanged. The separate current-head platform rerun was pending at this checkpoint;
+it is not claimed passed.
 This is binding parity only, not eight-fold Rust ensemble integration, real-stem
 frontend-to-model parity, section decoding/accuracy or model-pack deployment.
 RC47 and owner data remain unchanged. Optional worker integration still follows.
