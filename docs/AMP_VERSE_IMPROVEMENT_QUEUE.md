@@ -49,6 +49,15 @@ running; see the handoff. Next is the Task 8 timeline and transition-point key
 work. Real-song accuracy remains open. Keep other app/library batches with
 their existing owner; Task 0 still waits for the shared Library.
 
+## RC51 deployment checkpoint (2026-12-13)
+
+PR219 merged `80580865`, tested source `aed2c327`, Android95. All seven release
+workflows passed; this packages currently merged work, including EDM hints and
+section colors. Android owner signing, final catalog assembly and publication
+remain. RC50 is still public until those steps finish. See the current handoff
+and RC51_TEST_GUIDE.md. No unfinished queue items are marked completed by this
+release; key timelines, phrase-aware Auto Mix and advanced tricks remain open.
+
 ## Delivered phone test batch
 
 The owner asked to finish the current source fixes/checks, then implement the

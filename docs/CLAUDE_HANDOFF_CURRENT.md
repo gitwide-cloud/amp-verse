@@ -6,6 +6,28 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
+## RC51 deployment — awaiting owner Android signing
+
+Owner requested deployment of all currently merged ready work. PR219 merged as
+`80580865`; its tested source `aed2c327` has the identical file tree. Version
+1.1.0-rc.51 / Android95. It includes the merged EDM hints, section colors and
+shared key-score extraction; fluid-key timelines and phrase-aware Auto Mix remain
+unfinished. RC50 stays the current public release until publication completes.
+
+All seven final-source workflows passed with no source-check failures/retries:
+full 49161347535, engines 49161350208, Android UI 49161353206 (88), native audio
+49161355778 (25), server containers 49161358181, Android beta 49161360812 and
+sections 49161363381. Eight unsigned APKs, native/UI evidence and both section
+packs are staged on NAS. Seven actual desktop and three Android images inspected;
+135 desktop PNGs inventoried. Existing Android status-bar overlap is disclosed.
+
+Owner must sign with the historical Android identity locally; no new keys or
+agent password entry. Then finalize catalogs, publish RC51 and verify the public
+updater. Do not claim source/CI artifacts are already deployed. No household
+installs or owner music, tags, cues or playlists changed. Use
+[RC51_TEST_GUIDE.md](RC51_TEST_GUIDE.md) after the release is published. The usual
+loudness 19/21, real-song accuracy, physical/LAN and endurance limits remain.
+
 ## Available update
 
 [RC50](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50)
