@@ -12,12 +12,13 @@ final class SavedServersView extends LinearLayout {
     private final Appearance colors;
     private final String role;
     private final Select select;
-    private final boolean showActions;
+    private final boolean showActions,allowManagement;
     private final ServerRegistryClient client;
     private final ServerRegistryClient.Listener listener=this::render;
     SavedServersView(Activity activity,Appearance colors,String role,Select select){this(activity,colors,role,select,true);}
-    SavedServersView(Activity activity,Appearance colors,String role,Select select,boolean showActions){
-        super(activity);this.activity=activity;this.colors=colors;this.role=role;this.select=select;this.showActions=showActions;
+    SavedServersView(Activity activity,Appearance colors,String role,Select select,boolean showActions){this(activity,colors,role,select,showActions,true);}
+    SavedServersView(Activity activity,Appearance colors,String role,Select select,boolean showActions,boolean allowManagement){
+        super(activity);this.activity=activity;this.colors=colors;this.role=role;this.select=select;this.showActions=showActions;this.allowManagement=allowManagement;
         setOrientation(VERTICAL);client=ServerRegistryClient.get(activity);
     }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();client.listen(listener);}
@@ -51,7 +52,7 @@ final class SavedServersView extends LinearLayout {
             card.addView(text(player?"Player · DJ controls":serverControls?"Library · Radio · Server controls":"Library · Listening"));
             String action=role.equals("remote")?(player?"Control":serverControls?"Web UI":"Listen only"):"Select";
             Button choose=button(action,()->select.choose(server));choose.setEnabled(!role.equals("remote")||player||serverControls);choose.setContentDescription(action+" · "+label);controls.addView(choose,new LayoutParams(0,-2,1));
-            controls.addView(button("Manage",()->manage(server)),new LayoutParams(0,-2,1));card.addView(controls);addView(card);
+            if(allowManagement)controls.addView(button("Manage",()->manage(server)),new LayoutParams(0,-2,1));card.addView(controls);addView(card);
         }
         if(rows.length()==0)addView(text("Connect once to keep a server here."));
     }
