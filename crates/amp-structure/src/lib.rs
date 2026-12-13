@@ -1,6 +1,7 @@
 //! Optional structure-analysis pack metadata; no model inference in this crate.
 pub mod bundle;
 pub mod pack;
+pub mod section_bundle;
 pub mod section_pack;
 #[cfg(feature = "installation")]
 pub mod store;

@@ -6,6 +6,7 @@ on:
       - 'tools/section_worker/**'
       - 'tools/verify_section_worker.py'
       - 'tools/verify_section_stems.py'
+      - 'tools/verify_section_store.py'
       - 'tools/allinone_frontend_check/**'
       - 'tools/allinone_onnx_cases.py'
       - 'tools/verify_allinone_onnx_ensemble.py'
@@ -44,8 +45,8 @@ jobs:
             tools/section_worker -> target
       - name: Check pack inspection and existing structure contracts
         run: |
-          cargo test -p amp-structure --locked
-          cargo clippy -p amp-structure --all-targets --locked -- -D warnings
+          cargo test -p amp-structure --features installation --locked
+          cargo clippy -p amp-structure --features installation --all-targets --locked -- -D warnings
       - name: Check and build isolated runtime
         run: |
           cargo fmt --manifest-path tools/section_worker/Cargo.toml --check
@@ -86,6 +87,9 @@ jobs:
           python -m pip install numpy==2.1.3 onnxruntime==1.22.0
       - name: Compare compiled eight-fold worker with original-reference outputs
         run: python -B tools/verify_section_worker.py --proof "$GITHUB_WORKSPACE/test-output/reference" --runner "$GITHUB_WORKSPACE/tools/section_worker/target/release/amp-section-worker" --output "$GITHUB_WORKSPACE/test-output/worker"
+      - run: cargo build -p amp-structure --features installation --examples --locked
+      - name: Qualify actual section-pack installation and rollback without inference
+        run: python -B tools/verify_section_store.py --worker-proof "$GITHUB_WORKSPACE/test-output/worker" --features-proof "$GITHUB_WORKSPACE/test-output/features" --section-store "$GITHUB_WORKSPACE/target/debug/examples/section_model_store" --beat-store "$GITHUB_WORKSPACE/target/debug/examples/model_store" --revision "$GITHUB_SHA" --output "$GITHUB_WORKSPACE/test-output/store"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -95,5 +99,6 @@ jobs:
             test-output/worker/job-*/receipt.json
             test-output/worker/job-*/stderr.txt
             test-output/features/receipt.json
+            test-output/store/receipt.json
           if-no-files-found: warn
           retention-days: 14

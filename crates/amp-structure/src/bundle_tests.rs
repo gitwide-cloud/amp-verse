@@ -1,5 +1,24 @@
 use super::*;
 use std::{collections::BTreeMap, fs};
+#[test]
+fn metadata_is_parsed_only_from_the_exact_pinned_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let original = br#"{"status":"passed"}"#;
+    let changed = br#"{"status":"failed"}"#;
+    assert_eq!(original.len(), changed.len());
+    let entry = pack::Asset {
+        file: "qualification.json".into(),
+        bytes: original.len(),
+        sha256: hash(original),
+    };
+    let path = root.path().join(&entry.file);
+    fs::write(&path, original).unwrap();
+    let value: Value = read_metadata(root.path(), &entry).unwrap();
+    assert_eq!(value["status"], "passed");
+    fs::write(&path, changed).unwrap();
+    assert!(read_metadata::<Value>(root.path(), &entry).is_err());
+    assert_eq!(fs::read(&path).unwrap(), changed);
+}
 fn asset(name: &str, bytes: &[u8]) -> Value {
     json!({"file":name,"bytes":bytes.len(),"sha256":hash(bytes)})
 }

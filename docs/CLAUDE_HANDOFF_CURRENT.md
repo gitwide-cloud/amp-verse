@@ -1,0 +1,58 @@
+# AMP Verse engine and delivery handoff
+
+Updated 2026-12-13. The owner queue remains
+`docs/AMP_VERSE_IMPROVEMENT_QUEUE.md`; this note records current delivery evidence.
+Codex owns RC publishing and engine work. Other app/library work stays with its
+existing owner. No owner music, tags, cues, playlists or installed household apps
+were changed by the engine increments below.
+
+## Available update
+
+[RC49](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.49)
+is published and immutable. It contains phone playlist contents/checkboxes,
+Remote settings, Android Downloader delivery and protected re-analysis. Android
+build 93; eight owner-signed APKs, 44 release assets. All six final release
+workflows passed and the public catalogs/updater feed were verified. The owner
+entered signing passwords; no new signing keys were created.
+
+The release includes [plain testing instructions](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.49/RC49_TEST_GUIDE.md).
+It does not enable the new section model. Physical phone installation, receiver
+listening and long-run acceptance are not implied by automated checks.
+
+## Engine source after RC49
+
+- PR195 merged the optional eight-fold worker. Windows/Linux contracts, strict
+  lint and worker builds passed, plus actual Linux numerical comparison with
+  original-reference model outputs. Android, Linux beat-model and both engine
+  jobs passed. Broader desktop runtime/packaging checks were still running when
+  the source-only inactive component merged.
+- PR196 merged the prepared-stem frontend. Four generated-audio cases match the
+  independently qualified frontend bit-for-bit; unchanged inputs and completed
+  outputs are checked. Eight-fold inference comparisons passed again. Windows/
+  Linux contract/lint/build and Android checks passed; broader platform checks
+  were still running when merged. This is not an end-to-end owner-song test.
+- Current work adds section packages to the existing shared model store. The
+  implementation, new storage tests and a round trip using actual qualified
+  model bytes are in qualification, not yet claimed complete. See
+  `STRUCTURE_SECTION_PACKAGE.md`.
+
+The 10,241-frame compiled-worker case matched original raw logits within
+1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about
+811 MiB on the Linux test runner. This is distinct from the earlier export
+measurement of 2,132,500,480 bytes near the 2 GiB ceiling. Neither measurement
+proves maximum-window or Windows inference capacity. The real-music loudness
+result remains 19/21; thresholds have not been changed to pass it.
+
+## Next work and owner help
+
+Finish shared-store qualification, then connect actual prepared stems and the
+owned cancellable host job to explicit section suggestions. Preserve active cues,
+reviewed grids and preparation through the existing revision/proposal path.
+Qualify whole-song bounds, decode section labels/bar counts (preserving odd
+lengths), then run accuracy/listening checks before claiming Task7 complete.
+Tasks8–10 and27 follow. Task0 stays postponed until the shared Library merges.
+
+The owner has no hand-annotated song set. Continue implementation and automated
+checks; do not ask for annotations again or make them a prerequisite. The RC49
+guide explains optional listening help in plain words. Real song/transition
+accuracy, actual Windows inference and listening acceptance remain open.

@@ -119,13 +119,13 @@ impl Bundle {
         &self.native
     }
 }
-fn source_revision(value: &str) -> bool {
+pub(crate) fn source_revision(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn version(value: &str) -> bool {
+pub(crate) fn version(value: &str) -> bool {
     let parts: Vec<_> = value.split('.').collect();
     parts.len() == 3
         && parts.iter().all(|p| {
@@ -145,7 +145,13 @@ fn read_json<T: serde::de::DeserializeOwned>(
     name: &str,
 ) -> Result<T> {
     let asset = entry(manifest, name)?;
-    let bytes = pack::bounded(&root.join(name), 65536)?;
+    read_metadata(root, asset)
+}
+pub(crate) fn read_metadata<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    asset: &pack::Asset,
+) -> Result<T> {
+    let bytes = pack::bounded(&root.join(&asset.file), 65536)?;
     if bytes.len() != asset.bytes || hash(&bytes) != asset.sha256 {
         return Err("Model package metadata changed during inspection".into());
     }
