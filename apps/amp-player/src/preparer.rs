@@ -214,11 +214,11 @@ impl Preparer {
                 && ui.button("Cancel optional analysis").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
         });
         crate::structure_analysis::show_grid_proposals(ui, &self.draft);
-        crate::structure_analysis::show_section_proposals(ui, &mut self.draft);
         if self.structure_stop.is_some() {
             ui.label(&self.status);
             return;
         }
+        crate::structure_analysis::show_section_proposals(ui, &mut self.draft);
         ui.horizontal_wrapped(|ui| {
             ui.label("Content type:");
             let selected = amp_core::media_kind::kind(&self.path, &self.draft);
@@ -1687,6 +1687,63 @@ mod queue_progress_tests {
 #[cfg(test)]
 mod structure_revision_tests {
     use super::*;
+    #[test]
+    fn running_optional_job_hides_mutable_review_of_older_sections() {
+        let ctx = egui::Context::default();
+        let root = PathBuf::from("disposable-ui-fixture");
+        let path = PathBuf::from("song.mp3");
+        let mut draft: Preparation = serde_json::from_str(include_str!(
+            "../../../crates/amp-core/tests/fixtures/mix-sections-v1.json"
+        ))
+        .unwrap();
+        let old = serde_json::to_value(&draft).unwrap();
+        draft.extensions.insert(
+            "analysis_proposals".into(),
+            serde_json::json!({"old":{"analysis_type":"section-proposal-1","proposal":old}}),
+        );
+        let track = Track {
+            path: path.clone(),
+            title: "Generated UI song".into(),
+            preparation: draft.clone(),
+        };
+        let (control, _stop) = amp_structure_host::process::cancellation();
+        let (_sender, results) = mpsc::channel();
+        let mut editor = Preparer {
+            root: root.clone(),
+            path: path.clone(),
+            selection_root: root.clone(),
+            selection_path: path,
+            title: track.title.clone(),
+            draft: draft.clone(),
+            job: Some(results),
+            structure_stop: Some(control),
+            status: "Analysis active".into(),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 900.),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.prepare_panel(ui, &root, Some(&track), None),
+        );
+        let text = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        output.textures_delta.clear();
+        assert!(text.contains("Analysis active"));
+        assert!(!text.contains("Section suggestion"));
+        assert_eq!(editor.draft, draft);
+    }
     #[test]
     fn late_suggestion_keeps_its_own_revision_and_cannot_overwrite_newer_cues() {
         let root = tempfile::tempdir().unwrap();
