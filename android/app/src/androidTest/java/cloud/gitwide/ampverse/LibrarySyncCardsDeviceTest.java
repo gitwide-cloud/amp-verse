@@ -143,6 +143,39 @@ public class LibrarySyncCardsDeviceTest {
             assertTrue("Browsing and checkboxes never start server audio",fixture.requests.stream().noneMatch(x->x.startsWith("POST /api/player/play")||x.startsWith("POST /api/start")));
         }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
+    @Test public void openSongMenuRejectsAnEntryThatMovedDuringAnotherEdit()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject original=list(c,"Office mix");PlaylistSync.pause(c);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->PlaylistContentsUi.show(a,new Appearance(a),original,new PlaylistContentsUi.Actions(){public void play(JSONObject list,boolean dj){fail("Browsing must not play");}public void edit(JSONObject list){}public void manage(JSONObject list){}}));
+                androidx.test.uiautomator.UiObject2 b=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("Generated B\n")),5000);assertNotNull(b);b.click();
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Remove from playlist")),3000));
+                JSONObject before=original.getJSONObject("_sync_envelope").getJSONObject("document"),changed=new JSONObject(before.toString());JSONArray refs=new JSONArray().put(fixture.ref("new-first.wav"));for(int index=0;index<before.getJSONArray("tracks").length();index++)refs.put(before.getJSONArray("tracks").get(index));changed.put("tracks",refs);PlaylistSync.saved(c,original,changed);
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();device.findObject(androidx.test.uiautomator.By.text("Remove from playlist")).click();
+                JSONObject retained=PlaylistSync.current(c,original).getJSONObject("_sync_envelope").getJSONObject("document");assertEquals(changed.toString(),retained.toString());assertEquals(4,retained.getJSONArray("tracks").length());
+                device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+            }
+        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void localEditorRefreshesVisibleSongsAndExplicitPlayUsesItsSavedDocument()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();String oldLibrary=CatalogStore.get(c,"library");SharedPreferences drafts=c.getSharedPreferences("phone-playlists",0);String previous=drafts.getString("lists",null);
+        File input=OwnedMixerSettingsDeviceTest.input(c),audio=new File(c.getFilesDir(),"audio");audio.mkdirs();File first=File.createTempFile("qa-contents-a-",".wav",audio),second=File.createTempFile("qa-contents-b-",".wav",audio);java.nio.file.Files.copy(input.toPath(),first.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);java.nio.file.Files.copy(input.toPath(),second.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        MediaItem a=LibraryStore.item(first,"QA contents first"),b=LibraryStore.item(second,"QA contents second");LibraryStore.write(c,LibraryStore.snapshot(c),Arrays.asList(a,b));
+        JSONObject source=new JSONObject().put("id","contents-local-"+UUID.randomUUID()).put("name","Local contents fixture").put("smart",false).put("songs",new JSONArray().put(a.mediaId));PhonePlaylists.save(c,source);AtomicReference<JSONObject> played=new AtomicReference<>();
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+            screen.onActivity(activity->PlaylistContentsUi.show(activity,new Appearance(activity),source,new PlaylistContentsUi.Actions(){
+                public void play(JSONObject list,boolean dj){played.set(list);}
+                public void edit(JSONObject list){try{PhonePlaylists.save(c,new JSONObject(list.toString()).put("songs",new JSONArray().put(b.mediaId)));}catch(Exception error){throw new AssertionError(error);}}
+                public void manage(JSONObject list){}
+            }));
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents first\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Edit")).click();
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents second\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Play")).click();assertNotNull(played.get());assertEquals(b.mediaId,played.get().getJSONArray("songs").getString(0));
+            screen.recreate();PhonePlaylists.save(c,source);InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }finally{CatalogStore.put(c,"library",oldLibrary==null?"[]":oldLibrary);if(previous==null)drafts.edit().remove("lists").commit();else drafts.edit().putString("lists",previous).commit();first.delete();second.delete();input.delete();}
+    }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
         try(Fixture fixture=new Fixture()){
