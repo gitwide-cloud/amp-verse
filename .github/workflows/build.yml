@@ -96,6 +96,9 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test -p amp-core raw_and_canonical_paths_share_preparation_and_catalog_keys --locked -- --nocapture
       - run: cargo test --workspace --locked
+      - name: Verify Linux installed analysis codecs with generated MP3
+        if: runner.os == 'Linux'
+        run: cargo test -p amp-player --bin amp-player structure_analysis::decoder_tests::installed_system_tools_probe_generated_mp3 --locked -- --ignored --exact --test-threads=1 --nocapture
       - name: Prepare exact shipped pipe-only receiver codec fixture
         run: python tools/setup_receiver_ffplay.py
       - name: Verify HTTP receiver with pipe-only FFplay and silent audio

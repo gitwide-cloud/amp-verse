@@ -8,6 +8,10 @@ least 4 GiB available memory. Current input support is MP3 up to 327.68 seconds;
 longer files fail clearly rather than being truncated. No automatic library
 reanalysis or model download is triggered.
 
+Windows uses the installed codecs beside the app executable. Linux uses the
+system packages at `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Missing tools produce
+a clear error; analysis does not search for a different decoder.
+
 The owned source job decodes, separates all overlapped windows, prepares features
 and runs the eight-fold CPU ensemble. It checks the source again before handing
 back suggestions. A distinct section-analysis lease and the existing guarded
