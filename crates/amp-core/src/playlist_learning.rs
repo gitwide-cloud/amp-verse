@@ -13,6 +13,7 @@
 //! only changes the energy target and the order of eligible songs. One
 //! playlist's learning never touches another's. Reset and Freeze are explicit.
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -85,6 +86,9 @@ pub struct SongStats {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Learning {
+    /// Exact bytes loaded by this client, never part of the shared document.
+    #[serde(skip)]
+    loaded_revision: Option<[u8; 32]>,
     pub version: u32,
     pub playlist_id: String,
     #[serde(default)]
@@ -111,6 +115,7 @@ pub struct Learning {
 impl Learning {
     pub fn new(playlist_id: &str) -> Self {
         Self {
+            loaded_revision: None,
             version: 1,
             playlist_id: playlist_id.into(),
             frozen: false,
@@ -137,29 +142,47 @@ impl Learning {
         root.join("ampdj/playlist-learning")
             .join(format!("{safe}.json"))
     }
-    /// Missing or unreadable files start fresh; learning is never load-bearing.
+    /// Missing or unreadable files start fresh for playback only. Saving still
+    /// requires the exact loaded revision, so unreadable data is never replaced.
     pub fn load(root: &Path, playlist_id: &str) -> Self {
         std::fs::read(Self::path(root, playlist_id))
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .filter(|l| l.playlist_id == playlist_id)
-            .map(|mut l| {
-                l.slots.resize(SLOTS, Slot::default());
-                l
+            .and_then(|bytes| {
+                let mut learning = serde_json::from_slice::<Self>(&bytes).ok()?;
+                if learning.playlist_id != playlist_id {
+                    return None;
+                }
+                learning.loaded_revision = Some(Sha256::digest(&bytes).into());
+                learning.slots.resize(SLOTS, Slot::default());
+                Some(learning)
             })
             .unwrap_or_else(|| Self::new(playlist_id))
     }
-    pub fn save(&self, root: &Path) -> Result<(), String> {
+    pub fn save(&mut self, root: &Path) -> Result<(), String> {
         let path = Self::path(root, &self.playlist_id);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        crate::coordination::directory(path.parent().ok_or("Learning needs a parent")?)?;
+        // The same byte-range lock serializes the comparison and atomic publish
+        // across clients on a coherent NAS mount. Atomic writes use unique temps.
+        let _lock = crate::coordination::Lock::acquire(&path)?;
+        let current = match std::fs::read(&path) {
+            Ok(bytes) => Some(<[u8; 32]>::from(Sha256::digest(&bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        if current != self.loaded_revision {
+            return Err("Playlist learning changed on another device; reload before saving".into());
         }
-        crate::coordination::atomic_write(&path, self)
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        crate::coordination::atomic_write(&path, self)?;
+        self.loaded_revision = Some(Sha256::digest(&bytes).into());
+        Ok(())
     }
     pub fn reset(&mut self) {
         let frozen = self.frozen;
+        let revision = self.loaded_revision;
         *self = Self::new(&self.playlist_id);
         self.frozen = frozen;
+        self.loaded_revision = revision;
     }
     pub fn slot_index(minute: f64) -> usize {
         if !minute.is_finite() || minute < 0. {
@@ -478,6 +501,96 @@ mod tests {
         a.save(dir.path()).unwrap();
         assert_eq!(Learning::load(dir.path(), "a/b"), a);
         assert!(!Learning::load(dir.path(), "other").has_learned());
+    }
+    #[test]
+    fn stale_client_cannot_replace_another_clients_learning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut initial = Learning::new("shared");
+        initial.save(dir.path()).unwrap();
+        let mut first = Learning::load(dir.path(), "shared");
+        let mut stale = first.clone();
+        first.frozen = true;
+        first.save(dir.path()).unwrap();
+        let retained = std::fs::read(Learning::path(dir.path(), "shared")).unwrap();
+        stale.events = 7;
+        assert!(stale.save(dir.path()).unwrap_err().contains("reload"));
+        assert_eq!(
+            std::fs::read(Learning::path(dir.path(), "shared")).unwrap(),
+            retained
+        );
+        assert_eq!(Learning::load(dir.path(), "shared"), first);
+        // A new instance cannot bypass the existing document's revision either.
+        assert!(Learning::new("shared").save(dir.path()).is_err());
+    }
+    #[test]
+    fn repeated_saves_and_explicit_reset_keep_the_loaded_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut learning = Learning::new("shared");
+        learning.events = 9;
+        learning.save(dir.path()).unwrap();
+        learning.frozen = true;
+        learning.save(dir.path()).unwrap();
+        let mut loaded = Learning::load(dir.path(), "shared");
+        loaded.reset();
+        loaded.save(dir.path()).unwrap();
+        let saved = Learning::load(dir.path(), "shared");
+        assert!(saved.frozen);
+        assert_eq!(saved.events, 0);
+        assert_eq!(loaded, saved);
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(Learning::path(dir.path(), "shared")).unwrap())
+                .unwrap();
+        assert!(value.get("loaded_revision").is_none());
+    }
+    #[test]
+    fn unreadable_document_and_playlist_name_collision_are_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Learning::path(dir.path(), "shared");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"unfinished document").unwrap();
+        let mut fresh = Learning::load(dir.path(), "shared");
+        assert!(!fresh.has_learned());
+        assert!(fresh.save(dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unfinished document");
+        let mut original = Learning::new("a/b");
+        original.save(dir.path()).unwrap();
+        assert!(Learning::load(dir.path(), "a_b").save(dir.path()).is_err());
+        assert_eq!(Learning::load(dir.path(), "a/b"), original);
+    }
+    #[test]
+    fn simultaneous_clients_publish_only_one_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        Learning::new("shared").save(dir.path()).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let clients: Vec<_> = (1..=2)
+            .map(|events| {
+                let root = dir.path().to_path_buf();
+                let mut learning = Learning::load(&root, "shared");
+                learning.events = events;
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    learning.save(&root).is_ok()
+                })
+            })
+            .collect();
+        let successes = clients
+            .into_iter()
+            .map(|client| client.join().unwrap())
+            .filter(|saved| *saved)
+            .count();
+        assert_eq!(successes, 1);
+        let saved = Learning::load(dir.path(), "shared");
+        assert!(matches!(saved.events, 1 | 2));
+        assert!(
+            !std::fs::read_dir(Learning::path(dir.path(), "shared").parent().unwrap())
+                .unwrap()
+                .any(|entry| entry
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "tmp"))
+        );
     }
     #[test]
     fn learned_shift_is_bounded() {
