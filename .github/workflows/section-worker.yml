@@ -20,6 +20,7 @@ on:
       - 'tools/allinone_dynamic_export.py'
       - 'tools/beat_this_worker/src/limits.rs'
       - 'crates/amp-structure/**'
+      - 'crates/amp-structure-host/**'
       - '.github/workflows/section-worker.yml'
 permissions:
   contents: read
@@ -48,6 +49,10 @@ jobs:
         run: |
           cargo test -p amp-structure --features installation --locked
           cargo clippy -p amp-structure --features installation --all-targets --locked -- -D warnings
+      - name: Check owned host transport and native stem protocol
+        run: |
+          cargo test -p amp-structure-host --locked
+          cargo clippy -p amp-structure-host --all-targets --locked -- -D warnings
       - name: Check and build isolated runtime
         run: |
           cargo fmt --manifest-path tools/section_worker/Cargo.toml --check

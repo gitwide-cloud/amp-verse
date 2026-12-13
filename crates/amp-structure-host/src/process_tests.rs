@@ -29,6 +29,9 @@ fn fixture_process() {
         "flood" => {
             let _ = std::io::stdout().write_all(&vec![0xab; 2 * 1024 * 1024]);
         }
+        "stem-flood" => {
+            let _ = std::io::stdout().write_all(&vec![0xab; crate::stem_window::MAX_OUTPUT + 1]);
+        }
         "descendant" => {
             let mut socket =
                 std::net::TcpStream::connect(std::env::var("AMP_BEAT_HOST_TEST_READY").unwrap())
@@ -294,5 +297,70 @@ async fn explicit_pcm_output_limit_does_not_relax_worker_json_limit() {
             .await
             .unwrap_err()
             .contains("stream exceeds")
+    );
+}
+
+#[tokio::test]
+async fn stem_transport_accepts_binary_input_without_relaxing_existing_json_bounds() {
+    let (_control, mut stop) = cancellation();
+    let input = vec![0x12; 70000];
+    let result = run_stem_chunk(command("echo"), &input, &mut stop)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8(result)
+            .unwrap()
+            .contains("owned echo 70000")
+    );
+    assert!(
+        run(
+            Command::new("must-not-launch"),
+            &input,
+            &mut stop,
+            Duration::from_secs(1)
+        )
+        .await
+        .unwrap_err()
+        .contains("bounds")
+    );
+    assert!(
+        run_stem_chunk(
+            Command::new("must-not-launch"),
+            &vec![0; crate::stem_window::MAX_INPUT + 1],
+            &mut stop
+        )
+        .await
+        .unwrap_err()
+        .contains("bounds")
+    );
+    assert!(
+        run_section(Command::new("must-not-launch"), &vec![0; 16385], &mut stop)
+            .await
+            .unwrap_err()
+            .contains("bounds")
+    );
+}
+
+#[tokio::test]
+async fn binary_stem_output_stays_bounded_and_cancellation_is_pushed() {
+    let (control, mut stop) = cancellation();
+    assert!(
+        run_stem_chunk(command("stem-flood"), b"", &mut stop)
+            .await
+            .unwrap_err()
+            .contains("stream exceeds")
+    );
+    control.cancel();
+    assert!(
+        run_stem_chunk(Command::new("must-not-launch"), b"", &mut stop)
+            .await
+            .unwrap_err()
+            .contains("cancelled")
+    );
+    assert!(
+        run_section(Command::new("must-not-launch"), b"", &mut stop)
+            .await
+            .unwrap_err()
+            .contains("cancelled")
     );
 }

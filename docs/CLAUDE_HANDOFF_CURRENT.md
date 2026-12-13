@@ -36,10 +36,14 @@ listening and long-run acceptance are not implied by automated checks.
   qualified-model package completed nine Linux diagnostic actions covering
   install, restart, update, rollback and failure preservation without inference
   during installation. Broader platform checks were still running at merge.
-- Current work qualifies actual Windows inference, prepared-stem conversion and
-  package round trips. Runtime and support DLL identities come from the official
-  1.22.0 Windows wheel. Execution results are pending. See
-  `STRUCTURE_SECTION_PACKAGE.md`.
+- PR198 merged actual Windows inference, prepared-stem conversion and package
+  round trips. Both OS jobs passed; the Windows 10,241-frame case measured
+  455,495,680 bytes peak RSS and 48.38 seconds on its runner, with raw-logit error
+  at most 1.44e-6. The first Windows source-integrity failure was fixed by
+  preserving pinned source bytes at checkout; no tolerance was relaxed.
+- Current work adds the owned host transport and four-part separator response
+  contract. It is in qualification, not an activated analysis caller. See
+  `STRUCTURE_SECTION_HOST.md`.
 
 The 10,241-frame compiled-worker case matched original raw logits within
 1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about

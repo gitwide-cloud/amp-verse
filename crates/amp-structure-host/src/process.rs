@@ -141,17 +141,73 @@ pub async fn run(
 
 /// Decoder output has a distinct explicit cap; worker JSON keeps its 1 MiB cap.
 pub async fn run_bounded(
-    mut command: Command,
+    command: Command,
     input: &[u8],
     stop: &mut Stop,
     deadline: Duration,
     stdout_limit: usize,
 ) -> Result<Vec<u8>> {
-    if input.len() > 65536
+    if stdout_limit == 0 || stdout_limit > (30_000 * 441 - 1) * 4 {
+        return Err("Invalid worker process bounds".into());
+    }
+    run_transport(
+        command,
+        input,
+        stop,
+        deadline,
+        Bounds {
+            input: 65536,
+            output: stdout_limit,
+            seconds: 130,
+        },
+    )
+    .await
+}
+/// One explicit offline SCNet CPU window, never a change to live playback's broker.
+pub async fn run_stem_chunk(command: Command, input: &[u8], stop: &mut Stop) -> Result<Vec<u8>> {
+    run_transport(
+        command,
+        input,
+        stop,
+        Duration::from_secs(60),
+        Bounds {
+            input: crate::stem_window::MAX_INPUT,
+            output: crate::stem_window::MAX_OUTPUT,
+            seconds: 60,
+        },
+    )
+    .await
+}
+/// The section child has its own 240-second deadline; allow bounded cleanup margin.
+pub async fn run_section(command: Command, input: &[u8], stop: &mut Stop) -> Result<Vec<u8>> {
+    run_transport(
+        command,
+        input,
+        stop,
+        Duration::from_secs(250),
+        Bounds {
+            input: 16384,
+            output: 1024 * 1024,
+            seconds: 250,
+        },
+    )
+    .await
+}
+struct Bounds {
+    input: usize,
+    output: usize,
+    seconds: u64,
+}
+async fn run_transport(
+    mut command: Command,
+    input: &[u8],
+    stop: &mut Stop,
+    deadline: Duration,
+    bounds: Bounds,
+) -> Result<Vec<u8>> {
+    if input.len() > bounds.input
         || deadline.is_zero()
-        || deadline > Duration::from_secs(130)
-        || stdout_limit == 0
-        || stdout_limit > (30_000 * 441 - 1) * 4
+        || deadline > Duration::from_secs(bounds.seconds)
     {
         return Err("Invalid worker process bounds".into());
     }
@@ -205,7 +261,7 @@ pub async fn run_bounded(
         notify(result, &tx)
     });
     let tx = signal.clone();
-    jobs.spawn(async move { notify(bounded(stdout, stdout_limit).await.map(Pipe::Output), &tx) });
+    jobs.spawn(async move { notify(bounded(stdout, bounds.output).await.map(Pipe::Output), &tx) });
     jobs.spawn(async move { notify(bounded(stderr, 65536).await.map(Pipe::Error), &signal) });
     let outcome = tokio::select! {
         biased;
