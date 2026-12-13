@@ -23,10 +23,11 @@ pub struct Stats {
     pub done: usize,
     pub failed: usize,
 }
+const RECOVERED_STATE: &str = "CASE WHEN EXISTS(SELECT 1 FROM analysis_refresh_scope) AND NOT EXISTS(SELECT 1 FROM analysis_refresh_selection WHERE analysis_refresh_selection.path=analysis_jobs.path) THEN 'held' ELSE 'pending' END";
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS analysis_jobs(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL UNIQUE,stamp TEXT NOT NULL,state TEXT NOT NULL,token TEXT,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL DEFAULT 0,device TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS analysis_fifo ON analysis_jobs(state,seq); CREATE TABLE IF NOT EXISTS analysis_refresh_requests(path TEXT PRIMARY KEY NOT NULL);";
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS analysis_jobs(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL UNIQUE,stamp TEXT NOT NULL,state TEXT NOT NULL,token TEXT,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL DEFAULT 0,device TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS analysis_fifo ON analysis_jobs(state,seq); CREATE TABLE IF NOT EXISTS analysis_refresh_requests(path TEXT PRIMARY KEY NOT NULL); CREATE TABLE IF NOT EXISTS analysis_refresh_scope(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS analysis_refresh_selection(path TEXT PRIMARY KEY NOT NULL);";
 impl Queue {
     /// Remove only queue entries classified as spoken audio. Audio and preparation are untouched.
     /// Saved explicit Music overrides win over folder hints; unavailable metadata is retained.
@@ -194,7 +195,7 @@ impl Queue {
     /// Unlike a timed lease defer this requires no periodic queue probing.
     pub fn release_pending(&self, job: &Job) -> Result<(), String> {
         self.access(true, |db| {
-            let n = db.execute("UPDATE analysis_jobs SET state='pending',token=NULL,expires=0 WHERE path=?1 AND token=?2 AND state='running'",
+            let n = db.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE},token=NULL,expires=0 WHERE path=?1 AND token=?2 AND state='running'"),
                 params![job.path.to_str(), job.token]).map_err(err)?;
             if n != 1 { return Err("Queue claim no longer owned".into()); }
             Ok(())
@@ -220,7 +221,7 @@ impl Queue {
             q.shared = true;
             let initialized = q.access(false, |db| {
                 db.query_row(
-                    "SELECT COUNT(*)=2 FROM sqlite_master WHERE type='table' AND name IN ('analysis_jobs','analysis_refresh_requests')",
+                    "SELECT COUNT(*)=4 FROM sqlite_master WHERE type='table' AND name IN ('analysis_jobs','analysis_refresh_requests','analysis_refresh_scope','analysis_refresh_selection')",
                     [],
                     |r| r.get::<_, bool>(0),
                 )
@@ -248,7 +249,7 @@ impl Queue {
             shared: false,
             _owner: owner,
         };
-        q.access(true,|db|{db.execute_batch(SCHEMA).map_err(err)?;db.execute("UPDATE analysis_jobs SET state='pending',token=NULL,expires=0 WHERE state='running'",[]).map_err(err)?;Ok(())})?;
+        q.access(true,|db|{db.execute_batch(SCHEMA).map_err(err)?;db.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE},token=NULL,expires=0 WHERE state='running'"),[]).map_err(err)?;Ok(())})?;
         Ok(q)
     }
     fn access<T>(
@@ -360,7 +361,11 @@ impl Queue {
         }
         let count=self.access(true,|db|{
             let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
-            if replace{tx.execute("UPDATE analysis_jobs SET state='held',error=NULL,token=NULL,expires=0 WHERE state IN ('pending','failed')",[]).map_err(err)?;}
+            if replace{
+                tx.execute("INSERT OR IGNORE INTO analysis_refresh_scope(id) VALUES(1)",[]).map_err(err)?;
+                tx.execute("DELETE FROM analysis_refresh_selection",[]).map_err(err)?;
+                for path in rows.keys(){tx.execute("INSERT INTO analysis_refresh_selection(path) VALUES(?1)",[path]).map_err(err)?;}
+                tx.execute("UPDATE analysis_jobs SET state='held',error=NULL,token=NULL,expires=0 WHERE state IN ('pending','failed')",[]).map_err(err)?;}
             let mut count=0;
             for (path,stamp) in &rows{
                 let state:Option<String>=tx.query_row("SELECT state FROM analysis_jobs WHERE path=?1",[path],|row|row.get(0)).optional().map_err(err)?;
@@ -585,7 +590,8 @@ impl Queue {
         }
         self.access(true,|db|{
         let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;let now=crate::coordination::now()? as i64;
-        tx.execute("UPDATE analysis_jobs SET state='pending',token=NULL WHERE state='running' AND expires<?1",[now]).map_err(err)?;
+        tx.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE},token=NULL WHERE state='running' AND expires<?1"),[now]).map_err(err)?;
+        tx.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE} WHERE state='pending'"),[]).map_err(err)?;
         let path:Option<String>=tx.query_row("SELECT path FROM analysis_jobs WHERE state='pending' ORDER BY seq LIMIT 1",[],|r|r.get(0)).optional().map_err(err)?;
         let job=if let Some(path)=path{let token=crate::coordination::token();tx.execute("UPDATE analysis_jobs SET state='running',token=?2,expires=?3,device=?4,attempts=attempts+1 WHERE path=?1",params![path,token,now+90000,crate::coordination::device_id()?]).map_err(err)?;let force=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_refresh_requests WHERE path=?1)",[&path],|r|r.get(0)).map_err(err)?;Some(Job{path:path.into(),token,force})}else{None};tx.commit().map_err(err)?;Ok(job)
     })
@@ -651,6 +657,8 @@ impl Queue {
         let completed=self.access(true,|db|{
         let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
         let(state,error)=match result{Ok(())=>("done",String::new()),Err(e)=>("failed",e.chars().take(2048).collect())};
+        let outside:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_refresh_scope) AND NOT EXISTS(SELECT 1 FROM analysis_refresh_selection WHERE path=?1)",[job.path.to_str()],|row|row.get(0)).map_err(err)?;
+        let state=if result.is_err()&&outside{"held"}else{state};
         let n=tx.execute("UPDATE analysis_jobs SET state=?3,error=?4,token=NULL,expires=0,stamp=?6 WHERE path=?1 AND token=?2 AND state='running' AND expires>=?5",params![job.path.to_str(),job.token,state,error,crate::coordination::now()? as i64,stamp]).map_err(err)?;
         if n!=1{return Err("Queue ownership changed; completion rejected".into());}
         if result.is_ok(){tx.execute("DELETE FROM analysis_refresh_requests WHERE path=?1",[job.path.to_str()]).map_err(err)?;}
@@ -1260,6 +1268,38 @@ mod refresh_tests {
         );
         queue.replace_refresh_scope(&["a.wav".into()]).unwrap();
         assert_eq!(queue.next().unwrap().unwrap().path, Path::new("a.wav"));
+    }
+    #[test]
+    fn old_running_jobs_remain_outside_new_scope_on_expiry_and_restart() {
+        for restart in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            for name in ["a.wav", "b.wav"] {
+                std::fs::write(root.join(name), b"audio").unwrap();
+            }
+            let file = root.join("queue.db");
+            let mut queue = Queue::open(&file, root).unwrap();
+            queue.replace_refresh_scope(&["a.wav".into()]).unwrap();
+            let old = queue.next().unwrap().unwrap();
+            queue.replace_refresh_scope(&["b.wav".into()]).unwrap();
+            if restart {
+                drop(queue);
+                queue = Queue::open(&file, root).unwrap();
+            } else {
+                queue
+                    .access(true, |db| {
+                        db.execute("UPDATE analysis_jobs SET expires=0 WHERE path='a.wav'", [])
+                            .map(|_| ())
+                            .map_err(err)
+                    })
+                    .unwrap();
+            }
+            let job = queue.next().unwrap().unwrap();
+            assert_eq!(job.path, Path::new("b.wav"));
+            queue.finish(&job, Ok(())).unwrap();
+            assert!(queue.next().unwrap().is_none());
+            assert_eq!(queue.job_state(&old.path).unwrap().as_deref(), Some("held"));
+        }
     }
     #[test]
     fn stale_completion_cannot_clear_explicit_refresh() {
