@@ -6,7 +6,7 @@ AMP Verse is a music player, a DJ app and a home music server in one project. It
 
 Put on an album while you work. Build a playlist for a road trip. Let Auto Mix run a party, or take the decks yourself. Keep one music collection on a home server and play it from every computer and phone in the house.
 
-**[Download](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)** · **[User manual](docs/MANUAL.md)** · **[Website](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Report a problem](https://github.com/gitwide-cloud/amp-verse/issues)**
+**[Download](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50)** · **[User manual](docs/MANUAL.md)** · **[Website](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Report a problem](https://github.com/gitwide-cloud/amp-verse/issues)**
 
 ## What's inside
 
@@ -29,16 +29,21 @@ Put on an album while you work. Build a playlist for a road trip. Let Auto Mix r
 
 ## Download
 
-Current test release: **1.1.0-rc.47** (Android build 91).
+Current test release: **1.1.0-rc.50** (Android build 94).
 
 | Desktop | Server | Android |
 | --- | --- | --- |
-| [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-windows-v1.1.0-rc.47.zip) | [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-server-windows-v1.1.0-rc.47.zip) | [Full](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-full-1.1.0-rc.47-b91-arm64-v8a.apk) |
-| [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-linux-v1.1.0-rc.47.zip) | [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-server-linux-v1.1.0-rc.47.zip) | [Lite](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-lite-1.1.0-rc.47-b91-arm64-v8a.apk) |
+| [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-verse-windows-v1.1.0-rc.50.zip) | [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-server-windows-v1.1.0-rc.50.zip) | [Full](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-verse-full-1.1.0-rc.50-b94-arm64-v8a.apk) |
+| [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-verse-linux-v1.1.0-rc.50.zip) | [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-verse-server-linux-v1.1.0-rc.50.zip) | [Lite](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/amp-verse-lite-1.1.0-rc.50-b94-arm64-v8a.apk) |
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47) also has the add-ons, checksums and what was tested. Install over an existing version to keep your settings and playlists, and update the server, computers and phones together. Newer versions update themselves from **Add-ons & Updates**.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50) also has the add-ons, checksums and what was tested. Install over an existing version to keep your settings and playlists, and update the server, computers and phones together. Newer versions update themselves from **Add-ons & Updates**.
 
 GitHub's "Latest" badge can point to an older stable build. Use the links above for the newest test release.
+
+RC50 adds an optional desktop song-section preview. See the
+[five quick checks](docs/RC50_TEST_GUIDE.md) and the
+[section listening guide](docs/SECTION_MODEL_TEST_GUIDE.md) for setup and testing.
+It is still a preview; phrase-aware Auto Mix and musical-accuracy checks remain open.
 
 ## Getting started
 
