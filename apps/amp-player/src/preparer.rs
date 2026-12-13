@@ -467,6 +467,11 @@ impl Preparer {
                 changed = true;
             }
             if changed {
+                // Hints depend on this section and its neighbors. Explicit profile
+                // edits invalidate those generated observations, never saved cues.
+                for section in &mut p.sections {
+                    section.annotation = None;
+                }
                 self.draft.extensions.insert(
                     amp_core::energy_profile::FIELD.into(),
                     serde_json::to_value(p).unwrap(),

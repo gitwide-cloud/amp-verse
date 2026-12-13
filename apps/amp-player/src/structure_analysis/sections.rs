@@ -101,6 +101,8 @@ fn candidate(base: &Preparation, proposal: &Value, source: &str) -> Result<Prepa
     }
     last.end = profile.duration;
     let profile = energy_profile::with_sections(&profile, &sections)?;
+    let profile =
+        amp_core::edm_sections::annotate(&profile, base.extensions.get("section_activity"))?;
     let mut candidate = base.clone();
     candidate.extensions.remove("analysis_recommendation");
     candidate.extensions.remove("analysis_proposals");
@@ -237,7 +239,10 @@ pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation, status: &mut Strin
             ui.weak("Bar positions are relative to the first reviewed downbeat; unknown counts stay unknown.");
             for section in &profile.sections {
                 let bars = section.bars.map_or("bar count unknown".into(), |bars| format!("{bars} bars"));
-                ui.label(format!("{} · {:.1}–{:.1} s · {bars} · {:.0}% confidence", section.name, section.start, section.end, section.confidence.unwrap_or(0.) * 100.));
+                ui.label(format!("{} · {:.1}–{:.1} s · {bars} · {:.0}% model confidence", section.display_name(), section.start, section.end, section.confidence.unwrap_or(0.) * 100.));
+                if let Some(hint) = &section.annotation {
+                    ui.weak(format!("Heuristic hint · {:.0}% evidence strength", hint.confidence * 100.)).on_hover_text(&hint.reason);
+                }
             }
             if ui.button("Review this section suggestion").on_hover_text("Stage these sections for review using your current energy and cues; nothing is saved or applied yet").clicked() {
                 selected = Some(record["proposal"]["structure_sections"].clone());
@@ -349,6 +354,30 @@ mod tests {
         assert_eq!(suggestion.manual_cues, base.manual_cues);
         proposal["duration"] = json!(120. + 2. / 11025.);
         proposal["sections"][1]["end"] = proposal["duration"].clone();
+        assert!(candidate(&base, &proposal, &source).is_err());
+    }
+    #[test]
+    fn hint_features_are_checked_only_on_the_separate_candidate() {
+        let (mut base, proposal, source) = fixture();
+        let profile = energy_profile::read(&base).unwrap();
+        base.extensions.insert(
+            "section_activity".into(),
+            json!({
+                "method":energy_profile::ACTIVITY_METHOD,"step":profile.step,
+                "onset_activity":vec![0.5;profile.curve.len()],
+                "high_onset_activity":vec![0.5;profile.curve.len()],
+                "low_weight":vec![0.4;profile.curve.len()]
+            }),
+        );
+        let original = base.clone();
+        let suggestion = candidate(&base, &proposal, &source).unwrap();
+        assert_eq!(suggestion.manual_cues, original.manual_cues);
+        assert_eq!(suggestion.analysis, original.analysis);
+        assert_eq!(suggestion.extensions["structure_sections"], proposal);
+        assert!(!suggestion.extensions.contains_key("section_activity"));
+        assert_eq!(base, original);
+        base.extensions.get_mut("section_activity").unwrap()["method"] =
+            json!("old-unqualified-features");
         assert!(candidate(&base, &proposal, &source).is_err());
     }
 }

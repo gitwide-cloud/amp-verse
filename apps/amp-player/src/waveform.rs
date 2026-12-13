@@ -386,7 +386,7 @@ impl Lane {
                 if hovered {
                     response.clone().on_hover_text(format!(
                         "{} · {:.1}–{:.1}s · energy {:.0}/10\n{}",
-                        section.name,
+                        section.display_name(),
                         section.start,
                         section.end,
                         1. + section.energy * 9.,
@@ -569,7 +569,7 @@ impl Lane {
                             painter.with_clip_rect(label_rect.shrink(1.)).text(
                                 label_rect.left_center() + egui::vec2(3., 0.),
                                 egui::Align2::LEFT_CENTER,
-                                &section.name,
+                                section.display_name(),
                                 egui::FontId::proportional(11.),
                                 color,
                             );

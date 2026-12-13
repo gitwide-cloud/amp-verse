@@ -21,6 +21,7 @@ pub mod coordination;
 pub mod credential;
 pub mod cue_policy;
 pub mod discovery;
+pub mod edm_sections;
 pub mod energy_profile;
 pub mod engine_api;
 pub mod functional_sections;
