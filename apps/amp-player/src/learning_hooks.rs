@@ -12,6 +12,11 @@ pub(super) struct ManualLearning {
     base: Option<f64>,
 }
 
+pub(super) struct PendingManualLearning {
+    pub(super) generation: u64,
+    pub(super) captured: ManualLearning,
+}
+
 impl Player {
     /// (Re)loads the playing smart playlist's learning file. The file is the
     /// source of truth, so Reset/Freeze in the editor apply immediately.
@@ -106,6 +111,44 @@ impl Player {
             return;
         }
         self.save_learning_event(captured.event, captured.base);
+    }
+    pub(super) fn queue_manual_learning(&mut self, deck: usize, captured: Option<ManualLearning>) {
+        self.run.manual_learning[deck] = captured.and_then(|captured| {
+            self.audio.as_ref().map(|audio| PendingManualLearning {
+                generation: audio.load_generation(deck),
+                captured,
+            })
+        });
+    }
+    pub(super) fn finish_manual_learning(&mut self, loads: [Option<(u64, bool)>; 6]) {
+        for (deck, state) in loads.into_iter().enumerate() {
+            let Some(pending) = self.run.manual_learning[deck].as_ref() else {
+                continue;
+            };
+            if state.is_none_or(|(generation, _)| generation != pending.generation) {
+                self.run.manual_learning[deck] = None;
+            } else if state.is_some_and(|(_, ready)| ready) {
+                let pending = self.run.manual_learning[deck].take().unwrap();
+                self.commit_manual_learning(Some(pending.captured));
+            }
+        }
+    }
+    pub(super) fn poll_manual_learning(&mut self) {
+        // Consume readiness from the existing render/UI handshake, with no new
+        // timer or file reads while a decoder is still preparing the selection.
+        if self.run.manual_learning.iter().all(Option::is_none) {
+            return;
+        }
+        let loads = std::array::from_fn(|deck| {
+            self.audio.as_ref().map(|audio| {
+                (
+                    audio.load_generation(deck),
+                    audio.load_current(deck)
+                        && audio.controls.ready[deck].load(std::sync::atomic::Ordering::Acquire),
+                )
+            })
+        });
+        self.finish_manual_learning(loads);
     }
     fn song_energy_at(&self, deck: usize) -> Option<(String, Option<f64>)> {
         self.loaded_track(deck)
@@ -230,6 +273,7 @@ mod tests {
         player.run.learning_started = Some(Instant::now() - std::time::Duration::from_secs(3601));
         assert_eq!(player.learned_target(&profile, Some(5.)), Some(3.));
         player.run.cancel_automation();
+        player.run.prepare_learning_session();
         player.run.auto = true;
         assert_eq!(player.learned_target(&profile, Some(5.)), Some(7.));
         assert_eq!(player.run.profile.as_ref().unwrap().id, profile.id);
@@ -253,6 +297,60 @@ mod tests {
         assert_eq!(saved.slots[0].confidence, 0.);
         let song = show::song_id(&player.library.as_ref().unwrap().tracks[0]);
         assert_eq!(saved.songs[&song].played, 1);
+    }
+    #[test]
+    fn pause_continuation_preserves_the_learning_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut player = learning_player(dir.path());
+        let profile = player.run.profile.clone().unwrap();
+        player.run.learning = Some(Learning::new(&profile.id));
+        let start = Instant::now() - std::time::Duration::from_secs(3601);
+        player.run.learning_started = Some(start);
+        // Global Pause uses cancel_automation, then marks this as a continuation.
+        player.run.cancel_automation();
+        player.run.paused = true;
+        player.run.prepare_learning_session();
+        assert_eq!(player.run.learning_started, Some(start));
+        player.run.paused = false;
+        player.run.auto = true;
+        assert!(player.learning_minute() >= 60.);
+    }
+    #[test]
+    fn only_current_ready_generation_commits_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut player = learning_player(dir.path());
+        let id = player.run.profile.as_ref().unwrap().id.clone();
+        let captured = player.capture_manual_learning(0).unwrap();
+        player.run.manual_learning[1] = Some(PendingManualLearning {
+            generation: 7,
+            captured,
+        });
+        let mut states = [None; 6];
+        states[1] = Some((7, false));
+        player.finish_manual_learning(states);
+        assert!(!Learning::path(dir.path(), &id).exists());
+        states[1] = Some((7, true));
+        player.finish_manual_learning(states);
+        assert_eq!(Learning::load(dir.path(), &id).events, 1);
+        player.finish_manual_learning(states);
+        assert_eq!(Learning::load(dir.path(), &id).events, 1);
+        let captured = player.capture_manual_learning(0).unwrap();
+        player.run.manual_learning[1] = Some(PendingManualLearning {
+            generation: 7,
+            captured,
+        });
+        states[1] = Some((8, true));
+        player.finish_manual_learning(states);
+        assert!(player.run.manual_learning[1].is_none());
+        assert_eq!(Learning::load(dir.path(), &id).events, 1);
+        let captured = player.capture_manual_learning(0).unwrap();
+        player.run.manual_learning[1] = Some(PendingManualLearning {
+            generation: 8,
+            captured,
+        });
+        player.run.cancel_automation();
+        player.finish_manual_learning(states);
+        assert_eq!(Learning::load(dir.path(), &id).events, 1);
     }
     #[test]
     fn uncommitted_choice_or_changed_playlist_never_saves_learning() {

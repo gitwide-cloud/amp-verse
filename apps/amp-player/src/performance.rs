@@ -118,6 +118,7 @@ pub struct Run {
     /// Playlist learning (wish list 3): loaded per smart playlist.
     pub(crate) learning: Option<amp_core::playlist_learning::Learning>,
     pub(crate) learning_started: Option<Instant>,
+    pub(super) manual_learning: [Option<crate::learning_hooks::PendingManualLearning>; 6],
     /// Set when the owner cuts a song short (Mix now / Next).
     pub(crate) learning_skip: bool,
     /// Energies of the last handoff, for "Flag last mix · Energy jump".
@@ -169,6 +170,7 @@ impl Default for Run {
             ducked: None,
             learning: None,
             learning_started: None,
+            manual_learning: std::array::from_fn(|_| None),
             learning_skip: false,
             last_handoff_energy: (None, None),
             learning_disliked: None,
@@ -334,14 +336,20 @@ impl Run {
         self.scratch_bridge = None;
         self.cancel_automation();
     }
+    pub(super) fn prepare_learning_session(&mut self) {
+        if !self.auto && !self.paused {
+            self.restart_learning_session();
+        }
+    }
     pub(super) fn restart_learning_session(&mut self) {
+        self.manual_learning = std::array::from_fn(|_| None);
         self.learning_started = None;
         self.learning_skip = false;
         self.learning_disliked = None;
         self.last_handoff_energy = (None, None);
     }
     pub fn cancel_automation(&mut self) {
-        self.restart_learning_session();
+        self.manual_learning = std::array::from_fn(|_| None);
         self.paused = false;
         self.force_mashup = false;
         self.future_candidates.clear();
@@ -640,6 +648,16 @@ impl Player {
         deck: Deck,
         execution: Execution,
     ) -> Result<(), String> {
+        self.call_track_with_learning(index, cue, deck, execution, None)
+    }
+    fn call_track_with_learning(
+        &mut self,
+        index: usize,
+        cue: Option<&str>,
+        deck: Deck,
+        execution: Execution,
+        learning: Option<crate::learning_hooks::ManualLearning>,
+    ) -> Result<(), String> {
         let d = if deck == Deck::Auto {
             let active = self.active_deck();
             if self.audio.as_ref().is_some_and(|a| a.playing(active)) {
@@ -817,6 +835,7 @@ impl Player {
         self.loaded_origin[d] = Some(playback_root);
         self.loaded[d] = Some(index);
         if !paired {
+            self.queue_manual_learning(d, learning);
             return Ok(());
         }
         self.auto = false;
@@ -838,6 +857,7 @@ impl Player {
                 self.run.pending = Some((d, Instant::now()));
             }
         }
+        self.queue_manual_learning(d, learning);
         Ok(())
     }
     fn record_song(&mut self, index: usize) {
@@ -1798,8 +1818,7 @@ impl Player {
             } => {
                 let i = self.find_song(&song)?;
                 let learning = self.capture_manual_learning(i);
-                self.call_track(i, cue.as_deref(), deck, execution)?;
-                self.commit_manual_learning(learning);
+                self.call_track_with_learning(i, cue.as_deref(), deck, execution, learning)?;
             }
             Action::PreloadNext => self.preload_smart()?,
             Action::NextSong { immediate } => {
@@ -2233,17 +2252,16 @@ impl Player {
                 };
             }
             Action::AutoDj { enabled } => {
-                let new_session = enabled && !self.run.auto && !self.run.paused;
                 self.commit_regular_audible_start();
+                if enabled {
+                    self.run.prepare_learning_session();
+                }
                 if !enabled {
                     self.auto_dj_controls = false;
                 }
                 self.run.paused = false;
                 if enabled && self.run.playlist.is_none() {
                     return Err("Load a playlist first".into());
-                }
-                if new_session {
-                    self.run.restart_learning_session();
                 }
                 // An explicit restart retries songs skipped by the previous run.
                 if enabled {

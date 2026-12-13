@@ -1029,6 +1029,7 @@ impl Player {
             .map(|audio| audio.take_decode_errors())
             .unwrap_or_default();
         for (deck, error) in decode_errors {
+            self.run.manual_learning[deck] = None;
             if deck == 0 && self.podcasts.is_active() {
                 self.status = format!("Podcast playback: {error}");
                 self.podcasts.report(self.status.clone());
@@ -1036,6 +1037,7 @@ impl Player {
                 self.recover_failed_song(deck, &error);
             }
         }
+        self.poll_manual_learning();
         if let Some(audio) = &self.audio {
             for (deck, message) in audio.take_stem_warnings() {
                 self.status = format!("{}: {message}", crate::deck_rack::NAMES[deck]);
@@ -1256,6 +1258,7 @@ impl Player {
         self.note_remote_intent(deck);
         if deck < 6 {
             self.remote_loads[deck] = None;
+            self.run.manual_learning[deck] = None;
         }
         self.remote_dj_load = None;
         if self.pair().contains(&deck) {
@@ -3129,7 +3132,7 @@ impl Player {
             "Deck {} prepared; playback unchanged",
             deck_rack::NAMES[deck]
         );
-        self.commit_manual_learning(learning);
+        self.queue_manual_learning(deck, learning);
         Ok(())
     }
     /// Change only the loaded deck's audio representation, retaining its executed timeline.
