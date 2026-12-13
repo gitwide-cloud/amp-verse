@@ -44,7 +44,8 @@ impl Panel {
             ui.strong(format!("{} songs will be queued",paths.len()));
             ui.weak("Time estimate: not measured yet. Processing speed depends on the installed engine and this computer; progress appears in the analysis queue.");
             ui.weak("Songs already being analysed on another device keep their active claim. Stop analysis queue can pause remaining work after starting.");
-            ui.horizontal_wrapped(|ui|{if ui.add_enabled(!busy&&!paths.is_empty(),egui::Button::new("Re-analyse these songs")).clicked(){chosen=Some(paths);}if ui.button("Cancel").clicked(){cancel=true;}});
+            ui.horizontal_wrapped(|ui|{if ui.add_enabled(!busy&&!paths.is_empty(),egui::Button::new("Re-analyse these songs")).clicked(){chosen=Some(paths);}
+            if ui.button("Cancel").clicked(){cancel=true;}});
         });
         self.open = open && !cancel && chosen.is_none();
         chosen
