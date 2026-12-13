@@ -12,6 +12,7 @@ pub(super) struct Progress {
     pub completed: usize,
     pub failed: usize,
     pub paused_for_radio: bool,
+    pub manually_paused: bool,
     #[serde(skip)]
     pub error: Option<String>,
 }
@@ -20,7 +21,9 @@ pub(super) struct Worker {
     stopped: AtomicBool,
     retry: AtomicBool,
     wake: tokio::sync::Notify,
-    queue: StdMutex<Option<Queue>>,
+    queue: StdMutex<Option<(String, Queue)>>,
+    namespace: &'static str,
+    paused: AtomicBool,
     progress: crate::status_events::Tracked<Progress>,
 }
 impl Worker {
@@ -29,7 +32,15 @@ impl Worker {
     }
 
     pub fn new() -> Arc<Self> {
+        Self::with_namespace("cast-ingest")
+    }
+    pub fn refresh() -> Arc<Self> {
+        Self::with_namespace("cast-refresh")
+    }
+    fn with_namespace(namespace: &'static str) -> Arc<Self> {
         Arc::new(Self {
+            namespace,
+            paused: AtomicBool::new(false),
             started: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             retry: AtomicBool::new(false),
@@ -42,7 +53,9 @@ impl Worker {
         })
     }
     pub fn snapshot(&self) -> Progress {
-        self.progress.lock().unwrap().clone()
+        let mut progress = self.progress.lock().unwrap().clone();
+        progress.manually_paused = self.paused.load(Ordering::Acquire);
+        progress
     }
     pub fn wake(&self, retry_failed: bool) {
         if retry_failed {
@@ -54,16 +67,45 @@ impl Worker {
         self.stopped.store(true, Ordering::Release);
         self.wake(false);
     }
+    fn queue_key(cast: &Cast) -> Result<String, String> {
+        Ok(format!(
+            "{}:{}:{}",
+            cast.root.display(),
+            cast.library_id.as_deref().ok_or("Library not ready")?,
+            cast.server_id
+        ))
+    }
     fn queue(&self, cast: &Cast) -> Result<Queue, String> {
-        let mut queue = self.queue.lock().unwrap();
-        if queue.is_none() {
-            *queue = Some(Queue::isolated_for_library(
-                &cast.root,
-                &format!("cast-ingest:{}", cast.server_id),
-                cast.library_id.as_deref().ok_or("Library not ready")?,
-            )?);
+        let library = cast.library_id.as_deref().ok_or("Library not ready")?;
+        let key = Self::queue_key(cast)?;
+        let mut queue = self
+            .queue
+            .lock()
+            .map_err(|_| "Analysis queue unavailable")?;
+        if queue.as_ref().is_none_or(|(saved, _)| saved != &key) {
+            *queue = Some((
+                key,
+                Queue::isolated_for_library(
+                    &cast.root,
+                    &format!("{}:{}", self.namespace, cast.server_id),
+                    library,
+                )?,
+            ));
         }
-        Ok(queue.as_ref().unwrap().clone())
+        Ok(queue.as_ref().unwrap().1.clone())
+    }
+    pub fn enqueue_refresh(&self, cast: &Cast, paths: &[PathBuf]) -> Result<usize, String> {
+        playlist_sync::verify_library(cast)?;
+        let queue = self.queue(cast)?;
+        let count = queue.request_refresh(paths)?;
+        self.paused.store(false, Ordering::Release);
+        self.update(&queue, None);
+        self.wake(false);
+        Ok(count)
+    }
+    pub fn pause(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
+        self.wake(false);
     }
     pub fn enqueue(&self, cast: &Cast, path: PathBuf) -> Result<String, String> {
         playlist_sync::verify_library(cast)?;
@@ -109,8 +151,8 @@ impl Worker {
         });
     }
     fn drain(&self, cast: &Cast) {
-        self.drain_with(cast, |root, path| {
-            amp_core::library_engine::analyze_job(root, path, false)
+        self.drain_with(cast, |root, path, force| {
+            amp_core::library_engine::analyze_job(root, path, force)
         });
     }
     fn drain_with(
@@ -119,6 +161,7 @@ impl Worker {
         mut process: impl FnMut(
             &std::path::Path,
             &std::path::Path,
+            bool,
         ) -> Result<amp_core::coordination::AnalysisResult, String>,
     ) {
         let result = (|| -> Result<(), String> {
@@ -128,7 +171,7 @@ impl Worker {
                 queue.retry_failed()?;
             }
             loop {
-                if self.stopped.load(Ordering::Acquire) {
+                if self.stopped.load(Ordering::Acquire) || self.paused.load(Ordering::Acquire) {
                     break;
                 }
                 let paused = {
@@ -145,7 +188,7 @@ impl Worker {
                 playlist_sync::verify_library(cast)?;
                 let Some(job) = queue.next()? else { break };
                 let heartbeat = queue.keep_alive(&job);
-                let outcome = process(&cast.root, &job.path);
+                let outcome = process(&cast.root, &job.path, job.force);
                 drop(heartbeat);
                 match &outcome {
                     Ok(amp_core::coordination::AnalysisResult::Skipped(
@@ -204,7 +247,8 @@ mod tests {
         let global = Queue::open(&root.path().join("global.ampdb"), root.path()).unwrap();
         ingest.enqueue([("import.wav".into(), false)]).unwrap();
         global.enqueue([("unrelated.wav".into(), false)]).unwrap();
-        *cast.ingest_analysis.queue.lock().unwrap() = Some(ingest.clone());
+        *cast.ingest_analysis.queue.lock().unwrap() =
+            Some((Worker::queue_key(&cast).unwrap(), ingest.clone()));
         (root, cast, ingest, global)
     }
     #[test]
@@ -212,7 +256,7 @@ mod tests {
         let (_root, cast, ingest, global) = fixture();
         assert!(!cast.analysis.enabled.load(Ordering::Relaxed));
         let mut paths = vec![];
-        cast.ingest_analysis.drain_with(&cast, |_, path| {
+        cast.ingest_analysis.drain_with(&cast, |_, path, _| {
             paths.push(path.to_owned());
             Err("Explicit engine unavailable".into())
         });
@@ -240,7 +284,7 @@ mod tests {
         let (_root, cast, ingest, global) = fixture();
         cast.station.blocking_lock().running = true;
         cast.ingest_analysis
-            .drain_with(&cast, |_, _| panic!("analysis must pause for radio"));
+            .drain_with(&cast, |_, _, _| panic!("analysis must pause for radio"));
         assert_eq!(
             ingest
                 .job_state(std::path::Path::new("import.wav"))
@@ -251,7 +295,7 @@ mod tests {
         assert!(cast.ingest_analysis.snapshot().paused_for_radio);
         cast.station.blocking_lock().running = false;
         let mut count = 0;
-        cast.ingest_analysis.drain_with(&cast, |_, _| {
+        cast.ingest_analysis.drain_with(&cast, |_, _, _| {
             count += 1;
             Err("fixture failure".into())
         });
@@ -263,7 +307,7 @@ mod tests {
     fn busy_claim_stays_pending_without_spin_and_retry_is_explicit() {
         let (_root, cast, ingest, _) = fixture();
         let mut count = 0;
-        cast.ingest_analysis.drain_with(&cast, |_, _| {
+        cast.ingest_analysis.drain_with(&cast, |_, _, _| {
             count += 1;
             Ok(amp_core::coordination::AnalysisResult::Skipped(
                 amp_core::coordination::Skip::Busy,
@@ -278,7 +322,7 @@ mod tests {
             Some("pending")
         );
         cast.ingest_analysis
-            .drain_with(&cast, |_, _| Err("Addon not installed".into()));
+            .drain_with(&cast, |_, _, _| Err("Addon not installed".into()));
         assert_eq!(
             ingest
                 .job_state(std::path::Path::new("import.wav"))
@@ -286,12 +330,12 @@ mod tests {
                 .as_deref(),
             Some("failed")
         );
-        cast.ingest_analysis.drain_with(&cast, |_, _| {
+        cast.ingest_analysis.drain_with(&cast, |_, _, _| {
             panic!("failed jobs await actual availability event")
         });
         cast.ingest_analysis.wake(true);
         let mut retried = false;
-        cast.ingest_analysis.drain_with(&cast, |_, _| {
+        cast.ingest_analysis.drain_with(&cast, |_, _, _| {
             retried = true;
             Err("fixture".into())
         });
@@ -305,10 +349,44 @@ mod tests {
             r#"{"version":1,"id":"replacement"}"#,
         )
         .unwrap();
-        cast.ingest_analysis
-            .drain_with(&cast, |_, _| panic!("replacement library must not analyze"));
+        cast.ingest_analysis.drain_with(&cast, |_, _, _| {
+            panic!("replacement library must not analyze")
+        });
         assert!(cast.ingest_analysis.snapshot().error.is_some());
         assert_eq!(ingest.stats().unwrap().pending, 1);
         assert_eq!(global.stats().unwrap().pending, 1);
+    }
+    #[test]
+    fn explicit_refresh_is_scoped_and_keeps_the_global_scanner_disabled() {
+        let (root, cast, ingest, global) = fixture();
+        let refresh = Queue::open(&root.path().join("refresh.ampdb"), root.path()).unwrap();
+        *cast.refresh_analysis.queue.lock().unwrap() =
+            Some((Worker::queue_key(&cast).unwrap(), refresh.clone()));
+        assert_eq!(
+            cast.refresh_analysis
+                .enqueue_refresh(&cast, &["import.wav".into()])
+                .unwrap(),
+            1
+        );
+        cast.refresh_analysis.pause(true);
+        cast.refresh_analysis
+            .drain_with(&cast, |_, _, _| panic!("paused refresh must wait"));
+        assert!(cast.refresh_analysis.snapshot().manually_paused);
+        cast.refresh_analysis.pause(false);
+        let mut called = 0;
+        cast.refresh_analysis.drain_with(&cast, |_, path, force| {
+            assert_eq!(path, std::path::Path::new("import.wav"));
+            assert!(force);
+            called += 1;
+            Err("fixture engine unavailable".into())
+        });
+        assert_eq!(called, 1);
+        assert_eq!(global.stats().unwrap().pending, 1);
+        assert_eq!(ingest.stats().unwrap().pending, 1);
+        assert!(!cast.analysis.enabled.load(Ordering::Relaxed));
+        assert_eq!(
+            std::fs::read(root.path().join("import.wav")).unwrap(),
+            b"fixture audio"
+        );
     }
 }

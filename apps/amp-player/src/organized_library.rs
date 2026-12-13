@@ -1425,6 +1425,7 @@ impl Player {
                 )
                 .clicked()
             {
+                self.preparer.use_global_queue();
                 self.request_library_analysis();
             }
             if ui

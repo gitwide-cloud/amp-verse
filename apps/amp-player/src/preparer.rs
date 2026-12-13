@@ -65,6 +65,7 @@ pub struct Preparer {
     >,
     queue_discovery: Option<mpsc::Receiver<Result<amp_core::analysis_queue::Stats, String>>>,
     queue_root: PathBuf,
+    refresh_only: bool,
     queue_retry_at: Option<std::time::Instant>,
     pub queue_enabled: bool,
     stop_queue: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -717,7 +718,16 @@ impl Preparer {
     pub fn resume_cached(&mut self, root: PathBuf, tracks: &[Track]) {
         self.queue_inputs(root, tracks, false);
     }
+    pub fn use_global_queue(&mut self) {
+        if self.refresh_only && !self.busy() {
+            self.queue = None;
+            self.refresh_only = false;
+        }
+    }
     fn queue_inputs(&mut self, root: PathBuf, tracks: &[Track], verify: bool) {
+        if self.refresh_only && self.queue_root == root {
+            return;
+        }
         if self.queue_init.is_some() || self.queue_discovery.is_some() {
             return;
         }
@@ -833,13 +843,18 @@ impl Preparer {
         }
         let root = root.to_path_buf();
         self.queue_root = root.clone();
+        self.refresh_only = true;
         self.queue_enabled = true;
         self.status = format!("Queuing {} songs for protected re-analysis…", paths.len());
         let (tx, rx) = mpsc::sync_channel(1);
         self.queue_init = Some(rx);
         std::thread::spawn(move || {
             let result = (|| {
-                let queue = amp_core::analysis_queue::Queue::for_library(&root, "desktop")?;
+                let queue = amp_core::analysis_queue::Queue::isolated_for_library(
+                    &root,
+                    "desktop-refresh",
+                    &amp_core::coordination::library_id(&root)?,
+                )?;
                 queue.request_refresh(&paths)?;
                 let stats = queue.stats()?;
                 Ok((queue, stats))
@@ -1103,6 +1118,7 @@ impl Preparer {
             self.job_library = None;
             self.structure_stop = None;
             self.queue_root.clear();
+            self.refresh_only = false;
             self.total = 0;
             self.done = 0;
             self.failures = 0;

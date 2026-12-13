@@ -117,6 +117,7 @@ impl Catalog {
             .publish(super::status_events::Topic::Status);
         self.events.ready();
         next.ingest_analysis.start(self);
+        next.refresh_analysis.start(self);
         if let Some((workers, interval, pause_for_radio)) = *self.analysis_options.lock().unwrap() {
             next.analysis
                 .start(&next, workers, interval, pause_for_radio);
@@ -204,6 +205,7 @@ impl Drop for Catalog {
         // local queue lock and its task alive until an unrelated event.
         if let Ok(current) = self.current.get_mut() {
             current.0.ingest_analysis.stop();
+            current.0.refresh_analysis.stop();
             current.0.analysis.stop();
         }
     }

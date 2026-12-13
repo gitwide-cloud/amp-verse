@@ -100,6 +100,7 @@ async fn start_live(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respon
                 station.error = Some("Live DJ sender disconnected".into());
                 worker.analysis.wake(false, false);
                 worker.ingest_analysis.wake(false);
+                worker.refresh_analysis.wake(false);
                 break;
             }
         }

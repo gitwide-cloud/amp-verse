@@ -177,8 +177,8 @@ impl Worker {
                         Err(error) => progress.error = Some(error),
                     }
                 }
-                state.process(&host, queue, workers, &|root, path, force| {
-                    amp_core::library_engine::analyze_job(root, path, force)
+                state.process(&host, queue, workers, &|root, path| {
+                    amp_core::library_engine::analyze_job(root, path, false)
                 });
             }
         });
@@ -193,7 +193,6 @@ impl Worker {
         F: Fn(
                 &std::path::Path,
                 &std::path::Path,
-                bool,
             ) -> Result<amp_core::coordination::AnalysisResult, String>
             + Sync,
     {
@@ -226,7 +225,7 @@ impl Worker {
                     }
                 };
                 let heartbeat = queue.keep_alive(&job);
-                let outcome = analyze(&host.root, &job.path, job.force);
+                let outcome = analyze(&host.root, &job.path);
                 drop(heartbeat);
                 let busy = matches!(
                     &outcome,
@@ -300,6 +299,7 @@ pub(super) fn watch(host: &Arc<crate::catalog::Catalog>) -> tokio::task::JoinHan
             }
             if latest.preparation != previous.preparation || latest.library != previous.library {
                 cast.ingest_analysis.wake(false);
+                cast.refresh_analysis.wake(false);
             }
             previous = latest;
         }
@@ -337,9 +337,8 @@ mod tests {
         queue.enqueue([("song.wav".into(), false)]).unwrap();
         host.analysis.enabled.store(true, Ordering::Relaxed);
         host.station.blocking_lock().running = true;
-        host.analysis.process(&host, &queue, 1, &|_, _, _| {
-            panic!("radio must pause queue")
-        });
+        host.analysis
+            .process(&host, &queue, 1, &|_, _| panic!("radio must pause queue"));
         assert_eq!(
             queue
                 .job_state(std::path::Path::new("song.wav"))
@@ -349,7 +348,7 @@ mod tests {
         );
         host.station.blocking_lock().running = false;
         let calls = std::sync::atomic::AtomicUsize::new(0);
-        host.analysis.process(&host, &queue, 1, &|_, _, _| {
+        host.analysis.process(&host, &queue, 1, &|_, _| {
             calls.fetch_add(1, Ordering::Relaxed);
             Ok(amp_core::coordination::AnalysisResult::Skipped(
                 amp_core::coordination::Skip::Busy,

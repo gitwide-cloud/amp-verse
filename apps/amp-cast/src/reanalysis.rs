@@ -19,6 +19,7 @@ struct Request {
 pub(super) fn routes() -> Router<Arc<Cast>> {
     Router::new()
         .route("/api/analysis/reanalyse", post(request))
+        .route("/api/analysis/reanalyse/pause", post(pause))
         .layer(axum::extract::DefaultBodyLimit::max(65536))
 }
 fn plan(cast: &Cast, request: &Request) -> Result<(Vec<PathBuf>, String), String> {
@@ -100,10 +101,8 @@ async fn request(
         if let Some(confirmed)=input.token{
             if confirmed!=token{return Err("Selection changed; preview the count again".into());}
             if paths.is_empty(){return Err("No music songs match this selection".into());}
-            if let Some(directory)=host.config_dir.lock().map_err(|_|"Settings unavailable")?.as_ref(){crate::config::Config::set_analysis(directory,true)?;}
-            let queue=amp_core::analysis_queue::Queue::for_library(&host.root,"cast")?;
-            let queued=queue.request_refresh(&paths)?;
-            host.analysis.enabled.store(true,std::sync::atomic::Ordering::Relaxed);host.analysis.wake(false,false);host.library_events.publish("tasks");host.status_events.publish(crate::status_events::Topic::Status);
+            let queued=host.refresh_analysis.enqueue_refresh(&host,&paths)?;
+            host.library_events.publish("tasks");host.status_events.publish(crate::status_events::Topic::Status);
             Ok(json!({"queued":queued,"selected":paths.len(),"message":"Re-analysis queued. Manual and reviewed work stays protected."}))
         }else{Ok(json!({"count":paths.len(),"token":token,"estimate_seconds":null,"estimate_note":"Processing speed has not been measured for this engine and computer. Progress appears in the analysis queue.","preserves":["manual cues","reviewed beat grids","tags","playlists","dislikes"]}))}
     }).await;
@@ -116,4 +115,27 @@ async fn request(
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PauseRequest {
+    library_id: String,
+    paused: bool,
+}
+async fn pause(
+    State(cast): State<Arc<Cast>>,
+    headers: HeaderMap,
+    Json(input): Json<PauseRequest>,
+) -> Response {
+    if !cast.authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if cast.library_id.as_deref() != Some(input.library_id.as_str()) {
+        return StatusCode::CONFLICT.into_response();
+    }
+    cast.refresh_analysis.pause(input.paused);
+    cast.status_events
+        .publish(crate::status_events::Topic::Status);
+    Json(json!({"paused":input.paused})).into_response()
 }
