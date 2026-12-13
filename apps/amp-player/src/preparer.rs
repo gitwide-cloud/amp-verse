@@ -218,7 +218,7 @@ impl Preparer {
             ui.label(&self.status);
             return;
         }
-        crate::structure_analysis::show_section_proposals(ui, &mut self.draft);
+        crate::structure_analysis::show_section_proposals(ui, &mut self.draft, &mut self.status);
         ui.horizontal_wrapped(|ui| {
             ui.label("Content type:");
             let selected = amp_core::media_kind::kind(&self.path, &self.draft);

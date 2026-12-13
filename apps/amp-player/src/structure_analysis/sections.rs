@@ -114,10 +114,8 @@ fn candidate(base: &Preparation, proposal: &Value, source: &str) -> Result<Prepa
     candidate
         .extensions
         .insert("structure_sections".into(), proposal.clone());
-    if let Some(analysis) = &mut candidate.analysis {
-        analysis.engine = "amp-prep-structure-1".into();
-        analysis.reviewed = false;
-    }
+    // Only sections were recomputed. Keep the primary tempo/key analysis identity
+    // and its reviewed status; the optional engine identity lives in the proposal.
     candidate.validate()?;
     Ok(candidate)
 }
@@ -207,7 +205,7 @@ pub fn run(
     preparation::load_with_revision(&audio)
 }
 
-pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation) {
+pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation, status: &mut String) {
     let Some(records) = preparation
         .extensions
         .get("analysis_proposals")
@@ -245,9 +243,10 @@ pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation) {
                 preparation
                     .extensions
                     .insert("analysis_recommendation".into(), json!(candidate));
+                *status = "Section suggestion staged for review. Accept its energy profile, then save preparation to apply it.".into();
             }
             Err(error) => {
-                ui.label(error);
+                *status = error.into();
             }
         }
     }
@@ -284,6 +283,7 @@ mod tests {
         let suggestion = candidate(&base, &proposal, &source).unwrap();
         assert_eq!(base, original);
         assert_eq!(suggestion.manual_cues, original.manual_cues);
+        assert_eq!(suggestion.analysis, original.analysis);
         assert_eq!(suggestion.cue_in, original.cue_in);
         assert_eq!(suggestion.cue_out, original.cue_out);
         assert!(!suggestion.extensions.contains_key("auto_mix_sections"));
@@ -301,6 +301,7 @@ mod tests {
         assert_eq!(accepted.manual_cues, original.manual_cues);
         assert_eq!(accepted.cue_in, original.cue_in);
         assert_eq!(accepted.cue_out, original.cue_out);
+        assert!(amp_core::review::changes(&accepted).is_empty());
         assert!(
             (energy_profile::read(&original)
                 .unwrap()
