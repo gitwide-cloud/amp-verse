@@ -75,12 +75,14 @@ public final class PlaybackService extends MediaSessionService {
     static void phoneStateChanged(){PlaybackService current=instance;if(current!=null&&current.phoneRemote!=null)current.phoneRemote.changed();}
     private final PhoneRemotePolicy phoneRemotePolicy=new PhoneRemotePolicy();
     static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
+    static boolean phoneRemoteAllowed(){return instance!=null&&instance.phoneRemotePolicy.allowed();}
+    static boolean phoneRemoteHasPassword(){return instance!=null&&!instance.phoneRemotePolicy.password().isEmpty();}
     static String phoneRemoteControl(boolean enabled,String password){
         PlaybackService service=instance;if(service==null)return "Open Player first; phone playback service is not ready.";
         try{service.phoneRemotePolicy.configure(enabled,password);}catch(IllegalArgumentException invalid){return invalid.getMessage();}
         String failure=service.reconcilePhoneRemote();if(failure!=null)return failure;
         if(!enabled)return "Phone remote controls are disabled; broadcasting and local playback were kept.";
-        return service.phoneRemote==null?"Phone remote settings saved. Controls become available while this phone’s master is on air.":password.isEmpty()?"Live phone source controls are available on this LAN without a password.":"Live phone source controls are available on this LAN with the local password.";
+        return service.phoneRemote==null?"Phone remote settings saved. Controls become available while this phone shares music.":service.phoneRemotePolicy.password().isEmpty()?"Live phone source controls are available on this LAN without a password.":"Live phone source controls are available on this LAN with the local password.";
     }
     private String reconcilePhoneRemote(){
         final long version=++phoneRemoteVersion;if(phoneRemote!=null){phoneRemote.close();phoneRemote=null;}
