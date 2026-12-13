@@ -25,6 +25,9 @@ on:
       - 'tools/beat_this_worker/src/limits.rs'
       - 'crates/amp-structure/**'
       - 'crates/amp-structure-host/**'
+      - 'crates/amp-core/src/functional_sections.rs'
+      - 'crates/amp-core/src/energy_profile.rs'
+      - 'crates/amp-core/src/energy_profile/**'
       - '.github/workflows/section-worker.yml'
 permissions:
   contents: read
@@ -56,6 +59,7 @@ jobs:
       - name: Check owned host transport and native stem protocol
         run: |
           cargo test -p amp-core --lib functional_sections --locked
+          cargo test -p amp-core --lib energy_profile --locked
           cargo test -p amp-structure-host --locked
           cargo clippy -p amp-structure-host --all-targets --locked -- -D warnings
       - name: Check and build isolated runtime

@@ -20,6 +20,7 @@ fn profile() -> Profile {
                 start: 0.,
                 end: 6.,
                 energy: 0.2,
+                ..Default::default()
             },
             Section {
                 id: "main".into(),
@@ -27,6 +28,7 @@ fn profile() -> Profile {
                 start: 6.,
                 end: 12.,
                 energy: 0.8,
+                ..Default::default()
             },
         ],
     }
