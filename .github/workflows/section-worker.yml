@@ -120,7 +120,7 @@ jobs:
           cargo build -p amp-stem-worker --release --locked
           cargo build -p amp-structure-host --example separate_window --locked
       - name: Execute selected native SCNet window through the owned host
-        run: python -B tools/verify_section_separator.py --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
+        run: python -B tools/verify_section_separator.py --classify --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
