@@ -54,6 +54,7 @@ jobs:
           cargo clippy -p amp-structure --features installation --all-targets --locked -- -D warnings
       - name: Check owned host transport and native stem protocol
         run: |
+          cargo test -p amp-core --lib functional_sections --locked
           cargo test -p amp-structure-host --locked
           cargo clippy -p amp-structure-host --all-targets --locked -- -D warnings
       - name: Check and build isolated runtime

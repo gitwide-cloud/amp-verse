@@ -102,7 +102,12 @@ pub fn decode(values: &[f32], samples: usize, downbeats: &[f64]) -> Result<Vec<S
     {
         return Err("Functional section logits, exact duration or downbeat events differ".into());
     }
-    let activity: Vec<_> = values.chunks_exact(13).map(|row| sigmoid(row[2])).collect();
+    let activity: Vec<_> = values
+        .as_chunks::<13>()
+        .0
+        .iter()
+        .map(|row| sigmoid(row[2]))
+        .collect();
     let mut boundaries = vec![0.];
     // Suppress plateaus and broad noise: local97-frame maxima must exceed their
     // surrounding24-second mean by0.05 and be strongest within12 seconds. These
@@ -146,7 +151,7 @@ pub fn decode(values: &[f32], samples: usize, downbeats: &[f64]) -> Result<Vec<S
             return Err("Snapped section contains no model frames".into());
         }
         let mut sums = [0.; 10];
-        for row in values[start * 13..end * 13].chunks_exact(13) {
+        for row in values[start * 13..end * 13].as_chunks::<13>().0 {
             for (sum, value) in sums.iter_mut().zip(probabilities(row)) {
                 *sum += value;
             }
@@ -183,7 +188,7 @@ mod tests {
     use super::*;
     fn fixture(seconds: usize, first_label: usize, next: Option<(usize, usize)>) -> Vec<f32> {
         let mut values = vec![-10.; seconds * 100 * 13];
-        for (i, row) in values.chunks_exact_mut(13).enumerate() {
+        for (i, row) in values.as_chunks_mut::<13>().0.iter_mut().enumerate() {
             let label = next
                 .filter(|(at, _)| i >= at * 100)
                 .map_or(first_label, |(_, label)| label);
@@ -222,7 +227,7 @@ mod tests {
     #[test]
     fn downbeat_snap_keeps_exact_tail_and_extreme_logits_finite() {
         let mut values = fixture(34, 9, Some((18, 8)));
-        for row in values.chunks_exact_mut(13) {
+        for row in values.as_chunks_mut::<13>().0 {
             row[3] = f32::MIN;
             row[11] = f32::MAX;
         }
