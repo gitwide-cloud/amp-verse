@@ -89,10 +89,26 @@ directory; the host checks their exact byte counts, fingerprints and finite
 float values before returning raw logits.
 
 The caller still owns the complete source/revision check before handing a
-proposal to the library. This layer returns row-major raw `[T,13]` values, not
-reviewed labels, beat grids or authority to replace saved preparation. It uses
+proposal to the library. This layer returns row-major raw `[T,13]` values and
+can decode unreviewed functional suggestions; it never grants authority to
+replace saved preparation. It uses
 the existing admission and 2GiB/240-second isolated-worker policy. The diagnostic
 can explicitly request `--classify` to execute separation, frontend and inference
 over the generated two-window snapshot; these combined results are pending.
-Compressed decoding, semantic postprocessing, UI and guarded proposal publication
-remain open. No neural model is loaded into the base player.
+Compressed decoding, UI and guarded proposal publication remain open. No neural
+model is loaded into the base player.
+
+`amp_core::functional_sections` independently postprocesses the documented
+All-In-One head order (start/end/intro/outro/break/bridge/inst/solo/verse/chorus).
+It uses stable sigmoid/softmax, explicit peak contrast and spacing, then averages
+label probabilities over each section. Its97-frame local peak and12-second
+nonmaximum windows follow the reference scale, with independent plateau and
+contrast handling; upstream decoder parity and musical accuracy are not claimed.
+Sections below0.2 top-label confidence remain unknown instead of forcing a label.
+Boundaries snap to supplied downbeat events when available. Bar counts use the
+observed interval count, keeping odd lengths; missing events leave counts unknown.
+`start_bar` is relative to the first supplied event, not a claim to have found
+the song's absolute first bar. Exact audio duration retains a partial final hop.
+Tests cover a9-bar chorus, a steady verse with no invented chorus, snapping,
+extreme finite logits, malformed grids and exact tails. EDM build/drop annotations
+and Profilev3/UI integration remain open.

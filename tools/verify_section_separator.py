@@ -88,6 +88,13 @@ def main():
             values.frombytes(file.read_bytes())
             if len(values) != frames * 13 or not all(math.isfinite(v) for v in values):
                 raise ValueError("Complete pipeline logits are missing or nonfinite")
+            sections = classification["sections"]
+            if (not sections or sections[0]["start"] != 0
+                    or abs(sections[-1]["end"] - count / 44100) > 1e-8
+                    or any(a["end"] != b["start"] for a, b in zip(sections, sections[1:]))
+                    or any(s["source"] != "model" or s["bars"] is not None
+                           or not 0 <= s["confidence"] <= 1 for s in sections)):
+                raise ValueError("Complete pipeline sections lose duration or invent unobserved bars")
         # Existing output directories must survive a rejected repeated invocation.
         before = {p.name: digest(p) for p in output.iterdir()}
         again = subprocess.run(request, capture_output=True, text=True, timeout=20)

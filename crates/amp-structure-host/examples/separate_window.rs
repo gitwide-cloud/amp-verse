@@ -89,6 +89,7 @@ fn run() -> Result<(), String> {
         files.push(serde_json::json!({"file":file,"bytes":asset.bytes,"sha256":asset.sha256}));
     }
     let classification = if let Some(logits) = logits {
+        let sections = logits.sections(&[])?;
         let data: Vec<_> = logits
             .values
             .into_iter()
@@ -98,7 +99,7 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         target.write_all(&data).map_err(|e| e.to_string())?;
         target.sync_all().map_err(|e| e.to_string())?;
-        serde_json::json!({"frames":logits.frames,"features":logits.features_receipt,"inference":logits.inference_receipt})
+        serde_json::json!({"frames":logits.frames,"features":logits.features_receipt,"inference":logits.inference_receipt,"sections":sections})
     } else {
         serde_json::Value::Null
     };

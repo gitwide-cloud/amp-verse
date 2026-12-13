@@ -53,10 +53,20 @@ impl Identity {
 }
 pub struct Logits {
     pub frames: usize,
+    pub samples: usize,
     /// Row-major [T,13]: beat, downbeat, boundary, then ten functional labels.
     pub values: Vec<f32>,
     pub features_receipt: Value,
     pub inference_receipt: Value,
+}
+impl Logits {
+    /// Optional explicit downbeats provide observed bar counts, never a fixed phrase length.
+    pub fn sections(
+        &self,
+        downbeats: &[f64],
+    ) -> Result<Vec<amp_core::functional_sections::Section>> {
+        amp_core::functional_sections::decode(&self.values, self.samples, downbeats)
+    }
 }
 fn check_stop(stop: &process::Stop) -> Result<()> {
     if stop.flag.load(Ordering::Acquire) {
@@ -219,6 +229,7 @@ pub async fn classify(
     check_stop(stop)?;
     Ok(Logits {
         frames,
+        samples: prepared.frames,
         values,
         features_receipt: features,
         inference_receipt: receipt,
