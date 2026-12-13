@@ -1,7 +1,7 @@
 //! Explicit disposable PCM diagnostic. No music discovery or preparation publication.
 use amp_structure_host::{
-    decoder::Tool,
-    process, section_inference,
+    decoder::{Decoder, Tool},
+    process, section_decode, section_inference,
     section_stems::{self, Pcm},
     separator::{Admission, Separator},
 };
@@ -15,6 +15,20 @@ fn run() -> Result<(), String> {
     if classify {
         args.remove(0);
     }
+    let decoder = if args.first().is_some_and(|arg| arg == "--mp3") {
+        if args.len() < 5 {
+            return Err("Expected --mp3 FFMPEG SHA FFPROBE SHA".into());
+        }
+        let decoder = Decoder {
+            ffmpeg: Tool::selected(PathBuf::from(&args[1]), args[2].clone())?,
+            ffprobe: Tool::selected(PathBuf::from(&args[3]), args[4].clone())?,
+            native: None,
+        };
+        args.drain(0..5);
+        Some(decoder)
+    } else {
+        None
+    };
     if args.len() != 10 {
         return Err(
             "Expected HEADER PIN WORKER SHA MODEL SHA PCM SHA JOB NEW_OUTPUT_DIRECTORY".into(),
@@ -28,13 +42,6 @@ fn run() -> Result<(), String> {
     )?;
     let pcm = Path::new(&args[6]);
     amp_structure::pack::original_path(pcm).map_err(|e| e.to_string())?;
-    let bytes = std::fs::metadata(pcm).map_err(|e| e.to_string())?.len();
-    if !bytes.is_multiple_of(8)
-        || bytes > (amp_structure_host::section_audio::MAX_SAMPLES * 8) as u64
-    {
-        return Err("PCM shape or complete-song bound differs".into());
-    }
-    let snapshot = Pcm::selected(pcm.to_owned(), args[7].clone(), (bytes / 8) as usize)?;
     let output = Path::new(&args[9]);
     if !output.is_absolute() || output.try_exists().map_err(|e| e.to_string())? {
         return Err("Choose a new absolute output directory".into());
@@ -47,10 +54,42 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    let decoded = if let Some(decoder) = decoder.as_ref() {
+        Some(runtime.block_on(section_decode::prepare(
+            decoder,
+            pcm,
+            &args[7],
+            output.parent().ok_or("Output parent missing")?,
+            &mut admission,
+            &mut stop,
+        ))?)
+    } else {
+        None
+    };
+    let raw = if decoded.is_none() {
+        let bytes = std::fs::metadata(pcm).map_err(|e| e.to_string())?.len();
+        if !bytes.is_multiple_of(8)
+            || bytes > (amp_structure_host::section_audio::MAX_SAMPLES * 8) as u64
+        {
+            return Err("PCM shape or complete-song bound differs".into());
+        }
+        Some(Pcm::selected(
+            pcm.to_owned(),
+            args[7].clone(),
+            (bytes / 8) as usize,
+        )?)
+    } else {
+        None
+    };
+    let snapshot = decoded
+        .as_ref()
+        .map(|value| &value.pcm)
+        .or(raw.as_ref())
+        .ok_or("PCM snapshot missing")?;
     let result = runtime.block_on(section_stems::separate(
         &bundle,
         &separator,
-        &snapshot,
+        snapshot,
         output.parent().ok_or("Output parent missing")?,
         &mut admission,
         &mut stop,
@@ -105,7 +144,7 @@ fn run() -> Result<(), String> {
     };
     println!(
         "{}",
-        serde_json::json!({"status":"passed","job_id":args[8],"frames":result.frames,"windows":result.windows,"source_sha256":args[7],"worker_sha256":args[3],"model_sha256":args[5],"runtime_sha256":bundle.worker().manifest().runtime.sha256,"parts":files,"peak_worker_rss_bytes":peak,"inference_seconds":seconds,"classification":classification,"source_unchanged":true,"preparation_written":false})
+        serde_json::json!({"status":"passed","job_id":args[8],"frames":result.frames,"windows":result.windows,"source_sha256":args[7],"worker_sha256":args[3],"model_sha256":args[5],"runtime_sha256":bundle.worker().manifest().runtime.sha256,"parts":files,"peak_worker_rss_bytes":peak,"inference_seconds":seconds,"classification":classification,"decode":decoded.as_ref().map(|value|&value.provenance),"source_unchanged":true,"preparation_written":false})
     );
     Ok(())
 }

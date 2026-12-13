@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 
 from setup_live_stems import MODEL, MODEL_LICENSE, fetch_asset
@@ -19,6 +20,7 @@ def main():
     for name in ("host", "worker", "bundle", "output"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--classify", action="store_true")
+    p.add_argument("--compressed", action="store_true")
     args = p.parse_args()
     if not all(x.is_absolute() for x in (args.host, args.worker, args.bundle, args.output)):
         raise ValueError("Explicit absolute selected-asset qualification paths required")
@@ -41,6 +43,29 @@ def main():
         expected = [(float(pcm[i]) + float(pcm[i + 1])) * 0.5 for i in range(0, len(pcm), 2)]
         source = args.output / "input-stereo44100.f32"
         source.write_bytes(pcm.tobytes())
+        codecs = None
+        if args.compressed:
+            # Builder-only selection: absolute tools and fingerprints are passed
+            # to the host. The application never searches PATH for replacements.
+            ffmpeg = shutil.which("ffmpeg")
+            ffprobe = shutil.which("ffprobe")
+            if not ffmpeg or not ffprobe:
+                raise ValueError("Explicit CI codec provisioning is required")
+            codecs = (Path(ffmpeg).resolve(), Path(ffprobe).resolve())
+            compressed = args.output / "input.mp3"
+            subprocess.run([str(codecs[0]), "-n", "-nostdin", "-hide_banner", "-loglevel", "error",
+                            "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", str(source),
+                            "-c:a", "libmp3lame", "-b:a", "256k", str(compressed)], check=True, timeout=30)
+            direct = subprocess.run([str(codecs[0]), "-nostdin", "-hide_banner", "-loglevel", "error",
+                                     "-i", str(compressed), "-map", "0:a:0", "-c:a", "pcm_f32le",
+                                     "-f", "f32le", "pipe:1"], check=True, capture_output=True, timeout=30)
+            reference = array.array("f")
+            reference.frombytes(direct.stdout)
+            if len(reference) != count * 2:
+                raise ValueError("Gapless MP3 fixture did not retain its exact source frame count")
+            expected = [(float(reference[i]) + float(reference[i + 1])) * 0.5
+                        for i in range(0, len(reference), 2)]
+            source = compressed
         source_pin = digest(source)
         output = args.output / "separated"
         request = [str(args.host), str(args.bundle), digest(args.bundle), str(args.worker),
@@ -48,6 +73,10 @@ def main():
                    "a" * 32, str(output)]
         if args.classify:
             request.insert(1, "--classify")
+        if codecs:
+            offset = 2 if args.classify else 1
+            request[offset:offset] = ["--mp3", str(codecs[0]), digest(codecs[0]),
+                                      str(codecs[1]), digest(codecs[1])]
         run = subprocess.run(request, capture_output=True, text=True, timeout=420)
         (args.output / "stderr.txt").write_text(run.stderr, encoding="utf-8")
         if run.returncode:
@@ -74,6 +103,13 @@ def main():
         reconstruction = max(abs(sum(p[i] for p in parts) - expected[i]) for i in range(count))
         if reconstruction > 1e-4 or digest(source) != source_pin or digest(model) != MODEL.sha256:
             raise ValueError("Four-part reconstruction or source/model preservation differs")
+        if codecs and (receipt["decode"]["frames"] != count
+                       or receipt["decode"]["sample_rate"] != 44100
+                       or receipt["decode"]["channels"] != 2
+                       or receipt["decode"]["source_sha256"] != source_pin
+                       or receipt["decode"]["ffmpeg_sha256"] != digest(codecs[0])
+                       or receipt["decode"]["ffprobe_sha256"] != digest(codecs[1])):
+            raise ValueError("Compressed decoder identity or complete frame count differs")
         if args.classify:
             classification = receipt["classification"]
             frames = (count + 440) // 441
@@ -100,8 +136,8 @@ def main():
         again = subprocess.run(request, capture_output=True, text=True, timeout=20)
         if again.returncode == 0 or before != {p.name: digest(p) for p in output.iterdir()}:
             raise ValueError("Repeated invocation replaced completed separation output")
-        if list(args.output.glob("section-stems-*")):
-            raise ValueError("Completed analysis left owned temporary stems behind")
+        if list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*")):
+            raise ValueError("Completed analysis left owned temporary audio behind")
         invalid = args.output / "nonfinite.f32"
         broken = array.array("f", pcm)
         broken[0] = float("nan")
@@ -111,11 +147,12 @@ def main():
         bad[-1] = str(args.output / "rejected-output")
         rejected = subprocess.run(bad, capture_output=True, text=True, timeout=20)
         if (rejected.returncode == 0 or Path(bad[-1]).exists()
-                or list(args.output.glob("section-stems-*"))):
+                or list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*"))):
             raise ValueError("Invalid PCM published output or leaked owned temporary stems")
         report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
                       source_unchanged=True, model_unchanged=True, temporary_stems_cleaned=True,
-                      malformed_input_rejected=True, classification_executed=args.classify)
+                      malformed_input_rejected=True, classification_executed=args.classify,
+                      compressed_decode_executed=args.compressed)
     except Exception as error:
         report.update(status="failed", error=str(error))
         raise

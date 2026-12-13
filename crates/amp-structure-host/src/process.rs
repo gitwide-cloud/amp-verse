@@ -193,6 +193,21 @@ pub async fn run_section(command: Command, input: &[u8], stop: &mut Stop) -> Res
     )
     .await
 }
+/// Complete stereo44100 snapshot has its own cap; beat/JSON caps are unchanged.
+pub async fn run_section_decode(command: Command, stop: &mut Stop) -> Result<Vec<u8>> {
+    run_transport(
+        command,
+        b"",
+        stop,
+        Duration::from_secs(60),
+        Bounds {
+            input: 0,
+            output: crate::section_audio::MAX_SAMPLES * 8,
+            seconds: 60,
+        },
+    )
+    .await
+}
 struct Bounds {
     input: usize,
     output: usize,

@@ -9,6 +9,7 @@ on:
       - 'tools/verify_section_store.py'
       - 'tools/verify_section_separator.py'
       - 'tools/setup_live_stems.py'
+      - 'tools/setup_ci_ffmpeg.py'
       - 'crates/amp-stem-worker/**'
       - 'tools/section_worker_platforms.py'
       - 'tools/allinone_frontend_check/**'
@@ -99,6 +100,19 @@ jobs:
             . -> target
             tools/section_worker -> target
             tools/allinone_frontend_check -> target
+      - name: Linux codec fixtures
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+      - name: Windows codec fixtures
+        if: runner.os == 'Windows'
+        run: |
+          python tools/setup_ci_ffmpeg.py --self-test
+          python tools/setup_ci_ffmpeg.py
       - run: cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
       - run: cargo build --manifest-path tools/allinone_frontend_check/Cargo.toml --release --locked
       - name: Compare prepared stems against the independent frontend probe
@@ -121,7 +135,7 @@ jobs:
           cargo build -p amp-stem-worker --release --locked
           cargo build -p amp-structure-host --example separate_window --locked
       - name: Execute selected native SCNet window through the owned host
-        run: python -B tools/verify_section_separator.py --classify --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
+        run: python -B tools/verify_section_separator.py --classify --compressed --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

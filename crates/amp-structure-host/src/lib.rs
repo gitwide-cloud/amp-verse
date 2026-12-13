@@ -6,6 +6,7 @@ pub mod native_decode;
 pub mod native_hq;
 pub mod process;
 pub mod section_audio;
+pub mod section_decode;
 pub mod section_inference;
 pub mod section_stems;
 pub mod separator;

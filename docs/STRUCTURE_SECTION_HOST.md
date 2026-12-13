@@ -114,3 +114,25 @@ the song's absolute first bar. Exact audio duration retains a partial final hop.
 Tests cover a9-bar chorus, a steady verse with no invented chorus, snapping,
 extreme finite logits, malformed grids and exact tails. EDM build/drop annotations
 and Profilev3/UI integration remain open.
+
+## Compressed-source increment
+
+`section_decode::prepare` accepts an explicitly selected MP3 and verified
+ffmpeg/ffprobe tools. It checks one mono/stereo stream at22050/44100/48000Hz,
+decodes float stereo at44100Hz, duplicates mono without automatic attenuation,
+and explicitly requests soxrHQ when conversion is needed. Native44100Hz input
+is not resampled. A missing codec/filter is an error; no alternate recipe runs.
+
+The complete output has its own115,605,504-byte process cap and60-second
+deadline. Existing beat and JSON caps remain unchanged. Nonfinite, partial,
+empty or oversized output cannot become a snapshot, and longer songs are never
+truncated. Source/tool hashes are checked around decoding. The output is a newly
+owned temporary float file; cancellation/failure discards it, and the caller
+keeps it alive through separation/classification. No source music is rewritten.
+
+The combined diagnostic can use a generated gapless native44100Hz stereo MP3.
+Its decoded frame count and reconstruction are checked against a separate direct
+decode, then the same separated parts feed frontend, inference and suggestions.
+Codec fingerprints and cleanup are recorded. Those new compressed execution
+results are pending;22050/48000Hz musical/resampling accuracy is not established.
+App selection, model-pack delivery, Profilev3 and guarded proposals remain open.
