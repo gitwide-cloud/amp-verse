@@ -5,50 +5,56 @@ use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path};
 
 const MAX_BYTES: u64 = 4096;
-const NAMES: [&str; 14] = [
-    "Unknown",
-    "Start",
-    "End",
-    "Intro",
-    "Outro",
-    "Break",
-    "Bridge",
-    "Instrumental",
-    "Solo",
-    "Verse",
-    "Chorus",
-    "Build",
-    "Drop",
-    "Pre-chorus",
+// Schema-1 slot identities are stable; editor order comes from the descriptors.
+#[derive(Clone, Copy)]
+#[repr(usize)]
+enum Key {
+    Unknown = 0,
+    Start = 1,
+    End = 2,
+    Intro = 3,
+    Outro = 4,
+    Break = 5,
+    Bridge = 6,
+    Inst = 7,
+    Solo = 8,
+    Verse = 9,
+    Chorus = 10,
+    Build = 11,
+    Drop = 12,
+    PreChorus = 13,
+}
+const COUNT: usize = 14;
+const CATEGORIES: [(Key, &str, [u8; 3]); COUNT] = [
+    (Key::Unknown, "Unknown", [145, 155, 165]),
+    (Key::Start, "Start", [70, 175, 210]),
+    (Key::End, "End", [145, 155, 165]),
+    (Key::Intro, "Intro", [70, 150, 230]),
+    (Key::Outro, "Outro", [145, 155, 165]),
+    (Key::Break, "Break", [170, 110, 215]),
+    (Key::Bridge, "Bridge", [95, 185, 160]),
+    (Key::Inst, "Instrumental", [70, 185, 185]),
+    (Key::Solo, "Solo", [195, 150, 85]),
+    (Key::Verse, "Verse", [90, 185, 110]),
+    (Key::Chorus, "Chorus", [255, 210, 40]),
+    (Key::Build, "Build", [255, 145, 50]),
+    (Key::Drop, "Drop", [235, 85, 170]),
+    (Key::PreChorus, "Pre-chorus", [80, 200, 220]),
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Palette {
     schema: u32,
-    colors: [[u8; 3]; 14],
+    colors: [[u8; 3]; COUNT],
 }
 impl Default for Palette {
     fn default() -> Self {
-        Self {
-            schema: 1,
-            colors: [
-                [145, 155, 165],
-                [70, 175, 210],
-                [145, 155, 165],
-                [70, 150, 230],
-                [145, 155, 165],
-                [170, 110, 215],
-                [95, 185, 160],
-                [70, 185, 185],
-                [195, 150, 85],
-                [90, 185, 110],
-                [255, 210, 40],
-                [255, 145, 50],
-                [235, 85, 170],
-                [80, 200, 220],
-            ],
+        let mut colors = [[0; 3]; COUNT];
+        for (key, _, rgb) in CATEGORIES {
+            colors[key as usize] = rgb;
         }
+        Self { schema: 1, colors }
     }
 }
 fn read(path: &Path) -> Result<Palette, String> {
@@ -123,33 +129,33 @@ fn state(ctx: &egui::Context) -> State {
     ctx.data_mut(|d| d.insert_temp(key(), state.clone()));
     state
 }
-fn slot(section: &Section) -> Option<usize> {
+fn slot(section: &Section) -> Option<Key> {
     if let Some(hint) = &section.annotation {
         return Some(match hint.label {
-            Hint::Build => 11,
-            Hint::Drop => 12,
-            Hint::PreChorus => 13,
+            Hint::Build => Key::Build,
+            Hint::Drop => Key::Drop,
+            Hint::PreChorus => Key::PreChorus,
         });
     }
     section.label.map(|label| match label {
-        Label::Unknown => 0,
-        Label::Start => 1,
-        Label::End => 2,
-        Label::Intro => 3,
-        Label::Outro => 4,
-        Label::Break => 5,
-        Label::Bridge => 6,
-        Label::Inst => 7,
-        Label::Solo => 8,
-        Label::Verse => 9,
-        Label::Chorus => 10,
+        Label::Unknown => Key::Unknown,
+        Label::Start => Key::Start,
+        Label::End => Key::End,
+        Label::Intro => Key::Intro,
+        Label::Outro => Key::Outro,
+        Label::Break => Key::Break,
+        Label::Bridge => Key::Bridge,
+        Label::Inst => Key::Inst,
+        Label::Solo => Key::Solo,
+        Label::Verse => Key::Verse,
+        Label::Chorus => Key::Chorus,
     })
 }
 pub fn color(ctx: &egui::Context, section: &Section, unlabeled: Color32) -> Color32 {
     let Some(index) = slot(section) else {
         return unlabeled;
     };
-    let rgb = state(ctx).draft.colors[index];
+    let rgb = state(ctx).draft.colors[index as usize];
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 pub fn text(color: Color32) -> Color32 {
@@ -164,6 +170,18 @@ pub fn caption(section: &Section) -> String {
     section.bars.map_or_else(
         || section.display_name().into_owned(),
         |bars| format!("{} · {bars} bars", section.display_name()),
+    )
+}
+pub fn details(section: &Section) -> String {
+    let bars = section
+        .bars
+        .map_or("bar count unknown".into(), |n| format!("{n} bars"));
+    format!(
+        "{} · {bars}\n{:.1}–{:.1} s · energy {:.0}/10",
+        section.display_name(),
+        section.start,
+        section.end,
+        1. + section.energy * 9.
     )
 }
 fn repaint(ctx: &egui::Context) {
@@ -186,9 +204,9 @@ pub fn settings(ui: &mut egui::Ui) {
         egui::Grid::new("section-color-pickers")
             .num_columns(columns * 2)
             .show(ui, |ui| {
-                for (index, name) in NAMES.iter().enumerate() {
+                for (index, (key, name, _)) in CATEGORIES.iter().enumerate() {
                     changed |= ui
-                        .color_edit_button_srgb(&mut state.draft.colors[index])
+                        .color_edit_button_srgb(&mut state.draft.colors[*key as usize])
                         .on_hover_text(format!("Change the {name} section color"))
                         .changed();
                     ui.label(*name);
@@ -259,7 +277,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("colors.json");
         let mut palette = Palette::default();
-        palette.colors[10] = [12, 34, 56];
+        palette.colors[Key::Chorus as usize] = [12, 34, 56];
         write(&path, &palette).unwrap();
         assert_eq!(read(&path).unwrap(), palette);
         let before = std::fs::read(&path).unwrap();
@@ -280,7 +298,7 @@ mod tests {
     fn section_colors_share_one_context_and_unlabeled_sections_keep_their_color() {
         let ctx = egui::Context::default();
         let mut state = state(&ctx);
-        state.draft.colors[10] = [12, 34, 56];
+        state.draft.colors[Key::Chorus as usize] = [12, 34, 56];
         ctx.data_mut(|d| d.insert_temp(key(), state));
         let original = Color32::YELLOW;
         assert_eq!(color(&ctx, &Section::default(), original), original);
@@ -295,7 +313,18 @@ mod tests {
             Color32::from_rgb(12, 34, 56)
         );
         assert_eq!(caption(&section), "Chorus · 9 bars");
+        assert!(details(&section).contains("9 bars"));
+        assert!(details(&Section::default()).contains("bar count unknown"));
         assert_eq!(text(Color32::WHITE), Color32::BLACK);
         assert_eq!(text(Color32::BLACK), Color32::WHITE);
+    }
+    #[test]
+    fn descriptors_cover_each_stable_persisted_slot_once() {
+        let mut slots = std::collections::BTreeSet::new();
+        for (key, _, _) in CATEGORIES {
+            assert!((key as usize) < COUNT);
+            assert!(slots.insert(key as usize));
+        }
+        assert_eq!(slots.len(), COUNT);
     }
 }

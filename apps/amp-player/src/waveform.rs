@@ -553,6 +553,14 @@ impl Lane {
                             egui::pos2(left, rect.top()),
                             egui::pos2(right, rect.bottom()),
                         );
+                        if response
+                            .hover_pos()
+                            .is_some_and(|point| band.contains(point))
+                        {
+                            response
+                                .clone()
+                                .on_hover_text(crate::section_colors::details(section));
+                        }
                         painter.rect_filled(
                             band,
                             0.,

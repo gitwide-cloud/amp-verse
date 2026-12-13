@@ -376,6 +376,11 @@ impl Preparer {
                 );
                 let color = crate::section_colors::color(ui.ctx(), section, color);
                 ui.painter().rect_filled(r.shrink(1.), 3., color);
+                if response.hover_pos().is_some_and(|point| r.contains(point)) {
+                    response
+                        .clone()
+                        .on_hover_text(crate::section_colors::details(section));
+                }
                 if r.width() > 25. {
                     ui.painter().with_clip_rect(r.shrink(2.)).text(
                         r.center(),
