@@ -38,6 +38,24 @@ checks does not establish that its musical labels are correct. Only test feature
 listed as enabled in the release notes. Do not delete the DJ data folder to force
 analysis.
 
+## Trying the existing optional beat model on desktop
+
+This is a beat-grid suggestion, separate from the new section model that is still
+being integrated. It does not replace your active grid automatically.
+
+1. Download the Windows or Linux `.ampmodel` pack for your computer from the
+   matching AMP Verse release.
+2. Open a song in Library's preparation view. Expand **Optional beat model**, choose
+   the pack, and select **Install selected pack**. Installation alone starts no analysis.
+3. Choose **Suggest beat grid** for one familiar MP3. The computer needs at least
+   3 GiB of available memory. Cancel is available while the suggestion is running.
+4. The result appears under **Alternative beat grid**. Existing preparation stays
+   active. The current suggestion view lists beat times; it is not a finished
+   section-labeling or automatic grid-replacement feature.
+
+Do not run a whole-library refresh expecting the new section model: that model is
+not wired into production analysis yet. The release notes will name it when it is.
+
 ## What to listen for
 
 - Do songs sound similarly loud, without sudden jumps, distortion or pumping?
