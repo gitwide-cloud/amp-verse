@@ -94,7 +94,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: tools/section_worker
+          workspaces: |
+            . -> target
+            tools/section_worker -> target
+            tools/allinone_frontend_check -> target
       - run: cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
       - run: cargo build --manifest-path tools/allinone_frontend_check/Cargo.toml --release --locked
       - name: Compare prepared stems against the independent frontend probe

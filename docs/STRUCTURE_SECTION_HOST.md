@@ -47,6 +47,32 @@ is a per-process admission guard, not a claim of a machine-wide resource broker.
 
 The `separate_window` diagnostic and generated-stereo qualification exercise the
 selected native worker, four-part reconstruction, source preservation and
-existing-output rejection in disposable storage. These new execution results are
-pending. Full-song overlap assembly, decoding, section classification and guarded
-preparation proposals are not connected by this increment.
+existing-output rejection in disposable storage. PR200 passed actual native
+execution on Windows and Linux for a one-second generated source. This is
+operational evidence, not musical or maximum-window accuracy.
+
+## Complete snapshot assembly increment
+
+`section_audio::Assembly` plans 485,100-frame windows with 22,050-frame overlap.
+It validates every four-part mono result before changing state, blends the
+retained tail linearly, and emits every source frame exactly once. The final
+partial window is retained, including a one-sample tail; an incomplete stream
+cannot finish. It keeps only the pending half-second tail between calls.
+
+`section_stems::separate` streams an explicitly selected stereo float32/44.1kHz
+snapshot through the selected separator. It holds the caller's admission for
+every window, checks the full snapshot hash before and after execution, and
+writes four raw mono files into a newly owned temporary directory. Errors and
+cancellation discard that directory; dropping a successful artifact also cleans
+it. This does not reuse or alter saved MP3 stem caches.
+
+The complete input bound matches the existing frontend: 14,450,688 source frames
+(327.68 seconds). Longer input is rejected, never truncated. The four stem files
+use at most 231,211,008 bytes per job; this is a size bound, not a free-disk
+guarantee. Each native process still has its 60-second deadline and 3GiB policy.
+Whole-song capacity at the bound remains unqualified. The generated diagnostic
+now includes two native windows and checks their join, one-sample tail and
+temporary-file cleanup; those new results are pending.
+
+Compressed-source decoding, section classification and guarded preparation
+proposals are not connected by this increment.

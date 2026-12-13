@@ -29,7 +29,9 @@ def main():
         model = args.output / "scnet.int8.onnx"
         model.write_bytes(fetch_asset(MODEL))
         (args.output / "SCNet-MIT.txt").write_bytes(fetch_asset(MODEL_LICENSE))
-        count = 44100
+        # One sample beyond a full native window exercises the retained overlap
+        # and the one-sample final tail, rather than only a short single window.
+        count = 485101
         pcm = array.array("f")
         for i in range(count):
             left = 0.18 * math.sin(2 * math.pi * 110 * i / 44100)
@@ -43,12 +45,12 @@ def main():
         request = [str(args.host), str(args.bundle), digest(args.bundle), str(args.worker),
                    digest(args.worker), str(model), MODEL.sha256, str(source), source_pin,
                    "qualified-window-1", str(output)]
-        run = subprocess.run(request, capture_output=True, text=True, timeout=90)
+        run = subprocess.run(request, capture_output=True, text=True, timeout=150)
         (args.output / "stderr.txt").write_text(run.stderr, encoding="utf-8")
         if run.returncode:
             raise ValueError(f"Owned native separator failed: {run.returncode}: {run.stderr[-2000:]}")
         receipt = json.loads(run.stdout)
-        if (receipt["status"] != "passed" or receipt["frames"] != count
+        if (receipt["status"] != "passed" or receipt["frames"] != count or receipt["windows"] != 2
                 or receipt["source_sha256"] != source_pin
                 or receipt["worker_sha256"] != digest(args.worker)
                 or receipt["model_sha256"] != MODEL.sha256
@@ -74,8 +76,22 @@ def main():
         again = subprocess.run(request, capture_output=True, text=True, timeout=20)
         if again.returncode == 0 or before != {p.name: digest(p) for p in output.iterdir()}:
             raise ValueError("Repeated invocation replaced completed separation output")
+        if list(args.output.glob("section-stems-*")):
+            raise ValueError("Completed analysis left owned temporary stems behind")
+        invalid = args.output / "nonfinite.f32"
+        broken = array.array("f", pcm)
+        broken[0] = float("nan")
+        invalid.write_bytes(broken.tobytes())
+        bad = request.copy()
+        bad[7:9] = [str(invalid), digest(invalid)]
+        bad[-1] = str(args.output / "rejected-output")
+        rejected = subprocess.run(bad, capture_output=True, text=True, timeout=20)
+        if (rejected.returncode == 0 or Path(bad[-1]).exists()
+                or list(args.output.glob("section-stems-*"))):
+            raise ValueError("Invalid PCM published output or leaked owned temporary stems")
         report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
-                      source_unchanged=True, model_unchanged=True)
+                      source_unchanged=True, model_unchanged=True, temporary_stems_cleaned=True,
+                      malformed_input_rejected=True)
     except Exception as error:
         report.update(status="failed", error=str(error))
         raise
