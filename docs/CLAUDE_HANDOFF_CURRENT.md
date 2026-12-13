@@ -75,11 +75,19 @@ require 4 GiB available memory, matching normalized energy analysis, a section
 pack, native Live stems and installed audio tools. MP3s longer than 327.68 seconds
 are rejected explicitly. No automatic library reanalysis occurs.
 
-Task 7 is still partial. Follow-up PR213 (`feature/section-edm-annotations`,
-`e193276b`) adds separate Build/Drop/Pre-chorus hints with reasons; its source
-review is clear after a boundary-evidence fix, but CI is pending and it is not in
-RC50. Section colors and real-song accuracy/listening remain open. Tasks 8-10
-and 27 follow. Task 0 stays postponed until
+Task 7 is still partial. PR213 (`e193276b`) merged as `71bbd2ac` after
+Windows/Linux native 49114861226, Rust engines 49114861275, Android beta
+49114861274 and section-model 49114861255 passed. It adds separate
+Build/Drop/Pre-chorus hints with reasons, preserving original functional labels.
+It is not in RC50.
+
+PR215 (`0c57c032`, `feature/section-colors`) adds shared desktop section colors.
+Both final source reviews are clear and Android beta 49117840422 passed; native
+49117840404 and rendered UI inspection remain pending. PR216 (`9a0486a3`,
+`feature/fluid-key-scoring`) extracts the existing estimator without changing
+results. Both reviews are clear; its native/engine/Android checks are pending.
+This is a Task 8 precursor, not a key timeline. Real-song section accuracy and
+listening remain open. The rest of Tasks 8-10 and 27 follow. Task 0 stays postponed until
 the shared Library merges. Owner permanent IDs are not activated by Profile v3.
 The real-music loudness result remains 19/21; thresholds were not changed to pass it.
 
