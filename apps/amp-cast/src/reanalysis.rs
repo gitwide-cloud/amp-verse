@@ -75,7 +75,8 @@ fn plan(cast: &Cast, request: &Request) -> Result<(Vec<PathBuf>, String), String
             ),
             _ => true,
         })
-        .filter_map(|(_, track)| seen.insert(&track.path).then(|| track.path.clone()))
+        .filter(|(_, track)| seen.insert(&track.path))
+        .map(|(_, track)| track.path.clone())
         .collect();
     let token = format!(
         "{:x}",
