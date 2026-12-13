@@ -15,7 +15,7 @@ final class PhonePlaylistDislike {
     }
     static JSONObject edit(JSONObject document,boolean smart,String song)throws JSONException {
         JSONObject next=PlaylistSyncModel.copy(document);
-        if(smart){JSONArray excluded=next.optJSONArray("excluded");if(excluded==null)excluded=new JSONArray();if(!PhoneSmartRules.contains(excluded,song))excluded.put(song);next.put("excluded",excluded);}
+        if(smart)return PlaylistContentsEdits.include(document,song,false);
         else {String field=next.has("tracks")?"tracks":"songs";JSONArray old=next.getJSONArray(field),kept=new JSONArray();for(int n=0;n<old.length();n++){Object value=old.get(n);String id=value instanceof JSONObject?((JSONObject)value).getString("track_key"):String.valueOf(value);if(!song.equals(id))kept.put(value);}next.put(field,kept);}
         return next;
     }
