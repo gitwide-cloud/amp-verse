@@ -2240,6 +2240,9 @@ impl Player {
                         audio.pause(d);
                     }
                 }
+                if !paused {
+                    self.run.prepare_learning_session();
+                }
                 self.run.auto = !paused;
                 self.run.paused = paused;
                 if !paused {

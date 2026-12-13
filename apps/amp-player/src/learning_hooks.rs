@@ -12,8 +12,13 @@ pub(super) struct ManualLearning {
     base: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DecoderToken {
+    engine: u64,
+    generation: u64,
+}
 pub(super) struct PendingManualLearning {
-    pub(super) generation: u64,
+    token: DecoderToken,
     pub(super) captured: ManualLearning,
 }
 
@@ -115,17 +120,20 @@ impl Player {
     pub(super) fn queue_manual_learning(&mut self, deck: usize, captured: Option<ManualLearning>) {
         self.run.manual_learning[deck] = captured.and_then(|captured| {
             self.audio.as_ref().map(|audio| PendingManualLearning {
-                generation: audio.load_generation(deck),
+                token: DecoderToken {
+                    engine: audio.intent_identity(),
+                    generation: audio.load_generation(deck),
+                },
                 captured,
             })
         });
     }
-    pub(super) fn finish_manual_learning(&mut self, loads: [Option<(u64, bool)>; 6]) {
+    fn finish_manual_learning(&mut self, loads: [Option<(DecoderToken, bool)>; 6]) {
         for (deck, state) in loads.into_iter().enumerate() {
             let Some(pending) = self.run.manual_learning[deck].as_ref() else {
                 continue;
             };
-            if state.is_none_or(|(generation, _)| generation != pending.generation) {
+            if state.is_none_or(|(generation, _)| generation != pending.token) {
                 self.run.manual_learning[deck] = None;
             } else if state.is_some_and(|(_, ready)| ready) {
                 let pending = self.run.manual_learning[deck].take().unwrap();
@@ -142,7 +150,10 @@ impl Player {
         let loads = std::array::from_fn(|deck| {
             self.audio.as_ref().map(|audio| {
                 (
-                    audio.load_generation(deck),
+                    DecoderToken {
+                        engine: audio.intent_identity(),
+                        generation: audio.load_generation(deck),
+                    },
                     audio.load_current(deck)
                         && audio.controls.ready[deck].load(std::sync::atomic::Ordering::Acquire),
                 )
@@ -322,30 +333,68 @@ mod tests {
         let id = player.run.profile.as_ref().unwrap().id.clone();
         let captured = player.capture_manual_learning(0).unwrap();
         player.run.manual_learning[1] = Some(PendingManualLearning {
-            generation: 7,
+            token: DecoderToken {
+                engine: 42,
+                generation: 7,
+            },
             captured,
         });
         let mut states = [None; 6];
-        states[1] = Some((7, false));
+        states[1] = Some((
+            DecoderToken {
+                engine: 42,
+                generation: 7,
+            },
+            false,
+        ));
         player.finish_manual_learning(states);
         assert!(!Learning::path(dir.path(), &id).exists());
-        states[1] = Some((7, true));
+        states[1] = Some((
+            DecoderToken {
+                engine: 42,
+                generation: 7,
+            },
+            true,
+        ));
         player.finish_manual_learning(states);
         assert_eq!(Learning::load(dir.path(), &id).events, 1);
         player.finish_manual_learning(states);
         assert_eq!(Learning::load(dir.path(), &id).events, 1);
         let captured = player.capture_manual_learning(0).unwrap();
         player.run.manual_learning[1] = Some(PendingManualLearning {
-            generation: 7,
+            token: DecoderToken {
+                engine: 42,
+                generation: 7,
+            },
             captured,
         });
-        states[1] = Some((8, true));
+        states[1] = Some((
+            DecoderToken {
+                engine: 42,
+                generation: 8,
+            },
+            true,
+        ));
         player.finish_manual_learning(states);
         assert!(player.run.manual_learning[1].is_none());
         assert_eq!(Learning::load(dir.path(), &id).events, 1);
         let captured = player.capture_manual_learning(0).unwrap();
         player.run.manual_learning[1] = Some(PendingManualLearning {
-            generation: 8,
+            token: DecoderToken {
+                engine: 1,
+                generation: 8,
+            },
+            captured,
+        });
+        player.finish_manual_learning(states);
+        assert!(player.run.manual_learning[1].is_none());
+        assert_eq!(Learning::load(dir.path(), &id).events, 1);
+        let captured = player.capture_manual_learning(0).unwrap();
+        player.run.manual_learning[1] = Some(PendingManualLearning {
+            token: DecoderToken {
+                engine: 42,
+                generation: 8,
+            },
             captured,
         });
         player.run.cancel_automation();
