@@ -143,3 +143,20 @@ Codec fingerprints and cleanup are recorded. Those new compressed execution
 results, including damaged-frame and LayerII rejection, are pending;
 22050/48000Hz musical/resampling accuracy is not established.
 App selection, model-pack delivery, Profilev3 and guarded proposals remain open.
+
+## Whole-source candidate increment
+
+`section_job::analyze` owns one admission across decode, separation, frontend and
+inference. It validates explicit source/revision/job identity and supplied
+downbeats, retains temporary snapshots for their full use, and rechecks the
+original compressed source immediately before returning a candidate. Cancellation
+or a changed source discards the result. The returned candidate contains only
+unreviewed suggestions and provenance; all temporary audio is released on return.
+
+The caller must still hold a current library lease and use the guarded revision
+and proposal API. This host does not write preparation, activate sections or
+approve a grid. Its child-stage bounds do not claim a total NAS IO deadline.
+The complete-job diagnostic exports a proposal only to a new disposable fixture
+directory, then checks source identity, exact duration and cleanup. That new
+execution proof is pending. Profilev3, app controls and model-pack delivery remain
+open; no owner analysis is started by adding this API.
