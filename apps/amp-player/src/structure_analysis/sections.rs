@@ -83,14 +83,23 @@ fn candidate(base: &Preparation, proposal: &Value, source: &str) -> Result<Prepa
     }
     let profile = energy_profile::read(base)
         .ok_or("Analyze this song before requesting detailed sections")?;
-    if proposal["duration"]
+    let duration = proposal["duration"]
         .as_f64()
-        .is_none_or(|duration| !duration.is_finite() || (duration - profile.duration).abs() >= 1e-6)
-    {
+        .filter(|value| value.is_finite())
+        .ok_or("Section decoder duration is invalid")?;
+    // Ordinary energy analysis counts mono samples at 11025 Hz; this model
+    // counts samples at 44100 Hz. Only their final sample-rounding quantum may
+    // differ. Keep every internal boundary and the original provenance unchanged.
+    if (duration - profile.duration).abs() > 1. / 11025. + f64::EPSILON * profile.duration {
         return Err("The section decoder duration differs from the existing energy analysis; no suggestion was saved".into());
     }
-    let sections: Vec<amp_core::functional_sections::Section> =
+    let mut sections: Vec<amp_core::functional_sections::Section> =
         serde_json::from_value(proposal["sections"].clone()).map_err(|e| e.to_string())?;
+    let last = sections.last_mut().ok_or("Section suggestion is empty")?;
+    if (last.end - duration).abs() >= 1e-6 {
+        return Err("Section suggestion does not cover its decoded source".into());
+    }
+    last.end = profile.duration;
     let profile = energy_profile::with_sections(&profile, &sections)?;
     let mut candidate = base.clone();
     candidate.extensions.remove("analysis_recommendation");
@@ -320,5 +329,26 @@ mod tests {
         assert!(candidate(&base, &proposal, &source).is_err());
         assert_eq!(energy_profile::read(&base).unwrap().version, 2);
         assert!(base.analysis.as_ref().unwrap().reviewed);
+    }
+    #[test]
+    fn known_resampling_tail_quantum_does_not_reject_the_same_audio() {
+        let (base, mut proposal, source) = fixture();
+        let raw_duration = 120. + 1. / 44100.;
+        proposal["duration"] = json!(raw_duration);
+        proposal["sections"][1]["end"] = json!(raw_duration);
+        let suggestion = candidate(&base, &proposal, &source).unwrap();
+        let profile = energy_profile::read(&suggestion).unwrap();
+        assert_eq!(profile.duration, 120.);
+        assert_eq!(profile.sections[0].end, 24.);
+        assert_eq!(profile.sections[1].start, 24.);
+        assert_eq!(profile.sections[1].end, 120.);
+        assert_eq!(
+            suggestion.extensions["structure_sections"]["duration"],
+            raw_duration
+        );
+        assert_eq!(suggestion.manual_cues, base.manual_cues);
+        proposal["duration"] = json!(120. + 2. / 11025.);
+        proposal["sections"][1]["end"] = proposal["duration"].clone();
+        assert!(candidate(&base, &proposal, &source).is_err());
     }
 }

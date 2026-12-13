@@ -16,8 +16,11 @@ the bounded worker stages without a periodic renewal loop; network file IO does
 not have a total deadline, and an expired lease cannot publish.
 
 Functional boundaries are projected onto the existing normalized energy scale;
-the exact source duration must agree. A disagreement is reported without changing
-the active profile. Reviewed variable downbeats supply snapping and observed bar
+source durations must agree within one 11.025 kHz energy-analysis sample. Only
+the final suggested boundary is aligned to the existing energy coverage; internal
+boundaries and original decoder provenance stay unchanged. This accounts for
+measured 11.025/44.1 kHz end-sample rounding, not a generic duration tolerance. A
+larger disagreement is reported without changing the active profile. Reviewed variable downbeats supply snapping and observed bar
 counts. Without them, counts stay unknown; a constant BPM is not proof of bar one.
 
 Results are alternatives only. The view lists section names, times, confidence and
