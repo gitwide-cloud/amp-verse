@@ -91,11 +91,25 @@ fn write(path: &Path, palette: &Palette) -> Result<(), String> {
     Ok(())
 }
 #[derive(Clone, Default)]
+enum Status {
+    #[default]
+    Idle,
+    Saved,
+    Error(String),
+}
+#[derive(Clone, Default)]
 struct State {
     saved: Palette,
     draft: Palette,
-    status: String,
+    status: Status,
     expand_for_capture: bool,
+}
+impl State {
+    fn edited(&mut self) {
+        if matches!(self.status, Status::Saved) {
+            self.status = Status::Idle;
+        }
+    }
 }
 fn key() -> egui::Id {
     egui::Id::unique("section-color-settings")
@@ -116,13 +130,13 @@ fn state(ctx: &egui::Context) -> State {
         Ok(palette) => State {
             saved: palette.clone(),
             draft: palette,
-            status: String::new(),
+            status: Status::Idle,
             expand_for_capture: false,
         },
         Err(error) => State {
-            status: format!(
+            status: Status::Error(format!(
                 "Saved section colors could not be loaded: {error}. Reset and save to repair them."
-            ),
+            )),
             ..Default::default()
         },
     };
@@ -205,10 +219,14 @@ pub fn settings(ui: &mut egui::Ui) {
             .num_columns(columns * 2)
             .show(ui, |ui| {
                 for (index, (key, name, _)) in CATEGORIES.iter().enumerate() {
-                    changed |= ui
+                    if ui
                         .color_edit_button_srgb(&mut state.draft.colors[*key as usize])
                         .on_hover_text(format!("Change the {name} section color"))
-                        .changed();
+                        .changed()
+                    {
+                        state.edited();
+                        changed = true;
+                    }
                     ui.label(*name);
                     if (index + 1) % columns == 0 {
                         ui.end_row();
@@ -222,6 +240,7 @@ pub fn settings(ui: &mut egui::Ui) {
                 .clicked()
             {
                 state.draft = Palette::default();
+                state.edited();
                 changed = true;
             }
             if ui
@@ -230,6 +249,7 @@ pub fn settings(ui: &mut egui::Ui) {
                 .clicked()
             {
                 state.draft = state.saved.clone();
+                state.edited();
                 changed = true;
             }
             if ui
@@ -243,9 +263,9 @@ pub fn settings(ui: &mut egui::Ui) {
                 state.status = match result {
                     Ok(()) => {
                         state.saved = state.draft.clone();
-                        "Section colors saved".into()
+                        Status::Saved
                     }
-                    Err(error) => format!("Colors were not saved: {error}"),
+                    Err(error) => Status::Error(format!("Colors were not saved: {error}")),
                 };
                 changed = true;
             }
@@ -253,8 +273,14 @@ pub fn settings(ui: &mut egui::Ui) {
         if state.draft != state.saved {
             ui.label("Unsaved section colors");
         }
-        if !state.status.is_empty() {
-            ui.label(&state.status);
+        match &state.status {
+            Status::Idle => {}
+            Status::Saved => {
+                ui.label("Section colors saved");
+            }
+            Status::Error(error) => {
+                ui.label(error);
+            }
         }
         if changed {
             ui.ctx().data_mut(|d| d.insert_temp(key(), state));
@@ -281,6 +307,17 @@ mod tests {
         write(&path, &palette).unwrap();
         assert_eq!(read(&path).unwrap(), palette);
         let before = std::fs::read(&path).unwrap();
+        let mut state = State {
+            saved: palette.clone(),
+            draft: palette.clone(),
+            status: Status::Saved,
+            ..Default::default()
+        };
+        state.draft.colors[Key::Intro as usize] = [1, 2, 3];
+        state.edited();
+        assert!(!matches!(state.status, Status::Saved));
+        assert_ne!(state.saved, state.draft);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
         palette.schema = 2;
         assert!(write(&path, &palette).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
