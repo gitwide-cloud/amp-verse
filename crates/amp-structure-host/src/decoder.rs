@@ -20,6 +20,9 @@ pub struct Tool {
     pub(crate) sha256: String,
 }
 impl Tool {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
     pub fn selected(path: PathBuf, sha256: String) -> Result<Self> {
         if !path.is_absolute() || !digest(&sha256) {
             return Err("Decoder tool path or SHA256 differs".into());
@@ -30,7 +33,7 @@ impl Tool {
     }
     pub(crate) fn verify(&self) -> Result<()> {
         if hash(&read(&self.path, MAX_TOOL)?) != self.sha256 {
-            return Err("Selected decoder tool checksum changed".into());
+            return Err("Selected analysis asset checksum changed".into());
         }
         Ok(())
     }

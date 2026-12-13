@@ -7,6 +7,9 @@ on:
       - 'tools/verify_section_worker.py'
       - 'tools/verify_section_stems.py'
       - 'tools/verify_section_store.py'
+      - 'tools/verify_section_separator.py'
+      - 'tools/setup_live_stems.py'
+      - 'crates/amp-stem-worker/**'
       - 'tools/section_worker_platforms.py'
       - 'tools/allinone_frontend_check/**'
       - 'tools/allinone_onnx_cases.py'
@@ -110,6 +113,11 @@ jobs:
       - run: cargo build -p amp-structure --features installation --examples --locked
       - name: Qualify actual section-pack installation and rollback without inference
         run: python -B tools/verify_section_store.py --worker-proof "$GITHUB_WORKSPACE/test-output/worker" --features-proof "$GITHUB_WORKSPACE/test-output/features" --section-store "$GITHUB_WORKSPACE/target/debug/examples/section_model_store${{ matrix.suffix }}" --beat-store "$GITHUB_WORKSPACE/target/debug/examples/model_store${{ matrix.suffix }}" --revision "$GITHUB_SHA" --output "$GITHUB_WORKSPACE/test-output/store"
+      - run: |
+          cargo build -p amp-stem-worker --release --locked
+          cargo build -p amp-structure-host --example separate_window --locked
+      - name: Execute selected native SCNet window through the owned host
+        run: python -B tools/verify_section_separator.py --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -120,5 +128,7 @@ jobs:
             test-output/worker/job-*/stderr.txt
             test-output/features/receipt.json
             test-output/store/receipt.json
+            test-output/separator/receipt.json
+            test-output/separator/stderr.txt
           if-no-files-found: warn
           retention-days: 14

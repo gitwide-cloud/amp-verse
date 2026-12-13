@@ -10,18 +10,29 @@ use std::{
 };
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 const REQUIRED_MEMORY: u64 = 3 * 1024 * 1024 * 1024;
-struct Permit;
+pub(crate) struct Permit;
 impl Permit {
     fn claim(available: u64) -> Result<Self> {
-        if available < REQUIRED_MEMORY {
-            return Err(
-                "Beat analysis needs at least 3 GiB of available memory; playback is unchanged"
-                    .into(),
-            );
+        Self::claim_for(
+            available,
+            REQUIRED_MEMORY,
+            "Beat analysis needs at least 3 GiB of available memory; playback is unchanged",
+        )
+    }
+    pub(crate) fn sections() -> Result<Self> {
+        Self::claim_for(
+            available_memory()?,
+            4 * 1024 * 1024 * 1024,
+            "Detailed section analysis needs at least 4 GiB of available memory",
+        )
+    }
+    fn claim_for(available: u64, required: u64, message: &str) -> Result<Self> {
+        if available < required {
+            return Err(message.into());
         }
         ACTIVE
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| "Another beat analysis job is running")?;
+            .map_err(|_| "Another structure analysis job is running")?;
         Ok(Self)
     }
 }
@@ -242,6 +253,12 @@ mod tests {
         let first = Permit::claim(REQUIRED_MEMORY).unwrap();
         assert!(Permit::claim(REQUIRED_MEMORY).is_err());
         drop(first);
+        assert!(Permit::claim(REQUIRED_MEMORY).is_ok());
+        let sections = 4 * 1024 * 1024 * 1024;
+        assert!(Permit::claim_for(sections - 1, sections, "section budget").is_err());
+        let held = Permit::claim_for(sections, sections, "section budget").unwrap();
+        assert!(Permit::claim(REQUIRED_MEMORY).is_err());
+        drop(held);
         assert!(Permit::claim(REQUIRED_MEMORY).is_ok());
     }
 }

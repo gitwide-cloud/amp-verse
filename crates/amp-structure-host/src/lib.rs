@@ -5,6 +5,7 @@ pub mod job;
 pub mod native_decode;
 pub mod native_hq;
 pub mod process;
+pub mod separator;
 pub mod stem_window;
 use sha2::{Digest, Sha256};
 use std::{io::Read, path::Path};
