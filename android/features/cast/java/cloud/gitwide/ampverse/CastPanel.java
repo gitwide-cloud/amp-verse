@@ -241,7 +241,11 @@ class CastPanel extends LinearLayout {
         Button positive=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
         if(positive!=null&&positive.getParent() instanceof LinearLayout){
             LinearLayout actions=(LinearLayout)positive.getParent();actions.setOrientation(VERTICAL);
-            for(int i=0;i<actions.getChildCount();i++){android.view.View child=actions.getChildAt(i);if(child instanceof Button){child.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));((Button)child).setMinHeight(dp(48));}else child.setVisibility(GONE);}
+            int minimum=actions.getPaddingTop()+actions.getPaddingBottom();
+            for(int i=0;i<actions.getChildCount();i++){android.view.View child=actions.getChildAt(i);if(child instanceof Button){child.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));((Button)child).setMinHeight(dp(48));if(child.getVisibility()!=GONE)minimum+=dp(48);}else child.setVisibility(GONE);}
+            // AlertDialogLayout reserves only the button panel's minimum height.
+            // Reserve every action when stacking so Cancel/Delete cannot be clipped.
+            actions.setMinimumHeight(minimum);
         }
         for(int id:new int[]{android.app.AlertDialog.BUTTON_POSITIVE,android.app.AlertDialog.BUTTON_NEGATIVE,android.app.AlertDialog.BUTTON_NEUTRAL}){Button button=dialog.getButton(id);if(button!=null){button.setAllCaps(false);button.setTextColor(colors.accent);}}
         return dialog;
