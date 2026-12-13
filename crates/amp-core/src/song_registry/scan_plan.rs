@@ -5,6 +5,26 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// Directory ownership cached only for one verification pass. Each transaction
+/// checkpoint creates a fresh pass so newly identified nested roots are visible.
+#[derive(Default)]
+pub(super) struct Ownership(std::collections::BTreeMap<PathBuf, PathBuf>);
+impl Ownership {
+    pub(super) fn root_for(&mut self, audio: &Path) -> &Path {
+        self.0
+            .entry(audio.parent().unwrap_or(audio).to_path_buf())
+            .or_insert_with(|| crate::storage::root_for(audio))
+            .as_path()
+    }
+    pub(super) fn require(&mut self, root: &Path, audio: &Path) -> Result<(), String> {
+        if self.root_for(audio) != root {
+            return Err(
+                "Nested or foreign preparation ownership requires explicit migration".into(),
+            );
+        }
+        Ok(())
+    }
+}
 pub struct ScanProgress {
     pub completed: usize,
     pub total: usize,
@@ -53,10 +73,26 @@ pub struct ScanPlan {
 struct SourceEvidence {
     relative: PathBuf,
     absolute: PathBuf,
+    owner_root: PathBuf,
     length: u64,
     modified: std::time::SystemTime,
 }
 impl ScanPlan {
+    pub(super) fn validate_single_owner(&self) -> Result<(), String> {
+        let mut ownership = Ownership::default();
+        for source in &self.sources {
+            if source.owner_root != self.root {
+                return Err("Nested or foreign preparation ownership requires explicit migration before activation".into());
+            }
+            if ownership.root_for(&source.absolute) != source.owner_root {
+                return Err(
+                    "Song ownership changed after identity planning; review the library again"
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -148,9 +184,16 @@ impl ScanPlan {
     }
 
     pub fn verify_sources(&self) -> Result<(), String> {
+        let mut ownership = Ownership::default();
         for source in &self.sources {
             let current =
                 crate::resolve(&self.root, &source.relative).map_err(|e| e.to_string())?;
+            if ownership.root_for(&current) != source.owner_root {
+                return Err(
+                    "Song ownership changed after identity planning; review the library again"
+                        .into(),
+                );
+            }
             let stat = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
             if current != source.absolute
                 || !stat.is_file()
@@ -205,6 +248,7 @@ pub fn prepare_scan(
     })?;
     let mut observed = Vec::with_capacity(total);
     let mut sources = Vec::with_capacity(total);
+    let mut ownership = Ownership::default();
     for (i, track) in library.tracks.iter().enumerate() {
         let audio = crate::resolve(&root, &track.path).map_err(|e| e.to_string())?;
         let before = std::fs::metadata(&audio).map_err(|e| e.to_string())?;
@@ -235,6 +279,7 @@ pub fn prepare_scan(
         });
         sources.push(SourceEvidence {
             relative: track.path.clone(),
+            owner_root: ownership.root_for(&audio).to_path_buf(),
             absolute: audio,
             length: before.len(),
             modified,

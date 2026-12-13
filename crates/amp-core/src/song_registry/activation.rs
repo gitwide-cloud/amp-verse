@@ -269,6 +269,10 @@ pub fn validate_activation_scope(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+fn validate_plan_scope(plan: &PreparationMigration) -> Result<(), String> {
+    validate_activation_scope(plan.root())?;
+    plan.validate_single_owner()
+}
 fn check_inputs(plan: &PreparationMigration) -> Result<(), String> {
     let current = crate::scan_job_inputs(plan.root()).map_err(|e| e.to_string())?;
     let paths: std::collections::BTreeSet<_> = current
@@ -367,7 +371,7 @@ impl StagedMigration {
         mut before_commit: impl FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
         let root = plan.root();
-        validate_activation_scope(root)?;
+        validate_plan_scope(plan)?;
         recover_activation(root)?;
         let _migration = coordination::Lock::acquire(&root.join("ampdj/catalog-migration"))?;
         self.verify_with_progress(plan, || {
@@ -396,7 +400,7 @@ impl StagedMigration {
             })
         })?;
         check_initialized(plan)?;
-        validate_activation_scope(root)?;
+        validate_plan_scope(plan)?;
         check_inputs(plan)?;
         let token = coordination::token();
         let mut next_marker = parse(&original_marker)?;
@@ -430,7 +434,7 @@ impl StagedMigration {
                 journal.next_registry.as_bytes(),
             )?;
             checkpoint(Step::Registry)?;
-            validate_activation_scope(root)?;
+            validate_plan_scope(plan)?;
             coordination::atomic_identity_bytes(
                 &marker_file(root),
                 journal.next_marker.as_bytes(),
