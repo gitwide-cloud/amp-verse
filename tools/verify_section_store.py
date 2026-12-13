@@ -8,6 +8,8 @@ import subprocess
 import sys
 import zipfile
 
+from section_worker_platforms import PLATFORMS
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -19,16 +21,17 @@ def main():
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--revision", required=True)
     args = p.parse_args()
-    if (sys.platform != "linux" or len(args.revision) != 40
+    if (sys.platform not in PLATFORMS or len(args.revision) != 40
             or any(c not in "0123456789abcdef" for c in args.revision)
             or not all(getattr(args, n).is_absolute() for n in
                        ("worker_proof", "features_proof", "section_store", "beat_store", "output"))):
-        raise ValueError("Explicit absolute Linux qualification paths/revision required")
+        raise ValueError("Explicit absolute supported-platform qualification paths/revision required")
     args.output.mkdir(parents=True, exist_ok=False)
     report = dict(status="running", owner_media_touched=False, model_loaded=False,
                   application_model_enabled=False, actions=[])
     try:
         import onnxruntime
+        platform = PLATFORMS[sys.platform]
         worker_report = json.loads((args.worker_proof / "receipt.json").read_text())
         features = json.loads((args.features_proof / "receipt.json").read_text())
         if worker_report["status"] != "passed" or features["status"] != "passed":
@@ -47,7 +50,7 @@ def main():
                            and c["worker"]["model_sha256"] == [m["sha256"] for m in manifest["models"]]
                            for c in cases)):
             raise ValueError("Qualified pack identities differ")
-        qualification = dict(schema=1, status="passed", os="linux",
+        qualification = dict(schema=1, status="passed", os=platform["os"],
             worker_sha256=manifest["worker"]["sha256"], runtime_sha256=manifest["runtime"]["sha256"],
             model_sha256=[m["sha256"] for m in manifest["models"]],
             recipe="amp-stems-mono44100-logbands81-1", feature_cases=len(features["cases"]),
@@ -65,7 +68,7 @@ def main():
         archives = []
         for version in ("0.1.0", "0.1.1"):
             header = dict(schema=1, component="amp-structure-sections", version=version,
-                          source_revision=args.revision, os="linux", arch="x86_64",
+                          source_revision=args.revision, os=platform["os"], arch="x86_64",
                           worker_manifest="worker/manifest.json", worker_manifest_sha256=digest(manifest_path),
                           preprocessing=qualification["recipe"], qualification="qualification.json", files=files)
             header_path = layout / "structure-package.json"
