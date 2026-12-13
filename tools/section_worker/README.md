@@ -37,3 +37,25 @@ No download, audio decode, label confidence, reviewed grid, saved preparation,
 manual cues or musical-accuracy result is produced by this runtime alone. Its
 native RAM/time and eight-fold numerical acceptance still need to run on the
 compiled worker; prior export/Python measurements are not that qualification.
+
+## Prepared-stem frontend candidate
+
+`amp-section-worker --prepare-stems REQUEST_SHA256` accepts one hash-pinned JSON
+request on stdin. Protocol 1, operation `section-features`, job/source/revision
+identities, `sample_rate: 44100`, `samples`, and four named `stems` are required.
+The `bass`, `drums`, `other` and `vocals` entries each declare an absolute `file`
+and its SHA-256. Files are mono little-endian float32, equal length, finite and
+inside one temporary job directory. The new output must be
+`section-features-<job_id>.f32` in that directory. No source is changed.
+
+This promotes the independently qualified ClubCraft-derived frontend into the
+optional worker, retaining its MIT notice. FFT, Hann window, 81 logarithmic bands
+and partial-hop handling match the developer reference. Stems are read one at a
+time; there is no separation, resampling, four-stem PCM cache or silent truncation.
+The same native memory/deadline guard applies. The frame bound remains 32,768;
+that bound does not imply maximum-duration inference has been qualified.
+
+The output is the existing inference request's `[1,4,T,81]` input. A host must
+verify the selected worker before execution and keep both stages in its owned,
+cancellable job. Host/model-store integration and activation remain unfinished.
+Prepared-stem parity, preservation and resource checks are pending on this branch.
