@@ -97,6 +97,22 @@ fn samples(bytes: &[u8]) -> Result<usize> {
 impl Decoder {
     /// Only the qualified MP3 mono/stereo source rates are admitted.
     pub async fn probe(&self, source: &Path, stop: &mut Stop) -> Result<(u32, usize)> {
+        let (rate, channels, _) = self.probe_stream(source, stop).await?;
+        Ok((rate, channels))
+    }
+    /// The MPEG audio demuxer also accepts other layers; section input is MP3 only.
+    pub async fn probe_mp3(&self, source: &Path, stop: &mut Stop) -> Result<(u32, usize)> {
+        let (rate, channels, codec) = self.probe_stream(source, stop).await?;
+        if codec.as_deref() != Some("mp3") {
+            return Err("Detailed sections require an MP3 audio stream".into());
+        }
+        Ok((rate, channels))
+    }
+    async fn probe_stream(
+        &self,
+        source: &Path,
+        stop: &mut Stop,
+    ) -> Result<(u32, usize, Option<String>)> {
         self.ffprobe.verify()?;
         let mut probe = Command::new(&self.ffprobe.path);
         probe
@@ -110,7 +126,7 @@ impl Decoder {
                 "-select_streams",
                 "a",
                 "-show_entries",
-                "stream=index,sample_rate,channels",
+                "stream=index,sample_rate,channels,codec_name",
                 "-of",
                 "json",
             ])
@@ -133,7 +149,11 @@ impl Decoder {
             .as_u64()
             .ok_or("MP3 channels are missing")? as usize;
         graph(rate, channels)?;
-        Ok((rate, channels))
+        Ok((
+            rate,
+            channels,
+            streams[0]["codec_name"].as_str().map(str::to_owned),
+        ))
     }
     pub async fn prepare(
         &self,

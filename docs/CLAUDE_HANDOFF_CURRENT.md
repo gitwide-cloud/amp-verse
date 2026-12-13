@@ -58,6 +58,9 @@ listening and long-run acceptance are not implied by automated checks.
   postprocessing now returns unreviewed labels and optional observed bar counts,
   with tests for odd lengths and uncertain/no-chorus material. Compressed decode,
   EDM annotations, Profilev3/UI and proposal publication remain open.
+- A separate following increment adds explicit MP3 decoding into an owned finite
+  stereo44100 snapshot before that pipeline. Its generated gapless compressed
+  execution and cleanup checks are pending; it does not start owner analysis.
 
 The 10,241-frame compiled-worker case matched original raw logits within
 1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about

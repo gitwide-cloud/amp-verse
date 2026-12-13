@@ -159,6 +159,7 @@ pub async fn run_bounded(
             input: 65536,
             output: stdout_limit,
             seconds: 130,
+            reject_stderr: false,
         },
     )
     .await
@@ -174,6 +175,7 @@ pub async fn run_stem_chunk(command: Command, input: &[u8], stop: &mut Stop) -> 
             input: crate::stem_window::MAX_INPUT,
             output: crate::stem_window::MAX_OUTPUT,
             seconds: 60,
+            reject_stderr: false,
         },
     )
     .await
@@ -189,6 +191,23 @@ pub async fn run_section(command: Command, input: &[u8], stop: &mut Stop) -> Res
             input: 16384,
             output: 1024 * 1024,
             seconds: 250,
+            reject_stderr: false,
+        },
+    )
+    .await
+}
+/// Complete stereo44100 snapshot has its own cap; beat/JSON caps are unchanged.
+pub async fn run_section_decode(command: Command, stop: &mut Stop) -> Result<Vec<u8>> {
+    run_transport(
+        command,
+        b"",
+        stop,
+        Duration::from_secs(60),
+        Bounds {
+            input: 0,
+            output: crate::section_audio::MAX_SAMPLES * 8,
+            seconds: 60,
+            reject_stderr: true,
         },
     )
     .await
@@ -197,6 +216,7 @@ struct Bounds {
     input: usize,
     output: usize,
     seconds: u64,
+    reject_stderr: bool,
 }
 async fn run_transport(
     mut command: Command,
@@ -315,7 +335,16 @@ async fn run_transport(
             };
             Err(format!("Worker failed ({status}): {diagnostic}"))
         }
-        Outcome::Parent(Ok(_)) => pipes.map(|(output, _)| output),
+        Outcome::Parent(Ok(_)) => pipes.and_then(|(output, error)| {
+            if bounds.reject_stderr && !error.is_empty() {
+                Err(format!(
+                    "Decoder reported errors: {}",
+                    String::from_utf8_lossy(&error)
+                ))
+            } else {
+                Ok(output)
+            }
+        }),
     }
 }
 #[cfg(test)]
