@@ -40,9 +40,10 @@ installation, update, rollback and the complete generated-audio source job.
 Qualified platform archives are retained for 90 days; this is not public model
 catalog delivery or application activation.
 
-PR207 exposes independent beat/section model controls in Library. Its first strict
-check found a leftover unused PathBuf import; that import was removed, and the
-corrected source is in platform qualification. Both review axes were clear.
+PR207 merged independent beat/section model controls in Library. Its first strict
+check found a leftover unused PathBuf import; that import was removed. Corrected
+Windows/Linux workspace tests and strict checks passed; broader native packaging
+was still running at merge. Both review axes were clear.
 
 The current PR208 connects **Suggest song sections** to the complete owned host
 job and the existing revision/lease-guarded proposal writer. Results stay separate;
@@ -80,5 +81,5 @@ Library merges. Owner permanent IDs are not activated by Energy Profile v3.
 
 The owner has no hand-annotated song set. Continue implementation and automated
 checks; do not ask for annotations again or make them a prerequisite. The RC49
-guide explains optional listening help in plain words. Real song/transition
+guide and `SECTION_MODEL_TEST_GUIDE.md` explain optional listening help in plain words. Real song/transition
 accuracy, full-source capacity and listening acceptance remain open.

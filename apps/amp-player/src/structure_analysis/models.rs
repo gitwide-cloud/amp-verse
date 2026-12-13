@@ -112,7 +112,7 @@ impl Panel {
             ui.label(self.version.as_ref().map_or("No verified model selected".into(), |v| format!("Installed model {v}")));
             ui.weak("Local suggestions only. Existing grids, cues and preparation stay active until review.");
             if matches!(kind, Kind::Sections) {
-                ui.weak("Section analysis is not enabled by installing a pack. Analysis controls are being integrated separately.");
+                ui.weak("Use Suggest song sections below. Requires Live stems and current track analysis. MP3 songs up to 5 minutes 27 seconds are supported; installing a pack never starts analysis.");
             }
             if !self.refreshed && enabled {
                 self.refreshed = true;
