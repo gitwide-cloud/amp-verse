@@ -19,7 +19,7 @@ Create a manager-only JSON profile using the ACTUAL existing paths and listener
 ```json
 {
   "Executable": "C:\\existing-install\\amp-cast.exe",
-  "MusicDirectory": "D:\\existing-music",
+  "MusicDirectory": "C:\\Users\\You\\Music",
   "ConfigDirectory": "C:\\existing-private-server-config",
   "DeviceDirectory": "C:\\existing-device-identity",
   "Bind": "127.0.0.1:8787",

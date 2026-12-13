@@ -1,5 +1,8 @@
 //! Device-independent DJ decisions. No codecs, analysis, filesystem or audio devices.
+#[cfg(target_os = "android")]
+mod android_timing;
 mod energy;
+pub mod source_timing;
 mod transition;
 pub use energy::{EnergyStyle, energy_jump_cost, style_energy_target};
 pub use transition::*;

@@ -31,7 +31,7 @@ python3 tools/verify_live_stem_player.py --module /absolute/path/to/verified-mod
 Windows PowerShell:
 
 ```powershell
-py tools/verify_live_stem_player.py --module 'D:\path\to\verified-module' --sustained-cpu --test-binary 'D:\path\to\full-release-amp-player-test.exe' --log-dir 'D:\path\to\new-cpu2-evidence'
+py tools/verify_live_stem_player.py --module 'C:\path\to\verified-module' --sustained-cpu --test-binary 'C:\path\to\full-release-amp-player-test.exe' --log-dir 'C:\path\to\new-cpu2-evidence'
 ```
 
 Without `--test-binary`, sustained mode invokes Cargo's full release profile; ordinary mode keeps the existing Cargo profile. Both modes still run the single-source pipeline, distinct-filter/cancellation checks, deterministic six-deck controls and native selected-playlist preparation. `--six-decks` remains a separate explicit CUDA qualification and still requires its pinned bundle options; adding sustained CPU mode never skips or qualifies GPU work.

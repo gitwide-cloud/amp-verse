@@ -54,7 +54,7 @@ final class AppUpdate {
             JSONObject release=ReleaseCheck.newestPaged(url->text(url,1048576),BuildConfig.VERSION_NAME,"amp-update.json",true,100);
             if(release==null){status="You have the latest compatible Android update.";return;}
             String tag=release.getString("tag_name");
-            String base=GITHUB+"/releases/download/"+tag+"/";JSONObject manifest=json(base+"amp-update.json");
+            String base=GITHUB+"/releases/download/"+tag+"/";String manifestText=text(base+"amp-update.json",1048576);UpdateSignature.check(base+"amp-update.json",manifestText,url->text(url,4096));JSONObject manifest=new JSONObject(manifestText);
             if(manifest.optInt("schema")!=1||ReleaseCheck.compare(manifest.getString("version"),tag)!=0)throw new IOException("Update manifest version mismatch");
             JSONObject p=androidPackage(manifest);
             if(p.getLong("version_code")<=BuildConfig.VERSION_CODE){status="You have the latest Android update.";return;}

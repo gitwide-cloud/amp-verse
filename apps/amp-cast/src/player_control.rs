@@ -36,7 +36,7 @@ struct PlaybackEdit {
     next: amp_core::loudness::settings::Settings,
 }
 async fn playback_settings(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let id = cast.library_id.clone();
@@ -80,7 +80,7 @@ async fn metadata(
     headers: HeaderMap,
     axum::extract::Query(reference): axum::extract::Query<AudioRef>,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if cast.library_id.as_deref() != Some(reference.library_id.as_str()) {
@@ -134,7 +134,7 @@ async fn audio(
     headers: HeaderMap,
     axum::extract::Query(reference): axum::extract::Query<AudioRef>,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if cast.library_id.as_deref() != Some(reference.library_id.as_str()) {
@@ -188,7 +188,7 @@ async fn playlist(
     headers: HeaderMap,
     axum::extract::Query(reference): axum::extract::Query<PlaylistRef>,
 ) -> Response {
-    if !allowed(&cast, &headers) {
+    if !readable(&cast, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if reference
@@ -310,10 +310,16 @@ pub(super) fn track_index(cast: &Cast, path: &str) -> Option<usize> {
         .position(|track| portable_path(&track.path) == path)
 }
 fn allowed(cast: &Cast, headers: &HeaderMap) -> bool {
-    cast.authorized(headers)
-        && headers
-            .get("x-amp-library")
-            .is_none_or(|value| value.to_str().ok() == cast.library_id.as_deref())
+    cast.authorized(headers) && same_library(cast, headers)
+}
+/// Listening to and downloading library songs needs no access code.
+fn readable(cast: &Cast, headers: &HeaderMap) -> bool {
+    cast.can_read(headers) && same_library(cast, headers)
+}
+fn same_library(cast: &Cast, headers: &HeaderMap) -> bool {
+    headers
+        .get("x-amp-library")
+        .is_none_or(|value| value.to_str().ok() == cast.library_id.as_deref())
 }
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
@@ -875,6 +881,48 @@ mod tests {
         assert!(cast.selection.lock().unwrap().is_none());
     }
     #[tokio::test]
+    async fn protected_server_serves_reads_without_code_but_keeps_writes_locked() {
+        let root = tempfile::tempdir().unwrap();
+        wave(&root.path().join("a.wav"), 440.);
+        let cast = Cast::new(
+            root.path().into(),
+            amp_core::scan(root.path()).unwrap(),
+            Some("secret".into()),
+        );
+        let id = cast.library_id.clone().unwrap();
+        let app = super::routes().with_state(cast.clone());
+        for url in [
+            format!("/api/player/audio?library_id={id}&path=a.wav"),
+            format!("/api/player/metadata?library_id={id}&path=a.wav"),
+            "/api/library/playback".to_owned(),
+        ] {
+            for code in [None, Some("")] {
+                let mut request = Request::builder().uri(&url);
+                if let Some(code) = code {
+                    request = request.header("x-amp-password", code);
+                }
+                let reply = app
+                    .clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(reply.status(), StatusCode::OK, "{url} {code:?}");
+            }
+        }
+        let write = app
+            .oneshot(
+                Request::post("/api/player/queue")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"library_id":"{id}","tracks":["a.wav"]}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(write.status(), StatusCode::UNAUTHORIZED);
+    }
+    #[tokio::test]
     async fn private_audio_resolves_portable_refs_across_path_separators() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("artist")).unwrap();
@@ -962,7 +1010,13 @@ mod tests {
         assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
         let denied = app
             .clone()
-            .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri(&url)
+                    .header("x-amp-password", "wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
@@ -1356,7 +1410,13 @@ mod tests {
         );
         let denied = app
             .clone()
-            .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri(&url)
+                    .header("x-amp-password", "wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
@@ -1452,6 +1512,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/library/playback")
+                    .header("x-amp-password", "wrong")
                     .body(Body::empty())
                     .unwrap(),
             )

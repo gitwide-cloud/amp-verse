@@ -63,7 +63,7 @@ async fn mix(
     Json(serde_json::json!({"requested":settings,"applies":"next song selection; current audio is unchanged"})).into_response()
 }
 async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !cast.authorized(&headers) {
+    if !cast.can_read(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let result = tokio::task::spawn_blocking(move || sharing::lists(&cast)).await;

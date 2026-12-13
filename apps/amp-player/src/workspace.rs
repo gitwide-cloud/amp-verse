@@ -276,15 +276,23 @@ impl Player {
             false,
         );
         ui.horizontal_wrapped(|ui| {
-            for (pane, label) in [
-                (0, "Player"),
-                (1, "Library"),
-                (2, "DJ"),
-                (3, "Lab"),
-                (4, "Cast & Remote"),
-                (5, "Add-ons"),
-                (6, "Podcasts"),
+            // Order: built-in modules, then installed add-on modules, then the
+            // Add-ons tab, then the Settings gear at the very end. New add-ons
+            // always land before the Add-ons tab.
+            for item in [
+                Some((0, "Player")),
+                Some((1, "Library")),
+                Some((2, "DJ")),
+                Some((3, "Lab")),
+                Some((4, "Cast & Remote")),
+                Some((6, "Podcasts")),
+                None,
+                Some((5, "Add-ons")),
             ] {
+                let Some((pane, label)) = item else {
+                    self.workspace_plugin_tabs(ui);
+                    continue;
+                };
                 let icon = match pane {
                     0 => icons::Icon::Play,
                     1 => icons::Icon::Folder,
@@ -334,30 +342,12 @@ impl Player {
                     self.lab_open = pane == 3;
                 }
             }
-            for (id, title) in self.addons.plugins.entries() {
-                let selected = self.workspace.pane == 5 && self.addons.plugins.is_active(&id);
-                let tab = ui
-                    .scope(|ui| {
-                        if selected {
-                            ui.visuals_mut().override_text_color =
-                                Some(theme::current(ui.ctx()).palette().background);
-                        }
-                        icons::button(
-                            ui,
-                            icons::Icon::Puzzle,
-                            &title,
-                            selected,
-                            egui::vec2(140., 42.),
-                        )
-                    })
-                    .inner;
-                if tab.clicked() && !selected {
-                    self.addons.plugins.open(&id);
-                    self.workspace.pane = 5;
-                }
-            }
+            // Version stays as a small label just before the gear (the gear is
+            // still the last item).
             ui.weak(env!("CARGO_PKG_VERSION"));
             let settings_menu = ui.menu_button("   ", |ui| {
+                ui.weak(concat!("AMP Verse ", env!("CARGO_PKG_VERSION")));
+                ui.separator();
                 for category in crate::quick_settings::CATEGORIES {
                     if ui.button(*category).clicked() {
                         self.open_quick_settings(ui.ctx(), category);
@@ -374,7 +364,16 @@ impl Player {
             settings_menu
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Settings"));
-            settings_menu.response.on_hover_text("Settings");
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("workspace-settings-gear"),
+                    settings_menu.response.rect,
+                )
+            });
+            settings_menu
+                .response
+                .on_hover_text(concat!("Settings · AMP Verse ", env!("CARGO_PKG_VERSION")));
         });
         ui.separator();
         let content_height = ui.available_height().max(60.);
@@ -532,7 +531,7 @@ mod tests {
             }
             assert!(
                 (cards[3].bottom() - size.y).abs() <= 2.,
-                "Queue should fill the remaining height at {size:?}: {:?}",
+                "Queue should fill the remaining height at {size:?} shell={shell}: {:?}",
                 cards[3]
             );
             let low = labels
@@ -600,6 +599,50 @@ mod tests {
                 output.textures_delta.clear();
             }
         }
+    }
+    #[test]
+    fn add_ons_tab_is_last_and_settings_gear_follows_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut player = Player {
+            root: folder.path().into(),
+            workspace: Workspace {
+                enabled: true,
+                pane: 0,
+                rendering: false,
+                player_library_open: false,
+                player_browser: Default::default(),
+            },
+            ..Default::default()
+        };
+        let raw = egui::RawInput {
+            // Wide enough that every tab sits on one row.
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(2400., 900.),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| player.workspace_ui(ui));
+        output.textures_delta.clear();
+        let tab = |pane: usize| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("workspace-tab", pane))))
+                .unwrap()
+        };
+        let gear = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("workspace-settings-gear")))
+            .unwrap();
+        let addons = tab(5);
+        for pane in [0, 1, 2, 3, 4, 6] {
+            assert!(
+                tab(pane).right() <= addons.left() + 1.,
+                "Add-ons comes after every module tab (pane {pane})"
+            );
+        }
+        assert!(
+            gear.left() >= addons.right() - 1.,
+            "Settings gear is at the very end"
+        );
     }
     #[test]
     fn library_song_can_be_carried_over_dj_tab_and_dropped_on_main_deck() {
@@ -842,5 +885,33 @@ mod player_library_tests {
             player.workspace.pane, 1,
             "Rendering Player browsing must not switch destinations"
         );
+    }
+}
+
+impl Player {
+    /// Installed add-on modules, shown just before the Add-ons tab.
+    fn workspace_plugin_tabs(&mut self, ui: &mut egui::Ui) {
+        for (id, title) in self.addons.plugins.entries() {
+            let selected = self.workspace.pane == 5 && self.addons.plugins.is_active(&id);
+            let tab = ui
+                .scope(|ui| {
+                    if selected {
+                        ui.visuals_mut().override_text_color =
+                            Some(theme::current(ui.ctx()).palette().background);
+                    }
+                    icons::button(
+                        ui,
+                        icons::Icon::Puzzle,
+                        &title,
+                        selected,
+                        egui::vec2(140., 42.),
+                    )
+                })
+                .inner;
+            if tab.clicked() && !selected {
+                self.addons.plugins.open(&id);
+                self.workspace.pane = 5;
+            }
+        }
     }
 }

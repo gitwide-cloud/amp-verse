@@ -537,6 +537,9 @@ pub fn choose_with_snapshot(
 pub struct RankingContext<'a> {
     pub preparation: Option<&'a Preparation>,
     pub outgoing_energy: Option<f64>,
+    /// What this playlist has learned: rests often-skipped songs and avoids
+    /// energy jumps the owner flagged. Never changes eligibility.
+    pub learning: Option<&'a crate::playlist_learning::Learning>,
 }
 pub fn ranked_with_snapshot(
     p: &SmartPlaylist,
@@ -555,6 +558,7 @@ pub fn ranked_with_snapshot(
         RankingContext {
             preparation: snapshot,
             outgoing_energy: None,
+            learning: None,
         },
     )
     .into_iter()
@@ -659,7 +663,13 @@ pub(crate) fn ranked_candidates(
             0.25
         } else {
             0.
-        }
+        } + context.learning.map_or(0., |learning| {
+            learning.rest_cost(&song_id(t))
+                + learning.jump_cost(
+                    playing.and_then(energy),
+                    entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
+                )
+        })
     };
     let mut scored: Vec<_> = candidates
         .iter()
@@ -951,6 +961,7 @@ mod tests {
             RankingContext {
                 preparation: Some(&tracks[0].preparation),
                 outgoing_energy: Some(0.8),
+                learning: None,
             },
         );
         assert_eq!(

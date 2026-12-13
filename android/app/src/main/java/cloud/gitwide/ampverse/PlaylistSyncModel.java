@@ -35,7 +35,15 @@ final class PlaylistSyncModel {
             JSONObject entry=entries.optJSONObject(id);if(entry==null){entry=new JSONObject();entries.put(id,entry);}
             entry.put("current",canonical);if(!entry.has("desired")&&!entry.has("pending")&&!entry.has("blocked"))entry.put("baseline",canonical);
         }
-        // Missing entries are retained: this protocol has no deletion tombstones.
+        // Server deletes: drop untouched copies; keep a phone copy that has unsent edits.
+        JSONArray gone=snapshot.optJSONArray("deleted");
+        if(gone!=null)for(int i=0;i<gone.length()&&i<1000;i++){
+            String id=gone.getJSONObject(i).optString("document_id");JSONObject entry=entries.optJSONObject(id);
+            if(entry==null||entry.has("pending"))continue;
+            if(entry.optBoolean("delete")||!entry.has("desired")){entries.remove(id);removed(state).put(id);}
+            else if(!entry.has("blocked"))entry.put("blocked",new JSONObject().put("status","deleted_on_server")).put("blocked_message","Deleted on the server, but changed on this phone. Your copy is kept.");
+        }
+        // Other missing entries are retained (hidden or not yet visible).
         // An empty older snapshot may represent a v2 container, but an actual
         // v1 Smart document is evidence of its true container version.
         if(!hasSmartDocument&&!snapshot.has("smart_document_version"))containerVersion=2;
@@ -53,6 +61,18 @@ final class PlaylistSyncModel {
         }
         state.put("playback",new JSONObject().put("version",1).put("target_lufs",playbackTarget));
         state.put("smart_revision",snapshot.opt("smart_revision")).put("snapshot_token",snapshot.optString("snapshot_token"));
+    }
+    static JSONArray removed(JSONObject state)throws JSONException{JSONArray out=state.optJSONArray("removed_documents");if(out==null){out=new JSONArray();state.put("removed_documents",out);}return out;}
+    /** Asks the server to delete a synced playlist everywhere. Songs stay in the library. */
+    static void requestDelete(JSONObject state,String id)throws JSONException {
+        JSONObject entry=state.getJSONObject("documents").optJSONObject(id);
+        if(entry==null||!entry.has("current"))throw new JSONException("This playlist is not on the server");
+        if(entry.has("pending"))throw new JSONException("Wait for this playlist to finish syncing, then try again");
+        entry.put("delete",true);entry.remove("desired");entry.remove("desired_base_document");entry.remove("blocked");entry.remove("blocked_message");entry.remove("other_local_draft");
+    }
+    private static JSONObject deleteOperation(JSONObject state,JSONObject current,String operationId)throws JSONException {
+        boolean smart=current.getString("kind").equals("smart");Object base=smart&&state.opt("smart_revision") instanceof JSONObject?state.get("smart_revision"):current.opt("revision");
+        return new JSONObject().put("protocol",1).put("operation_id",operationId).put("device_id",state.getString("device_id")).put("server_id",state.getString("server_id")).put("library_id",state.getString("library_id")).put("document_id",current.getString("document_id")).put("kind",current.getString("kind")).put("document_version",current.optInt("document_version",1)).put("action","delete").put("base_revision",base==null?JSONObject.NULL:base).put("document",JSONObject.NULL);
     }
     static String deliveryStatus(JSONObject state)throws JSONException {
         int queued=0,blocked=0;JSONObject entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();
@@ -100,6 +120,7 @@ final class PlaylistSyncModel {
         JSONObject entries=state.getJSONObject("documents");List<String> ids=new ArrayList<>();Iterator<String> it=entries.keys();while(it.hasNext())ids.add(it.next());Collections.sort(ids);
         for(String id:ids){JSONObject entry=entries.getJSONObject(id);if(entry.has("blocked"))continue;
             if(entry.has("pending"))return copy(entry.getJSONObject("pending"));
+            if(entry.optBoolean("delete")){JSONObject op=deleteOperation(state,entry.getJSONObject("current"),UUID.randomUUID().toString());entry.put("pending",op);return copy(op);}
             if(!entry.has("desired"))continue;
             JSONObject desired=entry.getJSONObject("desired");
             if(desired.getString("kind").equals("smart"))desired.put("document_version",draftVersion(state,entry,desired.getJSONObject("document")));
@@ -115,6 +136,15 @@ final class PlaylistSyncModel {
     static void reply(JSONObject state,JSONObject operation,int status,JSONObject response)throws JSONException {
         JSONObject entry=state.getJSONObject("documents").getJSONObject(operation.getString("document_id"));
         if(!entry.has("pending")||!entry.getJSONObject("pending").getString("operation_id").equals(operation.getString("operation_id")))throw new JSONException("Operation acknowledgment did not match pending request");
+        if("delete".equals(operation.optString("action"))&&status==200&&response.optString("status").equals("applied")){
+            authority(state,response);if(!response.getString("operation_id").equals(operation.getString("operation_id")))throw new JSONException("Wrong operation acknowledgment");
+            JSONObject canonical=response.getJSONObject("canonical");
+            if(!canonical.optBoolean("deleted")||!canonical.optString("document_id").equals(operation.getString("document_id")))throw new JSONException("Delete acknowledgment is invalid");
+            state.getJSONObject("documents").remove(operation.getString("document_id"));removed(state).put(operation.getString("document_id"));
+            if(operation.getString("kind").equals("smart")&&canonical.opt("revision") instanceof JSONObject&&equal(state.opt("smart_revision"),operation.opt("base_revision")))state.put("smart_revision",canonical.get("revision"));
+            return;
+        }
+        if(status==403&&"playlist_not_yours".equals(response.optString("code"))){entry.remove("pending");entry.remove("delete");entry.put("blocked",copy(response)).put("blocked_message",response.optString("error","Only the device that made this playlist can change it."));return;}
         if(status==200&&response.optString("status").equals("applied")){
             authority(state,response);if(!response.getString("operation_id").equals(operation.getString("operation_id")))throw new JSONException("Wrong operation acknowledgment");
             JSONObject canonical=copy(response.getJSONObject("canonical"));
@@ -137,7 +167,7 @@ final class PlaylistSyncModel {
                 Object oldRevision=operation.opt("base_revision"),newRevision=canonical.get("revision");if(equal(state.opt("smart_revision"),oldRevision))state.put("smart_revision",newRevision);
                 JSONObject entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();if(id.equals(operation.getString("document_id")))continue;JSONObject other=entries.getJSONObject(id);for(String slot:new String[]{"baseline","current","desired"}){JSONObject value=other.optJSONObject(slot);if(value!=null&&value.optString("kind").equals("smart")&&equal(value.opt("revision"),oldRevision)&&!other.has("blocked")&&!other.has("pending"))value.put("revision",newRevision).put("document_version",canonical.getInt("document_version"));}}
             }
-        }else if(status==409||status==400){entry.put("blocked",copy(response)).put("blocked_message",status==409?"Conflict / uncertain receipt. Your phone edit is retained.":"Server rejected this playlist. Your phone edit is retained.");}
+        }else if(status==409||status==400){if(entry.optBoolean("delete")){entry.remove("pending");entry.remove("delete");entry.put("blocked_message","The playlist changed on the server, so it was not deleted. Try again.");return;}entry.put("blocked",copy(response)).put("blocked_message",status==409?"Conflict / uncertain receipt. Your phone edit is retained.":"Server rejected this playlist. Your phone edit is retained.");}
         // Transport/5xx: the same persisted pending operation ID is retried; never issue a replacement.
     }
     static void useServer(JSONObject state,String id,JSONObject reviewed)throws JSONException {

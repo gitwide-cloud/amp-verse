@@ -31,7 +31,8 @@ struct Entry {
     track: amp_core::Track,
     baseline: amp_core::Preparation,
 }
-/// Implementations must refuse redirects and must not put credentials in URLs.
+/// Public read transports refuse redirects and never send control credentials.
+/// `private` requests keep the selected server/library context headers.
 pub trait Source {
     fn json(&self, authority: &Authority, path: &str, private: bool) -> Result<Value, String>;
     fn audio(
@@ -100,7 +101,6 @@ impl Source for Http {
         let request = agent.get(format!("{}{}", a.base.trim_end_matches('/'), path));
         let mut response = if private {
             request
-                .header("x-amp-password", &a.password)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)
                 .call()
@@ -130,7 +130,6 @@ impl Source for Http {
         let mut response = self
             .agent
             .get(format!("{}{}", a.base.trim_end_matches('/'), path))
-            .header("x-amp-password", &a.password)
             .header("x-amp-server", &a.server)
             .header("x-amp-library", &a.library)
             .call()
@@ -522,19 +521,31 @@ impl Cache {
         }
         // Stage first: a failed fetch never destroys an old playable cache item.
         let mut stage = tempfile::NamedTempFile::new_in(self.directory.path()).map_err(error)?;
-        source.audio(
-            a,
-            &query(
-                "/api/player/audio",
-                &[
-                    ("library_id", &a.library),
-                    ("path", &item.path),
-                    ("download", "true"),
-                ],
-            )?,
-            stage.as_file_mut(),
-            size,
-        )?;
+        // Read straight from the server's music folder when this computer can reach it.
+        let direct = crate::server_folder::direct(&a.server, &a.library).is_some_and(|folder| {
+            crate::server_folder::copy(&folder, &item.path, stage.as_file_mut(), size).is_ok()
+                && file_matches(stage.path(), size, checksum)
+        });
+        if !direct {
+            use std::io::Seek;
+            stage.as_file_mut().set_len(0).map_err(error)?;
+            stage.as_file_mut().rewind().map_err(error)?;
+        }
+        if !direct {
+            source.audio(
+                a,
+                &query(
+                    "/api/player/audio",
+                    &[
+                        ("library_id", &a.library),
+                        ("path", &item.path),
+                        ("download", "true"),
+                    ],
+                )?,
+                stage.as_file_mut(),
+                size,
+            )?;
+        }
         stage.as_file_mut().sync_all().map_err(error)?;
         let mut reader = std::fs::File::open(stage.path()).map_err(error)?;
         let mut hash = Sha256::new();
@@ -615,6 +626,26 @@ impl Cache {
     }
 }
 
+/// True when `path` has exactly `size` bytes with the given SHA-256.
+fn file_matches(path: &Path, size: u64, checksum: &str) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    let mut bytes = 0u64;
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                bytes += n as u64;
+                hash.update(&buffer[..n]);
+            }
+            Err(_) => return false,
+        }
+    }
+    bytes == size && format!("{:x}", hash.finalize()) == checksum
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,7 +695,7 @@ mod tests {
             base: "http://192.168.1.2:8787".into(),
             server: "s".into(),
             library: "l".into(),
-            password: "secret".into(),
+            password: "unrelated-control-context".into(),
         }
     }
     fn item() -> Item {
@@ -695,6 +726,32 @@ mod tests {
         assert_eq!(
             *source.calls.lock().unwrap(),
             vec![("/api/status".into(), false)]
+        );
+    }
+    #[test]
+    fn reachable_server_folder_is_read_directly_and_checked() {
+        let folder = tempfile::tempdir().unwrap();
+        // The network copy is corrupt, so success proves the folder was used.
+        let mut network = Fixture::new();
+        network.corrupt = true;
+        std::fs::write(folder.path().join("song.mp3"), b"audio").unwrap();
+        crate::server_folder::remember("s", "l", Some(folder.path().into()));
+        let mut cache = Cache::new(10, 1 << 20).unwrap();
+        let direct = cache.prepare(&network, &authority(), &item(), &[]);
+        // A folder copy that does not match the server's checksum is not trusted.
+        std::fs::write(folder.path().join("song.mp3"), b"other").unwrap();
+        let mut fresh = Cache::new(10, 1 << 20).unwrap();
+        let fallback = fresh.prepare(&Fixture::new(), &authority(), &item(), &[]);
+        crate::server_folder::remember("s", "l", None);
+        let direct = direct.unwrap();
+        assert_eq!(
+            std::fs::read(direct.root.join(&direct.track.path)).unwrap(),
+            b"audio"
+        );
+        let fallback = fallback.unwrap();
+        assert_eq!(
+            std::fs::read(fallback.root.join(&fallback.track.path)).unwrap(),
+            b"audio"
         );
     }
     #[test]
@@ -798,7 +855,7 @@ mod tests {
             base,
             server: String::new(),
             library: String::new(),
-            password: "secret".into(),
+            password: "unrelated-control-context".into(),
         };
         let before = http.json(&a, "/api/status", false).unwrap();
         a.server = before["server_id"].as_str().unwrap().into();

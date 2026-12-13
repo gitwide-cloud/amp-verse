@@ -6,4 +6,4 @@ Run the EXE, choose an existing music folder or network share, and click Install
 
 The EXE verifies its embedded archive and installer before execution; the inner installer verifies every payload file. This checksum chain is integrity checking, not publisher authentication: the current setup EXE is not code signed.
 
-For disposable acceptance tests, `--verify-only` verifies extraction without installing. `--fixture-root D:\CodexBuildCache\NEW-CHILD --music EXISTING-MUSIC-FOLDER` installs without launching or creating shortcuts, using the existing strict fixture containment checks. Normal installation should be tested separately on a clean Windows machine before a general release.
+For disposable acceptance tests, `--verify-only` verifies extraction without installing. `--fixture-root %TEMP%\amp-installer-tests\NEW-CHILD --music EXISTING-MUSIC-FOLDER` installs without launching or creating shortcuts, using the existing strict fixture containment checks. Normal installation should be tested separately on a clean Windows machine before a general release.

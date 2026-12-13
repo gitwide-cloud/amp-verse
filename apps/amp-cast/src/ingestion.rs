@@ -29,7 +29,7 @@ pub(super) fn routes(host: Arc<catalog::Catalog>) -> Router {
 }
 fn authorized(cast: &Cast, headers: &HeaderMap) -> bool {
     cast.catalog_ready
-        && cast.authorized(headers)
+        && cast.device_write_allowed(headers)
         && headers.get("x-amp-server").and_then(|v| v.to_str().ok())
             == Some(cast.server_id.as_str())
         && headers.get("x-amp-library").and_then(|v| v.to_str().ok()) == cast.library_id.as_deref()

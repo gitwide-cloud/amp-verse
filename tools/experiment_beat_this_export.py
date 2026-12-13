@@ -283,7 +283,9 @@ def experiment(source, checkpoint, output, resample_abi, swr_experiment=False):
                       "beat_events": event_counts[0], "downbeat_events": event_counts[1],
                       "max_event_time_error_ms": event_errors_ms,
                       "seconds": time.monotonic() - case_started})
-    resample_cases, resample_identity = generate_resample_oracles(output, np, soxr)
+    resample_cases, resample_identity = generate_resample_oracles(
+        output, np, soxr, resample_abi["native_library_path"], resample_abi["native_library_sha256"]
+    )
     event_cases = []
     specifications = [
         ("strict-zero", 8, [], []),
@@ -396,7 +398,7 @@ def experiment(source, checkpoint, output, resample_abi, swr_experiment=False):
         "checkpoint_sha256": CHECKPOINT_SHA256, "cases": rust_cases,
         "event_cases": event_cases, "chunk_cases": chunk_cases,
         "resample_cases": resample_cases, "resample_abi": resample_abi, "resample_oracle": resample_identity,
-        "resample_library_sha256": resample_identity["system_sha256"]}, indent=2) + "\n", encoding="utf-8")
+        "resample_library_sha256": resample_identity["native_sha256"]}, indent=2) + "\n", encoding="utf-8")
     return {"status": "passed", "scope": "synthetic fixed-batch dynamic-frame export parity only",
             "source_commit": SOURCE, "checkpoint_sha256": CHECKPOINT_SHA256,
             "checkpoint_bytes": CHECKPOINT_BYTES, "onnx_sha256": fingerprint(model_path),

@@ -1,7 +1,6 @@
 """Generated, hash-verified float64 resampling oracles; never reads owner audio."""
 import hashlib
 from pathlib import Path
-import subprocess
 import os
 import zipfile
 
@@ -14,8 +13,12 @@ def fingerprint(path):
     return digest.hexdigest()
 
 
-def generate(output, np, soxr):
+def generate(output, np, soxr, native_library, native_sha256):
     """Use the actual pinned wheel default HQ, including its bundled library."""
+    library = Path(native_library)
+    if not library.is_absolute() or not library.is_file() or fingerprint(library) != native_sha256:
+        raise ValueError("Explicit native resampler identity differs")
+    library = library.resolve(strict=True)
     wheel = Path(os.environ["AMP_SOXR_WHEEL"])
     expected_wheel = "a3f16810dd649ab1f433991d2a9661e9e6a116c2b4101039b53b3c3e90a094fc"
     if soxr.__version__ != "0.5.0.post1" or wheel.stat().st_size != 248455 or fingerprint(wheel) != expected_wheel:
@@ -51,18 +54,11 @@ def generate(output, np, soxr):
     cases.append({'name': name, 'source_rate': 22050, 'source_samples': len(signal),
                   'output_samples': len(signal), 'input': store(name + '.input.f64', signal),
                   'output': store(name + '.output.f64', signal)})
-    # The system native library is a separate build from the wheel's bundled one.
-    # Record both rather than silently changing the Python oracle's linkage.
-    candidates = []
-    for line in subprocess.check_output(['/sbin/ldconfig', '-p'], text=True, timeout=10).splitlines():
-        if line.strip().startswith('libsoxr.so.0 ') and 'x86-64' in line:
-            candidates.append(Path(line.split('=>', 1)[1].strip()).resolve())
-    if len(set(candidates)) != 1:
-        raise ValueError('Expected one explicit x86-64 system libsoxr')
-    library = candidates[0]
+    # The selected source build remains independent of the wheel's bundled one.
+    # Record the explicit choice; never rediscover an ambient system library.
     return cases, {'wheel_file':wheel.name, 'wheel_sha256':expected_wheel,
-                   'system_path': str(library), 'system_sha256': fingerprint(library),
+                   'native_path': str(library), 'native_sha256': native_sha256,
                    'python_extension_sha256': fingerprint(Path(extension.__file__)),
                    'python_libsoxr_version': soxr.__libsoxr_version__,
                    'python_soxr_version': soxr.__version__,
-                   'scope': 'Pinned wheel HQ versus recorded system native build, not assumed identical'}
+                   'scope': 'Pinned wheel HQ versus explicitly selected native build, not assumed identical'}

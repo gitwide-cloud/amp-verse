@@ -4,7 +4,7 @@ import java.net.Proxy;
 import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 import org.json.*;
-/** A saved credential is never sent before a fresh anonymous identity response. */
+/** Anonymous identity consistency check; it is not server authentication. */
 final class PrivateLibraryIdentity {
  private static final OkHttpClient PUBLIC=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).callTimeout(10,TimeUnit.SECONDS).build();
  static void verify(HttpUrl base,String server,String library)throws IOException {

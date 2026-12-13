@@ -1,6 +1,6 @@
 //! Conservative playlist sync. Pending intents are never replayed after interruption.
 use super::*;
-use amp_core::playlist_sync_contract::{Action, Kind, Operation, TrackRef};
+use amp_core::playlist_sync_contract::{self as contract, Action, Kind, Operation, TrackRef};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -20,12 +20,80 @@ pub fn routes() -> Router<Arc<Cast>> {
 fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(json!({"error":message.to_string()}))).into_response()
 }
+/// Who is changing a playlist: a paired device, the server password, or both.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Actor {
+    pub device: Option<String>,
+    pub password: bool,
+}
+impl Actor {
+    fn of(c: &Cast, h: &HeaderMap) -> Self {
+        Self {
+            device: devices::verified(h).map(str::to_owned),
+            password: c.authorized(h),
+        }
+    }
+    #[cfg(test)]
+    fn server() -> Self {
+        Self {
+            device: None,
+            password: true,
+        }
+    }
+}
+const NOT_OWNER: &str =
+    "Only the device that made this playlist can change it. Use Copy to my playlists instead.";
+const SERVER_PLAYLIST: &str = "This is a server playlist. Enter the server password to change it.";
+/// Playlists belong to the device that made them; the password doesn't change
+/// that. Playlists without an owner are server playlists and need the password.
+fn permitted(current: Option<&Value>, actor: &Actor) -> Result<(), &'static str> {
+    let Some(current) = current else {
+        return Ok(());
+    };
+    match contract::owner(current) {
+        Some(owner) if actor.device.as_deref() == Some(owner) => Ok(()),
+        Some(_) => Err(NOT_OWNER),
+        None if actor.password => Ok(()),
+        None => Err(SERVER_PLAYLIST),
+    }
+}
+/// The stored playlist (or Smart Playlist rules) an operation would change.
+fn stored(c: &Cast, op: &Operation) -> Result<Option<Value>, String> {
+    Ok(match op.kind {
+        Kind::Normal => {
+            raw(&normal_path(c, &op.document_id)?)?.filter(|v| !contract::is_deleted(v))
+        }
+        Kind::Smart => smart_raw(c)?.and_then(|settings| {
+            settings["playlists"].as_array().and_then(|rules| {
+                rules
+                    .iter()
+                    .find(|r| r["id"].as_str() == op.document_id.strip_prefix("smart_"))
+                    .cloned()
+            })
+        }),
+    })
+}
+fn now() -> u64 {
+    amp_core::coordination::now().unwrap_or(0)
+}
 pub(super) fn authority_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+    access_failure(c, h, false)
+}
+/// Syncing from the server is a read: it needs no access code.
+pub(super) fn read_failure(c: &Cast, h: &HeaderMap) -> Option<Response> {
+    access_failure(c, h, true)
+}
+fn access_failure(c: &Cast, h: &HeaderMap, read: bool) -> Option<Response> {
     // Authenticate first: never reveal binding diagnostics to a rejected caller.
     let mut credentials = h.clone();
     credentials.remove("x-amp-server");
     // This copy is used only to choose an error, never to grant access.
-    if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !c.authorized(&credentials) {
+    let granted = if read {
+        c.can_read(&credentials)
+    } else {
+        c.device_write_allowed(&credentials)
+    };
+    if !c.password.as_ref().is_none_or(|p| !p.is_empty()) || !granted {
         return Some(
             (
                 StatusCode::FORBIDDEN,
@@ -136,10 +204,9 @@ fn wire_normal(c: &Cast, id: &str, stored: &Value) -> Result<Value, String> {
         return Err("Unsupported normal playlist version".into());
     }
     let mut document = stored.clone();
-    document
-        .as_object_mut()
-        .ok_or("Invalid playlist")?
-        .remove("_amp_sync");
+    let fields = document.as_object_mut().ok_or("Invalid playlist")?;
+    fields.remove("_amp_sync");
+    let owner = fields.remove(contract::OWNER).unwrap_or(Value::Null);
     let entries = stored["tracks"]
         .as_array()
         .ok_or("Invalid ordered tracks")?;
@@ -161,12 +228,15 @@ fn wire_normal(c: &Cast, id: &str, stored: &Value) -> Result<Value, String> {
         .collect::<Result<Vec<_>, String>>()?;
     document["tracks"] = json!(tracks);
     Ok(
-        json!({"document_id":id,"kind":"normal","document_version":1,"revision":rev(stored),"document":document}),
+        json!({"document_id":id,"kind":"normal","document_version":1,"revision":rev(stored),"owner_device":owner,"document":document}),
     )
 }
 fn canonical(c: &Cast, op: &Operation) -> Result<Value, String> {
     match op.kind {
         Kind::Normal => Ok(match raw(&normal_path(c, &op.document_id)?)? {
+            Some(v) if contract::is_deleted(&v) => {
+                json!({"document_id":op.document_id,"kind":"normal","deleted":true,"revision":rev(&v)})
+            }
             Some(v) => wire_normal(c, &op.document_id, &v)?,
             None => Value::Null,
         }),
@@ -174,11 +244,33 @@ fn canonical(c: &Cast, op: &Operation) -> Result<Value, String> {
             let Some(settings) = smart_raw(c)? else {
                 return Ok(Value::Null);
             };
-            Ok(settings["playlists"].as_array().ok_or("Invalid smart settings")?.iter()
-                .find(|p|p["id"].as_str()==op.document_id.strip_prefix("smart_"))
-                .map(|p|json!({"document_id":op.document_id,"kind":"smart","document_version":settings["version"],"revision":rev(&settings),"document":p})).unwrap_or(Value::Null))
+            Ok(settings["playlists"]
+                .as_array()
+                .ok_or("Invalid smart settings")?
+                .iter()
+                .find(|p| p["id"].as_str() == op.document_id.strip_prefix("smart_"))
+                .map(|p| wire_smart(&settings, p))
+                .unwrap_or_else(|| {
+                    let deleted = op
+                        .document_id
+                        .strip_prefix("smart_")
+                        .is_some_and(|id| settings[contract::DELETED_RULES].get(id).is_some());
+                    if deleted {
+                        json!({"document_id":op.document_id,"kind":"smart","deleted":true,"revision":rev(&settings)})
+                    } else {
+                        Value::Null
+                    }
+                }))
         }
     }
+}
+fn wire_smart(settings: &Value, rules: &Value) -> Value {
+    let mut document = rules.clone();
+    let owner = document
+        .as_object_mut()
+        .and_then(|o| o.remove(contract::OWNER))
+        .unwrap_or(Value::Null);
+    json!({"document_id":format!("smart_{}",rules["id"].as_str().unwrap_or_default()),"kind":"smart","document_version":settings["version"],"revision":rev(settings),"owner_device":owner,"document":document})
 }
 pub(super) fn verify_library(c: &Cast) -> Result<(), String> {
     let path = c.root.join("ampdj/library.json");
@@ -246,8 +338,40 @@ impl SnapshotBudget {
         format!("{:x}", self.hash.finalize())
     }
 }
+#[cfg(test)]
 fn collect(c: &Cast) -> Result<Value, String> {
+    collect_for(c, None)
+}
+/// The playlists `viewer` may see: a banned or blocked device's playlists are
+/// hidden from everyone but that device. Deleted playlists are listed under
+/// `deleted` so each device removes its copy.
+fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     verify_library(c)?;
+    let owners = c
+        .config_dir
+        .lock()
+        .ok()
+        .and_then(|d| d.clone())
+        .map(|dir| c.devices.summary(&dir))
+        .unwrap_or_default();
+    let hidden = |owner: &Value| {
+        owner.as_str().is_some_and(|o| {
+            viewer != Some(o)
+                && owners.get(o).is_some_and(|(_, status)| {
+                    matches!(status, devices::Status::Banned | devices::Status::Blocked)
+                })
+        })
+    };
+    let label = |mut envelope: Value| {
+        if let Some((name, _)) = envelope["owner_device"]
+            .as_str()
+            .and_then(|o| owners.get(o))
+        {
+            envelope["owner_name"] = json!(name);
+        }
+        envelope
+    };
+    let mut deleted = Vec::new();
     let mut documents = Vec::new();
     let mut budget = SnapshotBudget::new();
     let mut paths = amp_core::catalog_db::playlist_paths(&c.root)?;
@@ -278,7 +402,16 @@ fn collect(c: &Cast) -> Result<Value, String> {
             return Err("unsupported_unenrolled_playlist_path: exact mapping unavailable".into());
         }
         if let Some(v) = raw(&checked)? {
-            budget.push(&mut documents, wire_normal(c, &id, &v)?)?;
+            if contract::is_deleted(&v) {
+                if deleted.len() < 1000 {
+                    deleted.push(json!({"document_id":id,"kind":"normal","revision":rev(&v)}));
+                }
+                continue;
+            }
+            let envelope = wire_normal(c, &id, &v)?;
+            if !hidden(&envelope["owner_device"]) {
+                budget.push(&mut documents, label(envelope))?;
+            }
         }
     }
     let mut smart_revision = Value::Null;
@@ -293,7 +426,16 @@ fn collect(c: &Cast) -> Result<Value, String> {
             .as_array()
             .ok_or("Invalid smart settings")?
         {
-            budget.push(&mut documents,json!({"document_id":format!("smart_{}",rules["id"].as_str().ok_or("Invalid smart ID")?),"kind":"smart","document_version":settings["version"],"revision":smart_revision,"document":rules}))?;
+            rules["id"].as_str().ok_or("Invalid smart ID")?;
+            let envelope = wire_smart(&settings, rules);
+            if !hidden(&envelope["owner_device"]) {
+                budget.push(&mut documents, label(envelope))?;
+            }
+        }
+        if let Some(gone) = settings[contract::DELETED_RULES].as_object() {
+            for id in gone.keys().take(1000usize.saturating_sub(deleted.len())) {
+                deleted.push(json!({"document_id":format!("smart_{id}"),"kind":"smart","revision":smart_revision}));
+            }
         }
     }
     let playback = amp_core::loudness::settings::load(&c.root)?;
@@ -301,7 +443,7 @@ fn collect(c: &Cast) -> Result<Value, String> {
     token_hash.update(budget.finish().as_bytes());
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"smart_revision":smart_revision,"deletes_supported":false,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
@@ -312,10 +454,11 @@ fn collect(c: &Cast) -> Result<Value, String> {
     Ok(response)
 }
 async fn snapshot(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
-    if let Some(response) = authority_failure(&c, &h) {
+    if let Some(response) = read_failure(&c, &h) {
         return response;
     }
-    match tokio::task::spawn_blocking(move || collect(&c)).await {
+    let viewer = devices::verified(&h).map(str::to_owned);
+    match tokio::task::spawn_blocking(move || collect_for(&c, viewer.as_deref())).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) => error(StatusCode::SERVICE_UNAVAILABLE, e),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -341,7 +484,7 @@ fn uncertain(c: &Cast, op: &Operation, reason: impl ToString) -> Value {
     let current = canonical(c, op);
     json!({"status":"uncertain","operation_id":op.operation_id,"proposal":op,"current":current.as_ref().ok(),"current_error":current.err(),"reason":reason.to_string(),"retry_publication":false})
 }
-fn publish(c: &Cast, op: &Operation) -> Result<(), String> {
+fn publish(c: &Cast, op: &Operation, actor: &Actor) -> Result<(), String> {
     verify_library(c)?;
     let (path, current, mut proposed) = match op.kind {
         Kind::Normal => {
@@ -349,17 +492,36 @@ fn publish(c: &Cast, op: &Operation) -> Result<(), String> {
             fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
             let path = normal_path(c, &op.document_id)?;
             let current = raw(&path)?;
-            if (op.action == Action::Create) != current.is_none() {
+            let live = current.as_ref().filter(|v| !contract::is_deleted(v));
+            if (op.action == Action::Create) != current.is_none()
+                || (op.action != Action::Create && live.is_none())
+            {
                 return Err("Create/update existence conflict".into());
             }
-            let mut p = op.document.clone().ok_or("Missing document")?;
-            let refs: Vec<TrackRef> =
-                serde_json::from_value(p["tracks"].clone()).map_err(|e| e.to_string())?;
-            p["tracks"] = json!(
-                refs.into_iter()
-                    .map(|r| r.relative_path)
-                    .collect::<Vec<_>>()
-            );
+            permitted(live, actor)?;
+            let owner = if op.action == Action::Create {
+                actor.device.clone().map(Value::String)
+            } else {
+                live.and_then(|live| live.get(contract::OWNER).cloned())
+            };
+            let mut p = if op.action == Action::Delete {
+                let live = live.ok_or("Playlist already deleted")?;
+                json!({"version":1,"name":live["name"],"tracks":[],
+                    contract::DELETED:{"at":now(),"by":op.device_id}})
+            } else {
+                let mut p = op.document.clone().ok_or("Missing document")?;
+                let refs: Vec<TrackRef> =
+                    serde_json::from_value(p["tracks"].clone()).map_err(|e| e.to_string())?;
+                p["tracks"] = json!(
+                    refs.into_iter()
+                        .map(|r| r.relative_path)
+                        .collect::<Vec<_>>()
+                );
+                p
+            };
+            if let Some(owner) = owner {
+                p[contract::OWNER] = owner;
+            }
             (path, current, p)
         }
         Kind::Smart => {
@@ -400,28 +562,61 @@ fn publish(c: &Cast, op: &Operation) -> Result<(), String> {
             let index = rules
                 .iter()
                 .position(|r| r["id"].as_str() == op.document_id.strip_prefix("smart_"));
-            let previous_hint = index
-                .and_then(|i| rules[i].get("source_root_hint"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let requested_hint = op
-                .document
-                .as_ref()
-                .and_then(|d| d.get("source_root_hint"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            if previous_hint != requested_hint {
-                return Err(
-                    "Source root hints are opaque and cannot be remapped by synchronization".into(),
-                );
-            }
             if (op.action == Action::Create) != index.is_none() {
                 return Err("Create/update existence conflict".into());
             }
-            if let Some(i) = index {
-                rules[i] = op.document.clone().unwrap()
+            permitted(index.map(|i| &rules[i]), actor)?;
+            let id = op
+                .document_id
+                .strip_prefix("smart_")
+                .unwrap_or_default()
+                .to_owned();
+            if op.action == Action::Delete {
+                rules.remove(index.ok_or("Smart Playlist already deleted")?);
+                let gone = p
+                    .as_object_mut()
+                    .ok_or("Invalid smart settings")?
+                    .entry(contract::DELETED_RULES)
+                    .or_insert_with(|| json!({}));
+                gone.as_object_mut()
+                    .ok_or("Invalid smart settings")?
+                    .insert(id, json!({"at":now(),"by":op.device_id}));
             } else {
-                rules.push(op.document.clone().unwrap())
+                let previous_hint = index
+                    .and_then(|i| rules[i].get("source_root_hint"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let requested_hint = op
+                    .document
+                    .as_ref()
+                    .and_then(|d| d.get("source_root_hint"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if previous_hint != requested_hint {
+                    return Err(
+                        "Source root hints are opaque and cannot be remapped by synchronization"
+                            .into(),
+                    );
+                }
+                let owner = match index {
+                    Some(i) => rules[i].get(contract::OWNER).cloned(),
+                    None => actor.device.clone().map(Value::String),
+                };
+                let mut document = op.document.clone().ok_or("Missing document")?;
+                if let Some(owner) = owner {
+                    document[contract::OWNER] = owner;
+                }
+                if let Some(i) = index {
+                    rules[i] = document;
+                } else {
+                    rules.push(document);
+                }
+                if let Some(gone) = p
+                    .get_mut(contract::DELETED_RULES)
+                    .and_then(Value::as_object_mut)
+                {
+                    gone.remove(&id);
+                }
             }
             p["version"] = json!(op.document_version);
             let typed: amp_core::show::Settings =
@@ -445,7 +640,11 @@ fn publish(c: &Cast, op: &Operation) -> Result<(), String> {
     // Existing writer locks and rechecks the baseline, including catalog-aware publication.
     amp_core::coordination::save_document(&path, &proposed, &op.library_id)
 }
+#[cfg(test)]
 fn execute(c: &Cast, op: Operation) -> Result<(StatusCode, Value), String> {
+    execute_as(c, op, &Actor::server())
+}
+fn execute_as(c: &Cast, op: Operation, actor: &Actor) -> Result<(StatusCode, Value), String> {
     op.validate(
         &c.server_id,
         c.library_id.as_deref().ok_or("Missing Library ID")?,
@@ -536,7 +735,7 @@ fn execute(c: &Cast, op: Operation) -> Result<(StatusCode, Value), String> {
         .map_err(|e| e.to_string())?;
     drop(file);
     sync_parent(&path)?;
-    if let Err(e) = publish(c, &op) {
+    if let Err(e) = publish(c, &op, actor) {
         return Ok((StatusCode::CONFLICT, uncertain(c, &op, e)));
     }
     // Read-back is necessary but not sufficient if another writer interleaved.
@@ -544,13 +743,19 @@ fn execute(c: &Cast, op: Operation) -> Result<(StatusCode, Value), String> {
         Ok(v) => v,
         Err(e) => return Ok((StatusCode::CONFLICT, uncertain(c, &op, e))),
     };
-    let expected = op.document.as_ref().unwrap();
-    let mut read_doc = current["document"].clone();
-    // Publication adds internal revision only; wire document retains all user fields.
-    if op.kind == Kind::Normal {
-        read_doc.as_object_mut().map(|o| o.remove("_amp_sync"));
-    }
-    if &read_doc != expected {
+    let published = match op.action {
+        Action::Delete => current["deleted"] == true,
+        _ => {
+            let expected = op.document.as_ref().unwrap();
+            let mut read_doc = current["document"].clone();
+            // Publication adds internal revision only; wire document retains all user fields.
+            if op.kind == Kind::Normal {
+                read_doc.as_object_mut().map(|o| o.remove("_amp_sync"));
+            }
+            &read_doc == expected
+        }
+    };
+    if !published {
         return Ok((
             StatusCode::CONFLICT,
             uncertain(c, &op, "Publication interleaved before acknowledgment"),
@@ -570,7 +775,28 @@ async fn apply(State(c): State<Arc<Cast>>, h: HeaderMap, Json(op): Json<Operatio
     if let Err(e) = op.validate(&c.server_id, c.library_id.as_deref().unwrap()) {
         return error(StatusCode::BAD_REQUEST, e);
     }
-    match tokio::task::spawn_blocking(move || execute(&c, op)).await {
+    // A paired device writes only under its own ID.
+    if !c.authorized(&h) && devices::verified(&h).is_some_and(|device| device != op.device_id) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "This device can only change its own playlists.",
+        );
+    }
+    let actor = Actor::of(&c, &h);
+    match tokio::task::spawn_blocking(move || {
+        // Refuse cleanly before recording an intent; publication checks again.
+        if let Err(reason) = stored(&c, &op)
+            .and_then(|current| permitted(current.as_ref(), &actor).map_err(str::to_owned))
+        {
+            return Ok((
+                StatusCode::FORBIDDEN,
+                json!({"code":"playlist_not_yours","error":reason}),
+            ));
+        }
+        execute_as(&c, op, &actor)
+    })
+    .await
+    {
         Ok(Ok((code, v))) => (code, Json(v)).into_response(),
         Ok(Err(e)) => error(StatusCode::SERVICE_UNAVAILABLE, e),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -765,7 +991,7 @@ mod tests {
         let f = Fixture::new();
         let op = f.op("crash-publish");
         f.intent(&op);
-        publish(&f.cast(), &op).unwrap();
+        publish(&f.cast(), &op, &Actor::server()).unwrap();
         let (_, interrupted) = execute(&f.cast(), op.clone()).unwrap();
         assert_eq!(interrupted["status"], "uncertain");
         let old = canonical(&f.cast(), &op).unwrap();
@@ -887,6 +1113,282 @@ mod tests {
         assert!(!f.config.join("playlist-sync").exists());
     }
 
+    struct Device {
+        _dir: tempfile::TempDir,
+        key: amp_core::device_auth::DeviceKey,
+    }
+    fn device(id: &str) -> Device {
+        let dir = tempfile::tempdir().unwrap();
+        let key = amp_core::device_auth::DeviceKey::load_from(dir.path(), id.into()).unwrap();
+        Device { _dir: dir, key }
+    }
+    async fn send(
+        c: &Arc<Cast>,
+        who: Option<&Device>,
+        password: bool,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-amp-server", "server")
+            .header("x-amp-library", c.library_id.clone().unwrap());
+        if password {
+            request = request.header("x-amp-password", "secret");
+        }
+        if let Some(who) = who {
+            for (name, value) in who.key.headers(method, path) {
+                request = request.header(name, value);
+            }
+        }
+        let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+        let response = router(c.clone())
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = http_body_util::BodyExt::collect(response.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+    async fn pair(c: &Arc<Cast>, who: &Device) {
+        let body = json!({"name":who.key.id(),"public_key":who.key.public_key()});
+        assert_eq!(
+            send(c, Some(who), false, "POST", "/api/devices/pair", Some(body))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    async fn post(
+        c: &Arc<Cast>,
+        who: Option<&Device>,
+        password: bool,
+        op: &Operation,
+    ) -> (StatusCode, Value) {
+        send(
+            c,
+            who,
+            password,
+            "POST",
+            "/api/sync/v1/playlist-operations",
+            Some(serde_json::to_value(op).unwrap()),
+        )
+        .await
+    }
+    async fn snapshot_for(c: &Arc<Cast>, who: Option<&Device>) -> Value {
+        send(c, who, false, "GET", "/api/sync/v1/playlists", None)
+            .await
+            .1
+    }
+    #[tokio::test]
+    async fn playlists_belong_to_the_device_that_made_them() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        let created = post(&c, Some(&phone), false, &f.op("mine")).await;
+        assert_eq!(created.0, StatusCode::OK, "{}", created.1);
+        let snapshot = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(snapshot["documents"][0]["owner_device"], "phone");
+        assert_eq!(snapshot["documents"][0]["owner_name"], "phone");
+        assert!(
+            snapshot["documents"][0]["document"]
+                .get(contract::OWNER)
+                .is_none()
+        );
+        let mut edit = f.op("edit");
+        edit.action = Action::Update;
+        edit.base_revision = Some(created.1["canonical"]["revision"].clone());
+        edit.document.as_mut().unwrap()["name"] = json!("Changed");
+        // Another device can't change it, and neither can the server password.
+        let mut other = edit.clone();
+        other.device_id = "laptop".into();
+        let refused = post(&c, Some(&laptop), false, &other).await;
+        assert_eq!(
+            (refused.0, refused.1["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("playlist_not_yours"))
+        );
+        assert_eq!(post(&c, None, true, &edit).await.0, StatusCode::FORBIDDEN);
+        let edited = post(&c, Some(&phone), false, &edit).await;
+        assert_eq!(edited.0, StatusCode::OK, "{}", edited.1);
+        // The owner deletes it: it leaves every device's list and isn't a playlist anymore.
+        let mut delete = f.op("delete");
+        delete.action = Action::Delete;
+        delete.document = None;
+        delete.base_revision = Some(edited.1["canonical"]["revision"].clone());
+        let deleted = post(&c, Some(&phone), false, &delete).await;
+        assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
+        assert_eq!(deleted.1["canonical"]["deleted"], true);
+        let snapshot = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(snapshot["documents"], json!([]));
+        assert_eq!(snapshot["deleted"][0]["document_id"], "normal_saved");
+        assert!(
+            amp_core::Playlist::load(&f.root.join("ampdj/playlists/saved.json"), &f.root).is_err()
+        );
+        assert!(
+            super::sharing::lists(&c)
+                .unwrap()
+                .iter()
+                .all(|l| l["id"] != "normal_saved")
+        );
+    }
+    #[tokio::test]
+    async fn server_playlists_need_the_password_and_banned_devices_are_hidden() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let phone = device("phone");
+        pair(&c, &phone).await;
+        // Made with the password, not by a device: a server playlist.
+        let created = post(&c, None, true, &f.op("server-made")).await;
+        assert_eq!(created.0, StatusCode::OK);
+        let mut edit = f.op("phone-edit");
+        edit.action = Action::Update;
+        edit.base_revision = Some(created.1["canonical"]["revision"].clone());
+        let refused = post(&c, Some(&phone), false, &edit).await;
+        assert_eq!(refused.1["error"], SERVER_PLAYLIST);
+        assert_eq!(post(&c, Some(&phone), true, &edit).await.0, StatusCode::OK);
+        // A banned device's playlists disappear for everyone else.
+        let mut own = f.op("phone-own");
+        own.document_id = "normal_phones".into();
+        assert_eq!(post(&c, Some(&phone), false, &own).await.0, StatusCode::OK);
+        let admin = Request::post("/api/devices/phone/ban")
+            .header("x-amp-password", "secret")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            router(c.clone()).oneshot(admin).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let others = snapshot_for(&c, None).await;
+        assert!(
+            others["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["document_id"] != "normal_phones")
+        );
+        let itself = snapshot_for(&c, Some(&phone)).await;
+        assert!(
+            itself["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["document_id"] == "normal_phones")
+        );
+    }
+    #[test]
+    fn smart_playlists_delete_with_a_tombstone_and_can_be_made_again() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let mut op = f.op("smart-make");
+        op.kind = Kind::Smart;
+        op.document_id = "smart_demo".into();
+        op.document =
+            Some(serde_json::to_value(&amp_core::show::Settings::default().playlists[0]).unwrap());
+        op.document.as_mut().unwrap()["id"] = json!("demo");
+        let (_, made) = execute(&c, op.clone()).unwrap();
+        assert_eq!(made["status"], "applied", "{made}");
+        let mut delete = op.clone();
+        delete.operation_id = "smart-delete".into();
+        delete.action = Action::Delete;
+        delete.document = None;
+        delete.base_revision = Some(made["canonical"]["revision"].clone());
+        let (status, gone) = execute(&c, delete).unwrap();
+        assert_eq!(status, StatusCode::OK, "{gone}");
+        let snapshot = collect(&c).unwrap();
+        assert!(
+            snapshot["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["document_id"] != "smart_demo")
+        );
+        assert!(
+            snapshot["deleted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["document_id"] == "smart_demo")
+        );
+        let mut again = op;
+        again.operation_id = "smart-again".into();
+        again.base_revision = Some(snapshot["smart_revision"].clone());
+        assert_eq!(execute(&c, again).unwrap().0, StatusCode::OK);
+        let snapshot = collect(&c).unwrap();
+        assert!(
+            snapshot["deleted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["document_id"] != "smart_demo")
+        );
+    }
+    #[tokio::test]
+    async fn paired_devices_sync_their_own_playlists_without_the_password() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let keys = tempfile::tempdir().unwrap();
+        let phone =
+            amp_core::device_auth::DeviceKey::load_from(keys.path(), "phone".into()).unwrap();
+        let signed = |method: &str, path: &str, body: Vec<u8>| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("x-amp-server", "server")
+                .header("x-amp-library", c.library_id.clone().unwrap());
+            for (name, value) in phone.headers(method, path) {
+                request = request.header(name, value);
+            }
+            request.body(Body::from(body)).unwrap()
+        };
+        let op = f.op("paired");
+        let post = |op: &Operation| {
+            signed(
+                "POST",
+                "/api/sync/v1/playlist-operations",
+                serde_json::to_vec(op).unwrap(),
+            )
+        };
+        // Not paired yet: the password is still needed.
+        assert_eq!(
+            router(c.clone()).oneshot(post(&op)).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let pair = json!({"name":"Phone","public_key":phone.public_key()})
+            .to_string()
+            .into_bytes();
+        assert_eq!(
+            router(c.clone())
+                .oneshot(signed("POST", "/api/devices/pair", pair))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            router(c.clone()).oneshot(post(&op)).await.unwrap().status(),
+            StatusCode::OK
+        );
+        // A paired device can't write under another device's name.
+        let mut other = f.op("other");
+        other.device_id = "laptop".into();
+        assert_eq!(
+            router(c.clone())
+                .oneshot(post(&other))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
     #[tokio::test]
     async fn auth_authority_and_delete_reject_before_ledger_writes() {
         let f = Fixture::new();

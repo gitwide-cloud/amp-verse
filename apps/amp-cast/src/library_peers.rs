@@ -22,7 +22,13 @@ enum Link {
     Connected,
     Disconnected,
 }
+#[derive(Clone, Copy)]
+enum PeerAdmission {
+    Discovered,
+    Authenticated,
+}
 struct Peer {
+    authenticated: bool,
     address: SocketAddr,
     link: Link,
     inbound: usize,
@@ -105,12 +111,20 @@ impl Peers {
         host.events
             .peer_state(state, peers.len() as u32, connected as u32);
     }
-    fn set_link(&self, host: &catalog::Catalog, id: &str, generation: u64, link: Link) {
-        if let Some(peer) = self.peers.lock().unwrap().get_mut(id)
+    fn update_link(&self, id: &str, generation: u64, link: Link) {
+        let mut peers = self.peers.lock().unwrap();
+        if let Some(peer) = peers.get_mut(id)
             && peer.generation == generation
         {
             peer.link = link;
+            peer.authenticated |= link == Link::Connected;
+            if link == Link::Disconnected && !peer.authenticated && peer.inbound == 0 {
+                peers.remove(id);
+            }
         }
+    }
+    fn set_link(&self, host: &catalog::Catalog, id: &str, generation: u64, link: Link) {
+        self.update_link(id, generation, link);
         self.status(host);
     }
     pub fn stop(&self) {
@@ -148,6 +162,7 @@ impl Peers {
         id: String,
         address: SocketAddr,
         reconnect: bool,
+        admission: PeerAdmission,
     ) -> Result<(), String> {
         if self.stopped.load(std::sync::atomic::Ordering::Acquire)
             || !safe_id(&id)
@@ -158,6 +173,7 @@ impl Peers {
         }
         let mut peers = self.peers.lock().unwrap();
         let generation = if let Some(old) = peers.get_mut(&id) {
+            old.authenticated |= matches!(admission, PeerAdmission::Authenticated);
             if old.address == address && old.link != Link::Disconnected {
                 return Ok(());
             }
@@ -177,12 +193,15 @@ impl Peers {
             }
             1
         };
+        let authenticated = matches!(admission, PeerAdmission::Authenticated)
+            || peers.get(&id).is_some_and(|peer| peer.authenticated);
         let inbound = peers.get(&id).map_or(0, |p| p.inbound);
         let inbound_generation = peers.get(&id).map_or(0, |p| p.inbound_generation);
         let inbound_cancel = peers.get_mut(&id).and_then(|p| p.inbound_cancel.take());
         peers.insert(
             id.clone(),
             Peer {
+                authenticated,
                 address,
                 link: Link::Connecting,
                 inbound,
@@ -251,7 +270,13 @@ impl Peers {
                 continue;
             };
             if found.info.server_id != host.current().server_id && private(address) {
-                let _ = self.connect(host, found.info.server_id, address, reconnect);
+                let _ = self.connect(
+                    host,
+                    found.info.server_id,
+                    address,
+                    reconnect,
+                    PeerAdmission::Discovered,
+                );
             }
         }
         Ok(())
@@ -724,7 +749,13 @@ async fn incoming(
     let address = SocketAddr::new(remote.ip(), port);
     if host
         .peers
-        .connect(&host, sender.to_owned(), address, true)
+        .connect(
+            &host,
+            sender.to_owned(),
+            address,
+            true,
+            PeerAdmission::Authenticated,
+        )
         .is_err()
     {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -798,6 +829,81 @@ pub(super) fn start(host: &Arc<catalog::Catalog>) -> tokio::task::JoinHandle<()>
 mod tests {
     use super::*;
     use tower::ServiceExt;
+    fn pending_peer(authenticated: bool, generation: u64) -> Peer {
+        Peer {
+            authenticated,
+            address: "127.0.0.1:1".parse().unwrap(),
+            link: Link::Connecting,
+            inbound: 0,
+            inbound_generation: 0,
+            inbound_cancel: None,
+            generation,
+            task: None,
+        }
+    }
+    #[test]
+    fn failed_unverified_candidates_release_capacity() {
+        let peers = Peers::default();
+        for n in 0..MAX_PEERS {
+            peers
+                .peers
+                .lock()
+                .unwrap()
+                .insert(n.to_string(), pending_peer(false, 1));
+        }
+        for n in 0..MAX_PEERS {
+            peers.update_link(&n.to_string(), 1, Link::Disconnected);
+        }
+        assert!(peers.peers.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn verified_peer_stays_listed_after_disconnect() {
+        let peers = Peers::default();
+        peers
+            .peers
+            .lock()
+            .unwrap()
+            .insert("peer".into(), pending_peer(false, 2));
+        peers.update_link("peer", 2, Link::Connected);
+        peers.update_link("peer", 2, Link::Disconnected);
+        let entries = peers.peers.lock().unwrap();
+        assert!(entries["peer"].authenticated);
+        assert!(entries["peer"].link == Link::Disconnected);
+    }
+    #[test]
+    fn obsolete_failure_does_not_remove_new_candidate() {
+        let peers = Peers::default();
+        peers
+            .peers
+            .lock()
+            .unwrap()
+            .insert("peer".into(), pending_peer(false, 3));
+        peers.update_link("peer", 2, Link::Disconnected);
+        assert!(peers.peers.lock().unwrap()["peer"].link == Link::Connecting);
+    }
+    #[tokio::test]
+    async fn authenticated_inbound_upgrades_existing_candidate_before_return() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fixture(root.path(), "server-a").await;
+        let candidate = pending_peer(false, 1);
+        let address = candidate.address;
+        host.peers
+            .peers
+            .lock()
+            .unwrap()
+            .insert("server-b".into(), candidate);
+        host.peers
+            .connect(
+                &host,
+                "server-b".into(),
+                address,
+                true,
+                PeerAdmission::Authenticated,
+            )
+            .unwrap();
+        host.peers.update_link("server-b", 1, Link::Disconnected);
+        assert!(host.peers.peers.lock().unwrap()["server-b"].authenticated);
+    }
     fn revision(
         server: &str,
         library: &str,
@@ -1120,7 +1226,13 @@ mod tests {
         // B's reverse subscription, which is essential for startup ordering.
         first
             .peers
-            .connect(&first, "server-b".into(), addr_b, false)
+            .connect(
+                &first,
+                "server-b".into(),
+                addr_b,
+                false,
+                PeerAdmission::Discovered,
+            )
             .unwrap();
         wait_for(&first.events, |r| r.peer_state == "connected").await;
         wait_for(&second.events, |r| r.peer_state == "connected").await;

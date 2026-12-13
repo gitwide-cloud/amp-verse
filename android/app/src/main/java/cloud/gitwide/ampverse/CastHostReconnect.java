@@ -3,7 +3,7 @@ package cloud.gitwide.ampverse;
 import java.io.IOException;
 import org.json.JSONObject;
 
-/** Read-only reattachment. Identity is checked publicly before any memory-only credential is reused. */
+/** Read-only reattachment retains control context; public IDs are consistency checks, not peer authentication. */
 final class CastHostReconnect {
     interface PublicClient {CastClient create(String base)throws Exception;}
     static final class Verified {

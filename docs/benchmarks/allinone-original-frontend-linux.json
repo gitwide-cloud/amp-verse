@@ -1,0 +1,304 @@
+{
+  "schema": 1,
+  "status": "passed",
+  "source_head": "f607d6e69751897545da926563e0fac22048939d",
+  "tested_merge": "1ed31c14ff1c42fbab34a9fe9eeac36de94a6f21",
+  "madmom_source": "27f032e8947204902c675e5e341a3faf5dc86dae",
+  "aio_source": "18e78903c0365147a2c5d4e5e57ebf88cb7d800e",
+  "original_extractor_sha256": "14fb203a73e44e2b0a585e5b829b4e2964e5839ea8dd4bd9e4a5fea2c5a23cf9",
+  "binary_sha256": "ba9608c862afc56b308e52c28ce4a0c842e4b563a9ec31e338cc27ac2a54ef63",
+  "fft_path": "scipy.fftpack; pyfftw absent",
+  "madmom_import_path": "/home/runner/work/_temp/amp-madmom-source/madmom/__init__.py",
+  "model_namespace_paths": [
+    "/home/runner/work/_temp/amp-madmom-source/madmom/models"
+  ],
+  "python_version": "3.11.18",
+  "python_build_compiler": "GCC 13.3.0",
+  "sample_contract": "Generated mono44100Hz PCM16 normalized by dtype maximum",
+  "stem_order": [
+    "bass",
+    "drums",
+    "other",
+    "vocals"
+  ],
+  "cases": [
+    {
+      "name": "edge-impulses",
+      "samples": 443,
+      "shape": [
+        4,
+        2,
+        81
+      ],
+      "stems": [
+        {
+          "stem": "bass",
+          "original_max_abs_error": 1.1920928955078125e-07,
+          "original_rmse": 3.117351131929744e-08,
+          "wav_sha256": "10235d33af963f7fff58bfbafc7f1d88e127bebb13bd34393ef053c6e84701d3",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "bass",
+            "samples": 443,
+            "frames": 2,
+            "bands": 81,
+            "max_abs_error": 8.940696716308594e-08,
+            "rmse": 2.9362155084756014e-08,
+            "input_sha256": "3aea09b973264adba88f9cb3d203aed3083233992cc02ef024a55e2f604452e6",
+            "output_sha256": "621811d119c79883f12a9f54a7560d9c2558cf0601a3b9a06e4aa6d3c2cc9532",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "drums",
+          "original_max_abs_error": 8.940696716308594e-08,
+          "original_rmse": 4.266400710319521e-08,
+          "wav_sha256": "4ce2c7a7641ab81b9e7746e72ba828930d40f4ca84dd44de5a3df461924e0823",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "drums",
+            "samples": 443,
+            "frames": 2,
+            "bands": 81,
+            "max_abs_error": 8.940696716308594e-08,
+            "rmse": 3.4333006132522754e-08,
+            "input_sha256": "c6b9c89f565d02853a5e74faff0f54b7a2b766a4dffe447bcb16addeccbe7271",
+            "output_sha256": "cf9806e9fdf3b56988fcb1ab727baff8eac094ce62ae82668696f280a781e109",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "other",
+          "original_max_abs_error": 8.940696716308594e-08,
+          "original_rmse": 2.0005712862800513e-08,
+          "wav_sha256": "781d1cf58c8ea4538d212c3b372e9503402ca51c73ca87ec8035cff822707f03",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "other",
+            "samples": 443,
+            "frames": 2,
+            "bands": 81,
+            "max_abs_error": 5.960464477539063e-08,
+            "rmse": 1.8287633884594276e-08,
+            "input_sha256": "5771f7ce43835db20e57d4a0f72e58aad1eb954cf66db356f9ade12afafd5992",
+            "output_sha256": "89c2c3301e7ccca8e095e4aa9646c9b89faa3a61ce1fd7b8b5b52212719e6b41",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "vocals",
+          "original_max_abs_error": 8.940696716308594e-08,
+          "original_rmse": 3.2062193968291224e-08,
+          "wav_sha256": "667f9629486de1c9678f5a638475c87a5a22daaece2cb5d99536e38e800febac",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "vocals",
+            "samples": 443,
+            "frames": 2,
+            "bands": 81,
+            "max_abs_error": 7.450580596923828e-08,
+            "rmse": 3.0304003453458554e-08,
+            "input_sha256": "cdadd54ad5c680c272b7a53c1e5c611647b2b3642ae4872e623e1db36e5ed6e7",
+            "output_sha256": "cecdbe475dea7821f0ac46c2ac0b637cc542a1c47c3de30df122059564257c10",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "partial-second",
+      "samples": 44107,
+      "shape": [
+        4,
+        101,
+        81
+      ],
+      "stems": [
+        {
+          "stem": "bass",
+          "original_max_abs_error": 6.854534149169922e-07,
+          "original_rmse": 1.0263318018392985e-07,
+          "wav_sha256": "de1970b698f044ee6491d7da1d1acc69fa513cea290f6cd9818e7795d2cbf13f",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "bass",
+            "samples": 44107,
+            "frames": 101,
+            "bands": 81,
+            "max_abs_error": 6.854534149169922e-07,
+            "rmse": 8.914457240219138e-08,
+            "input_sha256": "6d235022d184d8cc6a666b98147cf5e406ccb2c2efd90e472c91693420bbf415",
+            "output_sha256": "3859507fed8fd3117996bfa7a9908aba36a9336e756df896143be047689da1ef",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "drums",
+          "original_max_abs_error": 6.67991116642952e-07,
+          "original_rmse": 9.99059571073589e-08,
+          "wav_sha256": "276218def04c1be0fe26ce905f6939b0be7b5e0c7ee1db4dde639e12b375931b",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "drums",
+            "samples": 44107,
+            "frames": 101,
+            "bands": 81,
+            "max_abs_error": 6.167683750391006e-07,
+            "rmse": 9.124257142293011e-08,
+            "input_sha256": "e5036addf2904b46a36a55b4ba42e44477cfc45a87090460d475b3d95b02d783",
+            "output_sha256": "4bbe4511050715f4651fc7459324d6ab78b321bd3eb3c4fbd519295760561014",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "other",
+          "original_max_abs_error": 9.834329830482602e-07,
+          "original_rmse": 1.5788425981793752e-07,
+          "wav_sha256": "3916a314f0ac9038600a37302b720175e4b484e0ec2f95fb7cd86de0864d15e4",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "other",
+            "samples": 44107,
+            "frames": 101,
+            "bands": 81,
+            "max_abs_error": 1.0869480320252478e-06,
+            "rmse": 1.518705815588096e-07,
+            "input_sha256": "5011ce072ec71f2308564aeb4d1146b44b8b12ae4243ad3109dee5e563101916",
+            "output_sha256": "d73ddbb67bf2b106104cb5ff429e8d9f598bcb2fd0a5c0555f449abd5302b49d",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "vocals",
+          "original_max_abs_error": 9.015202522277832e-07,
+          "original_rmse": 1.3460503131215622e-07,
+          "wav_sha256": "a8b6c4b3fb0693235ae3728dace68a297c0e7e99e2036cd03695db8cbf5fb7d4",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "vocals",
+            "samples": 44107,
+            "frames": 101,
+            "bands": 81,
+            "max_abs_error": 9.015202522277832e-07,
+            "rmse": 1.1959908488692544e-07,
+            "input_sha256": "dcc174ff7b9399902f60b8569473d02111a0d554b5df3b36d6c24913a9bfdcbe",
+            "output_sha256": "7ac1bcecd05216f6add5fb4883392d1e70dfe23efda0cef626072e90048c1666",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "long-103-seconds",
+      "samples": 4542313,
+      "shape": [
+        4,
+        10301,
+        81
+      ],
+      "stems": [
+        {
+          "stem": "bass",
+          "original_max_abs_error": 6.854534149169922e-07,
+          "original_rmse": 1.037344404815718e-07,
+          "wav_sha256": "4fcfb8346c6365f03ffbbd0e1d1277dbfbb284a64c1ba56e9320414aeb6a19df",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "bass",
+            "samples": 4542313,
+            "frames": 10301,
+            "bands": 81,
+            "max_abs_error": 6.854534149169922e-07,
+            "rmse": 8.987352470178666e-08,
+            "input_sha256": "9bfd82f6d054b254de27c6cd91f135479cc5d221e267352f70b9e814c76f478c",
+            "output_sha256": "089b83908e0bc0f237137700f7fc77910448d79d253fe1a20d9d9afcc80046e9",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "drums",
+          "original_max_abs_error": 6.67991116642952e-07,
+          "original_rmse": 1.0130685413787744e-07,
+          "wav_sha256": "88c0a1e4791b5339e6a31138c217944d8a28e4fbdc6bf38b03b2e6e6dbf64095",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "drums",
+            "samples": 4542313,
+            "frames": 10301,
+            "bands": 81,
+            "max_abs_error": 6.167683750391006e-07,
+            "rmse": 9.226701842191815e-08,
+            "input_sha256": "40ba166a3435a74eede791f9e6e273781b737cf029e483dac40426b6e072f403",
+            "output_sha256": "ed39357e9740062ba608e983936ad00b7dd420ffb3003b85bc2670d15cda14fc",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "other",
+          "original_max_abs_error": 9.834329830482602e-07,
+          "original_rmse": 1.6144445666459903e-07,
+          "wav_sha256": "b8369f380bcffc2d6f51884bcc96a86ebacffd57a08983c566aacafdbcbb9fb1",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "other",
+            "samples": 4542313,
+            "frames": 10301,
+            "bands": 81,
+            "max_abs_error": 1.0869480320252478e-06,
+            "rmse": 1.5548488741647433e-07,
+            "input_sha256": "17c06f90c616adf9d70ed42fe0c241207306ecd7e2a1336fe2b7f828a9c3856f",
+            "output_sha256": "f41c4b1ba06095c7883612badacd812a19e16fac72e10e955a9965a20d199cf6",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        },
+        {
+          "stem": "vocals",
+          "original_max_abs_error": 9.462237358093262e-07,
+          "original_rmse": 1.359418294457522e-07,
+          "wav_sha256": "b29e1c106eeefbb9cc56d950712e42d424135ffb43b90b671fae14002d580974",
+          "wav_unchanged": true,
+          "rust_numpy": {
+            "name": "vocals",
+            "samples": 4542313,
+            "frames": 10301,
+            "bands": 81,
+            "max_abs_error": 9.462237358093262e-07,
+            "rmse": 1.205986689284498e-07,
+            "input_sha256": "277a9cd57c4ab91524693645e28b2655bf9474fab6c8145deb6598bef44a8b35",
+            "output_sha256": "5a8a3b624d667682ab0dca3309ac896fd485837434186f69194911e3af0e382e",
+            "input_unchanged": true,
+            "existing_output_preserved": true
+          }
+        }
+      ]
+    }
+  ],
+  "versions": {
+    "numpy": "2.1.3",
+    "scipy": "1.14.1",
+    "Cython": "3.0.11",
+    "mido": "1.3.3",
+    "tqdm": "4.67.1",
+    "madmom": "0.17.dev0",
+    "setuptools": "75.6.0",
+    "wheel": "0.45.1",
+    "packaging": "24.2",
+    "pytest-runner": "6.0.1"
+  },
+  "peak_rss_kib": 877128,
+  "model_payloads_present": false,
+  "inference_run": false,
+  "owner_media_touched": false,
+  "preparation_written": false
+}

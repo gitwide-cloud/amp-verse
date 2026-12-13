@@ -1,0 +1,53 @@
+name: Verify dynamic section-model ONNX pilot
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/allinone_dynamic_export.py'
+      - 'tools/allinone_onnx_cases.py'
+      - 'tools/verify_allinone_dynamic_onnx.py'
+      - 'tools/test_allinone_dynamic_export.py'
+      - 'tools/verify_allinone_full_model.py'
+      - 'tools/inspect_allinone_checkpoints.py'
+      - '.github/workflows/allinone-dynamic-onnx.yml'
+permissions:
+  contents: read
+concurrency:
+  group: allinone-dynamic-onnx-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==2.1.3 onnx==1.17.0 onnxruntime==1.22.0
+          python -m pip freeze > dynamic-export-environment.txt
+      - run: python -B -m unittest discover -s tools -p test_allinone_dynamic_export.py
+      - name: Export and compare real variable-length runtime outputs
+        run: |
+          ulimit -v 8388608
+          python -B tools/run_bounded_analysis.py --output "$GITHUB_WORKSPACE/test-output/dynamic-export-job" --seconds 300 -- python -B tools/verify_allinone_dynamic_onnx.py --output "$GITHUB_WORKSPACE/test-output/dynamic-export" --fold 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: allinone-dynamic-onnx-${{ github.sha }}
+          path: |
+            dynamic-export-environment.txt
+            test-output/dynamic-export/receipt.json
+            test-output/dynamic-export/fold0.onnx
+            test-output/dynamic-export/ClubCraft-LICENSE-MIT
+            test-output/dynamic-export/AllInOne-LICENSE-MIT
+            test-output/dynamic-export-job/
+          if-no-files-found: warn
+          retention-days: 14

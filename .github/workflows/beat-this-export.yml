@@ -7,6 +7,11 @@ on:
         type: boolean
         required: false
         default: false
+      linux_pack:
+        description: Qualify and export an optional Linux x64 model candidate (no installation)
+        type: boolean
+        required: false
+        default: false
       swr_experiment:
         description: 'Explicitly retry the disqualified SWR preprocessing experiment'
         type: boolean
@@ -16,15 +21,24 @@ on:
     paths:
       - 'tools/experiment_beat_this_export.py'
       - 'tools/beat_this_resample_oracles.py'
+      - 'tools/test_beat_this_resample_oracles.py'
       - 'tools/beat_this_swr_experiment.py'
       - 'tools/test_beat_this_swr_experiment.py'
       - 'tools/beat_this_native_probe.py'
       - 'tools/beat_windows_candidate.py'
       - 'tools/test_beat_windows_candidate.py'
       - 'tools/verify_beat_windows.py'
+      - 'tools/build_linux_structure_soxr.py'
+      - 'tools/test_build_linux_structure_soxr.py'
+      - 'tools/verify_structure_package_caller.py'
+      - 'tools/test_verify_structure_package_caller.py'
+      - 'tools/package_structure_model.py'
+      - 'tools/test_package_structure_model.py'
       - 'tools/beat_this_ort_check/**'
       - 'tools/beat_this_worker/**'
       - 'tools/beat_this_host_check/**'
+      - 'crates/amp-structure/**'
+      - 'crates/amp-structure-host/**'
       - 'crates/amp-core/src/beat_worker_protocol.rs'
       - 'crates/amp-core/src/beat_worker_protocol/**'
       - 'crates/amp-core/src/preparation.rs'
@@ -41,7 +55,7 @@ concurrency:
 jobs:
   export:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.linux_pack && 35 || 25 }}
     env:
       CARGO_BUILD_JOBS: '2'
       TORIO_USE_FFMPEG_VERSION: '6'
@@ -49,20 +63,20 @@ jobs:
       MKL_NUM_THREADS: '2'
       OPENBLAS_NUM_THREADS: '2'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: CPJKU/beat_this
           ref: b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c
           path: upstream-beat-this
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Provision isolated developer CPU tools
         run: |
           python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy==2.1.3 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1
+          python -m pip install numpy==2.1.3 einops==0.8.0 rotary-embedding-torch==0.8.6 onnx==1.17.0 onnxruntime==1.22.1 cmake==3.31.10
       - name: Provision exact independent resampling oracle wheel
         run: |
           oracle_wheel="$RUNNER_TEMP/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
@@ -73,16 +87,21 @@ jobs:
       - name: Provision explicit developer-only audio decoder
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg libsoxr-dev
+          sudo apt-get install --yes --no-install-recommends ffmpeg
           python -c "import torchaudio; from torchaudio.utils import ffmpeg_utils; print(ffmpeg_utils.get_versions()); assert 'ffmpeg' in torchaudio.list_audio_backends()"
       - name: Fetch the explicitly pinned upstream checkpoint
         run: |
           mkdir -p test-output/beat-this
           curl --fail --location --max-time 120 --output test-output/beat-this/final0.ckpt https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt
           python -m pip freeze > test-output/beat-this/environment.txt
-      - name: Check native resampler C header ABI
+      - name: Build the pinned native resampler from complete source and run its tests
         run: |
-          python tools/beat_this_native_probe.py tools/beat_this_ort_check/soxr_abi_probe.c "$RUNNER_TEMP/soxr-abi" test-output/beat-this/soxr-abi.json
+          curl --fail --location --max-time 120 --output test-output/beat-this/soxr-source.zip https://codeload.github.com/chirlu/soxr/zip/945b592b70470e29f917f4de89b4281fbbd540c0
+          python -m unittest discover -s tools -p test_beat_this_resample_oracles.py
+          python -m unittest discover -s tools -p test_build_linux_structure_soxr.py
+          python -m unittest discover -s tools -p test_verify_structure_package_caller.py
+          python tools/build_linux_structure_soxr.py --archive test-output/beat-this/soxr-source.zip --output test-output/beat-this/native-source --probe-source tools/beat_this_ort_check/soxr_abi_probe.c
+          cp test-output/beat-this/native-source/abi.json test-output/beat-this/soxr-abi.json
       - name: Check bounded process and resampling recipe regressions
         run: |
           python -m unittest discover -s tools -p test_beat_windows_candidate.py
@@ -90,7 +109,7 @@ jobs:
           python -m unittest discover -s tools -p test_beat_this_swr_experiment.py
       - name: Export and compare reference CPU outputs
         run: python tools/experiment_beat_this_export.py --source upstream-beat-this --checkpoint test-output/beat-this/final0.ckpt --output test-output/beat-this/parity --resample-abi test-output/beat-this/soxr-abi.json ${{ inputs.swr_experiment == true && '--swr-experiment' || '' }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
       - name: Check the bounded Rust audio frontend
@@ -100,13 +119,20 @@ jobs:
       - name: Verify Rust ORT reads and runs the same exported model
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
-          resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['system_path'])")
+          resampler=$(python -c "import json; print(json.load(open('test-output/beat-this/parity/report.json'))['resample_identity']['native_path'])")
           cargo run --locked --manifest-path tools/beat_this_ort_check/Cargo.toml -- test-output/beat-this/parity/beat-this-final0-experiment.onnx test-output/beat-this/parity/rust-fixtures.json "$runtime" /usr/bin/ffmpeg "$resampler" > test-output/beat-this/rust-report.json
       - name: Check the isolated local-pack beat worker
         run: |
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --release --manifest-path tools/beat_this_worker/Cargo.toml
+      - name: Check shared model-pack inspection without inference dependencies
+        run: |
+          python -m unittest discover -s tools -p test_package_structure_model.py
+          cargo test --locked -p amp-structure-host
+          cargo clippy --locked -p amp-structure-host --all-targets -- -D warnings
+          cargo test --locked -p amp-structure --all-features
+          cargo clippy --locked -p amp-structure --all-features --all-targets -- -D warnings
       - name: Verify real worker identity and event parity without library writes
         run: |
           runtime=$(python -c "import pathlib,onnxruntime; print(next((pathlib.Path(onnxruntime.__file__).parent/'capi').glob('libonnxruntime.so.*')))")
@@ -130,13 +156,56 @@ jobs:
               str(manifest),hashlib.sha256(manifest.read_bytes()).hexdigest(),
               str(root/'parity/decoded-host-fixtures.json'),str(root/'host-integration'),
               '/usr/bin/ffmpeg',hashlib.sha256(pathlib.Path('/usr/bin/ffmpeg').read_bytes()).hexdigest(),
-              '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest()
+              '/usr/bin/ffprobe',hashlib.sha256(pathlib.Path('/usr/bin/ffprobe').read_bytes()).hexdigest(),
+              '--native-hq',str(pathlib.Path(json.load(open(root/'soxr-abi.json'))['native_library_path'])),
+              json.load(open(root/'soxr-abi.json'))['native_library_sha256'],str(root/'soxr-abi.json')
           ],check=True,timeout=150)
           PY
+      - name: Qualify an explicit Linux model archive with the production caller
+        if: ${{ inputs.linux_pack && !inputs.swr_experiment }}
+        run: |
+          cargo build --release --locked -p amp-structure --example inspect
+          cargo build --release --locked -p amp-structure-host --example proposal
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('test-output/beat-this').resolve()
+          manifest=root/'worker-integration/pack/manifest.json'
+          abi=json.loads((root/'native-source/abi.json').read_text())
+          inspector=pathlib.Path('target/release/examples/inspect').resolve()
+          def sha(path):
+              with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+          output=root/'amp-structure-0.1.0-linux-x64.ampmodel'
+          subprocess.run(['python','tools/package_structure_model.py',
+              '--manifest',str(manifest),'--manifest-sha256',sha(manifest),
+              '--inspector',str(inspector),'--inspector-sha256',sha(inspector),
+              '--host-report',str(root/'host-integration/host-report.json'),
+              '--resampler',abi['native_library_path'],'--abi',str(root/'native-source/abi.json'),
+              '--build-receipt',str(root/'native-source/source-build.json'),
+              '--source-archive',str(root/'soxr-source.zip'),
+              '--probe-source','tools/beat_this_ort_check/soxr_abi_probe.c',
+              '--amp-license','LICENSE','--rebuild','docs/STRUCTURE_PACK_REBUILD.md',
+              '--source-commit','${{ github.sha }}','--version','0.1.0','--output',str(output)],check=True,timeout=90)
+          subprocess.run(['python','tools/verify_structure_package_caller.py',
+              '--archive',str(output),'--host','target/release/examples/proposal',
+              '--fixtures',str(root/'parity/decoded-host-fixtures.json'),
+              '--ffmpeg','/usr/bin/ffmpeg','--ffprobe','/usr/bin/ffprobe',
+              '--source-commit','${{ github.sha }}','--output',str(root/'production-caller')],check=True,timeout=720)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ inputs.linux_pack && !inputs.swr_experiment }}
+        with:
+          name: amp-structure-linux-candidate-${{ github.sha }}
+          path: |
+            test-output/beat-this/amp-structure-0.1.0-linux-x64.ampmodel
+            test-output/beat-this/production-caller/receipt.json
+            test-output/beat-this/native-source/source-build.json
+            test-output/beat-this/native-source/abi.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Stage licensed model and generated fixtures for explicit Windows probe
         if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
         run: python tools/beat_windows_candidate.py --source test-output/beat-this/parity --license upstream-beat-this/LICENSE --destination test-output/windows-candidate --commit "${{ github.sha }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ inputs.windows_probe && !inputs.swr_experiment }}
         with:
           name: beat-windows-candidate-${{ github.sha }}
@@ -145,13 +214,19 @@ jobs:
           if-no-files-found: error
       - name: Save evidence only, never a distributable model
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: beat-this-export-evidence-${{ github.sha }}
           path: |
             test-output/beat-this/parity/swr-experiment.json
             test-output/beat-this/parity/report.json
             test-output/beat-this/environment.txt
+            test-output/beat-this/native-source/*.log
+            test-output/beat-this/native-source/tests.xml
+            test-output/beat-this/native-source/abi.json
+            test-output/beat-this/native-source/source-build.json
+            test-output/beat-this/production-caller/*.json
+            test-output/beat-this/production-caller/*.txt
             test-output/beat-this/rust-report.json
             test-output/beat-this/worker-integration/worker-report.json
             test-output/beat-this/host-integration/host-report.json
@@ -168,17 +243,17 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       OMP_NUM_THREADS: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         id: checkout
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         id: python
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust
         with:
           components: clippy
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: transfer
         with:
           name: beat-windows-candidate-${{ github.sha }}
@@ -186,6 +261,16 @@ jobs:
       - name: Build and check isolated Windows worker and host
         id: build
         run: |
+          python -m unittest discover -s tools -p test_package_structure_model.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p amp-structure-host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked -p amp-structure-host --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p amp-structure --all-features
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked -p amp-structure --all-features --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path tools/beat_this_worker/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --manifest-path tools/beat_this_worker/Cargo.toml --all-targets -- -D warnings
@@ -221,7 +306,7 @@ jobs:
           $failed=@($steps.Keys | Where-Object { $steps[$_] -eq 'failure' })
           $receipt=[ordered]@{schema=1;source_commit='${{ github.sha }}';status='${{ job.status }}';steps=$steps;failed_stages=$failed;logs='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}';installed=$false;owner_media_touched=$false}
           $receipt | ConvertTo-Json -Depth 5 | Set-Content test-output/windows-job.json -Encoding utf8
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: beat-windows-model-evidence-${{ github.sha }}

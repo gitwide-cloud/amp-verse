@@ -158,6 +158,10 @@ impl Browser {
             self.upsert_playlist(path, playlist);
         }
     }
+    pub(super) fn remove_playlist(&mut self, path: &Path) {
+        let key = playlist_key(path);
+        self.playlists.retain(|(old, _)| playlist_key(old) != key);
+    }
     pub(super) fn upsert_playlist(&mut self, path: PathBuf, playlist: Playlist) -> usize {
         let key = playlist_key(&path);
         if let Some(index) = self
@@ -1133,7 +1137,7 @@ mod tests {
             sync: None,
         };
         browser.playlists.push((
-            PathBuf::from(r"\\?\UNC\LAGnas\Public\plex\music\ampdj\playlists\kitty.json"),
+            PathBuf::from(r"\\?\UNC\HomeNas\Shared\media\music\ampdj\playlists\kitty.json"),
             old.clone(),
         ));
         browser.playlist = Some(0);
@@ -1143,7 +1147,7 @@ mod tests {
             crate::playlist_sync::SavedView {
                 settings: None,
                 normal: vec![(
-                    PathBuf::from(r"\\LAGNAS\Public\plex\music\ampdj\playlists\kitty.json"),
+                    PathBuf::from(r"\\HOMENAS\Shared\media\music\ampdj\playlists\kitty.json"),
                     fresh,
                 )],
             },

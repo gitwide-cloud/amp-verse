@@ -9,10 +9,22 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+/// Folder layout used when a song is renamed by the organiser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// Artist / Album / Title
+    #[default]
+    ArtistAlbum,
+    /// Genre / Artist / Album / Title
+    GenreArtistAlbum,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
     #[serde(default)]
     pub organize_names: bool,
+    #[serde(default)]
+    pub layout: Layout,
     pub original: PathBuf,
     pub relative: PathBuf,
     pub hash: String,
@@ -139,6 +151,7 @@ pub fn scan(
         hashes.entry(digest.clone()).or_default().push(files.len());
         files.push(Entry {
             organize_names: false,
+            layout: Layout::default(),
             original,
             relative: track.path.clone(),
             hash: digest,
@@ -201,7 +214,12 @@ pub fn target_relative(entry: &Entry) -> PathBuf {
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("mp3");
-        return PathBuf::from(tag("artist", "TrackArtist", "Unknown artist"))
+        let mut folder = PathBuf::new();
+        if entry.layout == Layout::GenreArtistAlbum {
+            folder.push(genre_folder(&entry.preparation));
+        }
+        return folder
+            .join(tag("artist", "TrackArtist", "Unknown artist"))
             .join(tag("album", "AlbumTitle", "Unknown album"))
             .join(format!(
                 "{} - {}.{}",
@@ -215,6 +233,20 @@ pub fn target_relative(entry: &Entry) -> PathBuf {
             ));
     }
     destination_path(&entry.relative)
+}
+/// Reviewed genre first, then the first embedded genre tag.
+fn genre_folder(preparation: &Preparation) -> String {
+    let first = |value: &serde_json::Value| -> Option<String> {
+        value
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| value.as_array()?.first()?.as_str().map(str::to_owned))
+            .filter(|s| !s.trim().is_empty())
+    };
+    ["genre", "genres", "embedded_genres"]
+        .iter()
+        .find_map(|key| preparation.extensions.get(*key).and_then(first))
+        .map_or_else(|| "Unknown genre".into(), |genre| safe_component(&genre))
 }
 fn safe_component(value: &str) -> String {
     let value: String = value
@@ -688,6 +720,44 @@ mod tests {
         assert_eq!(plan.left_in_place, vec![PathBuf::from("Speeches/Talk.mp3")]);
         assert!(!plan.files[0].relative.is_absolute());
         assert!(root.path().join("Speeches/Talk.mp3").is_file());
+    }
+    #[test]
+    fn genre_layout_prefers_reviewed_genre_then_embedded_tags() {
+        let mut prep = Preparation::default();
+        prep.extensions
+            .insert("artist".into(), serde_json::json!("Artist"));
+        prep.extensions
+            .insert("album".into(), serde_json::json!("Album"));
+        prep.extensions.insert(
+            "embedded_genres".into(),
+            serde_json::json!(["House", "Dance"]),
+        );
+        let mut entry = Entry {
+            organize_names: true,
+            layout: Layout::GenreArtistAlbum,
+            original: PathBuf::from("song.mp3"),
+            relative: PathBuf::from("song.mp3"),
+            hash: "0123456789abcdef".into(),
+            bytes: 1,
+            preparation: prep,
+            revision: None,
+        };
+        assert!(target_relative(&entry).starts_with("House/Artist/Album"));
+        entry
+            .preparation
+            .extensions
+            .insert("genre".into(), serde_json::json!("R&B/Soul"));
+        assert!(target_relative(&entry).starts_with("R&B_Soul/Artist/Album"));
+        entry.preparation.extensions.remove("genre");
+        entry.preparation.extensions.remove("embedded_genres");
+        assert!(target_relative(&entry).starts_with("Unknown genre/Artist"));
+        entry.layout = Layout::ArtistAlbum;
+        assert!(target_relative(&entry).starts_with("Artist/Album"));
+        entry.organize_names = false;
+        assert_eq!(
+            target_relative(&entry),
+            destination_path(Path::new("song.mp3"))
+        );
     }
     #[test]
     fn artist_album_rename_preserves_portable_artwork_and_cues() {

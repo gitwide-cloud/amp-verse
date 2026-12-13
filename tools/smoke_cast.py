@@ -9,6 +9,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from smoke_profile import isolated_env, spawn, stop
 
 
 def main():
@@ -22,8 +23,8 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         base = f"http://127.0.0.1:{port}"
-        env = {**os.environ, "AMP_CAST_BIND": f"127.0.0.1:{port}", "AMP_CAST_PASSWORD": "test-only"}
-        process = subprocess.Popen([binary, tmp], env=env)
+        env = isolated_env(AMP_CAST_BIND=f"127.0.0.1:{port}", AMP_CAST_PASSWORD="test-only")
+        process = spawn([binary, tmp], env)
         def request(path, method="GET", password=None):
             headers = {"x-amp-password": password} if password else {}
             return urllib.request.urlopen(urllib.request.Request(base+path, method=method, headers=headers), timeout=8)
@@ -82,8 +83,7 @@ def main():
                 assert error.code == 503
             print("PASS: password, start/stop, two shared listeners, valid MP3 decode, Auto DJ track transitions")
         finally:
-            process.terminate()
-            process.wait(timeout=10)
+            stop(process, timeout=10)
 
 
 if __name__ == "__main__":

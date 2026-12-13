@@ -17,7 +17,7 @@ Desktop AMP Verse owns the music libraries, folder roots and playlists. Android 
 
 Target flow: desktop adds library → Android Remote connects → browse songs/playlists → listen on phone → Save offline for Cast. Downloading a song or playlist must copy the actual audio and portable preparation to a managed radio cache, persist membership/source identity and report completion only once playback is available without the desktop. Offline radio items must remain usable when the source is unavailable; refresh must preserve local cue overrides. Do not cache a live station stream and label it as downloaded playlist songs. No desktop playback command should be sent when the user chooses to listen on the phone.
 
-Current limitations: the Android build supports independent phone-file imports and direct radio-stream URLs. Desktop library browsing/streaming APIs, Remote browsing and Save offline from that source are not implemented. Retain existing imported phone audio; do not silently move, delete or relabel it as Cast downloads. Direct phone-folder playback remains available as a separate local-player source, as confirmed by the user.
+Android browses and streams the server library, syncs saved playlists and downloads selected playlists for offline listening (see ANDROID_PLAYLIST_SYNC.md and ANDROID_SERVER_LIBRARY.md). Retain existing imported phone audio; do not silently move, delete or relabel it as Cast downloads. Direct phone-folder playback remains available as a separate local-player source, as confirmed by the user.
 
 
 ## Boundaries implemented now
@@ -33,7 +33,7 @@ The Cargo workspace builds two independent executables. Cast has no GUI dependen
 
 The desktop's scanner runs off the UI thread. Playlist entries reference library tracks rather than crates. Player controls remain in the compact main surface; Library has its own native viewport with folders and playlists, DJ another native viewport. Each module can be moved/resized independently of the small player. No web runtime is embedded in Player. Egui uses the OpenGL backend to reduce renderer dependencies. The current process-based audio adapter is an explicit first milestone, not a low-latency mixer.
 
-Cast has one encoder task at a time. It traverses the prepared track list in deterministic order, decodes each track with input pacing, applies cue IN/OUT and emits 128 kbps stereo MP3. A bounded broadcast channel fans out to listeners; lagged clients disconnect. Each new track launches FFmpeg, so transitions may have gaps. There is no sample-accurate mixing, seamless stream guarantee, or beatmatching. Start is idempotent, Stop aborts the worker and kills its child via kill-on-drop. Public status is read-only; admin writes require the optional header password and same-origin browser requests. Listener playback is independent of local desktop decks.
+Cast has one encoder task at a time. It traverses the prepared track list in deterministic order, decodes each track with input pacing, applies cue IN/OUT and emits 128 kbps stereo MP3. A bounded broadcast channel fans out to listeners; lagged clients disconnect. Each new track launches FFmpeg, so transitions may have gaps. There is no sample-accurate mixing, seamless stream guarantee, or beatmatching. Start is idempotent, Stop aborts the worker and kills its child via kill-on-drop. Access model: with no access code the server is open to the LAN. With a code set, reads (listening, syncing from the server, downloading songs) stay open while writes (control, sending audio, syncing to the server, uploads) and the browser web UI require it. Browser requests must be same-origin and addressed to a LAN name or IP (see `amp_core::local_host`). Listener playback is independent of local desktop decks.
 
 ## Target modules, not completed features
 
@@ -47,7 +47,7 @@ Cast has one encoder task at a time. It traverses the prepared track list in det
 
 Android stays **one compact integrated application**, not desktop plugins. Use a foreground media playback service and platform media session for screen-off/background operation; local storage/SAF imports and a local database hold downloaded songs and portable preparation. Only songs saved on the device are guaranteed offline. NAS/server preparation supplies stems, cues and beatgrid data; heavy stem analysis stays off-device. Device-local cue overrides take precedence over downloaded preparation and survive refreshes. Simplified Auto DJ uses locally cached songs and prepared data, with no promise of desktop FX parity.
 
-LAN discovery should advertise a versioned AMP service with role and port (mDNS/DNS-SD planned). Android provides simple-password remote control of desktop/Cast. Discovery is a convenience, not authentication; manual IP entry must work when discovery fails. Offline playback must never require a station or account. An Android local-player preview now exists; discovery and Remote library protocol are still unimplemented.
+LAN discovery should advertise a versioned AMP service with role and port (mDNS/DNS-SD planned). Android provides simple-password remote control of desktop/Cast. Discovery is a convenience, not authentication; manual IP entry must work when discovery fails. Offline playback must never require a station or account. Android discovery and Remote control of desktop/Cast are implemented.
 
 ## Data and evolution
 
@@ -55,7 +55,7 @@ Current sidecars store floating-point seconds, optional BPM/beat offset, and res
 
 Network-first means NAS/server catalog, preparation sharing and remote control are first-class directions; it never means mandatory online startup. A mounted NAS root works now as ordinary filesystem access. Native network catalog/cache/sync is future work. Split optional crates so core and Cast remain small. Measure release size/startup/RSS before claiming a numerical footprint target.
 
-GitHub Releases distribute platform builds and future add-ons. Release gating requires both platforms to build and tests to pass. Current ZIPs require external FFmpeg and use manual update installation. No self-updater or Android APK exists in 0.1.
+GitHub Releases distribute platform builds and future add-ons. Release gating requires both platforms to build and tests to pass. Server, desktop and Android update themselves from GitHub Releases; manifests can be signed with an offline key (RELEASE_SIGNING.md).
 
 
 ## Native Cast control surface
@@ -67,7 +67,7 @@ Native tests use the actual Cast TCP router to verify JSON/status/queue compatib
 
 ## Interface ownership
 
-The web UI is intentionally basic: live station/track status, listening on this device, basic broadcast Start/Stop, a collapsed read-only queue and local theme selection. It is not the full Cast management dashboard. Playlist creation/reordering, library management, cue editing, Auto DJ rules/mixing, schedules, routing and detailed station controls belong in AMP Verse desktop and the integrated Android app as implemented. The server owns execution and prepared state so it remains independent of both clients. Android is still unbuilt; this ownership does not imply its controls already exist. Do not mirror advanced desktop mockups or placeholder future-feature panels into the simple browser page.
+The web UI is intentionally basic: live station/track status, listening on this device, basic broadcast Start/Stop, a collapsed read-only queue and local theme selection. It is not the full Cast management dashboard. Playlist creation/reordering, library management, cue editing, Auto DJ rules/mixing, schedules, routing and detailed station controls belong in AMP Verse desktop and the integrated Android app as implemented. The server owns execution and prepared state so it remains independent of both clients. Do not mirror advanced desktop mockups or placeholder future-feature panels into the simple browser page.
 
 
 ## Android preview implementation

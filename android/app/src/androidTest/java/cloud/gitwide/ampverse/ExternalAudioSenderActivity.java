@@ -9,6 +9,10 @@ public final class ExternalAudioSenderActivity extends android.app.Activity {
             .setDataAndType(uri,"audio/wav").setPackage("cloud.gitwide.ampverse")
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
         open.setClipData(android.content.ClipData.newRawUri("Audio",uri));
-        startActivity(open);finish();
+        open.putExtra("fixture_request_id",getIntent().getStringExtra("fixture_request_id"));
+        int delay=getIntent().getIntExtra("delay_ms",0);
+        if(delay<0||delay>2000)throw new IllegalArgumentException("Invalid fixture launch delay");
+        if(delay==0){startActivity(open);finish();}
+        else new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{startActivity(open);finish();},delay);
     }
 }

@@ -2,6 +2,12 @@
 
 AMP Verse original code is MIT licensed. It is not affiliated with Winamp.
 
+Android source-event timing uses jni 0.22.4 (MIT OR Apache-2.0; Prevoty, Inc.
+and jni-rs contributors), with JVM invocation/default features disabled. Upstream:
+https://github.com/jni-rs/jni-rs/tree/v0.22.4. Its license texts are retained in
+licenses/jni and android/app/src/main/assets/licenses/jni. Timing decisions and
+the application adapter are AMP Verse code; no model or codec is added by JNI.
+
 Desktop MIDI input uses midir 0.11.1 (MIT, Patrick Reisert and RtMidi contributors), and mapping XML parsing uses roxmltree 0.21.2 (MIT OR Apache-2.0). Their license texts are in licenses/midir and licenses/roxmltree. Mixxx's mapping collection and JavaScript runtime are not bundled; the independently written importer implements a limited subset of its documented XML input format.
 
 Desktop Google Cast control uses rust_cast 0.21.0 (MIT) and mdns-sd 0.21.7 (Apache-2.0 OR MIT), with Rustls and their Cargo.lock dependencies. Android Google Cast uses Google Play services Cast Framework 22.3.0 under Google's SDK terms, and AndroidX AppCompat/MediaRouter under Apache-2.0. No Google SDK code is copied into the Rust implementation. See the upstream packages and Google Cast documentation for their respective license terms.
@@ -121,3 +127,41 @@ winapi-util0.1.11 (Andrew Gallant, Unlicense OR MIT; the MIT option is used).
 Full notices are retained in `licenses/same-file/LICENSE-MIT` and
 `licenses/winapi-util/LICENSE-MIT`. Sources: https://github.com/BurntSushi/same-file
 and https://github.com/BurntSushi/winapi-util .
+
+The isolated developer-only All-In-One frontend proof adapts ClubCraft's Rust
+and NumPy filterbank/spectrogram code under MIT (copyright2026 The ClubCraft
+contributors), pinned at9672620d024ff7010e2a043b81b1c49341cdcb12.
+Its full notice is retained in
+`tools/allinone_frontend_check/LICENSE-CLUBCRAFT-MIT`. References:
+https://github.com/beneaze/ClubCraft/blob/9672620d024ff7010e2a043b81b1c49341cdcb12/crates/analysis/src/allinone.rs
+and tools/model-export/export_allin1.py at that same revision. This proof ships
+no model, inference runtime, stem separator or madmom dependency in AMP's base.
+
+The isolated developer attention-index proof imports that same hash-verified
+ClubCraft MIT exporter and compiles original NATTEN v0.14.6 index helpers
+(copyright2023 Ali Hassani, MIT), source3b54c76185904f3cb59a49fff7bc044e4513d106.
+Complete source/header and MIT notices are fetched at fixed byte hashes into
+developer output. No NATTEN implementation, trained checkpoint or resulting
+probe is linked into or distributed with the base player by this experiment.
+References: https://github.com/SHI-Labs/NATTEN/tree/3b54c76185904f3cb59a49fff7bc044e4513d106
+and the pinned ClubCraft exporter cited above.
+
+The developer-only native-activation experiment also compiles the complete,
+unchanged four CPU QK/AV kernels from that same MIT NATTEN revision and compares
+their outputs with that same unchanged MIT ClubCraft exporter. The source and
+notices are downloaded at pinned hashes into experiment output. No kernels,
+model or compiled extension are shipped in the base application.
+
+The developer-only original-package gate additionally builds and imports the
+complete, unchanged MIT NATTEN0.14.6 source archive at that same revision, using
+its own CPU setup.py. The pinned archive retains upstream source and notices in
+developer output. Neither this dependency nor its compiled package is shipped
+in AMP's base application.
+
+The developer-only dynamic-padding export candidate adapts the pinned ClubCraft
+MIT model classes (copyright2026 The ClubCraft contributors), derived from the
+MIT All-In-One architecture (copyright2023 Taejun Kim). Full ClubCraft notice is
+in tools/allinone_frontend_check/LICENSE-CLUBCRAFT-MIT. Both complete MIT notices
+are hash-pinned and retained beside developer model artifacts. Original reference
+modules remain unchanged; no exported model is automatically installed or added
+to AMP's base player.

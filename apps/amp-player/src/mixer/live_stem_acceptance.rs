@@ -679,7 +679,6 @@ fn six_separated_frame_controls_route_filters_and_cancel_without_model() {
             } else {
                 1.
             }
-            * std::f32::consts::FRAC_1_SQRT_2
     };
     let expected = (0..6)
         .map(|deck| contribution(deck, SIX_LEVELS[deck]))

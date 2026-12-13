@@ -1,6 +1,8 @@
 //! Stable six-deck identities: interleaved by side, never selected by track index.
 #[path = "deck_rack/cards.rs"]
 mod cards;
+mod center_mixer;
+mod deck_card;
 use super::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rack {
@@ -222,6 +224,9 @@ impl Player {
         if compact_wave_captions && !self.rack.six {
             wave_height = wave_height.min(28.);
         }
+        if native_height < 560. {
+            wave_height = wave_height.min(16.);
+        }
         ui.spacing_mut().item_spacing.y = if compact { 3. } else { 5. };
         let scope = self
             .audio
@@ -239,176 +244,194 @@ impl Player {
             .unwrap_or_default();
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique("six-deck-header-scope"), scope));
+        let lanes = self.energy_lanes(ui.ctx());
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique("dj-header-energy"), lanes));
         self.header(ui, "AMP DJ", true);
-        ui.horizontal_wrapped(|ui| self.performance_controls(ui));
-        ui.separator();
-        for side in 0..2 {
-            let d = self.rack.live[side];
-            if ui.available_width() < 950. && !compact_wave_captions {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(NAMES[d])
-                            .size(17.)
-                            .strong()
-                            .color(spectrum_color(d, self.rack.spectrum_palette)),
-                    );
-                    let title_width = (ui.available_width() - 190.).max(80.);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(title_width, 20.),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(title_width);
-                            crate::scrolling_text::show(
-                                ui,
-                                ("waveform-title", d),
-                                self.title(d),
-                                title_width,
-                                egui::FontId::proportional(15.),
-                                spectrum_color(d, self.rack.spectrum_palette),
-                            );
-                        },
-                    );
-                    if let Some(track) = self.loaded_track(d) {
-                        ui.colored_label(
-                            accent(d),
-                            format!(
-                                "{}  {}",
-                                track.preparation.bpm.map_or("--".into(), |b| format!(
-                                    "{:.1}",
-                                    b * self.deck_rate(d)
-                                )),
-                                track.preparation.harmonic_key.as_deref().unwrap_or("--")
-                            ),
-                        );
-                    }
-                    if let Some(a) = &self.audio {
-                        ui.label(format!("−{:.0}s", a.remaining(d).unwrap_or(0.)));
-                    }
-                });
-            }
-            if self.rack.overlay_waveforms {
-                continue;
-            }
-            self.waveforms[d].overlay = false;
-            self.waveforms[d].ignore_seek = false;
-            self.waveforms[d].tint = Some(spectrum_color(d, self.rack.spectrum_palette));
-            let t = self.loaded_snapshot[d]
-                .as_ref()
-                .or_else(|| self.loaded[d].and_then(|i| self.library.as_ref()?.tracks.get(i)));
-            self.waveforms[d].hide_caption = true;
-            self.waveforms[d].overview = false;
-            self.waveforms[d].height = Some(wave_height);
-            self.waveforms[d].show(
-                ui,
-                self.loaded_origin[d].as_deref().unwrap_or(&self.root),
-                t,
-                self.audio.as_ref().map_or(0., |a| a.source_position(d)),
-                self.wave_span,
-                d,
-            );
-            if ui.available_width() >= 950. || compact_wave_captions {
-                let label = egui::Rect::from_min_size(
-                    egui::pos2(
-                        ui.min_rect().left(),
-                        ui.next_widget_position().y - wave_height - ui.spacing().item_spacing.y,
-                    ),
-                    egui::vec2(28., wave_height),
-                );
-                ui.painter().rect_filled(label, 4, ui.visuals().panel_fill);
-                ui.painter().text(
-                    label.center(),
-                    egui::Align2::CENTER_CENTER,
-                    if side == 0 { "A" } else { "B" },
-                    egui::FontId::proportional(16.),
-                    accent(d),
-                );
-            }
-            if let Some(delta) = self.waveforms[d].scrub.take() {
-                self.seek_deck_relative(d, delta);
-            }
-            if let Some(delta) = self.waveforms[d].drag.take() {
-                self.scrub_waveform(ui.ctx(), d, delta, false);
-            }
-            if let Some(at) = self.waveforms[d].seek.take() {
-                self.seek_waveform(ui.ctx(), d, at);
-            }
-        }
-        if self.rack.overlay_waveforms {
-            let height = wave_height * 2.;
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), height),
-                egui::Sense::click_and_drag(),
-            );
-            let response = response.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
-                "Click: seek live B; Shift-click: live A. Drag: scrub that deck. Alt-click: timed section jump.",
-            );
-            let drag_id = response.id.with("scrub-deck");
-            if response.drag_started() {
-                let d = self.rack.live[usize::from(!ui.input(|i| i.modifiers.shift))];
-                ui.ctx().data_mut(|data| data.insert_temp(drag_id, d));
-            }
-            if let Some(delta) = crate::waveform::pointer_drag(ui, &response, self.wave_span) {
-                let d = ui
-                    .ctx()
-                    .data(|data| data.get_temp::<usize>(drag_id))
-                    .unwrap_or(self.rack.live[1]);
-                self.scrub_waveform(ui.ctx(), d, delta, false);
-            }
-            if let Some(delta) = crate::waveform::wheel_seek(ui, &response) {
-                let d = self.rack.live[usize::from(!ui.input(|i| i.modifiers.shift))];
-                self.seek_deck_relative(d, delta);
-            }
-            if response.clicked()
-                && let Some(pointer) = response.interact_pointer_pos()
+        let waveform_visibility = egui::Id::unique("dj-waveforms-visible");
+        let mut show_waveforms = ui.ctx().data_mut(|data| {
+            data.get_persisted::<bool>(waveform_visibility)
+                .unwrap_or(native_height >= 560.)
+        });
+        ui.horizontal_wrapped(|ui| {
+            self.performance_controls(ui);
+            if ui.checkbox(&mut show_waveforms, "Waveforms")
+                .on_hover_text("Show the two scrolling waveform lanes; hide them to give the deck controls more room")
+                .changed()
             {
-                let d = self.rack.live[if ui.input(|i| i.modifiers.shift) {
-                    0
-                } else {
-                    1
-                }];
-                let delta = ((pointer.x - rect.left()) / rect.width()) as f64 * self.wave_span
-                    - self.wave_span * crate::waveform::PLAYHEAD_FRACTION;
-                let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
-                self.seek_waveform(ui.ctx(), d, position + delta);
+                ui.ctx().data_mut(|data| data.insert_persisted(waveform_visibility, show_waveforms));
             }
+        });
+        ui.separator();
+        if show_waveforms {
             for side in 0..2 {
                 let d = self.rack.live[side];
-                let mut lane = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(("overlay-waveform", d))
-                        .max_rect(rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                let track = self.loaded_snapshot[d]
+                if ui.available_width() < 950. && !compact_wave_captions {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(NAMES[d])
+                                .size(17.)
+                                .strong()
+                                .color(spectrum_color(d, self.rack.spectrum_palette)),
+                        );
+                        let title_width = (ui.available_width() - 190.).max(80.);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(title_width, 20.),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(title_width);
+                                crate::scrolling_text::show(
+                                    ui,
+                                    ("waveform-title", d),
+                                    self.title(d),
+                                    title_width,
+                                    egui::FontId::proportional(15.),
+                                    spectrum_color(d, self.rack.spectrum_palette),
+                                );
+                            },
+                        );
+                        if let Some(track) = self.loaded_track(d) {
+                            ui.colored_label(
+                                accent(d),
+                                format!(
+                                    "{}  {}",
+                                    track.preparation.bpm.map_or("--".into(), |b| format!(
+                                        "{:.1}",
+                                        b * self.deck_rate(d)
+                                    )),
+                                    track.preparation.harmonic_key.as_deref().unwrap_or("--")
+                                ),
+                            );
+                        }
+                        if let Some(a) = &self.audio {
+                            ui.label(format!("−{:.0}s", a.remaining(d).unwrap_or(0.)));
+                        }
+                    });
+                }
+                if self.rack.overlay_waveforms {
+                    continue;
+                }
+                self.waveforms[d].overlay = false;
+                self.waveforms[d].ignore_seek = false;
+                self.waveforms[d].tint = Some(spectrum_color(d, self.rack.spectrum_palette));
+                let t = self.loaded_snapshot[d]
                     .as_ref()
                     .or_else(|| self.loaded[d].and_then(|i| self.library.as_ref()?.tracks.get(i)));
-                self.waveforms[d].overlay = side == 1;
-                self.waveforms[d].ignore_seek = true;
-                let color = spectrum_color(d, self.rack.spectrum_palette);
-                self.waveforms[d].tint = Some(egui::Color32::from_rgba_unmultiplied(
-                    color.r(),
-                    color.g(),
-                    color.b(),
-                    if side == 0 { 200 } else { 170 },
-                ));
-                self.waveforms[d].overview = false;
                 self.waveforms[d].hide_caption = true;
-                self.waveforms[d].height = Some(height);
+                self.waveforms[d].overview = false;
+                self.waveforms[d].height = Some(wave_height);
                 self.waveforms[d].show(
-                    &mut lane,
+                    ui,
                     self.loaded_origin[d].as_deref().unwrap_or(&self.root),
-                    track,
+                    t,
                     self.audio.as_ref().map_or(0., |a| a.source_position(d)),
                     self.wave_span,
                     d,
                 );
+                if ui.available_width() >= 950. || compact_wave_captions {
+                    let label = egui::Rect::from_min_size(
+                        egui::pos2(
+                            ui.min_rect().left(),
+                            ui.next_widget_position().y - wave_height - ui.spacing().item_spacing.y,
+                        ),
+                        egui::vec2(28., wave_height),
+                    );
+                    ui.painter().rect_filled(label, 4, ui.visuals().panel_fill);
+                    ui.painter().text(
+                        label.center(),
+                        egui::Align2::CENTER_CENTER,
+                        if side == 0 { "A" } else { "B" },
+                        egui::FontId::proportional(16.),
+                        accent(d),
+                    );
+                }
+                if let Some(delta) = self.waveforms[d].scrub.take() {
+                    self.seek_deck_relative(d, delta);
+                }
+                if let Some(delta) = self.waveforms[d].drag.take() {
+                    self.scrub_waveform(ui.ctx(), d, delta, false);
+                }
                 if let Some(at) = self.waveforms[d].seek.take() {
-                    self.mix_to_waveform_section(ui.ctx(), d, at);
+                    self.seek_waveform(ui.ctx(), d, at);
+                }
+            }
+            if self.rack.overlay_waveforms {
+                let height = wave_height * 2.;
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), height),
+                    egui::Sense::click_and_drag(),
+                );
+                let response = response.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
+                "Click: seek live B; Shift-click: live A. Drag: scrub that deck. Alt-click: timed section jump.",
+            );
+                let drag_id = response.id.with("scrub-deck");
+                if response.drag_started() {
+                    let d = self.rack.live[usize::from(!ui.input(|i| i.modifiers.shift))];
+                    ui.ctx().data_mut(|data| data.insert_temp(drag_id, d));
+                }
+                if let Some(delta) = crate::waveform::pointer_drag(ui, &response, self.wave_span) {
+                    let d = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<usize>(drag_id))
+                        .unwrap_or(self.rack.live[1]);
+                    self.scrub_waveform(ui.ctx(), d, delta, false);
+                }
+                if let Some(delta) = crate::waveform::wheel_seek(ui, &response) {
+                    let d = self.rack.live[usize::from(!ui.input(|i| i.modifiers.shift))];
+                    self.seek_deck_relative(d, delta);
+                }
+                if response.clicked()
+                    && let Some(pointer) = response.interact_pointer_pos()
+                {
+                    let d = self.rack.live[if ui.input(|i| i.modifiers.shift) {
+                        0
+                    } else {
+                        1
+                    }];
+                    let delta = ((pointer.x - rect.left()) / rect.width()) as f64 * self.wave_span
+                        - self.wave_span * crate::waveform::PLAYHEAD_FRACTION;
+                    let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
+                    self.seek_waveform(ui.ctx(), d, position + delta);
+                }
+                for side in 0..2 {
+                    let d = self.rack.live[side];
+                    let mut lane = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("overlay-waveform", d))
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    let track = self.loaded_snapshot[d].as_ref().or_else(|| {
+                        self.loaded[d].and_then(|i| self.library.as_ref()?.tracks.get(i))
+                    });
+                    self.waveforms[d].overlay = side == 1;
+                    self.waveforms[d].ignore_seek = true;
+                    let color = spectrum_color(d, self.rack.spectrum_palette);
+                    self.waveforms[d].tint = Some(egui::Color32::from_rgba_unmultiplied(
+                        color.r(),
+                        color.g(),
+                        color.b(),
+                        if side == 0 { 200 } else { 170 },
+                    ));
+                    self.waveforms[d].overview = false;
+                    self.waveforms[d].hide_caption = true;
+                    self.waveforms[d].height = Some(height);
+                    self.waveforms[d].show(
+                        &mut lane,
+                        self.loaded_origin[d].as_deref().unwrap_or(&self.root),
+                        track,
+                        self.audio.as_ref().map_or(0., |a| a.source_position(d)),
+                        self.wave_span,
+                        d,
+                    );
+                    if let Some(at) = self.waveforms[d].seek.take() {
+                        self.mix_to_waveform_section(ui.ctx(), d, at);
+                    }
                 }
             }
         }
         self.manual_mix_phase_strip(ui);
-        if !self.rack.six {
+        if show_waveforms && !self.rack.six {
             let previous = wave_height;
             window_layout::splitter(
                 ui,
@@ -464,6 +487,9 @@ impl Player {
             .data_mut(|d| d.get_persisted::<f32>(library_id))
             .unwrap_or(if workspace_height < 400. {
                 workspace_height * 0.23
+            } else if rack_width >= 1300. {
+                // Beside the centre mixer the deck cards need the room.
+                (workspace_height * 0.27).max(220.)
             } else {
                 (workspace_height * 0.35).max(220.)
             })
@@ -683,6 +709,84 @@ impl Player {
                 );
             });
         }
+    }
+    /// Live decks' energy curves for the title-bar overview. The profile is
+    /// parsed once per loaded track and cached; only the playhead moves.
+    fn energy_lanes(&self, ctx: &egui::Context) -> Vec<skin::EnergyLane> {
+        type Cached = (
+            std::path::PathBuf,
+            f32,
+            Vec<f32>,
+            Vec<(f32, f32, egui::Color32)>,
+        );
+        let mut lanes = Vec::new();
+        for (side, d) in self.rack.live.into_iter().enumerate() {
+            let Some(track) = self.loaded_track(d) else {
+                continue;
+            };
+            let key = egui::Id::unique(("dj-energy-lane", d));
+            let cached = ctx
+                .data(|data| data.get_temp::<Cached>(key))
+                .filter(|c| c.0 == track.path);
+            let (_, duration, curve, sections) = cached.unwrap_or_else(|| {
+                let profile = amp_core::energy_profile::read(&track.preparation);
+                let duration = profile
+                    .as_ref()
+                    .map(|p| p.duration)
+                    .or_else(|| track.preparation.analysis.as_ref().map(|a| a.duration))
+                    .unwrap_or(0.) as f32;
+                let (curve, sections) = profile.map_or((Vec::new(), Vec::new()), |p| {
+                    let max = p.curve.iter().copied().fold(0f64, f64::max).max(1e-9);
+                    let points = 240.min(p.curve.len());
+                    let curve = (0..points)
+                        .map(|i| {
+                            let a = i * p.curve.len() / points;
+                            let b = ((i + 1) * p.curve.len() / points).max(a + 1);
+                            let slice = &p.curve[a..b.min(p.curve.len())];
+                            (slice.iter().sum::<f64>() / slice.len().max(1) as f64 / max) as f32
+                        })
+                        .collect();
+                    let total = p.duration.max(1e-6);
+                    let sections = p
+                        .sections
+                        .iter()
+                        .map(|s| {
+                            (
+                                (s.start / total) as f32,
+                                (s.end / total) as f32,
+                                skin::section_color(&s.name),
+                            )
+                        })
+                        .collect();
+                    (curve, sections)
+                });
+                let entry: Cached = (track.path.clone(), duration, curve, sections);
+                ctx.data_mut(|data| data.insert_temp(key, entry.clone()));
+                entry
+            });
+            let position = self.audio.as_ref().map_or(0., |a| a.source_position(d)) as f32;
+            let remaining = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.remaining(d))
+                .map_or_else(
+                    || "--:--".to_owned(),
+                    |r| format!("-{}:{:02}", (r as u64) / 60, (r as u64) % 60),
+                );
+            lanes.push(skin::EnergyLane {
+                label: if side == 0 { "A" } else { "B" },
+                color: spectrum_color(d, self.rack.spectrum_palette),
+                curve,
+                sections,
+                position: if duration > 0. {
+                    position / duration
+                } else {
+                    0.
+                },
+                remaining,
+            });
+        }
+        lanes
     }
     pub(super) fn clock_settings(&mut self, ui: &mut egui::Ui) {
         let mut bpm = self.audio.as_ref().map_or(120., |a| {
@@ -1713,14 +1817,20 @@ mod tests {
                 .data(|data| data.get_temp::<bool>(egui::Id::unique("native-dj-card-layout")))
                 .unwrap_or(false);
             if cards {
+                // Stacked (compact cards) or side by side (full cards beside
+                // the centre mixer): never overlapping.
+                let apart = |k: egui::Rect, w: egui::Rect| {
+                    k.top() >= w.bottom() - 1.
+                        || k.bottom() <= w.top() + 1.
+                        || k.right() <= w.left() + 1.
+                        || k.left() >= w.right() - 1.
+                };
                 assert!(
-                    rect("rack-knobs", 0).top() >= a.bottom() - 1.
-                        || rect("rack-knobs", 0).bottom() <= a.top() + 1.,
+                    apart(rect("rack-knobs", 0), a),
                     "Mixer controls and vinyl must not overlap in either responsive order"
                 );
                 assert!(
-                    rect("rack-knobs", 1).top() >= b.bottom() - 1.
-                        || rect("rack-knobs", 1).bottom() <= b.top() + 1.,
+                    apart(rect("rack-knobs", 1), b),
                     "Both cards keep the same control hierarchy"
                 );
                 assert!(
@@ -1885,8 +1995,14 @@ mod tests {
                     .unwrap_or(false),
                     "Six-deck workspace must render full cards"
                 );
+                // Deck B mirrors deck A, so its CUE sits to the right of PLAY.
+                let together = if deck.is_multiple_of(2) {
+                    cue.right() <= play.left() + 1.
+                } else {
+                    play.right() <= cue.left() + 1.
+                };
                 assert!(
-                    cue.right() <= play.left() + 1.,
+                    together,
                     "Cue and Play stay together in every full-card transport"
                 );
                 let (main, layer) = ctx
@@ -1914,7 +2030,9 @@ mod tests {
                     phones.height() >= 37.
                         && main.expand(1.).contains_rect(phones)
                         && (knobs.expand(1.).contains_rect(phones)
-                            || phones.left() >= play.right() - 1.),
+                            || phones.left() >= play.right() - 1.
+                            // Mirrored deck B: phones sit on the outer (left) edge.
+                            || (!deck.is_multiple_of(2) && phones.right() <= play.left() + 1.)),
                     "Six-card private monitoring stays full size in its lower knob row: phones={phones:?}, play={play:?}, card={main:?}, knobs={knobs:?}"
                 );
                 assert!(phones.right() <= size.x && phones.bottom() <= size.y);

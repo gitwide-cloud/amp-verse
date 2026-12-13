@@ -143,7 +143,15 @@ impl Settings {
                     | Style::StemSwap
                     | Style::Mashup
             );
-            let reason = if beat_synced && !timed(outgoing) {
+            let variable = [outgoing, incoming]
+                .iter()
+                .any(|p| amp_core::beat_timeline::present(p));
+            let reason = if beat_synced && variable {
+                Err(
+                    "This beat-synced effect does not yet support reviewed variable event grids"
+                        .into(),
+                )
+            } else if beat_synced && !timed(outgoing) {
                 Err("Outgoing grid is not reliable".into())
             } else if beat_synced && !timed(incoming) {
                 Err("Incoming grid is not reliable".into())
@@ -234,6 +242,34 @@ pub fn save(settings: Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variable_events_reject_periodic_tricks_with_a_reason_but_keep_time_effects() {
+        let mut p = amp_core::Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            manual_override: true,
+            ..Default::default()
+        };
+        p.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({"reviewed":true}),
+        );
+        let settings = Settings {
+            every: 1,
+            style: Style::Scratch,
+            techniques: [true, false, true, false, false, false],
+            ..Default::default()
+        };
+        let decision = settings.decide_for_pair(0, &p, &p, |_| Ok(()));
+        assert_eq!(decision.chosen, Some(Style::Brake));
+        assert!(
+            decision
+                .skipped
+                .iter()
+                .any(|attempt| attempt.style == Style::Scratch
+                    && attempt.reason.contains("variable event grids"))
+        );
+    }
     #[test]
     fn every_mix_uses_an_enabled_technique_and_unknown_grids_use_time_effects() {
         let settings = Settings {

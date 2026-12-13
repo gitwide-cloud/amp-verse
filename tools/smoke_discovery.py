@@ -1,6 +1,7 @@
 """Real isolated Rust server LAN-discovery protocol, no personal music."""
 import json, os, socket, subprocess, sys, tempfile, time, urllib.request, wave
 from pathlib import Path
+from smoke_profile import isolated_env, spawn, stop
 binary=str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);music=root/'music';music.mkdir()
@@ -8,8 +9,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def free_port(kind):
         with socket.socket(type=kind) as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
     api=free_port(socket.SOCK_STREAM);port=free_port(socket.SOCK_DGRAM)
-    env=dict(os.environ,AMP_CAST_BIND=f'0.0.0.0:{api}',AMP_CAST_DISCOVERY_PORT=str(port),AMP_CAST_PASSWORD='fixture-only',AMP_CAST_CONFIG_DIR=str(root/'server'),AMP_DEVICE_CONFIG_DIR=str(root/'device'),AMP_ANALYSIS_ENABLED='false')
-    process=subprocess.Popen([binary,str(music)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    env=isolated_env(root,AMP_CAST_BIND=f'0.0.0.0:{api}',AMP_CAST_DISCOVERY_PORT=str(port),AMP_CAST_PASSWORD='fixture-only',AMP_CAST_CONFIG_DIR=str(root/'server'),AMP_DEVICE_CONFIG_DIR=str(root/'device'),AMP_ANALYSIS_ENABLED='false')
+    process=spawn([binary,str(music)],env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     try:
         until=time.monotonic()+8
         while True:
@@ -29,4 +30,4 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not status['running'] and not status['analysis']['enabled']
         print('PASS: real discovery response, identity/port binding, malformed-query rejection and no automatic broadcast/analysis')
     finally:
-        process.terminate();process.wait(timeout=5)
+        stop(process)

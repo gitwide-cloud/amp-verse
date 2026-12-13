@@ -1,107 +1,103 @@
 # AMP⚡VERSE
 
-**Enjoy your music. Make a mix. Share the moment.**
+**Your music. Your mix. Your house.**
 
-AMP Verse brings your own music collection into one place: a music player for everyday listening, DJ tools for mixing, and a home music server you can control from your computer or phone.
+AMP Verse is a music player, a DJ app and a home music server in one project. It plays the music you already own, from your computer, a network drive or your own server. You don't need a subscription or a cloud account.
 
-Put on an album while you work. Make a playlist for a road trip. Mix music for a party. Or leave a station playing from your home server while you use your laptop for something else. You can start with a folder of songs on one computer and add the other pieces when you need them.
+Put on an album while you work. Build a playlist for a road trip. Let Auto Mix run a party, or take the decks yourself. Keep one music collection on a home server and play it from every computer and phone in the house.
 
-Ordinary local playback needs no cloud account or music subscription. Your music can stay on your computer, shared storage, or home server.
+**[Download](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)** · **[User manual](docs/MANUAL.md)** · **[Website](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Report a problem](https://github.com/gitwide-cloud/amp-verse/issues)**
 
-**[Website & downloads](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Test updates & releases](https://github.com/gitwide-cloud/amp-verse/releases)**
+## What's inside
 
-## Find your way in
-
-| What you want to do | Where to start |
+| | |
 | --- | --- |
-| **Listen to music** | **Player** keeps everyday listening simple, with a queue, sound controls, a visualizer, and a compact player. |
-| **Find and organize songs** | **Library** lets you browse your folders, search your collection, and build playlists. Smart Playlists find songs that match rules you choose. |
-| **Mix a party** | **DJ** gives you two jog-wheel control decks and six loadable track slots, plus cues, loops, effects and sampler pads. Mix by hand or use Auto Mix. |
-| **Shape a sound** | **Lab** is for making clips, trimming tracks, adjusting fades and levels, and exporting your work. |
-| **Play around the house** | **Cast & Remote** connects listening, broadcasts and supported speakers. Your phone or laptop can control a station running on the server. |
-| **Follow a podcast** | **Podcasts** helps you find shows, follow them and manage downloads. |
+| **Player** | Everyday listening with a queue, sound controls, a visualizer and a compact mode. |
+| **Library** | Browse, search and organise your music. Build playlists, or Smart Playlists that fill themselves from your rules and learn what you skip. |
+| **DJ** | Two jog-wheel decks plus six track slots, with hot cues, loops, EQ, filters, sampler pads and stems. Mix by hand or let Auto Mix do it. |
+| **Lab** | Make clips, trim songs, set fades and levels, then export or send to the sampler. |
+| **Cast & Remote** | Run stations around the house, play to Google Cast and DLNA speakers, and control any computer from your phone. |
+| **Podcasts** | Find shows, follow them and download episodes. |
 
-The interface takes inspiration from the personality of classic music players and the practical controls of DJ software. AMP Verse is an independent project.
+## Pick your setup
 
-## One computer is enough. A server adds more.
+**Just one computer.** Install the desktop app on Windows or Linux and point it at your music. Everything above works without a server.
 
-**Desktop — Windows and Linux:** Play local files or music on shared storage. Browse your collection, prepare songs, DJ and edit audio. A NAS is optional.
+**A whole house.** Add the server on an always-on Windows or Linux machine. It keeps one shared collection, playlists and song analysis for every device. Computers and phones pair with it automatically, stream or download its playlists, and sync their own playlists back.
 
-**Server — Windows and Linux:** Keep a shared music collection, playlists and analysis available to your devices. Each device streams or downloads songs and plays or mixes its selected playlist. The server can also play music through its own speakers or host a live station when you start one. Closing a control window leaves server-owned playback running; a live broadcast still depends on its sending device.
+**On your phone.** The Android app plays, mixes and downloads playlists for offline listening. It also works as a remote for your computers and server. **Full** includes every feature, and **Lite** keeps it small.
 
-**Android:** Listen on your phone, work with playlists, download supported playlists for offline listening, mix, or control a connected player. The phone uses prepared music information; the heavier analysis runs on desktop or server.
+## Download
 
-Desktop, Android and server can share playlists through the server. Discovery, synchronization and speaker support are still being refined across different devices and networks; see the release notes for what was tested.
+Current test release: **1.1.0-rc.47** (Android build 91).
 
-## A little help with the mixing
+| Desktop | Server | Android |
+| --- | --- | --- |
+| [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-windows-v1.1.0-rc.47.zip) | [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-server-windows-v1.1.0-rc.47.zip) | [Full](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-full-1.1.0-rc.47-b91-arm64-v8a.apk) |
+| [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-linux-v1.1.0-rc.47.zip) | [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-server-linux-v1.1.0-rc.47.zip) | [Lite](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/amp-verse-lite-1.1.0-rc.47-b91-arm64-v8a.apk) |
 
-During a mix, open **Requests** from Remote Control or the host's web DJ to search by song or artist and queue a choice. The current song keeps playing.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47) also has the add-ons, checksums and what was tested. Install over an existing version to keep your settings and playlists, and update the server, computers and phones together. Newer versions update themselves from **Add-ons & Updates**.
 
-Auto Mix uses available information about a song's tempo, musical key, energy and structure to help choose transitions. Styles such as Hype, Steady and Chill let you try different approaches.
+GitHub's "Latest" badge can point to an older stable build. Use the links above for the newest test release.
 
-You can also take over and mix manually. Stem controls let you adjust parts of a song, such as its vocals or instruments, separately. Live stems process the loaded music in memory. Optional playlist preparation saves a compressed local cache for later use; preparing the whole library is not required. The number of tracks that can use live stems depends on your computer and its tested capabilities.
+## Getting started
 
-These tools are still improving. They are a starting point for making a mix your own.
+1. Install the desktop app and open it. **Library setup** asks how to handle your music. The default leaves your files exactly where they are.
+2. Play something. Songs are analysed in the background for tempo, key, energy and sections, and Auto Mix and Smart Playlists get better as that finishes.
+3. Want a server? Install it, point it at your music folder and leave it running. Your other devices find it on the home network.
+4. Install the Android app, open **Library**, and download a playlist to take it with you.
 
-## Install or update
+The [user manual](docs/MANUAL.md) walks through each part in more detail.
 
-**[Windows desktop installer](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/AMP-Verse-Desktop-Setup-1.1.0-rc.36.exe)** · **[Android Full APK](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-full-1.1.0-rc.36-b80-arm64-v8a.apk)**
+## Project status
 
-**[Linux desktop](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-linux-v1.1.0-rc.36.zip)** · **[Windows server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-server-windows-v1.1.0-rc.36.zip)** · **[Linux server](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.36/amp-verse-server-linux-v1.1.0-rc.36.zip)**
+AMP Verse is in active beta. Playback, the DJ tools, Lab, the server and the Android app all work today. Current work is on mix quality, song-section analysis, cross-device reliability and easier setup. Each release's notes say what was tested and what's still open.
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36) includes optional add-ons, checksums, setup information and testing notes. GitHub's **Latest** badge may point to an older stable release; use the beta links above for the current published test build.
+Feedback helps: [open an issue](https://github.com/gitwide-cloud/amp-verse/issues) with your platform, app version, what you tried and what happened.
 
-Recent versions can check for updates inside AMP Verse. Older versions that only look for stable releases may need the current installer or APK once. Install over the existing app to retain settings and playlists. Android asks you to approve installation and may ask you to allow installs from your browser.
+## Network and security
 
-On desktop, open **Library → Server playlists** to browse and search the playlists on your saved servers. Open a playlist to send its songs to Player or DJ, or choose **Download offline**. Playlist sync is on the same page; Sources is for choosing music folders.
+The server is built for your home network. Devices pair with it automatically and each one has its own identity. Playlists belong to the device that made them. An optional access code protects control of the server, while listening and playlist sync stay open. Don't expose the server's port to the internet. Use a VPN to reach it from outside.
 
-On Android, the top **Cast** icon offers Google Cast, DLNA and AMP Verse receivers for the phone’s live Player/DJ mix. See [casting setup and limits](docs/ANDROID.md#cast-the-phones-player-or-dj-mix).
+Browsers must open the server by its IP address or local name. Set `AMP_ALLOWED_HOSTS` to allow another name, such as a VPN address. Releases can be signed with an offline key so installed apps only accept your updates; see [release signing](docs/RELEASE_SIGNING.md).
 
-On Android, Library separates phone-only and server playlists. **Sync now** shares saved playlist changes; **Download offline** saves a selected playlist’s audio on the phone, with progress, Cancel and controls for managing the finished copy.
+## For developers
 
-Add-ons show their status on each card: green **Installed**, red **Update available**, or yellow **Available**. A separate add-on app may need its own update even when it is included in Full.
-
-The website and GitHub downloads above are public. See [the RC36 release notes](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.36) and [the detailed Auto Mix, Library and casting checklist](docs/TESTING_RC34.md).
-
-## Where the project stands
-
-AMP Verse is an open-source project in active beta development. Playback, DJ tools, editing and network features are implemented, with continued work on mixing quality, responsiveness, cross-device reliability and easier setup.
-
-Desktop and Android have different capabilities. Live stems depend on suitable hardware, and speaker compatibility varies. Each release's testing notes describe its verified behavior and remaining limits.
-
-Feedback is welcome: [report a problem or suggest an improvement](https://github.com/gitwide-cloud/amp-verse/issues). Include your platform, app version, what you tried and what happened.
-
-## For builders and curious minds
-
-- [Desktop DJ controls](docs/DJ_MIXER.md)
-- [Library and music preparation](docs/LIBRARY.md)
-- [Smart Playlists](docs/PORTABLE_SMART_PLAYLISTS.md)
-- [Server setup](docs/SERVER_DEPLOYMENT.md)
-- [Android capabilities and build notes](docs/ANDROID.md)
-- [Bitfocus Companion and remote API](docs/COMPANION.md)
-- [Shared library coordination](docs/SHARED_LIBRARY_COORDINATION.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Builds and tests](https://github.com/gitwide-cloud/amp-verse/actions)
-
-To build from source, install Rust and the audio/runtime dependencies described in the platform documentation:
+Build and test with Rust:
 
 ```bash
-git checkout v1.1.0-rc.36
+git clone https://github.com/gitwide-cloud/amp-verse.git
+cd amp-verse
 cargo build --workspace --release --locked
 cargo test --workspace --locked
-cargo run -p amp-player -- /path/to/music
+cargo run -p amp-player -- /path/to/music    # desktop app
+cargo run -p amp-cast -- /path/to/music      # server
 ```
 
-The independent server can be run with `cargo run -p amp-cast -- /path/to/music`.
+| Folder | What's in it |
+| --- | --- |
+| `apps/amp-player` | Desktop app (Rust, egui) |
+| `apps/amp-cast` | Server |
+| `apps/amp-server-manager` | Windows Server Manager |
+| `crates/` | Shared libraries, including `amp-core` |
+| `android/` | Android app and add-on apps |
+| `plugins/`, `integrations/` | Plug-ins and Bitfocus Companion |
+| `tools/`, `tests/`, `evaluation/` | Build, release and test tooling |
+| `docs/` | Manual and reference docs ([index](docs/README.md)) |
 
-## Open source and credits
+Good places to start reading:
+- [Architecture](docs/ARCHITECTURE.md)
+- [DJ mixer](docs/DJ_MIXER.md)
+- [Library](docs/LIBRARY.md)
+- [Server setup](docs/SERVER_DEPLOYMENT.md)
+- [Android](docs/ANDROID.md)
+- [Companion and the remote API](docs/COMPANION.md)
+- [Plug-in development](docs/PLUGIN_DEVELOPMENT.md)
 
-AMP Verse's project code is MIT licensed. Bundled tools, codecs and other dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+The desktop runs third-party plug-ins on Windows and Linux. Plug-ins are trusted programs, not sandboxed ones. See the [plug-in guide](docs/PLUGIN_DEVELOPMENT.md) for the SDK, package format and permissions.
 
-AMP Lab builds on work from the separate [MP3 Lab project](https://github.com/gitwide-cloud/mp3-lab).
+## License and credits
 
-Current published beta: RC36 / Android build 79. Release assets include exact-source build and verification records.
+AMP Verse is MIT licensed. Bundled tools, codecs and models keep their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
-## Third-party plug-in development
-
-The desktop includes a process plug-in host for Windows and Linux. Install reviewed local `.ampplugin` packages, open their tabs, and retain their settings between sessions. See the [developer guide](docs/PLUGIN_DEVELOPMENT.md) for the MIT-licensed SDK, example, package format, permissions, and current platform limits. Process plug-ins are trusted programs, not sandboxed programs. Android module loading and WebAssembly remain future work.
+Lab builds on the separate [MP3 Lab](https://github.com/gitwide-cloud/mp3-lab) project. AMP Verse is an independent project and isn't affiliated with any of the apps that inspired it.

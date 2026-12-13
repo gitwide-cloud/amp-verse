@@ -91,10 +91,17 @@ final class MixReportJournal {
         return new JSONObject().put("version",1).put("records",rows).toString();
     }
     String flaggedJson()throws JSONException {return new JSONObject(json(true)).getJSONArray("records").toString();}
+    // Keep numeric fields numeric; only free text needs spreadsheet literal handling.
+    private static String csvText(String value){
+        int at=0;
+        while(at<value.length()&&(Character.isWhitespace(value.charAt(at))||Character.isSpaceChar(value.charAt(at))||value.charAt(at)==0x85))at++;
+        boolean control=!value.isEmpty()&&"\t\r\n".indexOf(value.charAt(0))>=0;
+        return control||(at<value.length()&&"=+-@".indexOf(value.charAt(at))>=0)?"'"+value:value;
+    }
     String csv()throws JSONException {
         StringBuilder out=new StringBuilder("id,timestamp_ms,outgoing,incoming,style,phase,entry_seconds,exit_seconds,reason,record_json\r\n");
         for(JSONObject row:records)if(!row.isNull("flag")){
-            String[] values={row.getString("id"),row.optString("timestamp_ms"),row.getJSONObject("outgoing").getString("title"),row.getJSONObject("incoming").getString("title"),row.getString("style"),row.getString("phase"),row.optString("entry_seconds"),row.optString("exit_seconds"),row.getJSONObject("flag").optString("reason",""),row.toString()};
+            String[] values={csvText(row.getString("id")),row.optString("timestamp_ms"),csvText(row.getJSONObject("outgoing").getString("title")),csvText(row.getJSONObject("incoming").getString("title")),csvText(row.getString("style")),row.getString("phase"),row.optString("entry_seconds"),row.optString("exit_seconds"),row.getJSONObject("flag").optString("reason",""),row.toString()};
             for(int n=0;n<values.length;n++){if(n>0)out.append(',');out.append('"').append(values[n].replace("\"","\"\"")).append('"');}
             out.append("\r\n");
         }

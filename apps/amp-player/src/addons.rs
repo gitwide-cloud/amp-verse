@@ -1172,8 +1172,7 @@ impl Manager {
                         .pick_file()
                 {
                     self.local_dirty = true;
-                    self.status = std::fs::read(path)
-                        .map_err(|e| e.to_string())
+                    self.status = crate::addon_root::bounded_read(&path, 65536)
                         .and_then(|b| crate::podcast_plugin::install(&b))
                         .map_or_else(|e| e, |_| "AMP Podcasts installed".into());
                 }
@@ -1205,7 +1204,10 @@ impl Manager {
                     *action = Some(Module::Dj);
                 }
                 ui.weak("Open Stems in DJ or use the Lab stem controls. Moving a stem knob starts separation; zero returns to original audio and stops separation. No separate stem audio is saved.");
-                ui.hyperlink_to("Live stem setup guide", "https://github.com/gitwide-cloud/amp-verse/blob/feature/on-demand-stems-20261122/docs/LIVE-STEMS.md");
+                ui.hyperlink_to(
+                    "Live stem setup guide",
+                    "https://github.com/gitwide-cloud/amp-verse/blob/main/docs/LIVE-STEMS.md",
+                );
             }
             _ => {
                 let installed = self.engine_path.clone();

@@ -55,7 +55,10 @@ final class ReleaseCheck {
             boolean pre=candidate[3]<2;
             if(item.optBoolean("prerelease",!pre)!=pre||candidate[3]<current[3]||(newerOnly&&compare(tag,installed)<=0))continue;
             JSONArray assets=item.optJSONArray("assets");boolean complete=false;
-            if(assets!=null)for(int a=0;a<assets.length();a++){JSONObject asset=assets.optJSONObject(a);if(asset!=null&&asset.optString("name").equals(assetName))complete=true;}
+            // Once signing is set up, a manifest counts only after its signature is uploaded.
+            boolean needsSignature=!BuildConfig.UPDATE_PUBLIC_KEY.isEmpty()&&assetName.endsWith(".json");boolean signed=!needsSignature;
+            if(assets!=null)for(int a=0;a<assets.length();a++){JSONObject asset=assets.optJSONObject(a);if(asset==null)continue;String name=asset.optString("name");if(name.equals(assetName))complete=true;if(name.equals(assetName+".sig"))signed=true;}
+            complete=complete&&signed;
             if(complete&&(selected==null||compare(tag,selected.getString("tag_name"))>0))selected=item;
         }return selected;
     }

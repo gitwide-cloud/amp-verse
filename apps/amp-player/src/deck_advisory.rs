@@ -127,6 +127,16 @@ impl Player {
     }
 
     pub(super) fn deck_advisory_button(&mut self, ui: &mut egui::Ui, deck: usize) {
+        self.deck_advisory_menu(ui, deck, None);
+    }
+    /// `sized`: draw a full-width "Mark explicit" button (deck card side
+    /// column) instead of the small E/C/? badge.
+    pub(super) fn deck_advisory_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: usize,
+        sized: Option<egui::Vec2>,
+    ) {
         let Some(advisory) = self
             .loaded_track(deck)
             .map(|track| content_advisory::classification(&track.preparation))
@@ -148,7 +158,28 @@ impl Player {
                     .color(egui::Color32::LIGHT_GREEN),
                 Classification::Unknown => egui::RichText::new("?").small(),
             };
-            ui.menu_button(badge, |ui| {
+            let badge = match sized {
+                Some(size) => egui::RichText::new(match advisory {
+                    Classification::Explicit => "Explicit · E",
+                    Classification::Clean => "Clean · C",
+                    Classification::Unknown if size.x < 90. => "Explicit?",
+                    Classification::Unknown => "Mark explicit",
+                })
+                .size(11.),
+                None => badge,
+            };
+            let menu = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+                if let Some(size) = sized {
+                    egui::containers::menu::MenuButton::from_button(
+                        egui::Button::new(badge.clone()).min_size(size),
+                    )
+                    .ui(ui, |ui| add(ui))
+                    .0
+                } else {
+                    ui.menu_button(badge.clone(), |ui| add(ui)).response
+                }
+            };
+            menu(ui, &mut |ui: &mut egui::Ui| {
                 for value in [
                     Classification::Explicit,
                     Classification::Clean,
@@ -170,7 +201,6 @@ impl Player {
                 }
                 ui.weak("Saves this content marking in AMP. The music file stays unchanged.");
             })
-            .response
             .on_hover_text(format!(
                 "{label} content · C = Clean, E = Explicit, ? = Unknown. Click to change the marking in AMP; the music file stays unchanged."
             ))

@@ -1,11 +1,10 @@
 //! Generated-fixture process -> typed response -> guarded proposal integration.
 //! Refuses existing output directories and never accepts an owner library path.
-mod decoder;
-mod process;
 use amp_core::{
     Preparation, beat_worker_protocol as wire,
     coordination::{Claimed, Lease},
 };
+use amp_structure_host::{decoder, native_decode, process};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -124,7 +123,25 @@ fn arguments() -> Result<Arguments> {
         value.decoder = Some(decoder::Decoder {
             ffmpeg: decoder::Tool::selected(ffmpeg.into(), ffmpeg_sha)?,
             ffprobe: decoder::Tool::selected(ffprobe, ffprobe_sha)?,
+            native: None,
         });
+        if let Some(mode) = args.next() {
+            if mode != "--native-hq" {
+                return Err("Expected --native-hq LIB LIB_SHA ABI_JSON".into());
+            }
+            let mut get = || args.next().ok_or("Native HQ requires LIB LIB_SHA ABI_JSON");
+            let library = PathBuf::from(get()?);
+            let sha = get()?
+                .into_string()
+                .map_err(|_| "Native SHA is not Unicode")?;
+            if !library.is_absolute() || !digest(&sha) {
+                return Err("Native library requires an absolute path and SHA256".into());
+            }
+            let abi: Value = serde_json::from_slice(&read(&PathBuf::from(get()?), 16384)?)
+                .map_err(|e| e.to_string())?;
+            value.decoder.as_mut().ok_or("Decoder missing")?.native =
+                Some(native_decode::Selected::from_probe(library, sha, abi)?);
+        }
     }
     if args.next().is_some() {
         return Err("Unexpected fixture argument".into());
@@ -425,7 +442,7 @@ async fn verify(args: Arguments) -> Result<Value> {
             candidate.extensions.insert(
                 "structure_preprocessing".into(),
                 json!({
-                    "engine":decoder::IDENTITY,"original_source_sha256":case.source_sha256,
+                    "engine":decoded.provenance["recipe"],"original_source_sha256":case.source_sha256,
                     "native_rate":decoded.native_rate,"native_channels":decoded.native_channels,
                     "worker_input_sha256":decoded.sha256,"worker_samples":decoded.samples,"decoder":decoded.provenance
                 }),

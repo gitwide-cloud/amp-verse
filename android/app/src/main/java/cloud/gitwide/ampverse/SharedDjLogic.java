@@ -8,6 +8,12 @@ final class SharedDjLogic {
     static native double tempoRate(double outgoing,double rate,double incoming,double limit);
     static native double distance(double outgoing,double incoming);
     static native double boundary(double anchor,double period,double position);
+    /** Control path only; native refusals throw and never represent a zero-time launch. */
+    static native double sourceBoundary(double[] outgoingBeats,double[] outgoingBars,double[] incomingBeats,double[] incomingBars,
+        boolean outgoingVariable,boolean incomingVariable,double outgoingDuration,double incomingDuration,
+        double outgoingBpm,double outgoingOffset,double outgoingBar,double outgoingPhrase,
+        double incomingBpm,double incomingOffset,double incomingBar,double incomingPhrase,
+        double entry,double desired,int timing,double outgoingRate,double incomingRate);
     static native double fade(double requested,double remaining);
     static native double pairCost(double a,double b,double ae,double be,double target,int ak,int bk);
     static int keyCode(String key){if(key==null)return 0;key=key.trim().toUpperCase(java.util.Locale.ROOT);if(!key.matches("(1[0-2]|[1-9])[AB]"))return 0;return Integer.parseInt(key.substring(0,key.length()-1))+(key.endsWith("B")?12:0);}

@@ -12,6 +12,8 @@ path = "src/update_helper.rs"
 [dependencies]
 amp-plugin = {path="../../crates/amp-plugin"}
 amp-updater = { path = "../../crates/amp-updater" }
+amp-structure = { path = "../../crates/amp-structure", features = ["installation"] }
+amp-structure-host = { path = "../../crates/amp-structure-host" }
 url = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -42,6 +44,7 @@ rustls = {version="0.23",default-features=false,features=["ring","std","tls12"]}
 mdns-sd = "=0.21.7"
 
 [dev-dependencies]
+ctor = "0.4"
 amp-cast = { path = "../amp-cast" }
 
 [build-dependencies]

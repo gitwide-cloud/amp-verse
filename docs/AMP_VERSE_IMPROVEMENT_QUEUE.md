@@ -1,61 +1,5 @@
 # AMP Verse — improvement task list
 
-**Current delivery (2026-12-07): RC39 is published through the normal updater.**
-[Release](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.39),
-Android83,37verified public assets/14updater packages. Windows/Linux, engines,
-Android beta/unsigned and UI checks pass. Native cold-open service retirement
-remains a documented beta failure (17/18 native tests passed); full native-suite
-acceptance is not claimed. Normal Windows updates preserve installed tools;
-codec-bearing fresh installer bundles are omitted. No owner music migration or
-reanalysis was run. Exact source/receipts: `CLAUDE_HANDOFF_CURRENT.md`.
-
-Downloader0.1.4 and its stable catalog are published/verified. PR103 Windows model
-qualification merged afterRC39:5worker/9host cases at0ms with preparation/audio
-unchanged (`benchmarks/beat-windows-model.json`). Production optional pack/caller
-and annotated accuracy remain open. These and later ready Library merges enter
-RC40. Owner permanent IDs are not activated. PartB stays with Library Codex;
-Task0 waits for full Task32. Earlier status paragraphs are historical checkpoints.
-
-**Continue:** Task6 production integration and variable-grid review/consumers.
-PR87 worker, PR88 proposal-only publication, PR89 typed validation and PR92 real
-worker-to-proposal integration are merged. Native47963223721 passed all three
-generated cases at0ms; late-cancel and parent-exit regressions pass. PR93 fixed
-the formatting miss; corrected native/Android/engine checks passed. PR94 added
-bounded float input: native47968408582 passed all five PCM16/float worker+host
-cases at0ms with reviewed preparation/audio unchanged; local Windows tests and
-strict Clippy passed. Receipts: `benchmarks/beat-host-integration.json` and
-`benchmarks/beat-float-input.json`. PR95 aligns headless compiler pins with the
-locked dependency minimum; its later concurrent-start smoke exposed `Shared
-record busy`, recorded for Library Codex in the handoff. Container images remain
-unqualified. PR96 records a deliberately different SWR recipe, disqualified at48kHz by
-unequal beat/downbeat counts; the reproducible experiment is manual-only and
-its failure evidence is retained. Production preprocessing remains open. No production
-model queue/UI, installable neural pack, Windows model acceptance or real-song
-accuracy claim. PR84/85 and Library PR82 are main-only after RC38's frozen cut;
-RC39 is next. PartB belongs to Library Codex; Task0 waits for Task32. Earlier
-RC35–37 paragraphs below are baseline history. No music reorganization or
-unsolicited reanalysis was run.
-
-**Owner UI direction (2026-12-07):** size panels and faders dynamically from
-available space; no arbitrary maximum display sizes. Reflow or scroll when the
-window is small, retain usable controls. Every button needs hover help explaining
-its action, including the C/E/? content badge next to Dislike. RC37 fixes initial blank
-Deck faders and the Library divider; RC38 reserves the pad bank and fixes pitch
-clipping. Continue compact-layout polishing without shrinking usable controls. PartB
-remains owned by Library Codex; coordinate shared surfaces through its handoff.
-
-
-**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in `CLAUDE_HANDOFF_CURRENT.md`. These instructions override older Task0/release sequencing below.
-
-Baseline status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
-(grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
-Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
-review) is in Codex's own queue and is folded into Task 37 below.
-
-Previous delivery checkpoint (2026-12-07): RC36 was published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. That legacy shared-output increment subsequently shipped in RC37; physical listening remains open. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence in docs/CLAUDE_HANDOFF_CURRENT.md.
-
-This file is the single work queue. Work top to bottom.
-
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 with a built-in DJ and player. Casting, syncing and downloading are parts of
 it. Roles:
@@ -85,6 +29,101 @@ every surface.
   files, tags, cues or playlists** outside the features being tested (data
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
+
+## Current delivery and source — RC47 published
+
+[RC47 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)
+is published: release479365222, pinned source/tag
+5457b779dd5c106fbfd1fc353bbbf825f8ee38df, Android91. PR169 integrated the release
+source into main at e1041f2ba3a8c82d69e8ba0ae2d2df230df82406 by normal merge,
+preserving the later engine changes. The owner resumed this already-qualified
+cut after deferral; it was not silently rebuilt from advanced main.
+
+The cut includes Claude's changes through PR164–168: laptop deck layout,
+backup/storage preservation, offline Player/DJ routing, device pairing and
+playlist ownership/sync/deletion behavior. Update servers, computers and phones
+together; older clients do not support the new pairing/deletion contract.
+See the release notes for the shipped scope and five suggested device checks.
+
+All six required source workflows passed: full48922644191, server48922655246,
+engines48922649640 attempt2, native48922646770, UI48922652623 and beta48922540982.
+Windows/Linux tests, strict lint, builds, update/restart/rollback and sustained
+CPU stem-worker checks passed, as did both container architectures,25checked-JNI
+native tests and81Android interactions. Original engine attempt1 timed out in
+javac startup before assertions; the one owner-authorized retry passed. The first
+local signing attempt stopped before completion; the replacement signed and
+verified all seven apps against the unchanged historical identity. No new Android
+or update-signing key was created.
+
+All41public assets match staged hashes/sizes;14updater packages and Android91
+catalogs are verified. Unauthenticated catalog/download checks and an independent
+public-feed check select47from36/46 for all four native roles. This is not an
+installed-app UI/resolver or physical listening test. Evidence is the release's
+[FULL-RELEASE-VERIFICATION.json](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.47/FULL-RELEASE-VERIFICATION.json).
+RC46 and RC47 staging/publication remain immutable. Private audit findings and
+provider bundles were not published.
+
+### Library Codex status
+
+Publisher checkpoint: RC47 is live at the pinned cut above. Post-cut PR155
+(constant-grid preview), PR170 (honest periodic beat readouts), PR171 (scalar
+native-attention proof) and PR172 (actual checkpoint head-shape coverage) are
+merged for the next update, not included in RC47. PR172 passed34numerical cases,
+including17with the actual two12-wide heads; older17case evidence covered broader
+three32-wide-head controls only. PR173 merged at9136e68e after its complete original-package numerical gate and
+Windows/Linux/Android checks passed. Its six API cases use the normal CPU build
+flags; the earlier240s compile timeout is retained in its experiment notes.
+PR174 merged at72db1acb after genuine original eight-fold/ensemble parity passed
+run48990593606 plus Windows/Linux/Android checks. Original/gather logits differed
+by at most5.7220458984375e-6, ensemble probabilities by8.940696716308594e-8.
+PR176 merged at428cc8bd after all platform checks and dynamic ONNX proof48994307078
+passed six lengths; releasing completed tensors reduced peak RSS from a failed
+2180276224bytes to1520070656bytes without changing the2GiB ceiling or tolerances.
+PR177 merged at5a4dab8e after all platform checks and eight-fold workflow48995151177
+passed48cases plus two ensemble comparisons. All eight artifacts were independently
+re-aggregated; largest probability difference was2.384185791015625e-7. One fold
+reached2132500480bytes, close to2GiB; keep that memory-margin risk visible.
+PR178 merged atf441e05b after Rust workflow48997591425 passed compilation, tests,
+strict Clippy and six actual inference comparisons with zero output difference.
+The new isolated crate is outside the base-player workspace. Its six added files
+leave app/Android/platform-test source identical to fully qualified PR177; those
+platform checks were reused. The separate PR178 platform rerun was still running
+at this checkpoint and is not claimed passed. Initial import and runtime-pin
+failures are retained; the corrected1.22.0 library pin came from the verified
+official wheel, not a substituted runtime. These are developer qualification
+results, not musical-accuracy validation or model approval.
+
+PartB remains the Library lane; Task0 follows the owner's shared-Library
+coordination rule. This engine lane made no owner-library activation, music,
+tag, cue, playlist or household-install changes. Task6 annotations and production
+Android event scheduling, Task7 optional-worker/model-pack integration and accuracy, physical LAN and
+listening/endurance remain open. Task24 strict real-music loudness remains19/21,
+not passed; no threshold patch hides it.
+
+All local source/tools/caches/artifacts use the NAS development share. The NAS
+formatter works; complete builds remain on GitHub CI. Never use the owner's D:
+camera card as a tool/cache fallback. For earlier checkpoints read the
+[history](history/ENGINE_CHECKPOINTS_RC37_RC44_20261208.md).
+
+**Owner UI direction (2026-12-07):** size panels and faders dynamically from
+available space; no arbitrary maximum display sizes. Reflow or scroll when the
+window is small, retain usable controls. Every button needs hover help explaining
+its action, including the C/E/? content badge next to Dislike. RC37 fixes initial blank
+Deck faders and the Library divider; RC38 reserves the pad bank and fixes pitch
+clipping. Continue compact-layout polishing without shrinking usable controls. PartB
+remains owned by Library Codex; coordinate shared surfaces through its handoff.
+
+
+**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in this file. These instructions override older Task0/release sequencing below.
+
+Baseline status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
+(grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
+Android leveling/limiter) and Task 6 (beat model experiment). Task 30 (genre
+review) is in Codex's own queue and is folded into Task 37 below.
+
+Previous delivery checkpoint (2026-12-07): RC36 was published through the updater. Task24,25,26,28,42 increments, Downloader API2 integration, desktop Genius/lyrics and TV parity shipped; unfinished subitems remain open. All current platform/engine/native checks and78 Android interactions passed. That legacy shared-output increment subsequently shipped in RC37; physical listening remains open. Downloader0.1.3 Windows/catalog published; Android distribution remains open. Full evidence is in git history (docs/CLAUDE_HANDOFF_CURRENT.md before its removal).
+
+This file is the single work queue. Work top to bottom.
 
 Build order (owner priority):
 A0. **Task 42 (Add-ons & Updates buttons do nothing)** — quick fix, do it
@@ -670,6 +709,12 @@ through a whole song with a tempo drift (live drummer track).
 ---
 
 ## Task 7 — Labeled sections with bar counts
+
+**Verified reference update (2026-12-08):** `beneaze/ClubCraft` and the AIO hosted
+weights have explicit permissive licenses. The AIO frontend is 100 fps / 81 bins,
+not Beat This's 50 fps / 128 bins. Do not adopt ClubCraft's four-bar boundary
+rounding: it would alter the owner's odd-length sections. Exact pins, notices,
+stem-dependency caveats and the next experiment are in `STRUCTURE_MODEL_REFERENCES.md`.
 
 **Reference (open-source):** Start from ClubCraft `crates/analysis/src/allinone.rs` + `structure.rs` (All-In-One via ONNX from Rust, sections snapped to bars/4-bar lines, functional labels; MIT/Apache). Cost: ~15–30 s and ~2 GB RAM per track with stems → background, optional add-on. Ship models as separate checksum-verified **model packs** kept across app updates (ClubCraft `models/README.md` pattern).
 

@@ -1,0 +1,4 @@
+# AMP Verse update signing public key: one line of base64 (ECDSA P-256, SubjectPublicKeyInfo).
+# While no key line is present, apps install updates without checking a signature.
+# Create the key pair on your own computer:  python tools/sign_update.py keygen
+# Lines starting with # are ignored.

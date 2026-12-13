@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "scope": "explicit desktop beat proposals; Task6 remains partial",
+  "baseline_host_tests": {
+    "passed": 18,
+    "ignored": 1,
+    "ignored_reason": "owned subprocess helper invoked by process tests",
+    "strict_clippy": "passed"
+  },
+  "initial_app_check": "passed before final revision-pair fixes",
+  "final_app_regression_and_clippy": {
+    "revision_regression": "passed",
+    "strict_clippy": "passed",
+    "evidence": [
+      "Build/beat-this-export/structure-app-revision-test-r2.log",
+      "Build/beat-this-export/structure-app-clippy-r2.log"
+    ]
+  },
+  "reviews": "clear after revision/modal/WindowsCI fixes",
+  "private_model": {
+    "source": "0c630127e6f74e8dcba3c4f834a77044cde73198",
+    "worker_sha256": "9e59ae29157ea85ce44b47737badee5c8622a534bc02b81d56c15394fe65d9ba",
+    "archive_sha256": "279a440cad4aefd1e8142a9e450d72533a1e4e23ee14c6a675edd00379571f60",
+    "bytes": 80887450,
+    "worker_cases": 5,
+    "decoder_proposal_cases": 9,
+    "max_event_error_ms": 0
+  },
+  "failed_evidence": "Build/beat-this-export/production-caller-proof-r1/receipt.json: old private worker canonical-path failure",
+  "corrected_production_replay": {
+    "status": "passed",
+    "cases": 4,
+    "max_event_error_ms": 0,
+    "source_audio_unchanged": true,
+    "preparation_written": false,
+    "evidence": "Build/beat-this-export/production-caller-proof-r2/receipt.json"
+  },
+  "household_install": false,
+  "owner_media_touched": false,
+  "remaining": [
+    "remaining platform checks",
+    "model distribution",
+    "variable-grid waveform review/approval and consumers",
+    "meter/confidence and annotated accuracy"
+  ],
+  "platform_checks_1bd1c31": {
+    "android": "passed:48021263872",
+    "model_and_shared_host_linux": "passed:48021263845",
+    "workspace_and_engines": "stopped at formatting:48021263852/48021263905; suite checks did not run"
+  },
+  "offscreen_controls_and_claim_cleanup": {
+    "status": "passed",
+    "tests": 4,
+    "widths": [
+      320,
+      640,
+      1280,
+      1920
+    ],
+    "scope": "production module copies; actual egui paint/text geometry and generated shared-claim metadata; no native screenshot or physical playback",
+    "evidence": "Build/structure-ui-check/RESULT-r3.json"
+  },
+  "failed_job_retry": "claim is released on error/cancel; idempotent completed cleanup; stale owner cannot release a newer claim"
+}

@@ -130,6 +130,23 @@ public class PlaylistSyncModelTest {
         assertTrue(s.getJSONObject("documents").has("normal_stable"));JSONObject original=normal("Old",1);PlaylistSyncModel.save(s,original,PlaylistSyncModel.copy(original.getJSONObject("document")).put("name","Changed"));JSONObject op=PlaylistSyncModel.next(s);assertFalse(op.has("mappings"));assertFalse(op.toString().contains("content-local"));
     }
 
+    @Test public void phoneDeleteReachesTheServerAndServerDeletesRemoveUntouchedCopies()throws Exception{
+        JSONObject s=state(),original=normal("Old",1);PlaylistSyncModel.pull(s,snapshot(original));
+        PlaylistSyncModel.requestDelete(s,"normal_stable");JSONObject op=PlaylistSyncModel.next(s);
+        assertEquals("delete",op.getString("action"));assertTrue(op.isNull("document"));assertEquals(1,op.getJSONObject("base_revision").getInt("revision"));
+        JSONObject receipt=new JSONObject().put("server_id","server").put("library_id","library").put("operation_id",op.getString("operation_id")).put("status","applied").put("canonical",new JSONObject().put("document_id","normal_stable").put("kind","normal").put("deleted",true).put("revision",new JSONObject().put("revision",2)));
+        PlaylistSyncModel.reply(s,op,200,receipt);assertFalse(s.getJSONObject("documents").has("normal_stable"));assertEquals("normal_stable",s.getJSONArray("removed_documents").getString(0));assertNull(PlaylistSyncModel.next(s));
+        JSONObject gone=new JSONObject().put("document_id","normal_stable");
+        JSONObject t=state();PlaylistSyncModel.pull(t,snapshot(normal("Old",1)));PlaylistSyncModel.pull(t,snapshot(normal("Old",1)).put("documents",new JSONArray()).put("deleted",new JSONArray().put(gone)));assertFalse(t.getJSONObject("documents").has("normal_stable"));
+        JSONObject u=state();PlaylistSyncModel.pull(u,snapshot(original));PlaylistSyncModel.save(u,original,PlaylistSyncModel.copy(original.getJSONObject("document")).put("name","Phone"));
+        PlaylistSyncModel.pull(u,snapshot(original).put("documents",new JSONArray()).put("deleted",new JSONArray().put(gone)));JSONObject kept=u.getJSONObject("documents").getJSONObject("normal_stable");
+        assertEquals("deleted_on_server",kept.getJSONObject("blocked").getString("status"));assertEquals("Phone",PlaylistSyncModel.visible(kept).getJSONObject("document").getString("name"));
+    }
+    @Test public void playlistsOwnedByAnotherDeviceStayAsTheyAre()throws Exception{
+        JSONObject s=state(),original=normal("Old",1);PlaylistSyncModel.pull(s,snapshot(original));PlaylistSyncModel.requestDelete(s,"normal_stable");JSONObject op=PlaylistSyncModel.next(s);
+        PlaylistSyncModel.reply(s,op,403,new JSONObject().put("code","playlist_not_yours").put("error","Only the device that made this playlist can change it."));
+        JSONObject entry=s.getJSONObject("documents").getJSONObject("normal_stable");assertFalse(entry.has("pending"));assertFalse(entry.has("delete"));assertEquals("Old",PlaylistSyncModel.visible(entry).getJSONObject("document").getString("name"));assertNull(PlaylistSyncModel.next(s));
+    }
     @Test public void sameFieldConflictCannotBeBlindlyRebased()throws Exception{
         JSONObject s=state(),original=normal("Old",1);PlaylistSyncModel.pull(s,snapshot(original));PlaylistSyncModel.save(s,original,PlaylistSyncModel.copy(original.getJSONObject("document")).put("name","Phone"));JSONObject op=PlaylistSyncModel.next(s);PlaylistSyncModel.reply(s,op,409,new JSONObject().put("status","uncertain"));PlaylistSyncModel.pull(s,snapshot(normal("Desktop",2)));
         try{PlaylistSyncModel.reviewKeepDraft(s,"normal_stable",s.getJSONObject("documents").getJSONObject("normal_stable").getJSONObject("current"));fail();}catch(JSONException expected){}

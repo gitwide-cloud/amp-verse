@@ -1,0 +1,23 @@
+[package]
+name = "amp-structure-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Process/decoder orchestration only. Inference remains in the optional worker.
+[dependencies]
+amp-structure = { path = "../amp-structure" }
+amp-core = { path = "../amp-core" }
+process-wrap = { version = "=10.0.1", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "process", "sync", "time", "net"] }
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+libloading = "=0.8.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

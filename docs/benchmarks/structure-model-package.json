@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "scope": "Builder and shared reader qualification; no app installation, activation or public model release",
+  "shared_reader": {
+    "pr": 114,
+    "source": "49dd8025f31d0954ca5ba37d89483cc1ebba7483",
+    "windows_tests": 7,
+    "worker_tests": 34,
+    "actual_worker_cases": 5,
+    "actual_host_cases": 9,
+    "max_event_error_ms": 0,
+    "strict_clippy": "passed",
+    "linux_model_workflow": 48000165755,
+    "windows_linux_full_workflow": 48000165483,
+    "engines_workflow": 48000165481,
+    "android_workflow": 48000165572
+  },
+  "builder": {
+    "pr": 115,
+    "source": "c2e22302f461ffd9b709d306ee54055dacb1c39d",
+    "packaging_tests": 12,
+    "inspector_clippy": "passed",
+    "linux_model_package_workflow": 48005690233,
+    "engines_workflow": 48005690236,
+    "android_workflow": 48005690269,
+    "spec_review": "clear after rebuild-material pinning",
+    "standards_review": "clear",
+    "native_regular_source_files_verified": 137,
+    "native_upstream_tests": 9
+  },
+  "private_debug_artifact": {
+    "status": "built-and-payload-verified",
+    "bytes": 83728995,
+    "sha256": "5b7117591ba6462b038729da035621238fa59f285bb0a5c69e614f439767a2bd",
+    "files": 19,
+    "version": "0.1.0",
+    "installed": false,
+    "owner_media_touched": false,
+    "zip_payloads_verified": 18,
+    "source_revision": "c2e22302f461ffd9b709d306ee54055dacb1c39d",
+    "published": false,
+    "app_activation": false
+  },
+  "private_debug_roundtrip": {
+    "status": "passed",
+    "scope": "Real artifact ZIP roundtrip through shared read-only inspector; no installation or activation",
+    "package_sha256": "5b7117591ba6462b038729da035621238fa59f285bb0a5c69e614f439767a2bd",
+    "worker_sha256": "affaf48a494ec335e481ec1e626616965cac5afa1dd7d814ff308f2270a79c9a",
+    "runtime_sha256": "7788f3f38e9a339003f7d7e1bf47f928287cf409bb5273273149e1282fbf503f",
+    "model_sha256": "18eb3d1fbdd9c2732ff984d51c273d120f7642af9455bd991bbb6f6233f369ac",
+    "installed": false,
+    "published": false,
+    "owner_media_touched": false
+  },
+  "private_release_artifact": {
+    "status": "release-built-and-payload-verified",
+    "bytes": 80887059,
+    "sha256": "282b868f3b7afb0d0cbaeccf734b24dac452322ef6d67854c358a953ebce9dde",
+    "files": 19,
+    "version": "0.1.0",
+    "installed": false,
+    "owner_media_touched": false,
+    "zip_payloads_verified": 18,
+    "worker_profile": "release",
+    "worker_sha256": "99b8864de0be0d2fc16d3d538efe1bb88fb033541ef36a64d7955d409cba05d0",
+    "published": false,
+    "app_activation": false
+  },
+  "open": [
+    "production model installer, rollback and caller/UI",
+    "resource admission and NAS latency",
+    "Linux source-built model archive",
+    "annotated musical accuracy and owner listening"
+  ],
+  "owner_media_touched": false,
+  "household_installations_changed": false
+}

@@ -8,7 +8,8 @@ pub use amp_dj_policy::{harmonic_cost, key_code, sounding_key, stem_handoff};
 pub fn timing_snapshot(p: &Preparation, stems_loaded: bool) -> TrackTiming {
     let anchor = |key| p.extensions.get(key).and_then(|v| v.as_f64());
     TrackTiming {
-        bpm: p.bpm,
+        // TrackTiming represents periodic timing, not a variable event list.
+        bpm: p.bpm.filter(|_| !crate::beat_timeline::present(p)),
         beat_offset: p.beat_offset,
         tempo_confidence: p.analysis.as_ref().map_or(0., |a| a.tempo_confidence),
         reviewed: p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed),

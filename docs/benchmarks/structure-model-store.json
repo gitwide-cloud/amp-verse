@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "scope": "shared bundle reader and explicit model storage, not app-enabled inference",
+  "windows": {
+    "unit_tests": 22,
+    "strict_clippy": "passed",
+    "actual_archive_bundle_inspection": "passed",
+    "actual_archive_install_restart_rollback": "passed"
+  },
+  "reviews": {
+    "spec": "clear after ZIP allocation/nonregular input fixes",
+    "standards": "clear after repack rollback identity fix"
+  },
+  "private_evidence": "Build/structure-pack-release-r1/STORE-ROUNDTRIP.json",
+  "household_install": false,
+  "audio_opened": false,
+  "linux_ci": "pending",
+  "remaining": [
+    "desktop single-track caller/UI",
+    "production native attestation loader",
+    "resource admission",
+    "annotated real-song accuracy"
+  ]
+}

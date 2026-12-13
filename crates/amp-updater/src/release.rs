@@ -70,6 +70,8 @@ pub fn select(releases: &[Release], installed: &str) -> Result<Option<Release>, 
                 && channel_accepts(&r.tag_name, r.prerelease, installed)
                 && v > current
                 && r.assets.iter().any(|a| a.name == "amp-update.json")
+                && (crate::signing::configured_key().is_none()
+                    || r.assets.iter().any(|a| a.name == "amp-update.json.sig"))
         })
         .max_by_key(|r| version(&r.tag_name).unwrap())
         .cloned())

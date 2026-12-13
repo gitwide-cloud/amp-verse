@@ -68,9 +68,7 @@ final class ServerConnections {
             try(java.io.InputStream input=response.body().byteStream();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
                 byte[] buffer=new byte[2048];int count;while((count=input.read(buffer))!=-1){if(bytes.size()+count>65536)throw new IOException("Remote identity too large");bytes.write(buffer,0,count);}text=bytes.toString("UTF-8");
             }
-            JSONObject info=new JSONObject(text);String id=info.optString("source_id");
-            if(info.optInt("protocol")!=1||!"amp-control".equals(info.optString("service"))||id.isEmpty()||!expected.isEmpty()&&!id.equals(expected))throw new IOException("Remote player identity changed or needs an update");
-            return new JSONObject().put("id",id).put("base",base).put("kind","control").put("name",info.optString("name","AMP Verse player")).put("capabilities",new JSONObject().put("remote",true).put("player",true).put("dj",true)).put("password_required",info.optBoolean("password_required"));
+            return ControlDiscovery.verifiedRecord(new JSONObject(text),base,expected);
         }
     }
     /** A launch/network edge performs metadata reads only, never playback commands. */
@@ -88,7 +86,7 @@ final class ServerConnections {
                 public java.util.List<JSONObject> discover()throws Exception{
                     java.util.List<JSONObject> records=new java.util.ArrayList<>();
                     for(LibraryDiscovery.Host host:LibraryDiscovery.find())records.add(describe(host));
-                    for(ControlDiscovery.Server host:ControlDiscovery.find())try{records.add(control(host.url,""));}catch(IOException unavailable){android.util.Log.i("AMPServers","A discovered control source could not be verified");}
+                    records.addAll(ControlDiscovery.verify(ControlDiscovery.find(),host->control(host.url,"")));
                     return records;
                 }
             });
@@ -135,7 +133,7 @@ final class ServerConnections {
             case "servers_refresh":
                 offline();
                 for(LibraryDiscovery.Host host:LibraryDiscovery.find())remember(host);
-                for(ControlDiscovery.Server host:ControlDiscovery.find())registry.remember(control(host.url,""));
+                for(JSONObject record:ControlDiscovery.verify(ControlDiscovery.find(),host->control(host.url,"")))registry.remember(record);
                 break;
             default:throw new IllegalArgumentException("Unknown server action");
         }
