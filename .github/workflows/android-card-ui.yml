@@ -40,6 +40,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.11.1'
+      - name: Check out qualified Android Downloader source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gitwide-cloud/amp-downloader
+          ref: f08bb890cc6c1d24323869d6b0a978b7704dd5ed
+          path: .ci/amp-downloader
+          persist-credentials: false
+      - name: Build actual Downloader for the disposable emulator
+        run: |
+          cat > "$RUNNER_TEMP/downloader-emulator.gradle" <<'GRADLE'
+          allprojects {
+              afterEvaluate { project ->
+                  if (project.plugins.hasPlugin('com.android.application')) {
+                      project.android.defaultConfig.ndk.abiFilters.add('x86_64')
+                  }
+              }
+          }
+          GRADLE
+          gradle -I "$RUNNER_TEMP/downloader-emulator.gradle" -p .ci/amp-downloader/android-plugin :app:assembleDebug
       - name: Build emulator-only debug APKs and all optional modules
         run: |
           test -z "$AMP_ANDROID_KEYSTORE"
@@ -76,6 +95,7 @@ jobs:
           # cannot relaunch it. Do not suppress ANRs or change app assertions.
           adb shell pm disable-user --user 0 com.google.android.apps.messaging
           sleep 10
+          adb install -r .ci/amp-downloader/build/android-app/outputs/apk/debug/app-debug.apk
           set +e
           python3 tools/run_android_emulator_tests.py --output test-output/android-card-ui --classes cloud.gitwide.ampverse.MixReportDeviceTest,cloud.gitwide.ampverse.SongIdentityDeviceTest,cloud.gitwide.ampverse.CardUiDeviceTest,cloud.gitwide.ampverse.CleanUiDeviceTest,cloud.gitwide.ampverse.RadioOfflineTest,cloud.gitwide.ampverse.IncrementalSyncDeviceTest,cloud.gitwide.ampverse.PhoneListeningDeviceTest,cloud.gitwide.ampverse.DjLoadPadsDeviceTest,cloud.gitwide.ampverse.AudioFeatureDeviceTest,cloud.gitwide.ampverse.CastBadgeLayoutDeviceTest,cloud.gitwide.ampverse.RemoteDiscoveryDeviceTest,cloud.gitwide.ampverse.DiscoveryDeviceTest,cloud.gitwide.ampverse.RemoteTaskCardsDeviceTest,cloud.gitwide.ampverse.LabNavigationDeviceTest,cloud.gitwide.ampverse.lab.EditingSessionTest,cloud.gitwide.ampverse.ModuleBadgesDeviceTest,cloud.gitwide.ampverse.LibrarySyncCardsDeviceTest,cloud.gitwide.ampverse.LibraryChooserDeviceTest,cloud.gitwide.ampverse.MusicBackupDeviceTest,cloud.gitwide.ampverse.LibraryStoreDeviceTest,cloud.gitwide.ampverse.CatalogDeviceTest,cloud.gitwide.ampverse.TvDeviceTest
           result=$?

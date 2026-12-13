@@ -28,8 +28,21 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: gradle -p android :app:assembleLiteDebug :app:assembleFullDebug :app:assembleFullDebugAndroidTest :app:testFullDebugUnitTest :app:lintFullDebug :app:lintLiteDebug :amp-dj:assembleDebug :amp-dj:lintDebug :amp-lab:assembleDebug :amp-lab:lintDebug :amp-cast:assembleDebug :amp-cast:lintDebug :amp-podcasts:assembleDebug :amp-podcasts:lintDebug :amp-remote:assembleDebug :amp-remote:lintDebug
+      - name: Check out qualified Android Downloader source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gitwide-cloud/amp-downloader
+          ref: f08bb890cc6c1d24323869d6b0a978b7704dd5ed
+          path: .ci/amp-downloader
+          persist-credentials: false
+      - name: Build Downloader companion with the same CI debug identity
+        run: gradle -p .ci/amp-downloader/android-plugin :app:assembleDebug :app:lintDebug
+      - name: Verify module catalog and unsigned packaging rules
+        run: |
+          python -m unittest discover -s tools -p test_package_android_modules.py
+          python -m unittest discover -s android/tools -p test_package_unsigned.py
       - name: Package verified editions and signed companion APKs
-        run: python tools/package_android_modules.py --variant debug --release-tag "android-beta-${{ github.sha }}" --destination android-dist
+        run: python tools/package_android_modules.py --variant debug --release-tag "android-beta-${{ github.sha }}" --destination android-dist --downloader-apk .ci/amp-downloader/build/android-app/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: amp-verse-android-modules-${{ github.run_number }}
