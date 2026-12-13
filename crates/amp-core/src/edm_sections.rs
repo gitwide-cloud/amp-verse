@@ -147,9 +147,18 @@ pub fn annotate(
         {
             continue;
         }
-        let low = features.mean(&features.low_weight, section.start, section.end);
         let onsets = features.mean(&features.onset_activity, section.start, section.end);
-        let jump = section.energy - previous.energy;
+        let edge = profile
+            .step
+            .min(2.)
+            .min(previous.end - previous.start)
+            .min(section.end - section.start);
+        let opening = features.mean(&profile.curve, section.start, section.start + edge);
+        let jump = opening - features.mean(&profile.curve, previous.end - edge, previous.end);
+        let hold_end = (section.start + 4.).min(section.end);
+        let low = features.mean(&features.low_weight, section.start, hold_end);
+        let drop_onsets = features.mean(&features.onset_activity, section.start, hold_end);
+        let sustained = features.mean(&profile.curve, section.start, hold_end);
         let follows_build = result.sections[i - 1]
             .annotation
             .as_ref()
@@ -160,16 +169,18 @@ pub fn annotate(
                 Some(Label::Outro | Label::End | Label::Start)
             )
             && section.end - section.start >= 4.
+            && profile.step <= 2.
             && jump >= 0.18
-            && section.energy >= 0.55
+            && opening >= 0.55
+            && sustained >= 0.55
             && low >= 0.18
-            && onsets >= 0.25
+            && drop_onsets >= 0.25
         {
             result.sections[i].annotation = Some(hint(
                 Hint::Drop,
-                (jump / 0.40).min(low / 0.40).min(onsets / 0.50),
+                (jump / 0.40).min(low / 0.40).min(drop_onsets / 0.50),
                 format!(
-                    "Energy jump {jump:.2} after break/build, low-band weight {low:.2}, onset activity {onsets:.2}"
+                    "Boundary energy jump {jump:.2} after break/build; first four seconds sustain low-band weight {low:.2}, onset activity {drop_onsets:.2}"
                 ),
             ));
             continue;
@@ -289,6 +300,22 @@ mod tests {
                 .sections
                 .iter()
                 .all(|s| s.annotation.is_none())
+        );
+    }
+    #[test]
+    fn a_delayed_rise_does_not_label_the_quiet_section_start_as_a_drop() {
+        let mut p = profile(&[Label::Break, Label::Chorus], &[0.2, 0.55]);
+        let mut f = features(&p);
+        for i in 16..32 {
+            let value = if i < 24 { 0.2 } else { 0.9 };
+            p.curve[i] = value;
+            f["low_weight"][i] = json!(value);
+            f["onset_activity"][i] = json!(value);
+        }
+        assert!(
+            annotate(&p, Some(&f)).unwrap().sections[1]
+                .annotation
+                .is_none()
         );
     }
     #[test]
