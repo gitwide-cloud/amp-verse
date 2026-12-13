@@ -53,7 +53,8 @@ after the numerical and source-job checks succeed. These artifacts are release
 inputs, not a public updater catalog or an enabled application feature.
 
 ```text
-python tools/package_section_model.py --worker-proof ABSOLUTE_WORKER_PROOF --features-proof ABSOLUTE_FRONTEND_PROOF --runtime-notices ABSOLUTE_ORT_PACKAGE --version 0.1.0 --revision FULL_SOURCE_SHA --output NEW_ABSOLUTE_OUTPUT
+python tools/section_worker_licenses.py --manifest ABSOLUTE_SECTION_WORKER_CARGO_TOML --output NEW_ABSOLUTE_WORKER_NOTICES
+python tools/package_section_model.py --worker-proof ABSOLUTE_WORKER_PROOF --features-proof ABSOLUTE_FRONTEND_PROOF --runtime-notices ABSOLUTE_ORT_PACKAGE --worker-notices NEW_ABSOLUTE_WORKER_NOTICES --version 0.1.0 --revision FULL_SOURCE_SHA --output NEW_ABSOLUTE_OUTPUT
 ```
 
 The existing store remains the authoritative archive inspector: exact pinned
@@ -62,3 +63,12 @@ Operational Windows/Linux host, inference, MP3 source-job and storage checks hav
 passed in their component PRs. They do not establish musical accuracy or owner
 device acceptance. Full-length capacity, application proposal controls and public
 model-pack delivery remain open. RC49 is unchanged.
+
+Executable packs include a single combined Rust dependency-notice file. The
+collector traverses the locked native worker's selected normal/build dependency
+graph, excluding development-only edges, and copies original license/copyright
+files with package attribution. Missing material fails packaging. The exact
+RealFFT 3.5.0 published crate omits a standalone license, so its pinned release's
+original Cargo declaration and README are retained alongside the standard MIT
+permission terms; no copyright year or holder is invented. Collection performs
+metadata resolution only, never inference or compilation.
