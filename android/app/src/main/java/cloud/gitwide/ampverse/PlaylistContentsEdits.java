@@ -65,6 +65,29 @@ final class PlaylistContentsEdits {
         return next;
     }
 
+    /** Resolve the current saved membership over downloaded audio, without deleting files. */
+    static int[] offlineOrder(JSONObject document, boolean smart, JSONArray downloadedKeys) throws JSONException {
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        if (smart) {
+            for (int index = 0; index < downloadedKeys.length(); index++) {
+                if (included(document, downloadedKeys.getString(index))) order.add(index);
+            }
+        } else {
+            java.util.Map<String, Integer> available = new java.util.LinkedHashMap<>();
+            for (int index = 0; index < downloadedKeys.length(); index++) {
+                available.putIfAbsent(downloadedKeys.getString(index), index);
+            }
+            JSONArray entries = document.getJSONArray("tracks");
+            for (int index = 0; index < entries.length(); index++) {
+                Integer found = available.get(entries.getJSONObject(index).getString("track_key"));
+                if (found != null) order.add(found);
+            }
+        }
+        int[] result = new int[order.size()];
+        for (int index = 0; index < result.length; index++) result[index] = order.get(index);
+        return result;
+    }
+
     private static String entryField(JSONObject document) throws JSONException {
         String field = document.has("tracks") ? "tracks" : "songs";
         document.getJSONArray(field);

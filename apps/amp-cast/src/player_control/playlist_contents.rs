@@ -224,8 +224,10 @@ mod tests {
     async fn contents_read_does_not_change_saved_rules_or_start_audio() {
         let root = tempfile::tempdir().unwrap();
         let cast = fixture(root.path());
-        let mut settings = amp_core::show::Settings::default();
-        settings.playlists = vec![rules(&cast)];
+        let settings = amp_core::show::Settings {
+            playlists: vec![rules(&cast)],
+            ..Default::default()
+        };
         settings.save(root.path()).unwrap();
         let before = amp_core::show::Settings::load(root.path()).unwrap();
         let library = cast.library_id.clone().unwrap();

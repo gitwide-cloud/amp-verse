@@ -83,7 +83,41 @@ final class LibraryOffline {
     private static File folder(Context c,JSONObject record)throws Exception{
         String name=record.getString("folder");if(!name.matches("library-[0-9a-f]{64}-[0-9a-f-]{36}"))throw new IOException("Invalid offline folder");File folder=new File(root(c),name);if(!folder.getCanonicalFile().getParentFile().equals(root(c).getCanonicalFile())||Files.isSymbolicLink(folder.toPath()))throw new IOException("Offline folder left app storage");return folder;
     }
-    static List<MediaItem> items(Context c,JSONObject list)throws Exception{JSONObject record=saved(c,list);if(record==null)throw new IOException("Download this playlist first");return RadioOffline.items(folder(c,record));}
+    static List<MediaItem> items(Context c,JSONObject list)throws Exception {
+        JSONObject current=null;JSONArray lists=PlaylistSync.lists(c);
+        for(int index=0;index<lists.length();index++){JSONObject candidate=lists.getJSONObject(index);if(list.getString("id").equals(candidate.optString("id"))&&list.getString("_sync_binding").equals(candidate.optString("_sync_binding"))){current=candidate;break;}}
+        if(current==null)throw new IOException("This playlist is no longer saved; reopen Library");
+        JSONObject record=saved(c,current);if(record==null)throw new IOException("Download this playlist first");
+        File directory=folder(c,record);JSONObject album=RadioOffline.album(directory);requireAlbum(c,current,album);
+        List<MediaItem> downloaded=RadioOffline.items(directory);JSONArray keys=new JSONArray(),entries=album.getJSONArray("items");
+        for(int index=0;index<entries.length();index++)keys.put(entries.getJSONObject(index).getString("track_key"));
+        JSONObject envelope=current.getJSONObject("_sync_envelope");
+        int[] order=PlaylistContentsEdits.offlineOrder(envelope.getJSONObject("document"),"smart".equals(envelope.getString("kind")),keys);
+        List<MediaItem> selected=new ArrayList<>();for(int index:order)selected.add(downloaded.get(index));return selected;
+    }
+    private static void requireAlbum(Context c,JSONObject list,JSONObject album)throws Exception {
+        JSONObject state=PlaylistSync.stateFor(c,list),source=album.getJSONObject("source");
+        if(!state.getString("server_id").equals(source.getString("server_id"))||!state.getString("library_id").equals(source.getString("library_id"))
+            ||!list.getJSONObject("_sync_envelope").getString("document_id").equals(album.getJSONObject("playlist").getString("id")))
+            throw new IOException("Downloaded playlist identity changed; saved audio was kept");
+    }
+    static JSONObject contents(Context c,JSONObject list)throws Exception {
+        JSONObject record=saved(c,list);if(record==null)return null;
+        JSONObject album=RadioOffline.album(folder(c,record));requireAlbum(c,list,album);
+        JSONObject state=PlaylistSync.stateFor(c,list),envelope=list.getJSONObject("_sync_envelope");
+        JSONArray rows=new JSONArray(),entries=album.getJSONArray("items"),paths=album.getJSONObject("playlist").getJSONArray("tracks");
+        Map<String,String> pathByKey=new HashMap<>();for(int index=0;index<paths.length();index++){String path=CastLibraryModel.path(paths.getString(index));pathByKey.put(PlaylistSyncModel.trackKey(path),path);}
+        for(int index=0;index<entries.length();index++){
+            JSONObject item=entries.getJSONObject(index),tags=item.optJSONObject("tags");String path=pathByKey.get(item.getString("track_key"));if(path==null)throw new IOException("Downloaded song reference is unavailable; audio was kept");JSONObject reference=new JSONObject()
+                .put("library_id",state.getString("library_id")).put("track_key",item.getString("track_key")).put("relative_path",path);
+            JSONObject analysis=item.optJSONObject("preparation");if(analysis!=null)analysis=analysis.optJSONObject("analysis");
+            rows.put(new JSONObject().put("reference",reference).put("title",PlaylistContentsData.title(item.optString("title"),reference.getString("relative_path")))
+                .put("artist",tags==null?"":tags.optString("artist")).put("duration",analysis==null?JSONObject.NULL:analysis.opt("duration")).put("included",true));
+        }
+        return new JSONObject().put("contents_version",1).put("selection_mode","playlist_contents").put("server_id",state.getString("server_id"))
+            .put("library_id",state.getString("library_id")).put("playlist_id",envelope.getString("document_id")).put("kind",envelope.getString("kind"))
+            .put("unavailable",0).put("tracks",rows);
+    }
     static boolean isPublished(Context c,File candidate){String name=candidate.getName();if(!name.startsWith("library-"))return true;try{if(!name.matches("library-[0-9a-f]{64}-[0-9a-f-]{36}"))return false;JSONObject record=read(index(c,name.substring(8,72)));return record!=null&&folder(c,record).equals(candidate);}catch(Exception absent){return false;}}
     /** Called immediately before publishing a prepared selection on the main thread. */
     static void requireCurrent(Context c,List<MediaItem> items)throws IOException{

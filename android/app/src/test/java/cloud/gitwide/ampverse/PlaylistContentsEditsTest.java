@@ -66,4 +66,21 @@ public class PlaylistContentsEditsTest {
         assertEquals(before, original.toString());
         assertThrows(JSONException.class, () -> PlaylistContentsEdits.include(new JSONObject().put("excluded", "invalid"), "a", false));
     }
+    @org.junit.Test public void offlineSmartEditsImmediatelyExcludeAndRestoreDownloadedAudio() throws Exception {
+        JSONObject document = new JSONObject("{\"excluded\":[],\"cues\":{\"a\":8}}");
+        JSONArray downloaded = new JSONArray("[\"a\",\"b\",\"c\"]");
+        JSONObject unchecked = PlaylistContentsEdits.include(document, "b", false);
+        org.junit.Assert.assertArrayEquals(new int[]{0, 2}, PlaylistContentsEdits.offlineOrder(unchecked, true, downloaded));
+        org.junit.Assert.assertArrayEquals(new int[]{0, 1, 2}, PlaylistContentsEdits.offlineOrder(
+            PlaylistContentsEdits.include(unchecked, "b", true), true, downloaded));
+        org.junit.Assert.assertEquals(8, unchecked.getJSONObject("cues").getInt("a"));
+    }
+
+    @org.junit.Test public void offlineRegularOrderUsesSavedReferencesAndRetainsIntentionalRepeats() throws Exception {
+        JSONObject document = new JSONObject("{\"tracks\":[{\"track_key\":\"b\"},{\"track_key\":\"missing\"},{\"track_key\":\"a\"},{\"track_key\":\"b\"}]}");
+        org.junit.Assert.assertArrayEquals(new int[]{1, 0, 1}, PlaylistContentsEdits.offlineOrder(
+            document, false, new JSONArray("[\"a\",\"b\",\"c\"]")));
+        org.junit.Assert.assertArrayEquals(new int[]{0, 1, 1}, PlaylistContentsEdits.offlineOrder(
+            PlaylistContentsEdits.move(document, 0, 2), false, new JSONArray("[\"a\",\"b\",\"c\"]")));
+    }
 }

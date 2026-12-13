@@ -283,6 +283,14 @@ final class PlaylistSync {
         final JSONObject captured; final List<MediaItem> items; final String token;
         StreamedPlaylist(JSONObject state,List<MediaItem> songs,String key){captured=state;items=songs;token=key;}
     }
+    static JSONObject contents(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
+        JSONObject captured=stateFor(c,list),access=assetAccess(c,captured,wanted);
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),"","","");
+        JSONObject data=PlaylistContentsData.fetch(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},
+            ()->{synchronized(LOCK){return wanted.getAsBoolean()&&assetCurrent(c,captured);}},captured.getString("server_id"),captured.getString("library_id"),list.getJSONObject("_sync_envelope"));
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Selected server changed; reopen the song list");PlaylistContentsCache.write(c,list,captured,data);}
+        return data;
+    }
     static StreamedPlaylist stream(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
         if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))
             throw new IOException("Finish syncing or review this playlist's changes before playing its saved server version");
