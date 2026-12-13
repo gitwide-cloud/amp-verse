@@ -30,33 +30,20 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
-## Current delivery — RC50 (2026-12-13)
+## Current delivery — RC51 (2026-12-13)
 
-[RC50](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50) is
-published and publicly verified: source `8e859881`, PR212, Android 94, 49 assets,
-15 updater packages and eight owner-signed APKs. All seven final-source release
-workflows passed. No new signing keys were created; RC49 stays immutable.
-The optional desktop section engine and separate model packs are available for
-testing; this does not mean Task 7 or phrase-aware Auto Mix is complete.
-See [RC50_TEST_GUIDE.md](RC50_TEST_GUIDE.md) and the current handoff for evidence,
-known visual/output observations and the unchanged 19/21 loudness result.
+[RC51](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51) is
+published and publicly verified: source `aed2c327`, PR219 integration `80580865`,
+Android95,49 assets,15 updater packages and eight owner-signed APKs. All seven
+final-source release workflows passed. No new signing keys; earlier releases
+remain immutable. Public catalogs/hashes and updater feed selection verified.
 
-Task 7 EDM hints PR213 merged as `71bbd2ac`; section colors PR215 merged as
-`12b15f94`. PR216 key-score extraction merged as `dc7efa86` after Windows/Linux
-engine and Android checks passed; it does not yet add a key timeline. These are
-next-update source changes, not RC50. Some broad native packaging checks remain
-running; see the handoff. Next is the Task 8 timeline and transition-point key
-work. Real-song accuracy remains open. Keep other app/library batches with
-their existing owner; Task 0 still waits for the shared Library.
-
-## RC51 deployment checkpoint (2026-12-13)
-
-PR219 merged `80580865`, tested source `aed2c327`, Android95. All seven release
-workflows passed; this packages currently merged work, including EDM hints and
-section colors. Android owner signing, final catalog assembly and publication
-remain. RC50 is still public until those steps finish. See the current handoff
-and RC51_TEST_GUIDE.md. No unfinished queue items are marked completed by this
-release; key timelines, phrase-aware Auto Mix and advanced tricks remain open.
+This deploys the ready EDM hints (PR213), section colors (PR215) and shared
+key-score extraction (PR216). It does not complete a key timeline, phrase-aware
+Auto Mix or advanced tricks. Next is Task8 timeline and transition-point key work.
+Real-song accuracy, physical/LAN listening, endurance and loudness19/21 remain
+open. See RC51_TEST_GUIDE.md and the current handoff. Keep other app/library work
+with its existing owner; Task0 still waits for the shared Library.
 
 ## Delivered phone test batch
 
