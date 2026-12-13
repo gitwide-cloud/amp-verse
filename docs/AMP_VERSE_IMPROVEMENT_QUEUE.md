@@ -41,10 +41,12 @@ testing; this does not mean Task 7 or phrase-aware Auto Mix is complete.
 See [RC50_TEST_GUIDE.md](RC50_TEST_GUIDE.md) and the current handoff for evidence,
 known visual/output observations and the unchanged 19/21 loudness result.
 
-Task 7 EDM hints in PR213, source `e193276b`, merged as `71bbd2ac` after all
-component workflows passed; they are for the next update. Section colors PR215
-(`0c57c032`) and Task 8 scoring extraction PR216 (`9a0486a3`) are qualifying.
-The latter does not yet add a key timeline. Real-song accuracy remains open. Keep other app/library batches with
+Task 7 EDM hints PR213 merged as `71bbd2ac`; section colors PR215 merged as
+`12b15f94`. PR216 key-score extraction merged as `dc7efa86` after Windows/Linux
+engine and Android checks passed; it does not yet add a key timeline. These are
+next-update source changes, not RC50. Some broad native packaging checks remain
+running; see the handoff. Next is the Task 8 timeline and transition-point key
+work. Real-song accuracy remains open. Keep other app/library batches with
 their existing owner; Task 0 still waits for the shared Library.
 
 ## Delivered phone test batch
