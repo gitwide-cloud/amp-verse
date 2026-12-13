@@ -236,7 +236,16 @@ class CastPanel extends LinearLayout {
         view.setEnabled(value);if(view instanceof Button)view.setAlpha(value?1f:.35f);
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++)setChildrenEnabled(group.getChildAt(i),value);}
     }
-    private android.app.AlertDialog showRemoteDialog(android.app.AlertDialog.Builder builder){android.app.AlertDialog dialog=builder.create();dialog.show();for(int id:new int[]{android.app.AlertDialog.BUTTON_POSITIVE,android.app.AlertDialog.BUTTON_NEGATIVE,android.app.AlertDialog.BUTTON_NEUTRAL}){Button button=dialog.getButton(id);if(button!=null){button.setAllCaps(false);button.setTextColor(colors.accent);}}return dialog;}
+    private android.app.AlertDialog showRemoteDialog(android.app.AlertDialog.Builder builder){
+        android.app.AlertDialog dialog=builder.create();dialog.show();
+        Button positive=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        if(positive!=null&&positive.getParent() instanceof LinearLayout){
+            LinearLayout actions=(LinearLayout)positive.getParent();actions.setOrientation(VERTICAL);
+            for(int i=0;i<actions.getChildCount();i++){android.view.View child=actions.getChildAt(i);if(child instanceof Button){child.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));((Button)child).setMinHeight(dp(48));}else child.setVisibility(GONE);}
+        }
+        for(int id:new int[]{android.app.AlertDialog.BUTTON_POSITIVE,android.app.AlertDialog.BUTTON_NEGATIVE,android.app.AlertDialog.BUTTON_NEUTRAL}){Button button=dialog.getButton(id);if(button!=null){button.setAllCaps(false);button.setTextColor(colors.accent);}}
+        return dialog;
+    }
     private void refreshPhoneRemoteSwitch(){if(allowPhoneRemote==null)return;updatingRemoteSwitch=true;allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());updatingRemoteSwitch=false;}
     private void applyPhoneRemote(boolean enabled,String password){report(listener.phoneRemoteControl(enabled,password));refreshPhoneRemoteSwitch();}
     private void phoneRemoteSettings(){
