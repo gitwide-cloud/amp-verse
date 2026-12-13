@@ -84,10 +84,10 @@ class UpdateManifestTests(unittest.TestCase):
                 (root / f"amp-server-{platform}-v1.1.0-rc.11.zip").write_bytes(b"server")
             (root / "amp-engine-windows-x86_64.exe").write_bytes(b"engine")
             editions = {}
-            for edition in ("full", "lite", "dj", "lab", "cast", "podcasts", "remote"):
+            for edition in ("full", "lite", "dj", "lab", "cast", "podcasts", "remote", "downloader"):
                 path = root / f"amp-{edition}.apk"
                 path.write_bytes(edition.encode())
-                editions[f"android-{edition}-arm64"] = {"name":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"size":path.stat().st_size,"version_code":55}
+                editions[f"android-{edition}-arm64"] = {"name":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"size":path.stat().st_size,"version_code":4 if edition=="downloader" else 55}
             editions["android-arm64"] = editions["android-full-arm64"]
             (root / "android-packages.json").write_text(json.dumps({"version":"1.1.0-rc.10","packages":editions}))
             with self.assertRaises(ValueError):
@@ -95,8 +95,9 @@ class UpdateManifestTests(unittest.TestCase):
             self.assertFalse((root / "amp-update.json").exists(), "Android from another build must not be published")
             (root / "android-packages.json").write_text(json.dumps({"version":"1.1.0-rc.11","packages":editions}))
             result = generate(root, "1.1.0-rc.11")
-            self.assertEqual(len(result["packages"]), 13)
+            self.assertEqual(len(result["packages"]), 14)
             self.assertIn("android-dj-arm64", result["packages"])
+            self.assertEqual(result["packages"]["android-downloader-arm64"]["version_code"], 4)
             self.assertIn("engine-windows-x86_64", result["packages"])
             self.assertIn("server-linux-x86_64", result["packages"])
 

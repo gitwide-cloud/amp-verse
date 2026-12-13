@@ -383,8 +383,19 @@ jobs:
         run: |
           test -z "$AMP_ANDROID_KEYSTORE" || { echo 'Beta job must not receive a private signing key.'; exit 1; }
           gradle -p android :app:assembleLiteRelease :app:assembleFullRelease :app:testFullReleaseUnitTest :app:testFullDebugUnitTest :app:lintFullRelease :app:lintLiteRelease :app:assembleFullDebugAndroidTest :amp-dj:assembleRelease :amp-dj:lintRelease :amp-lab:assembleRelease :amp-lab:lintRelease :amp-cast:assembleRelease :amp-cast:lintRelease :amp-podcasts:assembleRelease :amp-podcasts:lintRelease :amp-remote:assembleRelease :amp-remote:lintRelease
+      - name: Check out qualified Android Downloader source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gitwide-cloud/amp-downloader
+          ref: f08bb890cc6c1d24323869d6b0a978b7704dd5ed
+          path: .ci/amp-downloader
+          persist-credentials: false
+      - name: Build unsigned Downloader for owner signing
+        run: |
+          test -z "$AMP_ANDROID_KEYSTORE"
+          gradle -p .ci/amp-downloader/android-plugin :app:assembleRelease :app:lintRelease
       - name: Package unsigned APKs and official local-signing tool
-        run: python android/tools/package_unsigned.py --destination android-beta-dist
+        run: python android/tools/package_unsigned.py --destination android-beta-dist --downloader-apk .ci/amp-downloader/build/android-app/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: amp-verse-android-unsigned-${{ github.sha }}
