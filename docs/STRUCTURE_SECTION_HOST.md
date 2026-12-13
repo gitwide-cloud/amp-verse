@@ -105,6 +105,8 @@ label probabilities over each section. Its97-frame local peak and12-second
 nonmaximum windows follow the reference scale, with independent plateau and
 contrast handling; upstream decoder parity and musical accuracy are not claimed.
 Sections below0.2 top-label confidence remain unknown instead of forcing a label.
+Boundary peaks within half a second of a file endpoint are ignored; endpoint
+activation must not manufacture a20ms section. Internal odd bar counts remain intact.
 Boundaries snap to supplied downbeat events when available. Bar counts use the
 observed interval count, keeping odd lengths; missing events leave counts unknown.
 `start_bar` is relative to the first supplied event, not a claim to have found

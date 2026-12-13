@@ -135,8 +135,8 @@ pub fn decode(values: &[f32], samples: usize, downbeats: &[f64]) -> Result<Vec<S
             continue;
         }
         let time = nearest(downbeats, i as f64 / FPS);
-        if time > 0.
-            && time < duration
+        if time >= 0.5
+            && time <= duration - 0.5
             && time > *boundaries.last().ok_or("Section start missing")?
         {
             boundaries.push(time);
@@ -254,5 +254,13 @@ mod tests {
         for grid in [vec![2., 1.], vec![1., 1.], vec![f64::NAN], vec![21.]] {
             assert!(decode(&values, 20 * 44100, &grid).is_err());
         }
+    }
+    #[test]
+    fn endpoint_activation_does_not_manufacture_a_twenty_millisecond_section() {
+        let mut values = fixture(20, 8, None);
+        values[(2000 - 3) * 13 + 2] = 10.;
+        let sections = decode(&values, 20 * 44100, &[]).unwrap();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].end, 20.);
     }
 }
