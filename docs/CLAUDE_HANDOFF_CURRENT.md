@@ -21,67 +21,64 @@ listening and long-run acceptance are not implied by automated checks.
 
 ## Engine source after RC49
 
-- PR195 merged the optional eight-fold worker. Windows/Linux contracts, strict
-  lint and worker builds passed, plus actual Linux numerical comparison with
-  original-reference model outputs. Android, Linux beat-model and both engine
-  jobs passed. Broader desktop runtime/packaging checks were still running when
-  the source-only inactive component merged.
-- PR196 merged the prepared-stem frontend. Four generated-audio cases match the
-  independently qualified frontend bit-for-bit; unchanged inputs and completed
-  outputs are checked. Eight-fold inference comparisons passed again. Windows/
-  Linux contract/lint/build and Android checks passed; broader platform checks
-  were still running when merged. This is not an end-to-end owner-song test.
-- PR197 merged section packages into the existing shared model store. Windows/
-  Linux installation-feature tests, lint and worker builds passed. The actual
-  qualified-model package completed nine Linux diagnostic actions covering
-  install, restart, update, rollback and failure preservation without inference
-  during installation. Broader platform checks were still running at merge.
-- PR198 merged actual Windows inference, prepared-stem conversion and package
-  round trips. Both OS jobs passed; the Windows 10,241-frame case measured
-  455,495,680 bytes peak RSS and 48.38 seconds on its runner, with raw-logit error
-  at most 1.44e-6. The first Windows source-integrity failure was fixed by
-  preserving pinned source bytes at checkout; no tolerance was relaxed.
-- PR199 merged the owned host transport and four-part separator response
-  contract. Both OS host suites passed 23 tests (one owned subprocess fixture is
-  deliberately ignored as a top-level test), plus strict lint and existing
-  actual worker/frontend/store regressions. The public app remains unchanged.
-- PR200 merged the selected native separator. Windows and Linux actual execution
-  passed on a one-second generated stereo source; reconstruction error was below
-  2.1e-8, with source/model preservation. Both review axes were clear. Broader
-  build/engine checks were still running at merge; Android and beat checks passed.
-- Current work assembles complete bounded PCM snapshots using overlapped native
-  windows and owned temporary stems. Exact-length, failure and two-window native
-  execution checks are in qualification. See `STRUCTURE_SECTION_HOST.md`.
-- The following increment connects the owned temporary stems to the selected
-  frontend and eight-fold inference stages, with host response/file validation.
-  Its combined generated-audio execution checks are pending. Independent pure
-  postprocessing now returns unreviewed labels and optional observed bar counts,
-  with tests for odd lengths and uncertain/no-chorus material. Compressed decode,
-  EDM annotations, Profilev3/UI and proposal publication remain open.
-- A separate following increment adds explicit MP3 decoding into an owned finite
-  stereo44100 snapshot before that pipeline. Its generated gapless compressed
-  execution and cleanup checks are pending; it does not start owner analysis.
-- The next host increment groups those stages under one admission and adds a
-  final source check before returning an unreviewed proposal candidate. It does
-  not write library data; current lease/revision publication stays with the app.
+PR195–204 built and qualified the optional eight-fold worker, exact prepared-stem
+frontend, shared model Store, owned native separator, complete overlap assembly,
+functional postprocessing, MP3 decode and final source-job verification. Their
+Windows/Linux component checks passed; no owner media was used.
 
-The 10,241-frame compiled-worker case matched original raw logits within
-1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about
-811 MiB on the Linux test runner. This is distinct from the earlier export
-measurement of 2,132,500,480 bytes near the 2 GiB ceiling. Neither measurement
-proves maximum-window inference capacity. The real-music loudness
-result remains 19/21; thresholds have not been changed to pass it.
+PR205 merged Profile v3 metadata and the pure normalized-energy projection.
+Windows/Linux workspace tests, strict lint, release builds and the broad native
+workflow passed, as did engine/component/Android/owned-master checks. The separate
+Android card run failed one of 88 tests on a redundant cleanup Close-button lookup,
+after the playlist revision assertions passed. PR209 removes only that cleanup
+click and uses the existing ActivityScenario lifetime; emulator requalification
+is pending. No functional assertions were removed.
+
+PR206 merged the reusable model-package builder. Five local failure/preservation
+fixtures and all four Windows/Linux actual-model component jobs passed, including
+installation, update, rollback and the complete generated-audio source job.
+Qualified platform archives are retained for 90 days; this is not public model
+catalog delivery or application activation.
+
+PR207 exposes independent beat/section model controls in Library. Its first strict
+check found a leftover unused PathBuf import; that import was removed, and the
+corrected source is in platform qualification. Both review axes were clear.
+
+The current PR208 connects **Suggest song sections** to the complete owned host
+job and the existing revision/lease-guarded proposal writer. Results stay separate;
+explicit field review and Save preparation are required. It preserves manual cues
+and reviewed grids. Source reviews caught mutable review during an active job;
+the guard and a headless regression now prevent that. Linux workspace tests passed;
+a broader native playback fixture then hit an ALSA output I/O error. Its failure
+is retained, and the next run captures the silent-output server log/state without
+changing time limits or assertions. Full platform acceptance is still pending.
+See `STRUCTURE_SECTION_REVIEW.md`, `STRUCTURE_PROFILE_V3.md` and
+`STRUCTURE_SECTION_PACKAGE.md` for component contracts and remaining limits.
+
+## Resource and accuracy evidence
+
+A local Windows capacity check of the qualified worker completed 32,768 generated
+feature frames in 100.20 seconds with 1,313,054,720 bytes measured peak memory,
+under unchanged 2 GiB / 240-second limits. Input and output hashes were checked.
+This qualifies inference capacity only, not a full-length MP3 pipeline or musical
+accuracy. The earlier 2,132,500,480-byte export measurement remains a separate
+near-ceiling warning; it has not been hidden or used to relax the runtime limit.
+Original-reference raw-logit comparisons retain the unchanged 1e-4 tolerances.
+
+Whole-source bounds remain 327.68 seconds, with explicit rejection of longer files.
+Detailed sections require current matching normalized analysis, a section pack,
+native Live stems, installed audio tools and 4 GiB available memory. No automatic
+library reanalysis occurs. The real-music loudness result remains 19/21; thresholds
+have not been changed to pass it.
 
 ## Next work and owner help
 
-Shared-store qualification and fixed-case Windows inference have passed. Connect
-complete prepared stems and the owned host job to explicit section suggestions. Preserve active cues,
-reviewed grids and preparation through the existing revision/proposal path.
-Qualify whole-song bounds, decode section labels/bar counts (preserving odd
-lengths), then run accuracy/listening checks before claiming Task7 complete.
-Tasks8â€“10 and27 follow. Task0 stays postponed until the shared Library merges.
+Finish platform qualification, model-pack notices/delivery and the application
+review workflow before a new engine test RC. Add EDM annotations and section
+colors, then continue Tasks8–10 and27. Task0 stays postponed until the shared
+Library merges. Owner permanent IDs are not activated by Energy Profile v3.
 
 The owner has no hand-annotated song set. Continue implementation and automated
 checks; do not ask for annotations again or make them a prerequisite. The RC49
 guide explains optional listening help in plain words. Real song/transition
-accuracy, full-song capacity and listening acceptance remain open.
+accuracy, full-source capacity and listening acceptance remain open.

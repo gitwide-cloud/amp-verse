@@ -124,7 +124,19 @@ jobs:
           PYCONFIG
           pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 -n --file="$RUNNER_TEMP/amp-automix-pulse/startup.pa" --log-target="file:$RUNNER_TEMP/amp-automix-pulse/server.log" &
           pulse_pid=$!
-          trap 'kill "$pulse_pid" 2>/dev/null || true; wait "$pulse_pid" 2>/dev/null || true' EXIT
+          finish_audio_fixture() {
+            fixture_result=$?
+            mkdir -p test-output
+            cp "$RUNNER_TEMP/amp-automix-pulse/server.log" test-output/regular-playlist-audio-server.log || true
+            if [ "$fixture_result" -ne 0 ]; then
+              pactl info > test-output/regular-playlist-audio-state.txt 2>&1 || true
+              pactl list short sinks >> test-output/regular-playlist-audio-state.txt 2>&1 || true
+            fi
+            kill "$pulse_pid" 2>/dev/null || true
+            wait "$pulse_pid" 2>/dev/null || true
+            exit "$fixture_result"
+          }
+          trap finish_audio_fixture EXIT
           for attempt in {1..50}; do
             if pactl info >/dev/null 2>&1; then break; fi
             sleep 0.1
