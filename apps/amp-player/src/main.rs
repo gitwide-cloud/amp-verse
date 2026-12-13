@@ -61,6 +61,7 @@ mod plugin_import;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
+mod section_colors;
 mod server_folder;
 mod startup_index;
 mod station_receiver;
@@ -4749,6 +4750,10 @@ fn main() -> eframe::Result {
             skin::configure(&cc.egui_ctx);
             if player.screenshot_view == "v1-settings" {
                 player.open_quick_settings(&cc.egui_ctx, "Casting & receiver");
+            }
+            if player.screenshot_view == "v1-section-colors" {
+                section_colors::open_for_capture(&cc.egui_ctx);
+                player.open_quick_settings(&cc.egui_ctx, "Appearance");
             }
             if let Ok(scale) = std::env::var("AMP_SCREENSHOT_SCALE")
                 && let Ok(scale) = scale.parse::<f32>()

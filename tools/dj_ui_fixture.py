@@ -63,12 +63,12 @@ def annotate(path):
             "manual_cues": [{"id": f"fixture-{n}", "label": f"Named cue {n}",
                              "seconds": n * 3, "kind": "hot", "number": n}
                             for n in range(1, 9)],
-            "energy_profile": {"version": 2, "duration": 32, "step": 1,
+            "energy_profile": {"version": 3, "duration": 32, "step": 1,
                 "curve": [0.3] * 8 + [0.8] * 16 + [0.4] * 8,
                 "sections": [
-                    {"id": "quiet", "name": "Low energy", "start": 0, "end": 8, "energy": 0.3},
-                    {"id": "peak", "name": "Peak energy", "start": 8, "end": 24, "energy": 0.8},
-                    {"id": "reset", "name": "Lower energy", "start": 24, "end": 32, "energy": 0.4}]},
+                    {"id": "quiet", "name": "Intro", "label": "intro", "confidence": 0.8, "source": "manual", "start": 0, "end": 8, "energy": 0.3},
+                    {"id": "peak", "name": "Chorus", "label": "chorus", "confidence": 0.8, "source": "manual", "start": 8, "end": 24, "energy": 0.8},
+                    {"id": "reset", "name": "Outro", "label": "outro", "confidence": 0.8, "source": "manual", "start": 24, "end": 32, "energy": 0.4}]},
         })
         write(root, key, document)
 

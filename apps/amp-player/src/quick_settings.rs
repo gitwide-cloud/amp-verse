@@ -46,6 +46,7 @@ impl Player {
                     "Appearance" => {
                         ui.heading("Appearance");
                         theme::selector(ui);
+                        section_colors::settings(ui);
                         if ui.button("Separate module windows").clicked() {
                             self.workspace.enabled = false;
                         }
