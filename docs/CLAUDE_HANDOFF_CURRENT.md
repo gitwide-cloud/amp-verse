@@ -45,22 +45,25 @@ listening and long-run acceptance are not implied by automated checks.
   contract. Both OS host suites passed 23 tests (one owned subprocess fixture is
   deliberately ignored as a top-level test), plus strict lint and existing
   actual worker/frontend/store regressions. The public app remains unchanged.
-- Current work verifies and runs the selected native separator with shared memory
-  admission and a generated-audio diagnostic. This execution increment is in
-  qualification, not an activated whole-song caller. See
-  `STRUCTURE_SECTION_HOST.md`.
+- PR200 merged the selected native separator. Windows and Linux actual execution
+  passed on a one-second generated stereo source; reconstruction error was below
+  2.1e-8, with source/model preservation. Both review axes were clear. Broader
+  build/engine checks were still running at merge; Android and beat checks passed.
+- Current work assembles complete bounded PCM snapshots using overlapped native
+  windows and owned temporary stems. Exact-length, failure and two-window native
+  execution checks are in qualification. See `STRUCTURE_SECTION_HOST.md`.
 
 The 10,241-frame compiled-worker case matched original raw logits within
 1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about
 811 MiB on the Linux test runner. This is distinct from the earlier export
 measurement of 2,132,500,480 bytes near the 2 GiB ceiling. Neither measurement
-proves maximum-window or Windows inference capacity. The real-music loudness
+proves maximum-window inference capacity. The real-music loudness
 result remains 19/21; thresholds have not been changed to pass it.
 
 ## Next work and owner help
 
-Finish shared-store qualification, then connect actual prepared stems and the
-owned cancellable host job to explicit section suggestions. Preserve active cues,
+Shared-store qualification and fixed-case Windows inference have passed. Connect
+complete prepared stems and the owned host job to explicit section suggestions. Preserve active cues,
 reviewed grids and preparation through the existing revision/proposal path.
 Qualify whole-song bounds, decode section labels/bar counts (preserving odd
 lengths), then run accuracy/listening checks before claiming Task7 complete.
@@ -69,4 +72,4 @@ Tasks8–10 and27 follow. Task0 stays postponed until the shared Library merges.
 The owner has no hand-annotated song set. Continue implementation and automated
 checks; do not ask for annotations again or make them a prerequisite. The RC49
 guide explains optional listening help in plain words. Real song/transition
-accuracy, actual Windows inference and listening acceptance remain open.
+accuracy, full-song capacity and listening acceptance remain open.
