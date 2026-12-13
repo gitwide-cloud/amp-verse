@@ -7,6 +7,9 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SERVERS: usize = 1000;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Server {
     pub id: String,
@@ -50,6 +53,17 @@ struct Document {
     servers: BTreeMap<String, Server>,
     selected: BTreeMap<Role, String>,
 }
+impl Document {
+    fn validate(&self, bytes: usize) -> Result<(), String> {
+        if bytes > MAX_DOCUMENT_BYTES {
+            return Err("Saved server list exceeds its limit".into());
+        }
+        if self.version != 1 || self.servers.len() > MAX_SERVERS {
+            return Err("Unsupported saved server list".into());
+        }
+        Ok(())
+    }
+}
 fn existing_registry_is_authoritative() -> bool {
     true
 }
@@ -62,13 +76,11 @@ impl Registry {
     pub fn load(path: &Path) -> Result<Self, String> {
         let document = match std::fs::read(path) {
             Ok(bytes) => {
-                if bytes.len() > 4 * 1024 * 1024 {
+                if bytes.len() > MAX_DOCUMENT_BYTES {
                     return Err("Saved server list exceeds its limit".into());
                 }
                 let value: Document = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                if value.version != 1 || value.servers.len() > 1000 {
-                    return Err("Unsupported saved server list".into());
-                }
+                value.validate(bytes.len())?;
                 value
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Document {
@@ -138,6 +150,8 @@ impl Registry {
         Ok(true)
     }
     fn commit(&mut self, next: Document) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?;
+        next.validate(bytes.len())?;
         let parent = self
             .path
             .parent()
@@ -177,7 +191,9 @@ impl Registry {
                 return Ok(());
             }
         }
-        if !self.document.servers.contains_key(&server.id) && self.document.servers.len() >= 1000 {
+        if !self.document.servers.contains_key(&server.id)
+            && self.document.servers.len() >= MAX_SERVERS
+        {
             return Err("Saved server list is full".into());
         }
         if serde_json::to_vec(&server)
@@ -257,6 +273,50 @@ mod tests {
             password_required: false,
             online: true,
         }
+    }
+    #[test]
+    fn whole_document_limit_preserves_file_and_memory_on_rejected_discovery() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("servers.json");
+        let mut registry = Registry::load(&path).unwrap();
+        let mut next = registry.document.clone();
+        for index in 0..340 {
+            let mut entry = server(&format!("fixture-{index}"), "http://music-box:8787");
+            entry.capabilities = serde_json::json!({"description":"x".repeat(13000)});
+            assert!(serde_json::to_vec(&entry).unwrap().len() < 16384);
+            next.servers.insert(entry.id.clone(), entry);
+        }
+        while serde_json::to_vec_pretty(&next).unwrap().len() > MAX_DOCUMENT_BYTES {
+            next.servers.pop_last();
+        }
+        registry.commit(next).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let revision = registry.revision;
+        let count = registry.all().len();
+        let mut extra = server("one-more", "http://another-box:8787");
+        extra.capabilities = serde_json::json!({"description":"x".repeat(13000)});
+        assert!(registry.remember(extra).unwrap_err().contains("limit"));
+        assert_eq!(registry.revision, revision);
+        assert_eq!(registry.all().len(), count);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let reopened = Registry::load(&path).unwrap();
+        assert_eq!(reopened.all().len(), count);
+        assert!(!reopened.document.servers.contains_key("one-more"));
+    }
+    #[test]
+    fn unsupported_document_cannot_replace_a_readable_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("servers.json");
+        let mut registry = Registry::load(&path).unwrap();
+        registry
+            .remember(server("fixture", "http://music-box:8787"))
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut invalid = registry.document.clone();
+        invalid.version = 2;
+        assert!(registry.commit(invalid).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(Registry::load(&path).unwrap().all().len(), 1);
     }
     #[test]
     fn restart_retains_history_and_separate_roles_without_assuming_online() {

@@ -5,6 +5,7 @@ use std::{
     fs, io,
     path::{Component, Path, PathBuf},
 };
+const MAX_SOURCES: usize = 128;
 pub const PREFIX: &str = "__amp_sources";
 pub fn display_name(name: &str) -> String {
     if name == PREFIX {
@@ -78,8 +79,12 @@ fn read(root: &Path) -> Result<Sources, String> {
         },
     };
     let list: Sources = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    validate(&list)?;
+    Ok(list)
+}
+fn validate(list: &Sources) -> Result<(), String> {
     let mut ids = std::collections::HashSet::new();
-    if list.sources.len() > 128
+    if list.sources.len() > MAX_SOURCES
         || list.sources.iter().any(|s| {
             s.id.is_empty()
                 || s.id.len() > 180
@@ -92,7 +97,7 @@ fn read(root: &Path) -> Result<Sources, String> {
     {
         return Err("Invalid saved music sources; existing music was retained.".into());
     }
-    Ok(list)
+    Ok(())
 }
 pub fn list(root: &Path) -> Result<Vec<Source>, String> {
     let mut sources = read(root)?.sources;
@@ -131,6 +136,7 @@ fn apply_server_locations(sources: &mut [Source], locations: &str) -> Result<(),
     Ok(())
 }
 fn save(root: &Path, list: &Sources) -> Result<(), String> {
+    validate(list)?;
     crate::storage::enroll(root)?;
     coordination::save_document(
         &document(root),
@@ -142,13 +148,16 @@ fn save(root: &Path, list: &Sources) -> Result<(), String> {
     }
     Ok(())
 }
-fn identity_matches(root: &Path, id: &str) -> bool {
-    // Older clients must skip selected-file sources rather than scan the entire parent.
-    let id = id.strip_prefix("selected:").unwrap_or(id);
+fn saved_library_id(root: &Path) -> Option<String> {
     fs::read(root.join("ampdj/library.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|value| value["id"].as_str() == Some(id))
+        .and_then(|value| value["id"].as_str().map(str::to_owned))
+}
+fn identity_matches(root: &Path, id: &str) -> bool {
+    // Older clients must skip selected-file sources rather than scan the entire parent.
+    let id = id.strip_prefix("selected:").unwrap_or(id);
+    saved_library_id(root).as_deref() == Some(id)
 }
 pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -185,6 +194,14 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
             && crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root))
     }) {
         return Err("That folder is already included in a music source.".into());
+    }
+    if sources.sources.len() >= MAX_SOURCES
+        && !saved_library_id(&folder)
+            .is_some_and(|id| sources.sources.iter().any(|source| source.library_id == id))
+    {
+        return Err(
+            "Music source list is full; remove a source before adding another folder.".into(),
+        );
     }
     let library_id = coordination::library_id(&folder)?;
     if let Some(source) = sources
@@ -265,7 +282,7 @@ pub fn add_files(root: &Path, files: &[PathBuf]) -> Result<Vec<Source>, String> 
             }
             continue;
         }
-        if sources.sources.len() >= 128 {
+        if sources.sources.len() >= MAX_SOURCES {
             return Err("Music source limit reached".into());
         }
         let folder = file.parent().ok_or("Audio file has no parent folder")?;
@@ -414,6 +431,38 @@ pub(crate) fn append(root: &Path, library: &mut Library, metadata: bool) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn additional_folder_cannot_publish_more_sources_than_can_be_reopened() {
+        let root = tempfile::tempdir().unwrap();
+        let prior = tempfile::tempdir().unwrap();
+        let extra = tempfile::tempdir().unwrap();
+        let sources = Sources {
+            sync: None,
+            sources: (0..MAX_SOURCES)
+                .map(|index| Source {
+                    id: format!("fixture-{index}"),
+                    root: prior.path().into(),
+                    library_id: format!("fixture-library-{index}"),
+                    selected_files: None,
+                    locations: Default::default(),
+                })
+                .collect(),
+        };
+        save(root.path(), &sources).unwrap();
+        let before = fs::read(document(root.path())).unwrap();
+        assert!(add(root.path(), extra.path()).is_err());
+        assert!(
+            !extra.path().join("ampdj").exists(),
+            "rejected addition must not enroll the new folder"
+        );
+        assert_eq!(fs::read(document(root.path())).unwrap(), before);
+        assert_eq!(read(root.path()).unwrap().sources.len(), MAX_SOURCES);
+        let mut invalid = read(root.path()).unwrap();
+        invalid.sources[1].id = invalid.sources[0].id.clone();
+        assert!(save(root.path(), &invalid).is_err());
+        assert_eq!(fs::read(document(root.path())).unwrap(), before);
+        assert_eq!(read(root.path()).unwrap().sources.len(), MAX_SOURCES);
+    }
     #[test]
     fn library_does_not_expose_in_progress_download_audio() {
         let root = tempfile::tempdir().unwrap();
