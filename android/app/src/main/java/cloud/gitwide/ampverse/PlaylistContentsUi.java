@@ -115,7 +115,7 @@ final class PlaylistContentsUi {
                 int included=0;for(int index=0;index<projected.length();index++){JSONObject row=projected.getJSONObject(index);if(server)row.put("downloaded",downloaded.contains(row.getJSONObject("reference").getString("track_key")));if(row.getBoolean("included"))included++;}
                 final JSONArray ready=projected;final int selected=included;
                 main.post(()->{if(!current(loadGeneration)||token!=projectionGeneration)return;int first=songs.getFirstVisiblePosition();android.view.View child=songs.getChildAt(0);int top=child==null?0:child.getTop();rows=ready;rowsDocument=capturedDocument.toString();adapter.notifyDataSetChanged();songs.setSelectionFromTop(first,top);
-                    note.setText(rows.length()+" songs · "+selected+" included"+(cached?" · saved song list":"")+(capturedList.optBoolean("_sync_pending")?" · edits waiting to sync":"")+(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove."));});
+                    note.setText(rows.length()+" songs Â· "+selected+" included"+(cached?" Â· saved song list":"")+(capturedList.optBoolean("_sync_pending")?" Â· edits waiting to sync":"")+(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove."));});
             }catch(Exception error){main.post(()->{if(current(loadGeneration)&&token==projectionGeneration)error(error);});}});
         }
         void save(JSONObject expected,JSONObject next)throws Exception {
