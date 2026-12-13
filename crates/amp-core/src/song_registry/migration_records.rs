@@ -180,7 +180,19 @@ impl ScanPlan {
 }
 impl PreparationMigration {
     pub(super) fn validate_single_owner(&self) -> Result<(), String> {
-        self.source.validate_single_owner()
+        self.source.validate_single_owner()?;
+        // Historical preparation remains an input even when its audio is offline.
+        // Recheck its live physical owner before publishing parent ID records.
+        if self
+            .input_owners()
+            .any(|owner| owner.as_path() != self.root())
+        {
+            return Err(
+                "Nested or foreign preparation ownership requires explicit migration before activation"
+                    .into(),
+            );
+        }
+        Ok(())
     }
     pub fn root(&self) -> &Path {
         self.source.root()
@@ -277,11 +289,16 @@ impl PreparationMigration {
         online.chain(offline)
     }
 
+    fn input_owners(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.input_revisions().map(|(path, _)| {
+            let audio = crate::music_sources::audio_path(self.root(), path);
+            crate::storage::root_for(&audio)
+        })
+    }
+
     fn current_authorities(&self) -> Result<BTreeMap<PathBuf, prepared_song::Binding>, String> {
         let mut authorities = BTreeMap::new();
-        for (path, _) in self.input_revisions() {
-            let audio = crate::music_sources::audio_path(self.root(), path);
-            let owner = crate::storage::root_for(&audio);
+        for owner in self.input_owners() {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 authorities.entry(owner.clone())
             {
