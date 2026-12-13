@@ -12,12 +12,7 @@ use amp_structure_host::{
 };
 use eframe::egui;
 use sha2::{Digest, Sha256};
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-    sync::mpsc,
-    time::Duration,
-};
+use std::{io::Read, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, String>;
 
 mod sections;
@@ -65,71 +60,8 @@ fn tool(name: &str) -> Result<Tool> {
     Tool::selected(path, hash)
 }
 
-#[derive(Default)]
-pub struct Models {
-    refreshed: bool,
-    version: Option<String>,
-    status: String,
-    selected: Option<PathBuf>,
-    job: Option<mpsc::Receiver<Result<String>>>,
-}
-impl Models {
-    fn start(
-        &mut self,
-        ctx: &egui::Context,
-        work: impl FnOnce() -> Result<String> + Send + 'static,
-    ) {
-        let (tx, rx) = mpsc::channel();
-        self.job = Some(rx);
-        self.status = "Checking model files…".into();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let result = work();
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
-    }
-    pub fn show(&mut self, ui: &mut egui::Ui, enabled: bool) {
-        if let Some(result) = self.job.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(v) => Some(v),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(_) => Some(Err(
-                "Model operation interrupted; previous selection retained".into(),
-            )),
-        }) {
-            self.job = None;
-            match result {
-                Ok(version) => {
-                    self.version = (!version.is_empty()).then_some(version);
-                    self.status = "Model files verified".into();
-                }
-                Err(error) => self.status = error,
-            }
-        }
-        egui::CollapsingHeader::new("Optional beat model").show(ui,|ui|{
-            ui.label(self.version.as_ref().map_or("No verified model selected".into(),|v|format!("Installed model {v}")));
-            ui.weak("Local beat suggestions only. Existing grids, cues and preparation stay active until review.");
-            if !self.refreshed {self.refreshed=true;self.start(ui.ctx(),||Ok(store()?.selected().map_err(|e|e.to_string())?.map_or(String::new(),|b|b.version().into())));}
-            ui.add_enabled_ui(enabled&&self.job.is_none(),|ui|{
-                ui.horizontal_wrapped(|ui|{
-                    if ui.button("Choose model pack…").on_hover_text("Choose an .ampmodel from a publisher you trust; model packs contain executable code").clicked() {self.selected=rfd::FileDialog::new().add_filter("AMP model",&["ampmodel"]).pick_file();}
-                    if ui.button("Refresh").on_hover_text("Verify the saved model without starting analysis").clicked(){self.start(ui.ctx(),||Ok(store()?.selected().map_err(|e|e.to_string())?.map_or(String::new(),|b|b.version().into())));}
-                    if ui.button("Roll back model").on_hover_text("Verify and select the previous model version; never changes songs").clicked(){self.start(ui.ctx(),||Ok(store()?.rollback().map_err(|e|e.to_string())?.version().into()));}
-                });
-                if let Some(path)=self.selected.clone() {
-                    ui.label(format!("Selected: {}",path.file_name().unwrap_or_default().to_string_lossy()));
-                    ui.weak("Install only a pack you trust. Its worker and native library run locally when you request analysis.");
-                    if ui.button("Install selected pack").on_hover_text("Verify the archive and install it; retain the previous model for rollback").clicked(){self.start(ui.ctx(),move||{let pin=fingerprint(&path,128*1024*1024)?;Ok(store()?.install(&path,&pin).map_err(|e|e.to_string())?.version().into())});}
-                }
-            });
-            if self.job.is_some(){ui.spinner();}
-            if !self.status.is_empty(){ui.label(&self.status);}
-        });
-    }
-    pub fn busy(&self) -> bool {
-        self.job.is_some()
-    }
-}
+mod models;
+pub use models::Models;
 
 pub fn run(
     root: &Path,
