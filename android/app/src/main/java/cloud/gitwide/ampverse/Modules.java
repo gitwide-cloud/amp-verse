@@ -48,10 +48,10 @@ public final class Modules {
     private static volatile String activeId="";
     static void cancelDownload(String id){ModuleDownloads current=activeDownload;if(id.equals(activeId)&&current!=null)current.cancel();}
     static final String BASE="cloud.gitwide.ampverse";
-    static final String[] IDS={"dj","lab","cast","podcasts","remote"};
-    static String label(String id){return id.equals("core")?"AMP Verse":id.equals("dj")?"AMP DJ":id.equals("lab")?"AMP Lab":id.equals("cast")?"AMP Cast":id.equals("remote")?"AMP Remote":"AMP Podcasts";}
+    static final String[] IDS={"dj","lab","cast","podcasts","remote","downloader"};
+    static String label(String id){return id.equals("core")?"AMP Verse":id.equals("dj")?"AMP DJ":id.equals("lab")?"AMP Lab":id.equals("cast")?"AMP Cast":id.equals("remote")?"AMP Remote":id.equals("downloader")?"AMP Downloader":"AMP Podcasts";}
     static String moduleId(String label){for(String id:IDS)if(label(id).equals(label))return id;return null;}
-    static boolean embedded(String id){return BuildConfig.EDITION.equals("full")&&Arrays.asList(IDS).contains(id);}
+    static boolean embedded(String id){return !id.equals("downloader")&&BuildConfig.EDITION.equals("full")&&Arrays.asList(IDS).contains(id);}
     static PackageInfo installed(Context c,String id)throws Exception{
         if(!Arrays.asList(IDS).contains(id))throw new IOException("Unknown AMP module");
         PackageInfo info=c.getPackageManager().getPackageInfo(BASE+"."+id,PackageManager.GET_META_DATA|PackageManager.GET_SIGNING_CERTIFICATES);
@@ -61,7 +61,7 @@ public final class Modules {
         return info;
     }
     public static void open(Activity a,String id){
-        try{installed(a,id);if(!a.getSharedPreferences("modules",0).getBoolean("enabled-"+id,true))throw new IOException("This module is disabled in Add-ons");a.startActivity(new Intent().setClassName(BASE+"."+id,BASE+".CompanionActivity"));}
+        try{installed(a,id);if(!a.getSharedPreferences("modules",0).getBoolean("enabled-"+id,true))throw new IOException("This module is disabled in Add-ons");a.startActivity(new Intent().setClassName(BASE+"."+id,id.equals("downloader")?BASE+".downloader.DownloadActivity":BASE+".CompanionActivity"));}
         catch(Exception error){new AlertDialog.Builder(a).setTitle(label(id)).setMessage("Install or enable this signed companion in Add-ons. "+error.getMessage()).setPositiveButton("Add-ons",(d,w)->show(a)).setNegativeButton("Close",null).show();}
     }
     static void show(Activity a){ModuleManager.show(a);}

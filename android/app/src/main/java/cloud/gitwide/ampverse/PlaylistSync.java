@@ -231,7 +231,18 @@ final class PlaylistSync {
         }
         changed();
     }
-    static JSONArray lists(Context c){JSONArray out=new JSONArray();String key=active(c);if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired")||e.optBoolean("delete"))continue;JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}out.put(row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_pending",e.has("desired")||e.has("pending")));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}
+    static JSONArray lists(Context c){return lists(c,active(c));}
+    static JSONArray lists(Context c,String key){JSONArray out=new JSONArray();if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired")||e.optBoolean("delete"))continue;out.put(projectRow(state,key,id,e));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}
+    private static JSONObject projectRow(JSONObject state,String key,String id,JSONObject e)throws JSONException {
+        JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}return row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_pending",e.has("desired")||e.has("pending"));
+    }
+    static final class PlaylistMissingException extends IOException {PlaylistMissingException(){super("This playlist is no longer saved; reopen Library");}}
+    static JSONObject current(Context c,JSONObject list)throws Exception {
+        synchronized(LOCK){String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");JSONObject state=read(c,key),entry=state.getJSONObject("documents").optJSONObject(id);
+            if(entry==null||!entry.has("baseline")&&!entry.has("desired")||entry.optBoolean("delete"))throw new PlaylistMissingException();
+            // The UI may use a local-draft alias; binding and document ID own the saved identity.
+            return projectRow(state,key,id,entry);}
+    }
     static void saved(Context c,JSONObject list,JSONObject document)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject state=read(c,key);PlaylistSyncModel.save(state,list.getJSONObject("_sync_envelope"),document);write(c,key,state);}phase=Phase.WAITING;status="Saved phone edit queued; waiting for server acknowledgment.";wake(c);changed();}
     static JSONObject stateFor(Context c,JSONObject list)throws Exception {synchronized(LOCK){return read(c,list.getString("_sync_binding")).put("_publication_generation",selectionGeneration).put("_asset_generation",bindingGeneration);}}
     static void map(Context c,JSONObject list,String track,String mediaId)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject s=read(c,key);s.getJSONObject("mappings").put(track,mediaId);write(c,key,s);}changed();}
@@ -282,6 +293,14 @@ final class PlaylistSync {
     static final class StreamedPlaylist {
         final JSONObject captured; final List<MediaItem> items; final String token;
         StreamedPlaylist(JSONObject state,List<MediaItem> songs,String key){captured=state;items=songs;token=key;}
+    }
+    static JSONObject contents(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
+        JSONObject captured=stateFor(c,list),access=assetAccess(c,captured,wanted);
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),"","","");
+        JSONObject data=PlaylistContentsData.fetch(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},
+            ()->{synchronized(LOCK){return wanted.getAsBoolean()&&assetCurrent(c,captured);}},captured.getString("server_id"),captured.getString("library_id"),list.getJSONObject("_sync_envelope"));
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured))throw new IOException("Selected server changed; reopen the song list");PlaylistContentsCache.write(c,list,captured,data);}
+        return data;
     }
     static StreamedPlaylist stream(Context c,JSONObject list,java.util.function.BooleanSupplier wanted)throws Exception {
         if(list.optBoolean("_sync_pending")||list.optBoolean("_sync_blocked"))

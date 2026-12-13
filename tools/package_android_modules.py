@@ -15,6 +15,7 @@ CAPABILITIES = {
     "lab": ["trim", "fades", "gain", "normalize", "mp3-export"],
     "cast": ["lan-discovery", "station-listening", "google-cast", "host-live-broadcast", "offline-playlist-sync"],
     "podcasts": ["directory-search", "rss", "preview", "subscriptions", "offline-episodes"],
+    "downloader": ["audio-download", "library-import", "lab-addon"],
     "remote": ["host-discovery", "desktop-control", "desktop-library", "desktop-playlists"],
 }
 
@@ -54,7 +55,36 @@ def release_identity(version):
     return identity
 
 
-def package(root, destination, variant, tag, sdk, java):
+def companion_interface(apk, sdk, module, core_version):
+    aapt = sdk / ("build-tools/35.0.0/aapt.exe" if os.name == "nt" else "build-tools/35.0.0/aapt")
+    xml = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True, encoding="utf-8")
+    values = {}
+    for key in ("api", "minCore"):
+        match = re.search(r'"amp\.' + key + r'"[^\n]*\n\s+A: android:value[^\n]*\(type 0x10\)0x([0-9a-fA-F]+)', xml)
+        if not match:
+            raise ValueError("Companion APK is missing its interface metadata")
+        values["api" if key == "api" else "min_core"] = int(match[1], 16)
+    if values["api"] != 1 or values["min_core"] > core_version:
+        raise ValueError("Companion APK is incompatible with its packaged core")
+    if module == "downloader" and not re.search(r'"amp\.module"[^\n]*\n\s+A: android:value[^\n]*="downloader"', xml):
+        raise ValueError("Downloader APK is missing its module identity")
+    return values
+
+
+def external_downloader(apk, sdk, java, signer, core_version):
+    entry = verified(apk, sdk, java)
+    if entry["package_id"] != "cloud.gitwide.ampverse.downloader":
+        raise ValueError("Unexpected Downloader package identity")
+    release_identity(entry["version"])
+    if entry["signer_sha256"] != signer:
+        raise ValueError("Core and Downloader must use the same signing identity")
+    if entry["abis"] != ["arm64-v8a"]:
+        raise ValueError("Downloader release must contain only the arm64 ABI")
+    entry.update(companion_interface(apk, sdk, "downloader", core_version))
+    return entry
+
+
+def package(root, destination, variant, tag, sdk, java, downloader_apk=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", tag) or ".." in tag:
         raise ValueError("Invalid release tag")
     destination.mkdir(parents=True, exist_ok=True)
@@ -91,21 +121,22 @@ def package(root, destination, variant, tag, sdk, java):
         entry["api"] = 1
         entry["min_core"] = 34
         if module in IDS:
-            aapt = sdk / ("build-tools/35.0.0/aapt.exe" if os.name == "nt" else "build-tools/35.0.0/aapt")
-            xml = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True, encoding="utf-8")
-            for key in ("api", "minCore"):
-                match = re.search(r'"amp\.' + key + r'"[^\n]*\n\s+A: android:value[^\n]*\(type 0x10\)0x([0-9a-fA-F]+)', xml)
-                if not match:
-                    raise ValueError("Companion APK is missing its interface metadata")
-                entry["api" if key == "api" else "min_core"] = int(match[1], 16)
-            if entry["api"] != 1 or entry["min_core"] > common_version[1]:
-                raise ValueError("Companion APK is incompatible with its packaged core")
+            entry.update(companion_interface(apk, sdk, module, common_version[1]))
         entry["release_notes"] = "Android Lite/Full and signed companion integration. See the matching release notes for verified capabilities and limits."
         if module in IDS:
             entry["capabilities"] = CAPABILITIES[module]
             manifest["android"][module] = entry
         else:
             manifest["editions"][module] = entry
+        (destination / (name + ".sha256")).write_text(entry["sha256"] + "  " + name + "\n", encoding="utf-8")
+    if downloader_apk is not None:
+        entry = external_downloader(downloader_apk, sdk, java, common_signer, common_version[1])
+        name = f"amp-downloader-{entry['version']}-b{entry['version_code']}-arm64-v8a.apk"
+        output = destination / name
+        shutil.copy2(downloader_apk, output)
+        entry.update(describe(output))
+        entry.update(url=f"https://github.com/gitwide-cloud/amp-verse/releases/download/{tag}/{name}", capabilities=CAPABILITIES["downloader"], release_notes="AMP Downloader Android companion. See the matching AMP Verse release notes.")
+        manifest["android"]["downloader"] = entry
         (destination / (name + ".sha256")).write_text(entry["sha256"] + "  " + name + "\n", encoding="utf-8")
     manifest.update(identity)
     manifest["version"], manifest["version_code"] = common_version
@@ -125,6 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--release-tag", required=True)
     parser.add_argument("--sdk", type=Path, default=Path(os.environ.get("ANDROID_HOME", os.environ.get("ANDROID_SDK_ROOT", ""))))
     parser.add_argument("--java", type=Path, default=Path(os.environ.get("JAVA_HOME", "")) / ("bin/java.exe" if os.name == "nt" else "bin/java"))
+    parser.add_argument("--downloader-apk", type=Path, help="Separately versioned Downloader APK signed with the core identity")
     args = parser.parse_args()
-    result = package(args.root, args.destination, args.variant, args.release_tag, args.sdk, args.java)
+    result = package(args.root, args.destination, args.variant, args.release_tag, args.sdk, args.java, args.downloader_apk)
     print(f"Verified {len(result['editions'])} editions and {len(result['android'])} companion APKs; version {result['version']}")

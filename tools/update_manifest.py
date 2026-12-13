@@ -33,7 +33,7 @@ def generate(directory, version, apk=None, version_code=None):
         if android.get("version") != version:
             raise ValueError(f"Android packages were built for {android.get('version')!r}, not {version}")
         for key in android["packages"]:
-            if key != "android-arm64" and not re.fullmatch(r"android-(?:full|lite|dj|lab|cast|podcasts|remote)-arm64", key):
+            if key != "android-arm64" and not re.fullmatch(r"android-(?:full|lite|dj|lab|cast|podcasts|remote|downloader)-arm64", key):
                 raise ValueError("Unknown Android edition")
             entry = android["packages"][key]
             path = directory / entry["name"]
