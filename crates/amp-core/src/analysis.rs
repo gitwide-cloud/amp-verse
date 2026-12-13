@@ -11,6 +11,9 @@ const BLOCK: usize = 110;
 const FFT: usize = 4096;
 #[path = "analysis_chroma.rs"]
 mod chroma_engine;
+#[path = "analysis_keys.rs"]
+mod keys;
+use keys::estimate as key;
 #[path = "energy_cues.rs"]
 mod energy_cues;
 #[path = "section_activity.rs"]
@@ -22,49 +25,6 @@ fn chroma(samples: &[f32], sum: &mut [f64; 12]) {
 
 pub use crate::cue_policy::{automatic_entry_limit, repair_legacy_entry};
 
-fn correlation(a: &[f64; 12], b: &[f64; 12]) -> f64 {
-    let am = a.iter().sum::<f64>() / 12.;
-    let bm = b.iter().sum::<f64>() / 12.;
-    let num = (0..12).map(|i| (a[i] - am) * (b[i] - bm)).sum::<f64>();
-    let den = ((0..12).map(|i| (a[i] - am).powi(2)).sum::<f64>()
-        * (0..12).map(|i| (b[i] - bm).powi(2)).sum::<f64>())
-    .sqrt();
-    if den > 0. { num / den } else { 0. }
-}
-fn key(chroma: &[f64; 12]) -> (Option<String>, Option<String>, f64) {
-    let major = [6., 0.1, 2., 0.1, 4., 2., 0.1, 4., 0.1, 2., 0.1, 1.5];
-    let minor = [6., 0.1, 2., 4., 0.1, 2., 0.1, 4., 2., 0.1, 1.5, 0.1];
-    let mut scores = Vec::new();
-    for tonic in 0..12 {
-        for (is_minor, profile) in [(false, major), (true, minor)] {
-            let rotated = std::array::from_fn(|i| profile[(i + 12 - tonic) % 12]);
-            scores.push((correlation(chroma, &rotated), tonic, is_minor));
-        }
-    }
-    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (best, tonic, minor) = scores[0];
-    let confidence = ((best - scores[1].0) * 4.).clamp(0., 1.);
-    if best < 0.45 || confidence < 0.06 {
-        return (None, None, confidence);
-    }
-    let names = [
-        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
-    ];
-    let wheel = if minor {
-        [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10]
-    } else {
-        [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
-    };
-    (
-        Some(format!(
-            "{} {}",
-            names[tonic],
-            if minor { "minor" } else { "major" }
-        )),
-        Some(format!("{}{}", wheel[tonic], if minor { "A" } else { "B" })),
-        confidence,
-    )
-}
 #[path = "rhythm.rs"]
 mod rhythm;
 fn tempo(energy: &[f64]) -> (Option<f64>, Option<f64>, f64) {
