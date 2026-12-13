@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 use std::{io::Read, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, String>;
 
+mod sections;
+pub use sections::{run as run_sections, show as show_section_proposals};
+
 fn store() -> Result<Store> {
     Store::open(&crate::addon_root::write("structure-models")?).map_err(|e| e.to_string())
 }
