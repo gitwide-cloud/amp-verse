@@ -334,7 +334,14 @@ impl Run {
         self.scratch_bridge = None;
         self.cancel_automation();
     }
+    pub(super) fn restart_learning_session(&mut self) {
+        self.learning_started = None;
+        self.learning_skip = false;
+        self.learning_disliked = None;
+        self.last_handoff_energy = (None, None);
+    }
     pub fn cancel_automation(&mut self) {
+        self.restart_learning_session();
         self.paused = false;
         self.force_mashup = false;
         self.future_candidates.clear();
@@ -1790,7 +1797,9 @@ impl Player {
                 execution,
             } => {
                 let i = self.find_song(&song)?;
+                let learning = self.capture_manual_learning(i);
                 self.call_track(i, cue.as_deref(), deck, execution)?;
+                self.commit_manual_learning(learning);
             }
             Action::PreloadNext => self.preload_smart()?,
             Action::NextSong { immediate } => {
@@ -2013,6 +2022,7 @@ impl Player {
                     };
                 }
                 if execution != Execution::LoadOnly {
+                    self.run.restart_learning_session();
                     self.run.failure = None;
                     self.run.crossfade = true;
                     self.preload_smart()?;
@@ -2223,6 +2233,7 @@ impl Player {
                 };
             }
             Action::AutoDj { enabled } => {
+                let new_session = enabled && !self.run.auto && !self.run.paused;
                 self.commit_regular_audible_start();
                 if !enabled {
                     self.auto_dj_controls = false;
@@ -2230,6 +2241,9 @@ impl Player {
                 self.run.paused = false;
                 if enabled && self.run.playlist.is_none() {
                     return Err("Load a playlist first".into());
+                }
+                if new_session {
+                    self.run.restart_learning_session();
                 }
                 // An explicit restart retries songs skipped by the previous run.
                 if enabled {

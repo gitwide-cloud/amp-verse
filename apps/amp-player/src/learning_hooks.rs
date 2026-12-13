@@ -5,6 +5,13 @@ use amp_core::playlist_learning::{Event, Learning, StyleNudge};
 use amp_core::show::{self, Style};
 use std::time::Instant;
 
+/// Owner intent captured before a load may stop the current automation.
+pub(super) struct ManualLearning {
+    playlist: String,
+    event: Event,
+    base: Option<f64>,
+}
+
 impl Player {
     /// (Re)loads the playing smart playlist's learning file. The file is the
     /// source of truth, so Reset/Freeze in the editor apply immediately.
@@ -50,6 +57,9 @@ impl Player {
         let minute = self.learning_minute();
         let base = self.learning_base();
         let event = event(minute);
+        self.save_learning_event(event, base);
+    }
+    fn save_learning_event(&mut self, event: Event, base: Option<f64>) {
         let root = self.root.clone();
         if let Some(learning) = &mut self.run.learning
             && learning.record(&event, base)
@@ -57,6 +67,45 @@ impl Player {
         {
             self.status = format!("Could not save what this playlist learned: {error}");
         }
+    }
+    /// Only explicit owner load paths call this; automatic picks, requests and
+    /// previews do not teach a hand-picked preference.
+    pub(super) fn capture_manual_learning(&mut self, index: usize) -> Option<ManualLearning> {
+        if !self.run.auto || self.playback_owner != crate::playback_owner::Owner::Dj {
+            return None;
+        }
+        let playlist = self.run.profile.as_ref()?.id.clone();
+        let track = self.library.as_ref()?.tracks.get(index)?;
+        let song = show::song_id(track);
+        let energy = show::energy(&track.preparation);
+        let minute = self
+            .run
+            .learning_started
+            .map_or(0., |start| start.elapsed().as_secs_f64() / 60.);
+        Some(ManualLearning {
+            playlist,
+            event: Event::AddedByHand {
+                song,
+                energy,
+                minute,
+            },
+            base: self.learning_base(),
+        })
+    }
+    pub(super) fn commit_manual_learning(&mut self, captured: Option<ManualLearning>) {
+        let Some(captured) = captured else {
+            return;
+        };
+        if self
+            .run
+            .profile
+            .as_ref()
+            .is_none_or(|profile| profile.id != captured.playlist)
+            || !self.learning_ready()
+        {
+            return;
+        }
+        self.save_learning_event(captured.event, captured.base);
     }
     fn song_energy_at(&self, deck: usize) -> Option<(String, Option<f64>)> {
         self.loaded_track(deck)
@@ -145,6 +194,95 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn learning_player(root: &std::path::Path) -> Player {
+        let mut player = Player {
+            root: root.into(),
+            ..Default::default()
+        };
+        player.run.profile = Some(player.run.settings.playlists[0].clone());
+        player.run.auto = true;
+        player.playback_owner = crate::playback_owner::Owner::Dj;
+        let mut library = amp_core::scan(root).unwrap();
+        let mut preparation = amp_core::Preparation::default();
+        preparation
+            .extensions
+            .insert("energy".into(), serde_json::json!(0.9));
+        library.tracks.push(amp_core::Track {
+            path: "fixture.wav".into(),
+            title: "Fixture".into(),
+            preparation,
+        });
+        player.library = Some(library);
+        player
+    }
+    #[test]
+    fn restarting_same_playlist_uses_first_learning_slot_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut player = learning_player(dir.path());
+        let profile = player.run.profile.clone().unwrap();
+        let mut learning = Learning::new(&profile.id);
+        learning.slots[0].offset = 2.;
+        learning.slots[0].confidence = 1.;
+        learning.slots[4].offset = -2.;
+        learning.slots[4].confidence = 1.;
+        learning.save(dir.path()).unwrap();
+        player.run.learning = Some(learning);
+        player.run.learning_started = Some(Instant::now() - std::time::Duration::from_secs(3601));
+        assert_eq!(player.learned_target(&profile, Some(5.)), Some(3.));
+        player.run.cancel_automation();
+        player.run.auto = true;
+        assert_eq!(player.learned_target(&profile, Some(5.)), Some(7.));
+        assert_eq!(player.run.profile.as_ref().unwrap().id, profile.id);
+    }
+    #[test]
+    fn committed_manual_choice_uses_the_session_captured_before_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut player = learning_player(dir.path());
+        let id = player.run.profile.as_ref().unwrap().id.clone();
+        let mut learning = Learning::new(&id);
+        learning.save(dir.path()).unwrap();
+        player.run.learning = Some(learning);
+        player.run.learning_started = Some(Instant::now() - std::time::Duration::from_secs(3601));
+        let captured = player.capture_manual_learning(0);
+        assert!(captured.is_some());
+        player.run.cancel_automation();
+        player.commit_manual_learning(captured);
+        let saved = Learning::load(dir.path(), &id);
+        assert_eq!(saved.events, 1);
+        assert!(saved.slots[4].confidence > 0.);
+        assert_eq!(saved.slots[0].confidence, 0.);
+        let song = show::song_id(&player.library.as_ref().unwrap().tracks[0]);
+        assert_eq!(saved.songs[&song].played, 1);
+    }
+    #[test]
+    fn uncommitted_choice_or_changed_playlist_never_saves_learning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut player = learning_player(dir.path());
+        let id = player.run.profile.as_ref().unwrap().id.clone();
+        let mut learning = Learning::new(&id);
+        learning.save(dir.path()).unwrap();
+        let before = std::fs::read(Learning::path(dir.path(), &id)).unwrap();
+        let captured = player.capture_manual_learning(0);
+        // An unsuccessful load drops its capture, without publishing an event.
+        drop(captured);
+        assert_eq!(
+            std::fs::read(Learning::path(dir.path(), &id)).unwrap(),
+            before
+        );
+        let captured = player.capture_manual_learning(0);
+        player.run.profile.as_mut().unwrap().id = "another-list".into();
+        player.commit_manual_learning(captured);
+        assert_eq!(
+            std::fs::read(Learning::path(dir.path(), &id)).unwrap(),
+            before
+        );
+        assert!(!Learning::path(dir.path(), "another-list").exists());
+        player.run.auto = false;
+        assert!(player.capture_manual_learning(0).is_none());
+        player.run.auto = true;
+        player.playback_owner = crate::playback_owner::Owner::Player;
+        assert!(player.capture_manual_learning(0).is_none());
+    }
     #[test]
     fn style_presses_are_learned_and_saved_for_the_playing_playlist() {
         let folder = tempfile::tempdir().unwrap();
