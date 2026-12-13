@@ -40,11 +40,11 @@ final class PlaylistContentsUi {
             controls.addView(button("Edit",()->freshAction(actions::edit)),new LinearLayout.LayoutParams(0,-2,1));
             controls.addView(button("Manage",()->freshAction(actions::manage)),new LinearLayout.LayoutParams(0,-2,1));
             body.addView(controls); note=new TextView(activity);note.setTextColor(colors.muted);note.setPadding(0,dp(8),0,dp(8));
-            note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);body.addView(note);
+            note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout tools=new LinearLayout(activity);
             tools.addView(button("Refresh songs",this::load),new LinearLayout.LayoutParams(0,-2,1));
             if(!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
-            body.addView(tools);songs=new ListView(activity);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
+            songs=new ListView(activity);LinearLayout details=new LinearLayout(activity);details.setOrientation(LinearLayout.VERTICAL);details.addView(note);details.addView(tools);songs.addHeaderView(details,null,false);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
             dialog=new AlertDialog.Builder(activity).setTitle(list.optString("name")).setView(body).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
         }
@@ -138,7 +138,7 @@ final class PlaylistContentsUi {
                 LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(4),0,dp(4));row.setMinimumHeight(dp(64));
                 try{JSONObject song=rows.getJSONObject(position);song.getJSONObject("reference").getString("track_key");
                     if(smart()){CheckBox check=new CheckBox(activity);check.setMinWidth(dp(48));check.setMinHeight(dp(48));check.setChecked(song.getBoolean("included"));check.setContentDescription("Include "+song.getString("title")+" in this playlist");check.setOnCheckedChangeListener((button,checked)->include(song,checked));row.addView(check);}
-                    TextView title=new TextView(activity);String name=PlaylistContentsData.title(song.getString("title"),song.getJSONObject("reference").optString("relative_path"));String artist=song.optString("artist","");double seconds=song.optDouble("duration",Double.NaN);String length=Double.isFinite(seconds)?String.format(java.util.Locale.ROOT," · %d:%02d",(int)seconds/60,(int)seconds%60):"";
+                    TextView title=new TextView(activity);String name=PlaylistContentsData.title(song.getString("title"),song.getJSONObject("reference").optString("relative_path"));String artist=song.isNull("artist")?"":song.optString("artist","");double seconds=song.optDouble("duration",Double.NaN);String length=Double.isFinite(seconds)?String.format(java.util.Locale.ROOT," · %d:%02d",(int)seconds/60,(int)seconds%60):" · Length unknown";
                     title.setText(name+"\n"+artist+length+"\n"+(song.optBoolean("downloaded")?"Downloaded":song.optBoolean("unavailable")?"Unavailable":"Not downloaded"));title.setTextColor(song.optBoolean("included")?colors.text:colors.muted);title.setTextSize(15);title.setPadding(dp(6),dp(4),dp(6),dp(4));row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
                     if(!smart()){row.setContentDescription(name+". Hold to reorder. Tap for playlist actions.");row.setOnClickListener(v->options(position));row.setOnLongClickListener(v->{try{v.startDragAndDrop(ClipData.newPlainText("playlist song",""),new android.view.View.DragShadowBuilder(v),new Drag(position,rowsDocument),0);return true;}catch(Exception error){error(error);return false;}});
                         row.setOnDragListener((v,event)->{if(!(event.getLocalState() instanceof Drag))return false;if(event.getAction()==DragEvent.ACTION_DROP){Drag drag=(Drag)event.getLocalState();move(drag.index,position,drag.document);}return true;});}

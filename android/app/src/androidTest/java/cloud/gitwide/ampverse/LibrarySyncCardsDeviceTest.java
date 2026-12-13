@@ -138,7 +138,9 @@ public class LibrarySyncCardsDeviceTest {
                 device.findObject(androidx.test.uiautomator.By.text("Close")).click();click(screen,"Open playlist edm");
                 assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));assertFalse("Unchecked songs remain visible after reopening offline",device.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")).isChecked());
                 device.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")).click();await(()->LibraryOffline.items(c,target).size()==2);assertEquals(0,plays.get());
-                CardScreenshots.capture("library-playlist-offline-checkboxes.png");device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+                CardScreenshots.capture("library-playlist-offline-checkboxes.png");
+                try{device.setOrientationLeft();await(()->device.getDisplayWidth()>device.getDisplayHeight());new androidx.test.uiautomator.UiScrollable(new androidx.test.uiautomator.UiSelector().className("android.widget.ListView")).scrollIntoView(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist"));assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));CardScreenshots.capture("library-playlist-contents-landscape.png");}finally{device.setOrientationNatural();device.unfreezeRotation();}
+                device.findObject(androidx.test.uiautomator.By.text("Close")).click();
             }
             assertTrue("Browsing and checkboxes never start server audio",fixture.requests.stream().noneMatch(x->x.startsWith("POST /api/player/play")||x.startsWith("POST /api/start")));
         }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
