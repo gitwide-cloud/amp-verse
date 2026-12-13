@@ -26,7 +26,7 @@ final class SavedServersView extends LinearLayout {
     private Button button(String label,Runnable action){Button button=new Button(activity);button.setText(label);button.setAllCaps(false);button.setTextColor(colors.text);button.setBackground(Chrome.button(colors,false));button.setOnClickListener(v->action.run());return button;}
     private void send(String action,JSONObject args){client.command(action,args);}
     private void render(JSONObject snapshot,String error){
-        removeAllViews();if(showActions){addView(text("Saved servers"));addView(text("Finding servers won't change what's playing."));}
+        removeAllViews();if(showActions){addView(text("Saved servers"));addView(text("Finding devices won't change what's playing."));}
         if(!error.isEmpty())addView(text(error));
         if(showActions){LinearLayout actions=new LinearLayout(activity);
         actions.addView(button("Refresh",()->send("servers_refresh",null)),new LayoutParams(0,-2,1));
