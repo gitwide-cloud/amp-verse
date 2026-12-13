@@ -81,13 +81,31 @@ Windows/Linux native 49114861226, Rust engines 49114861275, Android beta
 Build/Drop/Pre-chorus hints with reasons, preserving original functional labels.
 It is not in RC50.
 
-PR215 (`0c57c032`, `feature/section-colors`) adds shared desktop section colors.
-Both final source reviews are clear and Android beta 49117840422 passed; native
-49117840404 and rendered UI inspection remain pending. PR216 (`9a0486a3`,
-`feature/fluid-key-scoring`) extracts the existing estimator without changing
-results. Both reviews are clear; its native/engine/Android checks are pending.
-This is a Task 8 precursor, not a key timeline. Real-song section accuracy and
-listening remain open. The rest of Tasks 8-10 and 27 follow. Task 0 stays postponed until
+PR215 (`0c57c032`) merged as `12b15f94`: shared desktop section colors under
+Settings → Appearance, including overview, zoom and preparation strips, saved
+preferences and full hover details. Both final source reviews are clear. Android
+beta 49117840422 passed. Native run 49117840404 passed the complete Linux job;
+Windows workspace tests, strict lint, release build and update/rollback passed,
+with final base/packaging checks still running at this checkpoint.
+
+The source-identified UI artifact 16679015828 contains 135 original PNGs,
+SHA-256 `938d4c86f5907822ac8e3998635326795596b48aa77000ece7d42c1f48d36d8d`.
+Six selected settings/loaded-deck images were viewed across classic/light/dark,
+1280×720, 1920×1080 and 150% scaling; no new blocking defect was observed. Dark
+settings need scrolling for later palette rows. Narrow strips retain hover
+information; static images do not establish interactive or physical acceptance.
+
+PR216 (`9a0486a3`) merged as `dc7efa86`: existing key-score extraction only,
+not a key timeline. Spec/Standards reviews and complete Windows/Linux engine
+workflow 49118462182 passed, including all 24 key states, gain/unknown checks and
+existing audio-chroma tests. Android beta 49118462191 passed. Broader native
+49118462180 is still running; it is not claimed fully passed.
+
+These increments are on main for the next test RC, not immutable RC50. No new
+release is reserved or published here. Next: Task 8 bounded window summaries,
+sustained-change smoothing, validated source-bound timeline proposals and shared
+transition-point key ranking. Manual/reviewed keys retain priority. Real-song
+section accuracy/listening and the rest of Tasks 8-10 and 27 remain open. Task 0 stays postponed until
 the shared Library merges. Owner permanent IDs are not activated by Profile v3.
 The real-music loudness result remains 19/21; thresholds were not changed to pass it.
 

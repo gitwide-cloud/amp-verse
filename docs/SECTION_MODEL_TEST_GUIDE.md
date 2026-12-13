@@ -6,8 +6,8 @@ can be wrong; your existing cues and reviewed beat grid stay active.
 
 ## Before starting
 
-Use the new test release once its release notes say this feature is included.
-RC49 does not include the section-suggestion action. Download the section-model
+RC50 includes the section-suggestion action; RC49 does not. Use the official
+RC50 release and its setup notes. Download the section-model
 pack for your computer from that test release, and install the Live stems add-on
 through Add-ons. Model packs contain executable code, so use the official release.
 
@@ -49,6 +49,7 @@ are enough to start. Keep uncertain suggestions unapproved.
 This first integration runs on desktop with separate optional models. It needs
 at least 4 GiB available memory and the installed audio tools. Longer MP3s and a
 source-duration disagreement are reported without truncation or changing your
-active preparation. EDM-specific build/drop labels, accuracy across your library
-and full-length end-to-end resource checks are still open. A successful generated
-input test does not prove that the labels are musically correct.
+active preparation. Generated full-capacity source checks passed on Windows and
+Linux; that does not prove musical accuracy. RC50 does not include the later EDM
+hints or configurable section colors now merged on main. Accuracy across your
+library and listening checks remain open.
