@@ -122,6 +122,9 @@ ffmpeg/ffprobe tools. It checks one mono/stereo stream at22050/44100/48000Hz,
 decodes float stereo at44100Hz, duplicates mono without automatic attenuation,
 and explicitly requests soxrHQ when conversion is needed. Native44100Hz input
 is not resampled. A missing codec/filter is an error; no alternate recipe runs.
+The stream codec must actually beMP3 (the MPEG demuxer also admits LayerII).
+Decode errors are fatal with `-xerror -err_detect explode`; damaged interior
+packets must not silently yield a shortened successful snapshot.
 
 The complete output has its own115,605,504-byte process cap and60-second
 deadline. Existing beat and JSON caps remain unchanged. Nonfinite, partial,
@@ -134,5 +137,6 @@ The combined diagnostic can use a generated gapless native44100Hz stereo MP3.
 Its decoded frame count and reconstruction are checked against a separate direct
 decode, then the same separated parts feed frontend, inference and suggestions.
 Codec fingerprints and cleanup are recorded. Those new compressed execution
-results are pending;22050/48000Hz musical/resampling accuracy is not established.
+results, including damaged-frame and LayerII rejection, are pending;
+22050/48000Hz musical/resampling accuracy is not established.
 App selection, model-pack delivery, Profilev3 and guarded proposals remain open.

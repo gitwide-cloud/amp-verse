@@ -68,12 +68,21 @@ pub async fn prepare(
     if hash(&read(source, MAX_SOURCE)?) != source_sha {
         return Err("Music changed before section decode".into());
     }
-    let (rate, channels) = decoder.probe(source, stop).await?;
+    let (rate, channels) = decoder.probe_mp3(source, stop).await?;
     let filter = graph(rate, channels)?;
     decoder.ffmpeg.verify()?;
     let mut command = decoder.ffmpeg.command();
     command
-        .args(["-protocol_whitelist", "file,pipe", "-f", "mp3", "-i"])
+        .args([
+            "-xerror",
+            "-err_detect",
+            "explode",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            "mp3",
+            "-i",
+        ])
         .arg(source)
         .args([
             "-map",

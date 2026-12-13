@@ -15,6 +15,30 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def damage_interior_mp3(data):
+    """Corrupt side information of a middle MPEG1 LayerIII frame, not its sync."""
+    data = bytearray(data)
+    frames = []
+    i = 0
+    rates = (44100, 48000, 32000)
+    bitrates = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
+    while i + 4 <= len(data):
+        if data[i] == 255 and data[i + 1] & 254 == 250:
+            index, rate = data[i + 2] >> 4, (data[i + 2] >> 2) & 3
+            if bitrates[index] and rate < 3:
+                length = 144000 * bitrates[index] // rates[rate] + ((data[i + 2] >> 1) & 1)
+                if i + length <= len(data):
+                    frames.append((i, length))
+                    i += length
+                    continue
+        i += 1
+    if len(frames) < 10:
+        raise ValueError("Generated MP3 fixture has no qualified interior frame")
+    start, length = frames[len(frames) // 2]
+    data[start + 4:start + min(length, 104)] = b"\xff" * (min(length, 104) - 4)
+    return data
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("host", "worker", "bundle", "output"):
@@ -149,10 +173,33 @@ def main():
         if (rejected.returncode == 0 or Path(bad[-1]).exists()
                 or list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*"))):
             raise ValueError("Invalid PCM published output or leaked owned temporary stems")
+        if codecs:
+            damaged = args.output / "damaged.mp3"
+            damaged.write_bytes(damage_interior_mp3(source.read_bytes()))
+            bad = request.copy()
+            bad[-4:-2] = [str(damaged), digest(damaged)]
+            bad[-1] = str(args.output / "damaged-output")
+            rejected = subprocess.run(bad, capture_output=True, text=True, timeout=30)
+            if (rejected.returncode == 0 or Path(bad[-1]).exists()
+                    or list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*"))):
+                raise ValueError("Damaged MP3 published shortened audio or leaked owned temporary files")
+            layer2 = args.output / "layer2.mpa"
+            subprocess.run([str(codecs[0]), "-n", "-nostdin", "-hide_banner", "-loglevel", "error",
+                            "-f", "f32le", "-ar", "44100", "-ac", "2", "-i",
+                            str(args.output / "input-stereo44100.f32"), "-c:a", "mp2",
+                            "-b:a", "256k", "-f", "mp2", str(layer2)], check=True, timeout=30)
+            bad = request.copy()
+            bad[-4:-2] = [str(layer2), digest(layer2)]
+            bad[-1] = str(args.output / "layer2-output")
+            rejected = subprocess.run(bad, capture_output=True, text=True, timeout=30)
+            if (rejected.returncode == 0 or "MP3 audio stream" not in rejected.stderr
+                    or Path(bad[-1]).exists() or list(args.output.glob("section-decoded-*"))):
+                raise ValueError("MPEG LayerII was not explicitly rejected by the MP3 codec gate")
         report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
                       source_unchanged=True, model_unchanged=True, temporary_stems_cleaned=True,
                       malformed_input_rejected=True, classification_executed=args.classify,
-                      compressed_decode_executed=args.compressed)
+                      compressed_decode_executed=args.compressed, damaged_mp3_rejected=bool(codecs),
+                      non_mp3_rejected=bool(codecs))
     except Exception as error:
         report.update(status="failed", error=str(error))
         raise
