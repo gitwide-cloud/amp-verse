@@ -732,6 +732,7 @@ impl Preparer {
             return;
         }
         if self.queue_root != root {
+            self.refresh_only = false;
             // Until this library's saved queue opens, never display the previous
             // library's completed/failed counts as this library's progress.
             self.queue = None;
@@ -841,6 +842,8 @@ impl Preparer {
         if self.busy() || paths.is_empty() {
             return;
         }
+        self.queue = None;
+        self.queue_retry_at = None;
         let root = root.to_path_buf();
         self.queue_root = root.clone();
         self.refresh_only = true;
@@ -855,7 +858,7 @@ impl Preparer {
                     "desktop-refresh",
                     &amp_core::coordination::library_id(&root)?,
                 )?;
-                queue.request_refresh(&paths)?;
+                queue.replace_refresh_scope(&paths)?;
                 let stats = queue.stats()?;
                 Ok((queue, stats))
             })();
@@ -889,6 +892,9 @@ impl Preparer {
         self.status = "Stopping analysis; unfinished songs remain queued.".into();
     }
     fn start_queue(&mut self) {
+        if self.queue_init.is_some() || self.queue_discovery.is_some() || self.job.is_some() {
+            return;
+        }
         let root = self.queue_root.clone();
         self.queue_retry_at = None;
         let Some(q) = self.queue.clone() else { return };
@@ -1148,6 +1154,9 @@ impl Preparer {
                 Err(e) => {
                     self.status = e;
                     self.queue_discovery = None;
+                    if self.refresh_only {
+                        self.queue_enabled = false;
+                    }
                 }
             }
         }
@@ -1996,5 +2005,36 @@ mod library_scope_tests {
         assert!(preparer.job.is_none());
         assert!(preparer.job_library.is_none());
         assert_eq!(preparer.progress(), (0, 0));
+    }
+    #[test]
+    fn refresh_detaches_previous_global_queue_and_retry_before_initializing() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("global.wav"), b"fixture").unwrap();
+        let queue =
+            amp_core::analysis_queue::Queue::open(&root.path().join("old.ampdb"), root.path())
+                .unwrap();
+        queue.enqueue([("global.wav".into(), false)]).unwrap();
+        let mut preparer = Preparer {
+            queue: Some(queue.clone()),
+            queue_root: root.path().into(),
+            queue_retry_at: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
+        preparer.reanalyze(root.path(), vec!["missing.wav".into()]);
+        assert!(preparer.queue.is_none());
+        assert!(preparer.queue_retry_at.is_none());
+        assert!(preparer.queue_init.is_some());
+        preparer.start_queue();
+        assert!(preparer.job.is_none());
+        assert!(
+            preparer
+                .queue_init
+                .take()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(queue.stats().unwrap().pending, 1);
     }
 }

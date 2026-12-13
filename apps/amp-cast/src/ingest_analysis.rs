@@ -97,7 +97,7 @@ impl Worker {
     pub fn enqueue_refresh(&self, cast: &Cast, paths: &[PathBuf]) -> Result<usize, String> {
         playlist_sync::verify_library(cast)?;
         let queue = self.queue(cast)?;
-        let count = queue.request_refresh(paths)?;
+        let count = queue.replace_refresh_scope(paths)?;
         self.paused.store(false, Ordering::Release);
         self.update(&queue, None);
         self.wake(false);

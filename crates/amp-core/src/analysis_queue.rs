@@ -310,30 +310,71 @@ impl Queue {
     /// Explicit owner action only. Requeue completed analysis without deleting any
     /// preparation or changing a live claim. Refresh intent survives restarts.
     pub fn request_refresh(&self, paths: &[PathBuf]) -> Result<usize, String> {
-        self.enqueue(paths.iter().cloned().map(|path| (path, false)))?;
-        let keys: std::collections::HashSet<_> = paths
-            .iter()
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .collect();
-        let queued = self.access(true, |db| {
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
-            let mut queued = 0;
-            for path in &keys {
-                let state: Option<String> = tx.query_row("SELECT state FROM analysis_jobs WHERE path=?1", [path], |r| r.get(0)).optional().map_err(err)?;
-                if state.is_none() || state.as_deref() == Some("running") {
-                    continue;
-                }
-                tx.execute("INSERT OR IGNORE INTO analysis_refresh_requests(path) VALUES(?1)", [path]).map_err(err)?;
-                tx.execute("UPDATE analysis_jobs SET state='pending',error=NULL,token=NULL,expires=0,attempts=0 WHERE path=?1", [path]).map_err(err)?;
-                queued += 1;
+        self.refresh_request(paths, false)
+    }
+    /// A newly confirmed scope holds unfinished older requests without deleting them.
+    /// Only explicitly isolated queues may replace their pending selection.
+    pub fn replace_refresh_scope(&self, paths: &[PathBuf]) -> Result<usize, String> {
+        if self.shared {
+            return Err("Choose an isolated queue for scoped re-analysis".into());
+        }
+        self.refresh_request(paths, true)
+    }
+    fn refresh_request(&self, paths: &[PathBuf], replace: bool) -> Result<usize, String> {
+        if paths.is_empty() {
+            return Err("Choose at least one song for re-analysis".into());
+        }
+        let mut rows = std::collections::BTreeMap::new();
+        for path in paths {
+            let key = path
+                .to_str()
+                .ok_or("Song path is not UTF-8")?
+                .replace('\\', "/");
+            if key.is_empty()
+                || key.contains(':')
+                || Path::new(&key)
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err("Queue references must be relative to the library".into());
             }
-            tx.commit().map_err(err)?;
-            Ok(queued)
+            let metadata = std::fs::metadata(crate::music_sources::audio_path(
+                &self.root,
+                Path::new(&key),
+            ))
+            .map_err(err)?;
+            if !metadata.is_file() {
+                return Err("Selected song is not a file".into());
+            }
+            let stamp = format!(
+                "{}:{}",
+                metadata.len(),
+                metadata
+                    .modified()
+                    .map_err(err)?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(err)?
+                    .as_nanos()
+            );
+            rows.insert(key, stamp);
+        }
+        let count=self.access(true,|db|{
+            let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+            if replace{tx.execute("UPDATE analysis_jobs SET state='held',error=NULL,token=NULL,expires=0 WHERE state IN ('pending','failed')",[]).map_err(err)?;}
+            let mut count=0;
+            for (path,stamp) in &rows{
+                let state:Option<String>=tx.query_row("SELECT state FROM analysis_jobs WHERE path=?1",[path],|row|row.get(0)).optional().map_err(err)?;
+                if state.as_deref()==Some("running"){continue;}
+                tx.execute("INSERT OR IGNORE INTO analysis_jobs(path,stamp,state) VALUES(?1,?2,'pending')",params![path,stamp]).map_err(err)?;
+                tx.execute("INSERT OR IGNORE INTO analysis_refresh_requests(path) VALUES(?1)",[path]).map_err(err)?;
+                tx.execute("UPDATE analysis_jobs SET state='pending',error=NULL,token=NULL,expires=0,attempts=0,stamp=?2 WHERE path=?1",params![path,stamp]).map_err(err)?;count+=1;
+            }
+            tx.commit().map_err(err)?;Ok(count)
         })?;
-        if queued > 0 && self.shared {
+        if count > 0 && self.shared {
             crate::library_commits::tasks_committed(&self.root);
         }
-        Ok(queued)
+        Ok(count)
     }
     /// Call only after a successful, complete scan of every configured source.
     /// A cached/partial library or an offline source is not an authoritative snapshot.
@@ -653,7 +694,9 @@ impl Queue {
     fn read_stats(db: &mut Connection) -> Result<Stats, String> {
         let mut stats = Stats::default();
         let mut q = db
-            .prepare("SELECT state,COUNT(*) FROM analysis_jobs GROUP BY state")
+            .prepare(
+                "SELECT state,COUNT(*) FROM analysis_jobs WHERE state != 'held' GROUP BY state",
+            )
             .map_err(err)?;
         for row in q
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)))
@@ -1194,6 +1237,29 @@ mod refresh_tests {
             b"source stays unchanged"
         );
         assert!(!root.join("ampdj").exists());
+    }
+    #[test]
+    fn confirming_b_never_drains_unfinished_a_outside_the_new_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for name in ["a.wav", "b.wav"] {
+            std::fs::write(root.join(name), b"fixture audio").unwrap();
+        }
+        let queue = Queue::open(&root.join("queue.db"), root).unwrap();
+        queue.replace_refresh_scope(&["a.wav".into()]).unwrap();
+        queue.replace_refresh_scope(&["b.wav".into()]).unwrap();
+        let job = queue.next().unwrap().unwrap();
+        assert_eq!(job.path, Path::new("b.wav"));
+        assert!(job.force);
+        queue.finish(&job, Ok(())).unwrap();
+        assert!(queue.next().unwrap().is_none());
+        assert_eq!(queue.stats().unwrap().pending, 0);
+        assert_eq!(
+            queue.job_state(Path::new("a.wav")).unwrap().as_deref(),
+            Some("held")
+        );
+        queue.replace_refresh_scope(&["a.wav".into()]).unwrap();
+        assert_eq!(queue.next().unwrap().unwrap().path, Path::new("a.wav"));
     }
     #[test]
     fn stale_completion_cannot_clear_explicit_refresh() {
