@@ -41,6 +41,8 @@ class PackageTests(unittest.TestCase):
         self.write(self.features / "receipt.json", dict(status="passed", cases=[dict(bit_exact=True)] * 4))
         for name in ("LICENSE", "ThirdPartyNotices.txt"):
             (self.notices / name).write_text("test notice", encoding="utf-8")
+        self.worker_notices = self.root / "worker-notices.txt"
+        self.worker_notices.write_text("AMP section worker dependencies\nFixture original notices", encoding="utf-8")
         self.platform = patch.dict(package.PLATFORMS, {
             package.sys.platform: dict(os="windows", sha256=manifest["runtime"]["sha256"])})
         self.platform.start()
@@ -55,7 +57,7 @@ class PackageTests(unittest.TestCase):
 
     def layout(self):
         target = self.root / "layout"
-        package.create_layout(self.proof, self.features, target, self.notices)
+        package.create_layout(self.proof, self.features, target, self.notices, self.worker_notices)
         return target
 
     def test_inventory_notices_and_no_overwrite(self):
@@ -67,6 +69,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(set(opened.namelist()),
                              {"structure-package.json", *(a["file"] for a in header["files"])})
             self.assertIn("licenses/ONNXRuntime-ThirdPartyNotices.txt", opened.namelist())
+            self.assertIn("licenses/Rust-dependencies.txt", opened.namelist())
             self.assertFalse(json.loads(opened.read("qualification.json"))["musical_accuracy_qualified"])
         with self.assertRaises(FileExistsError):
             package.write_archive(layout, "0.1.1", "b" * 40, archive)
@@ -105,6 +108,12 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distribution notice"):
             self.layout()
         self.assertFalse(list(self.root.glob("*.ampmodel")))
+
+    def test_missing_worker_notices_reject_before_staging(self):
+        self.worker_notices.unlink()
+        with self.assertRaisesRegex(ValueError, "worker dependency notices"):
+            self.layout()
+        self.assertFalse((self.root / "layout").exists())
 
     def test_unsafe_names_reject_before_copy(self):
         self.manifest["models"][0]["file"] = "../outside"

@@ -23,7 +23,7 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def create_layout(worker_proof, features_proof, layout, runtime_notices):
+def create_layout(worker_proof, features_proof, layout, runtime_notices, worker_notices):
     """Copy only proven inputs into a fresh, unselected package directory."""
     platform = PLATFORMS[sys.platform]
     proof = read(worker_proof / "receipt.json")
@@ -67,6 +67,10 @@ def create_layout(worker_proof, features_proof, layout, runtime_notices):
         names.add(name)
     if {p.name for p in (worker_proof / "pack").iterdir()} != names:
         raise ValueError("Unexpected qualified section package files")
+    if (worker_notices.is_symlink() or not worker_notices.is_file()
+            or not 0 < worker_notices.stat().st_size <= 4 * 1024 ** 2
+            or not worker_notices.read_text(encoding="utf-8").startswith("AMP section worker dependencies")):
+        raise ValueError("Complete worker dependency notices are required")
     layout.mkdir(parents=True, exist_ok=False)
     shutil.copytree(worker_proof / "pack", layout / "worker")
     (layout / "worker/section.json").rename(layout / "worker/manifest.json")
@@ -81,6 +85,7 @@ def create_layout(worker_proof, features_proof, layout, runtime_notices):
     (layout / "qualification.json").write_text(json.dumps(qualification), encoding="utf-8")
     licenses = layout / "licenses"
     licenses.mkdir()
+    shutil.copyfile(worker_notices, licenses / "Rust-dependencies.txt")
     for name in ("LICENSE", "ThirdPartyNotices.txt"):
         source = runtime_notices / name
         if not source.is_file() or not source.stat().st_size:
@@ -121,17 +126,17 @@ def write_archive(layout, version, revision, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("worker-proof", "features-proof", "runtime-notices", "output"):
+    for name in ("worker-proof", "features-proof", "runtime-notices", "worker-notices", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     if sys.platform not in PLATFORMS or not all(getattr(args, name).is_absolute()
-            for name in ("worker_proof", "features_proof", "runtime_notices", "output")):
+            for name in ("worker_proof", "features_proof", "runtime_notices", "worker_notices", "output")):
         raise ValueError("Explicit absolute supported-platform package paths required")
     args.output.mkdir(parents=True, exist_ok=False)
     layout = args.output / "layout"
-    create_layout(args.worker_proof, args.features_proof, layout, args.runtime_notices)
+    create_layout(args.worker_proof, args.features_proof, layout, args.runtime_notices, args.worker_notices)
     name = f"amp-sections-{args.version}-{PLATFORMS[sys.platform]['os']}-x64.ampmodel"
     archive, sha, header_sha = write_archive(layout, args.version, args.revision, args.output / name)
     receipt = dict(archive=archive.name, sha256=sha, header_sha256=header_sha,

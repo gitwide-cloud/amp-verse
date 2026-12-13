@@ -11,14 +11,14 @@ from package_section_model import create_layout, write_archive, digest
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("worker-proof", "features-proof", "section-store", "beat-store", "output"):
+    for name in ("worker-proof", "features-proof", "section-store", "beat-store", "worker-notices", "output"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--revision", required=True)
     args = p.parse_args()
     if (sys.platform not in PLATFORMS or len(args.revision) != 40
             or any(c not in "0123456789abcdef" for c in args.revision)
             or not all(getattr(args, n).is_absolute() for n in
-                       ("worker_proof", "features_proof", "section_store", "beat_store", "output"))):
+                       ("worker_proof", "features_proof", "section_store", "beat_store", "worker_notices", "output"))):
         raise ValueError("Explicit absolute supported-platform qualification paths/revision required")
     args.output.mkdir(parents=True, exist_ok=False)
     report = dict(status="running", owner_media_touched=False, model_loaded=False,
@@ -27,7 +27,7 @@ def main():
         import onnxruntime
         layout = args.output / "layout"
         create_layout(args.worker_proof, args.features_proof, layout,
-                      Path(onnxruntime.__file__).parent)
+                      Path(onnxruntime.__file__).parent, args.worker_notices)
         archives = [write_archive(layout, version, args.revision,
                                   args.output / f"section-{version}.zip")
                     for version in ("0.1.0", "0.1.1")]

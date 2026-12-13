@@ -8,6 +8,8 @@ on:
       - 'tools/verify_section_stems.py'
       - 'tools/verify_section_store.py'
       - 'tools/package_section_model.py'
+      - 'tools/section_worker_licenses.py'
+      - 'tools/test_section_worker_licenses.py'
       - 'tools/test_package_section_model.py'
       - 'tools/verify_section_separator.py'
       - 'tools/setup_live_stems.py'
@@ -58,7 +60,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Check model package rejection and preservation
-        run: python -B tools/test_package_section_model.py
+        run: |
+          python -B tools/test_package_section_model.py
+          python -B tools/test_section_worker_licenses.py
       - name: Check pack inspection and existing structure contracts
         run: |
           cargo test -p amp-structure --features installation --locked
@@ -140,8 +144,10 @@ jobs:
       - name: Compare compiled eight-fold worker with original-reference outputs
         run: python -B tools/verify_section_worker.py --proof "$GITHUB_WORKSPACE/test-output/reference" --runner "$GITHUB_WORKSPACE/tools/section_worker/target/release/amp-section-worker${{ matrix.suffix }}" --output "$GITHUB_WORKSPACE/test-output/worker"
       - run: cargo build -p amp-structure --features installation --examples --locked
+      - name: Collect locked native worker dependency notices
+        run: python -B tools/section_worker_licenses.py --manifest "$GITHUB_WORKSPACE/tools/section_worker/Cargo.toml" --output "$GITHUB_WORKSPACE/test-output/worker-licenses.txt"
       - name: Qualify actual section-pack installation and rollback without inference
-        run: python -B tools/verify_section_store.py --worker-proof "$GITHUB_WORKSPACE/test-output/worker" --features-proof "$GITHUB_WORKSPACE/test-output/features" --section-store "$GITHUB_WORKSPACE/target/debug/examples/section_model_store${{ matrix.suffix }}" --beat-store "$GITHUB_WORKSPACE/target/debug/examples/model_store${{ matrix.suffix }}" --revision "$GITHUB_SHA" --output "$GITHUB_WORKSPACE/test-output/store"
+        run: python -B tools/verify_section_store.py --worker-proof "$GITHUB_WORKSPACE/test-output/worker" --features-proof "$GITHUB_WORKSPACE/test-output/features" --section-store "$GITHUB_WORKSPACE/target/debug/examples/section_model_store${{ matrix.suffix }}" --beat-store "$GITHUB_WORKSPACE/target/debug/examples/model_store${{ matrix.suffix }}" --worker-notices "$GITHUB_WORKSPACE/test-output/worker-licenses.txt" --revision "$GITHUB_SHA" --output "$GITHUB_WORKSPACE/test-output/store"
       - run: |
           cargo build -p amp-stem-worker --release --locked
           cargo build -p amp-structure-host --example separate_window --locked
