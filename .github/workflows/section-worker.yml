@@ -1,0 +1,93 @@
+name: Verify optional section worker
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/section_worker/**'
+      - 'tools/verify_section_worker.py'
+      - 'tools/allinone_onnx_cases.py'
+      - 'tools/verify_allinone_onnx_ensemble.py'
+      - 'tools/verify_allinone_rust_runtime.py'
+      - 'tools/inspect_allinone_checkpoints.py'
+      - 'tools/verify_allinone_attention_indices.py'
+      - 'tools/verify_allinone_full_model.py'
+      - 'tools/verify_natten_original_package.py'
+      - 'tools/verify_allinone_dynamic_onnx.py'
+      - 'tools/allinone_dynamic_export.py'
+      - 'tools/beat_this_worker/src/limits.rs'
+      - 'crates/amp-structure/**'
+      - '.github/workflows/section-worker.yml'
+permissions:
+  contents: read
+concurrency:
+  group: section-worker-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            tools/section_worker -> target
+      - name: Check pack inspection and existing structure contracts
+        run: |
+          cargo test -p amp-structure --locked
+          cargo clippy -p amp-structure --all-targets --locked -- -D warnings
+      - name: Check and build isolated runtime
+        run: |
+          cargo fmt --manifest-path tools/section_worker/Cargo.toml --check
+          cargo test --manifest-path tools/section_worker/Cargo.toml --locked
+          cargo clippy --manifest-path tools/section_worker/Cargo.toml --all-targets --locked -- -D warnings
+          cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
+  numerical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: tools/section_worker
+      - run: cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48995151177'
+          pattern: section-fold-*-5911d1193e4a2b87c630e5ea10f631725af02bef
+          path: test-output/reference
+      - run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==2.1.3 onnxruntime==1.22.0
+      - name: Compare compiled eight-fold worker with original-reference outputs
+        run: python -B tools/verify_section_worker.py --proof "$GITHUB_WORKSPACE/test-output/reference" --runner "$GITHUB_WORKSPACE/tools/section_worker/target/release/amp-section-worker" --output "$GITHUB_WORKSPACE/test-output/worker"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: section-worker-${{ github.sha }}
+          path: |
+            test-output/worker/receipt.json
+            test-output/worker/job-*/receipt.json
+            test-output/worker/job-*/stderr.txt
+          if-no-files-found: warn
+          retention-days: 14

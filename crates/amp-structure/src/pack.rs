@@ -50,7 +50,8 @@ fn regular(path: &Path) -> Result<fs::Metadata> {
     }
     Ok(metadata)
 }
-pub(crate) fn original_path(path: &Path) -> Result<()> {
+/// Check the original ancestor chain before a worker opens an explicitly selected input.
+pub fn original_path(path: &Path) -> Result<()> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
