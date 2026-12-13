@@ -199,10 +199,10 @@ public class LibrarySyncCardsDeviceTest {
             final JSONObject target=downloaded;List<MediaItem> items=LibraryOffline.items(c,target);
             try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
                 await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.player()!=null));return ready.get();});
-                screen.onActivity(a->{try{Player player=PlaybackService.player();player.pause();player.setMediaItems(PlaylistPlaybackSource.bind(items,target));assertEquals(2,player.getMediaItemCount());}catch(Exception error){throw new AssertionError(error);}});
+                screen.onActivity(a->{try{Player player=PlaybackService.player();player.pause();player.setMediaItems(PlaylistPlaybackSource.bind(c,items,target));assertEquals(2,player.getMediaItemCount());}catch(Exception error){throw new AssertionError(error);}});
                 JSONObject before=target.getJSONObject("_sync_envelope").getJSONObject("document");PlaylistSync.saved(c,target,PlaylistContentsEdits.include(before,PhonePlaylistDislike.serverKey(items.get(1)),false));
                 await(()->{AtomicBoolean applied=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();applied.set(player.getMediaItemCount()==1);assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);assertFalse(player.getPlayWhenReady());});return applied.get();});
-                screen.onActivity(a->PlaybackService.player().clearMediaItems());
+                screen.onActivity(a->{try{Player player=PlaybackService.player();player.clearMediaItems();player.setMediaItems(PlaylistPlaybackSource.bind(c,items,target));assertEquals("A prepared copy must be rechecked even after the change event already fired",1,player.getMediaItemCount());assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);player.clearMediaItems();}catch(Exception error){throw new AssertionError(error);}});
             }
         }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
@@ -316,7 +316,7 @@ public class LibrarySyncCardsDeviceTest {
                 assertEquals("Repeated source keeps one streamed song identity",streamed.items.get(0).mediaId,streamed.items.get(2).mediaId);
                 assertNotNull(PrivateLibraryPlayback.binding(streamed.items.get(0)));PrivateLibraryPlayback.discard(streamed.token);
                 click(screen,"Playlist options for edm");
-                androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).findObject(androidx.test.uiautomator.By.text("Preview")).click();
+                androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Preview")),3000).click();
                 screen.onActivity(a->{assertNotNull("Preview must not replace the main queue",PlaybackService.player());});
                 androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
                 assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Send to Player")),5000));

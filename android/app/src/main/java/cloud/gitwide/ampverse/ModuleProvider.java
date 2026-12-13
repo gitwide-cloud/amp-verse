@@ -37,7 +37,7 @@ public final class ModuleProvider extends ContentProvider {
         if("sampler_import".equals(action))return new Selection(Collections.emptyList(),null,SamplerStore.prepare(context,args));
         if("load".equals(action)){for(MediaItem item:LibraryStore.read(context))if(item.mediaId.equals(args.getString("id")))return new Selection(Collections.singletonList(item),null);throw new IllegalArgumentException("Song is no longer in the library");}
         if("queue".equals(action)){JSONArray lists=PhonePlaylists.read(context);for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(list.getString("id").equals(args.getString("id"))){List<MediaItem> items=PhonePlaylists.tracks(context,list);if(items.isEmpty())throw new IllegalArgumentException("This playlist has no matching local songs");return new Selection(items,list);}}throw new IllegalArgumentException("Playlist unavailable");}
-        if("offline_play".equals(action)||"offline_queue".equals(action)){for(java.io.File folder:RadioOffline.albums(context))if(folder.getName().equals(args.getString("id"))){List<MediaItem> items=RadioOffline.items(folder);if(items.isEmpty())throw new IllegalStateException("Offline playlist is empty");return new Selection(items,null);}throw new IllegalArgumentException("Offline playlist not found");}
+        if("offline_play".equals(action)||"offline_queue".equals(action)){for(java.io.File folder:RadioOffline.albums(context))if(folder.getName().equals(args.getString("id"))){JSONObject list=PlaylistPlaybackSource.offlineList(context,folder);List<MediaItem> items=list==null?RadioOffline.items(folder):LibraryOffline.items(context,list);if(items.isEmpty())throw new IllegalStateException("Offline playlist is empty");return new Selection(items,list);}throw new IllegalArgumentException("Offline playlist not found");}
         return null;
     }
     private JSONObject dispatch(String action,JSONObject args,Selection selection)throws Exception {
@@ -83,7 +83,7 @@ public final class ModuleProvider extends ContentProvider {
             JSONArray downloads=ModuleJobs.podcastDownloads(context);for(int i=0;i<downloads.length();i++){JSONObject item=downloads.getJSONObject(i);String id=item.getString("id");if(id.equals(args.getString("id"))&&id.matches("[a-f0-9-]{36}")){java.io.File file=new java.io.File(context.getFilesDir(),"podcasts/downloads/"+id+".audio");if(!file.isFile())throw new IllegalStateException("Episode is no longer downloaded");player.setMediaItem(new MediaItem.Builder().setMediaId("amp-podcast:"+id).setUri(Uri.fromFile(file)).setMediaMetadata(new MediaMetadata.Builder().setTitle(item.optString("title")).build()).build());player.prepare();player.play();return new JSONObject();}}throw new IllegalArgumentException("Episode is not downloaded");
         }
         if("offline_play".equals(action)||"offline_queue".equals(action)){
-            if(action.equals("offline_queue"))PlaybackService.dj().queue(selection.items());else{player.setMediaItems(selection.items());player.prepare();player.play();}return new JSONObject().put("message","Loaded offline playlist");
+            if(action.equals("offline_queue"))PlaybackService.dj().queue(selection.items(),selection.rules());else{player.setMediaItems(selection.rules()==null?selection.items():PlaylistPlaybackSource.bind(context,selection.items(),selection.rules()));player.prepare();player.play();}return new JSONObject().put("message","Loaded offline playlist");
         }
         if("player_stream".equals(action)){
             PlaybackService.switchToPlayer();

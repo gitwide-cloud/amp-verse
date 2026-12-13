@@ -99,7 +99,8 @@ final class PhoneLibraryPanel extends LinearLayout {
     }
 
     private void play(JSONObject list){play(list,0);}
-    private void deliver(JSONObject list,List<MediaItem> items,int destination){try{List<MediaItem> playerItems=PlaylistPlaybackSource.bind(items,list);if(destination==2){PlaylistPreview.show(activity,items,()->host.play(playerItems),()->host.dj(items,list));}else if(destination==1)host.dj(items,list);else host.play(playerItems);}catch(Exception error){error(error);}}
+    private void playBound(JSONObject list,List<MediaItem> items){try{host.play(PlaylistPlaybackSource.bind(activity,items,list));}catch(Exception error){error(error);}}
+    private void deliver(JSONObject list,List<MediaItem> items,int destination){if(destination==2){PlaylistPreview.show(activity,items,()->playBound(list,items),()->host.dj(items,list));}else if(destination==1)host.dj(items,list);else playBound(list,items);}
     private void play(JSONObject list,int destination){play(list,destination,false);}
     private void play(JSONObject list,int destination,boolean useOffline){play(list,destination,useOffline,false);}
     private void play(JSONObject list,int destination,boolean useOffline,boolean streamOnly){
