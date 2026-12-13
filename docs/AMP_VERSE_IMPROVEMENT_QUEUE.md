@@ -772,6 +772,14 @@ through a whole song with a tempo drift (live drummer track).
 
 ## Task 7 — Labeled sections with bar counts
 
+**Engine-lane status (2026-12-13):** PR195-211 delivered the optional native
+worker/model Store, complete MP3 source job, Profile v3 readers and explicit
+Library section suggestions/review. Generated full-source capacity passed on
+Windows/Linux through 327.68 seconds; model import/update/rollback and dependency
+notices passed. RC50 is being qualified, not published. Task7 remains partial:
+EDM-specific annotations/colors and real-song accuracy/listening remain open.
+See `SECTION_MODEL_TEST_GUIDE.md`; no owner annotations are required to proceed.
+
 **Verified reference update (2026-12-08):** `beneaze/ClubCraft` and the AIO hosted
 weights have explicit permissive licenses. The AIO frontend is 100 fps / 81 bins,
 not Beat This's 50 fps / 128 bins. Do not adopt ClubCraft's four-bar boundary
