@@ -46,6 +46,7 @@ class CastPanel extends LinearLayout {
     private volatile boolean verified;
     private boolean hostLaunchSupported,serverOutputSupported,playlistSupported,serverOutputRunning;
     final EditText address,password,search;
+    private final java.util.ArrayList<android.app.AlertDialog> remoteDialogs=new java.util.ArrayList<>();
     private Switch allowPhoneRemote;private boolean updatingRemoteSwitch;
     final LinearLayout serverList,connectionFields,sharedLists;
     private LinearLayout stationControls;
@@ -171,7 +172,7 @@ class CastPanel extends LinearLayout {
         addView(section("Quick Actions"));LinearLayout quick=new LinearLayout(activity);quick.setOrientation(VERTICAL);addView(quick);Button offline=action("Offline",()->openLibrary(activity,true)),saved=action("Saved Playlists",()->reveal(libraryView)),remote=action("Remote",listener::remote);offline.setTag("cast-offline-playlists");offline.setContentDescription("Open offline playlists");icon(offline,new CardIcon(activity,"download",colors.accent));icon(saved,new CardIcon(activity,"playlist",colors.accent));icon(remote,new DevicesIcon(activity,"remote",colors.accent));tiles(quick,offline,saved,remote);allowPhoneRemote=new Switch(activity);allowPhoneRemote.setText("Allow remote control");allowPhoneRemote.setTextColor(colors.text);allowPhoneRemote.setMinHeight(dp(48));allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());allowPhoneRemote.setOnCheckedChangeListener((button,enabled)->{
             if(updatingRemoteSwitch)return;
             Runnable apply=()->applyPhoneRemote(enabled,null);
-            if(enabled&&!listener.phoneRemoteHasPassword())showRemoteDialog(new android.app.AlertDialog.Builder(activity).setTitle("Allow control without a password?").setMessage("Other devices on your Wi-Fi will be able to control this phone while it shares music.").setPositiveButton("Allow",(d,n)->apply.run()).setNegativeButton("Cancel",(d,n)->refreshPhoneRemoteSwitch()).setOnCancelListener(d->refreshPhoneRemoteSwitch()));else apply.run();
+            if(enabled&&!listener.phoneRemoteHasPassword())confirmOpenRemote(apply);else apply.run();
         });quick.addView(allowPhoneRemote);quick.addView(action("Live phone remote controls…",this::phoneRemoteSettings));
         int advancedStart=getChildCount();LinearLayout advanced=new LinearLayout(activity);advanced.setOrientation(VERTICAL);addView(advanced);for(android.view.View view:original)if(view.getParent()==null&&view!=radioToggle)advanced.addView(view);UiSections.fold(this,colors,"More · library, station controls & diagnostics",advancedStart);
         enabled(client!=null);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -236,33 +237,30 @@ class CastPanel extends LinearLayout {
         view.setEnabled(value);if(view instanceof Button)view.setAlpha(value?1f:.35f);
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++)setChildrenEnabled(group.getChildAt(i),value);}
     }
-    private android.app.AlertDialog showRemoteDialog(android.app.AlertDialog.Builder builder){
-        android.app.AlertDialog dialog=builder.create();dialog.show();
-        Button positive=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-        if(positive!=null&&positive.getParent() instanceof LinearLayout){
-            LinearLayout actions=(LinearLayout)positive.getParent();actions.setOrientation(VERTICAL);
-            int minimum=actions.getPaddingTop()+actions.getPaddingBottom();
-            for(int i=0;i<actions.getChildCount();i++){android.view.View child=actions.getChildAt(i);if(child instanceof Button){child.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));((Button)child).setMinHeight(dp(48));if(child.getVisibility()!=GONE)minimum+=dp(48);}else child.setVisibility(GONE);}
-            // AlertDialogLayout reserves only the button panel's minimum height.
-            // Reserve every action when stacking so Cancel/Delete cannot be clipped.
-            actions.setMinimumHeight(minimum);
-        }
-        for(int id:new int[]{android.app.AlertDialog.BUTTON_POSITIVE,android.app.AlertDialog.BUTTON_NEGATIVE,android.app.AlertDialog.BUTTON_NEUTRAL}){Button button=dialog.getButton(id);if(button!=null){button.setAllCaps(false);button.setTextColor(colors.accent);}}
-        return dialog;
+    private static final class RemoteAction {
+        final String label;final int id;final boolean enabled;final java.util.function.Consumer<android.app.AlertDialog> run;
+        RemoteAction(String label,int id,boolean enabled,java.util.function.Consumer<android.app.AlertDialog> run){this.label=label;this.id=id;this.enabled=enabled;this.run=run;}
+    }
+    private android.app.AlertDialog showRemoteDialog(String title,String message,android.view.View content,Runnable cancel,RemoteAction...actions){
+        LinearLayout body=new LinearLayout(activity);body.setOrientation(VERTICAL);body.setPadding(dp(16),dp(4),dp(16),dp(8));body.addView(label(message,14));if(content!=null)body.addView(content);
+        ScrollView scroll=new ScrollView(activity);scroll.addView(body);android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity).setTitle(title).setView(scroll).create();
+        for(RemoteAction option:actions){Button button=action(option.label,()->option.run.accept(dialog));button.setId(option.id);button.setEnabled(option.enabled);body.addView(button,new LinearLayout.LayoutParams(-1,-2));}
+        dialog.setOnCancelListener(d->{if(cancel!=null)cancel.run();});dialog.setOnDismissListener(d->remoteDialogs.remove(dialog));remoteDialogs.add(dialog);dialog.show();return dialog;
+    }
+    private void confirmOpenRemote(Runnable apply){
+        showRemoteDialog("Allow control without a password?","Other devices on your Wi-Fi will be able to control this phone while it shares music.",null,this::refreshPhoneRemoteSwitch,
+            new RemoteAction("Allow",android.R.id.button1,true,d->{apply.run();d.dismiss();}),new RemoteAction("Cancel",android.R.id.button2,true,d->{refreshPhoneRemoteSwitch();d.dismiss();}));
     }
     private void refreshPhoneRemoteSwitch(){if(allowPhoneRemote==null)return;updatingRemoteSwitch=true;allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());updatingRemoteSwitch=false;}
     private void applyPhoneRemote(boolean enabled,String password){report(listener.phoneRemoteControl(enabled,password));refreshPhoneRemoteSwitch();}
     private void phoneRemoteSettings(){
-        LinearLayout body=new LinearLayout(activity);body.setOrientation(VERTICAL);body.setPadding(dp(16),dp(4),dp(16),0);
-        EditText localPassword=new EditText(activity);localPassword.setSingleLine(true);localPassword.setHint(listener.phoneRemoteHasPassword()?"New password":"Optional password");localPassword.setInputType(129);localPassword.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});localPassword.setContentDescription("Remote control password");body.addView(localPassword);if(listener.phoneRemoteHasPassword()){TextView keep=label("A password is saved. Leave the field blank to keep it.",14);body.addView(keep);}
+        LinearLayout body=new LinearLayout(activity);body.setOrientation(VERTICAL);
+        EditText localPassword=new EditText(activity);localPassword.setSingleLine(true);localPassword.setHint(listener.phoneRemoteHasPassword()?"New password":"Optional password");localPassword.setInputType(129);localPassword.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});localPassword.setContentDescription("Remote control password");body.addView(localPassword);if(listener.phoneRemoteHasPassword())body.addView(label("A password is saved. Leave the field blank to keep it.",14));
         CheckBox reveal=new CheckBox(activity);reveal.setText("Show password");reveal.setMinHeight(dp(48));reveal.setTextColor(colors.text);reveal.setOnCheckedChangeListener((button,checked)->{int position=localPassword.getSelectionStart();localPassword.setTransformationMethod(checked?null:android.text.method.PasswordTransformationMethod.getInstance());if(position>=0)localPassword.setSelection(Math.min(position,localPassword.length()));});body.addView(reveal);
-        ScrollView scroll=new ScrollView(activity);scroll.addView(body);android.app.AlertDialog dialog=showRemoteDialog(new android.app.AlertDialog.Builder(activity).setTitle("Remote control password")
-            .setMessage("Other devices on your Wi-Fi can control this phone's music while it's playing. Set a password so only people you choose can.")
-            .setView(scroll).setPositiveButton("Save",(d,n)->{String value=localPassword.getText().toString();applyPhoneRemote(listener.phoneRemoteAllowed(),value.isEmpty()&&listener.phoneRemoteHasPassword()?null:value);})
-            .setNeutralButton("Delete password",null).setNegativeButton("Cancel",null));
-        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(listener.phoneRemoteHasPassword());
-        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{Runnable remove=()->{applyPhoneRemote(listener.phoneRemoteAllowed(),"");dialog.dismiss();};
-            if(listener.phoneRemoteAllowed())showRemoteDialog(new android.app.AlertDialog.Builder(activity).setTitle("Delete remote control password?").setMessage("Other devices on your Wi-Fi will be able to control this phone while it shares music.").setPositiveButton("Delete password",(d,n)->remove.run()).setNegativeButton("Cancel",null));else remove.run();});
+        showRemoteDialog("Remote control password","Other devices on your Wi-Fi can control this phone's music while it's playing. Set a password so only people you choose can.",body,null,
+            new RemoteAction("Save",android.R.id.button1,true,d->{String value=localPassword.getText().toString();applyPhoneRemote(listener.phoneRemoteAllowed(),value.isEmpty()&&listener.phoneRemoteHasPassword()?null:value);d.dismiss();}),
+            new RemoteAction("Delete password",android.R.id.button3,listener.phoneRemoteHasPassword(),parent->{Runnable remove=()->{applyPhoneRemote(listener.phoneRemoteAllowed(),"");parent.dismiss();};if(listener.phoneRemoteAllowed())showRemoteDialog("Delete remote control password?","Other devices on your Wi-Fi will be able to control this phone while it shares music.",null,null,new RemoteAction("Delete password",android.R.id.button1,true,d->{remove.run();d.dismiss();}),new RemoteAction("Cancel",android.R.id.button2,true,d->d.dismiss()));else remove.run();}),
+            new RemoteAction("Cancel",android.R.id.button2,true,d->d.dismiss()));
     }
     interface Operation {String run()throws Exception;}
     void work(Operation operation){
@@ -424,5 +422,5 @@ class CastPanel extends LinearLayout {
         try{activity.startActivity(new android.content.Intent().setClassName("cloud.gitwide.ampverse","cloud.gitwide.ampverse.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("module","AMP Library").putExtra("library_tab",offline?"Offline":"Playlists"));}
         catch(android.content.ActivityNotFoundException missing){Toast.makeText(activity,"Open AMP Player to manage Library playlists and downloads.",Toast.LENGTH_LONG).show();}
     }
-    void close(){ServerRegistryClient.get(activity).unlisten(serversChanged);closeStatusEvents();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
+    void close(){for(android.app.AlertDialog dialog:new java.util.ArrayList<>(remoteDialogs))dialog.dismiss();remoteDialogs.clear();ServerRegistryClient.get(activity).unlisten(serversChanged);closeStatusEvents();if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}if(libraryView!=null)libraryView.close();closed=true;handler.removeCallbacksAndMessages(null);worker.shutdownNow();}
 }
