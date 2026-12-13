@@ -2660,6 +2660,9 @@ impl Engine {
     pub fn intent_identity(&self) -> u64 {
         self.controls.intent_identity
     }
+    pub(super) fn load_generation(&self, deck: usize) -> u64 {
+        self.requested_generation[deck]
+    }
     pub fn load_current(&self, d: usize) -> bool {
         self.controls.deck_generation[d].load(std::sync::atomic::Ordering::Acquire)
             == self.requested_generation[d]

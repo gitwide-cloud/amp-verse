@@ -1029,6 +1029,7 @@ impl Player {
             .map(|audio| audio.take_decode_errors())
             .unwrap_or_default();
         for (deck, error) in decode_errors {
+            self.run.manual_learning[deck] = None;
             if deck == 0 && self.podcasts.is_active() {
                 self.status = format!("Podcast playback: {error}");
                 self.podcasts.report(self.status.clone());
@@ -1036,6 +1037,7 @@ impl Player {
                 self.recover_failed_song(deck, &error);
             }
         }
+        self.poll_manual_learning();
         if let Some(audio) = &self.audio {
             for (deck, message) in audio.take_stem_warnings() {
                 self.status = format!("{}: {message}", crate::deck_rack::NAMES[deck]);
@@ -1256,6 +1258,7 @@ impl Player {
         self.note_remote_intent(deck);
         if deck < 6 {
             self.remote_loads[deck] = None;
+            self.run.manual_learning[deck] = None;
         }
         self.remote_dj_load = None;
         if self.pair().contains(&deck) {
@@ -3105,12 +3108,8 @@ impl Player {
         } else {
             audio.load(deck, &root, &track, false)?;
         }
-        self.cancel_deck_automation(deck);
-        if deck == 0 {
-            self.auto = false;
-        }
         let file_key = playlist_sync::root_key(&path);
-        self.loaded[deck] = self.library.as_ref().and_then(|library| {
+        let loaded_index = self.library.as_ref().and_then(|library| {
             library.tracks.iter().position(|track| {
                 playlist_sync::root_key(&amp_core::music_sources::audio_path(
                     &self.root,
@@ -3118,6 +3117,12 @@ impl Player {
                 )) == file_key
             })
         });
+        let learning = loaded_index.and_then(|index| self.capture_manual_learning(index));
+        self.cancel_deck_automation(deck);
+        if deck == 0 {
+            self.auto = false;
+        }
+        self.loaded[deck] = loaded_index;
         let mut snapshot = track;
         snapshot.preparation = saved_preparation;
         self.loaded_snapshot[deck] = Some(snapshot);
@@ -3127,6 +3132,7 @@ impl Player {
             "Deck {} prepared; playback unchanged",
             deck_rack::NAMES[deck]
         );
+        self.queue_manual_learning(deck, learning);
         Ok(())
     }
     /// Change only the loaded deck's audio representation, retaining its executed timeline.
