@@ -21,7 +21,7 @@ listening and long-run acceptance are not implied by automated checks.
 
 ## Engine source after RC49
 
-PR195–204 built and qualified the optional eight-fold worker, exact prepared-stem
+PR195-204 built and qualified the optional eight-fold worker, exact prepared-stem
 frontend, shared model Store, owned native separator, complete overlap assembly,
 functional postprocessing, MP3 decode and final source-job verification. Their
 Windows/Linux component checks passed; no owner media was used.
@@ -75,7 +75,7 @@ have not been changed to pass it.
 
 Finish platform qualification, model-pack notices/delivery and the application
 review workflow before a new engine test RC. Add EDM annotations and section
-colors, then continue Tasks8–10 and27. Task0 stays postponed until the shared
+colors, then continue Tasks8-10 and27. Task0 stays postponed until the shared
 Library merges. Owner permanent IDs are not activated by Energy Profile v3.
 
 The owner has no hand-annotated song set. Continue implementation and automated

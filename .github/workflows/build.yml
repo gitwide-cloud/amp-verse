@@ -126,7 +126,7 @@ jobs:
           pulse_pid=$!
           finish_audio_fixture() {
             fixture_result=$?
-            mkdir -p test-output
+            mkdir -p test-output || true
             cp "$RUNNER_TEMP/amp-automix-pulse/server.log" test-output/regular-playlist-audio-server.log || true
             if [ "$fixture_result" -ne 0 ]; then
               pactl info > test-output/regular-playlist-audio-state.txt 2>&1 || true
@@ -149,6 +149,16 @@ jobs:
           cargo test -p amp-player --bin amp-player deck_rack::cards::tests::actual_live_button_preserves_three_clocked_sources_and_manual_state --locked -- --ignored --exact --test-threads=1 --nocapture
           cargo test -p amp-player --bin amp-player window_tests::audio_mode_reload_preserves_paused_absolute_position_end_and_other_deck --locked -- --ignored --exact --test-threads=1 --nocapture | tee "$RUNNER_TEMP/amp-mode-reload.log"
           grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/amp-mode-reload.log"
+      - name: Retain regular-playlist silent-output diagnostics
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: regular-playlist-audio-${{ github.sha }}
+          path: |
+            test-output/regular-playlist-audio-server.log
+            test-output/regular-playlist-audio-state.txt
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify supervised live sender recovers after a five-second outage
         run: cargo test -p amp-player --bin amp-player live_mix::tests::supervised_sender_recovers_current_pcm_after_five_second_transport_outage --locked -- --ignored --test-threads=1
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
