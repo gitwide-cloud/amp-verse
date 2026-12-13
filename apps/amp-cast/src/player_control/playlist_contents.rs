@@ -32,15 +32,13 @@ pub(super) async fn read(
                 "Selected library changed; reopen the playlist".into(),
             )
         })?;
-        let list = sharing::lists(&source)
+        let list = sharing::contents_source(&source, &request.playlist_id)
             .map_err(|_| {
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Playlist details are unavailable; saved edits were kept".into(),
                 )
             })?
-            .into_iter()
-            .find(|list| list["id"] == request.playlist_id)
             .ok_or((
                 StatusCode::NOT_FOUND,
                 "This playlist is no longer saved".into(),
@@ -86,6 +84,7 @@ fn contents(cast: &Cast, id: &str, list: &Value) -> Result<Value, String> {
                         .is_some_and(|rules| amp_core::show::eligible(rules, track)),
                 )
             })
+            .take(MAX_TRACKS + 1)
             .collect()
     } else {
         list["tracks"]
@@ -94,6 +93,7 @@ fn contents(cast: &Cast, id: &str, list: &Value) -> Result<Value, String> {
             .flatten()
             .filter_map(Value::as_u64)
             .map(|index| (index as usize, true))
+            .take(MAX_TRACKS + 1)
             .collect()
     };
     if selected.len() > MAX_TRACKS {
@@ -201,6 +201,24 @@ mod tests {
         assert_eq!(rows[1]["title"], "A");
         assert_eq!(rows[2]["title"], "B");
         assert_eq!(value["unavailable"], 1);
+    }
+    #[test]
+    fn oversized_membership_is_rejected_before_building_response_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let seed = fixture(root.path());
+        let mut library = amp_core::scan(root.path()).unwrap();
+        library.tracks = vec![seed.tracks[0].clone(); MAX_TRACKS + 1];
+        let cast = Cast::new(root.path().into(), library, None);
+        let profile = rules(&seed);
+        assert!(
+            contents(
+                &cast,
+                "smart_fixture",
+                &json!({"kind":"smart","rules":profile})
+            )
+            .unwrap_err()
+            .contains("limit")
+        );
     }
     #[tokio::test]
     async fn contents_read_does_not_change_saved_rules_or_start_audio() {
