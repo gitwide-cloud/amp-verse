@@ -30,6 +30,37 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
+## Owner addendum (2026-12-12)
+
+This adds to the queue. Claude Code owns app-side playlist sync, Remote/web UI,
+sharing and device lists; leave those batches alone. This lane owns releases,
+legacy PR disposition, private review follow-through, engines, downloader
+providers and the release side of Batch12.
+
+Order: RC48 after PR178 platform rerun; resolve PR43/44/45/51/110 against current
+main by qualified merge or closure with a reason; remaining RC46/private review;
+provider/runtime work; then release packaging. Engine work continues alongside:
+Tasks6,7,24, then8-10,27. Keep the19/21 loudness result and roughly2.13GB section
+model peak near2GiB visible. Never change thresholds to pass. Detailed private
+review findings and private provider artifacts stay outside the public repo and
+release packages; their checklist is tracked privately.
+
+Downloader providers follow that repo's PROVIDER_HANDOFF.md and
+PROVIDER_ZIP_GUIDE.md. Prefer one portable ZIP per source across Windows/Linux/
+Android. Bandcamp supports entitled purchase/free/name-your-price downloads,
+album tracks, tags and artwork; streaming-only tracks stay unavailable. Android
+ZIP import needs bundled Python, the same stdin/stdout protocol, temporary fetch
+files, clear rejection of executable-tool ZIPs and physical-phone acceptance.
+No Play Store release is planned.
+
+Batch12: Windows/Linux Server contains DJ, Library, Player, Cast and engines.
+Client Basic contains Player/Library/Remote; Full adds every official add-on.
+DJ engine belongs to the DJ add-on, not Basic. Android stays one host app.
+Agree exact names with Claude before asset renames; release and updater catalogs
+must agree on Server/Client/Add-ons grouping. RC48 retains existing verified
+asset names; distribution changes follow separately. No new signing keys,
+password entry, owner music/tag/cue/playlist changes or D: project storage.
+
 ## Current delivery and source — RC47 published
 
 [RC47 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)
