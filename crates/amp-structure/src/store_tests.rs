@@ -1,5 +1,69 @@
 use super::*;
 use serde_json::Value;
+#[test]
+fn typed_slots_share_storage_and_lock_without_rewriting_legacy_selection() {
+    // Exercise common transaction mechanics with the existing licensed fixture.
+    // This is not a fake section-model qualification; public section readers reject it.
+    let root = tempfile::tempdir().unwrap();
+    let one = root.path().join("one.zip");
+    let two = root.path().join("two.zip");
+    let sha1 = archive(root.path(), &one, false);
+    let sha2 = archive(root.path(), &two, true);
+    let storage = root.path().join("models");
+    let store = Store::open(&storage).unwrap();
+    assert!(store.selected_sections().unwrap().is_none());
+    store.install(&one, &sha1).unwrap();
+    let legacy = fs::read(storage.join("selected.json")).unwrap();
+    assert!(store.install_sections(&two, &sha2).is_err());
+    assert!(!storage.join("sections-selected.json").exists());
+    store
+        .install_with(&one, &sha1, Kind::Sections, bundle::inspect)
+        .unwrap();
+    store
+        .install_with(&two, &sha2, Kind::Sections, bundle::inspect)
+        .unwrap();
+    let sections = fs::read(storage.join("sections-selected.json")).unwrap();
+    assert_eq!(fs::read(storage.join("selected.json")).unwrap(), legacy);
+    assert!(
+        store
+            .install_with(&two, &"0".repeat(64), Kind::Sections, bundle::inspect)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read(storage.join("sections-selected.json")).unwrap(),
+        sections
+    );
+    assert!(store.selected_sections().is_err());
+    drop(store);
+    let store = Store::open(&storage).unwrap();
+    assert_eq!(store.selected().unwrap().unwrap().version(), "0.1.0");
+    assert_eq!(
+        store
+            .selected_with(Kind::Sections, bundle::inspect)
+            .unwrap()
+            .unwrap()
+            .version(),
+        "0.1.1"
+    );
+    assert_eq!(
+        store
+            .rollback_with(Kind::Sections, bundle::inspect)
+            .unwrap()
+            .version(),
+        "0.1.0"
+    );
+    assert_eq!(
+        store
+            .rollback_with(Kind::Sections, bundle::inspect)
+            .unwrap()
+            .version(),
+        "0.1.1"
+    );
+    assert_eq!(fs::read(storage.join("selected.json")).unwrap(), legacy);
+    let _held = store.lock().unwrap();
+    assert!(store.rollback_sections().is_err());
+    assert!(store.rollback().is_err());
+}
 fn archive(folder: &Path, target: &Path, changed: bool) -> String {
     let (_fixture, header, _) = bundle::tests::fixture();
     let source = header.parent().unwrap();
@@ -68,7 +132,7 @@ fn changed_previous_pack_cannot_replace_working_selection() {
     let sha2 = archive(root.path(), &two, true);
     let store = Store::open(&root.path().join("models")).unwrap();
     store.install(&one, &sha1).unwrap();
-    let previous = store.state().unwrap().active.unwrap();
+    let previous = store.state(Kind::Beats).unwrap().active.unwrap();
     store.install(&two, &sha2).unwrap();
     fs::write(
         store

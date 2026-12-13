@@ -1,5 +1,5 @@
 //! Explicit local model installation. No downloads, inference or music writes.
-use crate::{Result, bundle, digest, hash, pack};
+use crate::{Result, bundle, digest, hash, pack, section_bundle};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +12,19 @@ use std::{
 const MAX_ARCHIVE: u64 = 128 * 1024 * 1024;
 const MAX_FILE: u64 = 100 * 1024 * 1024;
 const MAX_TOTAL: u64 = 256 * 1024 * 1024;
+#[derive(Clone, Copy)]
+enum Kind {
+    Beats,
+    Sections,
+}
+impl Kind {
+    fn selection_file(self) -> &'static str {
+        match self {
+            Self::Beats => "selected.json",
+            Self::Sections => "sections-selected.json",
+        }
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -62,8 +75,8 @@ impl Store {
             .map_err(|_| "Another model installation is running")?;
         Ok(file)
     }
-    fn state(&self) -> Result<State> {
-        let path = self.root.join("selected.json");
+    fn state(&self, kind: Kind) -> Result<State> {
+        let path = self.root.join(kind.selection_file());
         if !path.try_exists()? {
             return Ok(State::default());
         }
@@ -76,8 +89,8 @@ impl Store {
         }
         Ok(state)
     }
-    fn save(&self, state: &State) -> Result<()> {
-        let path = self.root.join("selected.json");
+    fn save(&self, kind: Kind, state: &State) -> Result<()> {
+        let path = self.root.join(kind.selection_file());
         if path.try_exists()? {
             pack::original_path(&path)?;
         }
@@ -87,11 +100,11 @@ impl Store {
         file.persist(path).map_err(|e| e.error)?;
         Ok(())
     }
-    fn inspect(&self, selection: &Selection) -> Result<bundle::Bundle> {
+    fn inspect<T>(&self, selection: &Selection, verify: fn(&Path, &str) -> Result<T>) -> Result<T> {
         if !digest(&selection.header_sha256) {
             return Err("Invalid model identity".into());
         }
-        bundle::inspect(
+        verify(
             &self
                 .root
                 .join("versions")
@@ -102,20 +115,52 @@ impl Store {
     }
     /// Full integrity check on explicit refresh/job admission, never per UI frame.
     pub fn selected(&self) -> Result<Option<bundle::Bundle>> {
-        self.state()?
+        self.selected_with(Kind::Beats, bundle::inspect)
+    }
+    /// Sections use the same version store and lock, without replacing the legacy beat selection.
+    pub fn selected_sections(&self) -> Result<Option<section_bundle::Bundle>> {
+        self.selected_with(Kind::Sections, section_bundle::inspect)
+    }
+    fn selected_with<T>(
+        &self,
+        kind: Kind,
+        verify: fn(&Path, &str) -> Result<T>,
+    ) -> Result<Option<T>> {
+        self.state(kind)?
             .active
             .as_ref()
-            .map(|s| self.inspect(s))
+            .map(|s| self.inspect(s, verify))
             .transpose()
     }
     /// `expected_sha256` comes from the verified catalog or explicit local import.
     /// The old selection is changed only after extraction and all checks succeed.
     pub fn install(&self, archive: &Path, expected_sha256: &str) -> Result<bundle::Bundle> {
+        self.install_with(archive, expected_sha256, Kind::Beats, bundle::inspect)
+    }
+    pub fn install_sections(
+        &self,
+        archive: &Path,
+        expected_sha256: &str,
+    ) -> Result<section_bundle::Bundle> {
+        self.install_with(
+            archive,
+            expected_sha256,
+            Kind::Sections,
+            section_bundle::inspect,
+        )
+    }
+    fn install_with<T>(
+        &self,
+        archive: &Path,
+        expected_sha256: &str,
+        kind: Kind,
+        verify: fn(&Path, &str) -> Result<T>,
+    ) -> Result<T> {
         if !digest(expected_sha256) {
             return Err("Model archive SHA256 is required".into());
         }
         let _lock = self.lock()?;
-        let mut state = self.state()?;
+        let mut state = self.state(kind)?;
         pack::original_path(archive)?;
         if !fs::symlink_metadata(archive)?.is_file() {
             return Err("Model archive must be a regular file".into());
@@ -149,37 +194,43 @@ impl Store {
         extract(snapshot, stage.path())?;
         let header = pack::bounded(&stage.path().join(bundle::HEADER), 65536)?;
         let pin = hash(&header);
-        bundle::inspect(&stage.path().join(bundle::HEADER), &pin)?;
+        verify(&stage.path().join(bundle::HEADER), &pin)?;
         let selection = Selection {
             header_sha256: pin.clone(),
             archive_sha256: expected_sha256.into(),
         };
         let destination = self.root.join("versions").join(&pin);
         if destination.try_exists()? {
-            self.inspect(&selection)?;
+            self.inspect(&selection, verify)?;
         } else {
             // The lock serializes writers; a failed rename never changes selection.
             fs::rename(stage.path(), &destination)?;
         }
-        let verified = self.inspect(&selection)?;
+        let verified = self.inspect(&selection, verify)?;
         if state.active.as_ref().map(|s| &s.header_sha256) != Some(&selection.header_sha256) {
             state.previous = state.active.take();
             state.active = Some(selection);
-            self.save(&state)?;
+            self.save(kind, &state)?;
         }
         Ok(verified)
     }
     /// Swap back only after the previous version passes its complete integrity check.
     pub fn rollback(&self) -> Result<bundle::Bundle> {
+        self.rollback_with(Kind::Beats, bundle::inspect)
+    }
+    pub fn rollback_sections(&self) -> Result<section_bundle::Bundle> {
+        self.rollback_with(Kind::Sections, section_bundle::inspect)
+    }
+    fn rollback_with<T>(&self, kind: Kind, verify: fn(&Path, &str) -> Result<T>) -> Result<T> {
         let _lock = self.lock()?;
-        let mut state = self.state()?;
+        let mut state = self.state(kind)?;
         let previous = state
             .previous
             .as_ref()
             .ok_or("No previous model version is saved")?;
-        let verified = self.inspect(previous)?;
+        let verified = self.inspect(previous, verify)?;
         std::mem::swap(&mut state.active, &mut state.previous);
-        self.save(&state)?;
+        self.save(kind, &state)?;
         Ok(verified)
     }
 }

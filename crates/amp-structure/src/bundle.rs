@@ -119,13 +119,13 @@ impl Bundle {
         &self.native
     }
 }
-fn source_revision(value: &str) -> bool {
+pub(crate) fn source_revision(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn version(value: &str) -> bool {
+pub(crate) fn version(value: &str) -> bool {
     let parts: Vec<_> = value.split('.').collect();
     parts.len() == 3
         && parts.iter().all(|p| {
