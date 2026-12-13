@@ -141,8 +141,10 @@ public class LibrarySyncCardsDeviceTest {
                 device.findObject(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist")).click();await(()->LibraryOffline.items(c,target).size()==2);assertEquals(0,plays.get());
                 CardScreenshots.capture("library-playlist-offline-checkboxes.png");
                 device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+                AtomicReference<MainActivity> portraitOwner=new AtomicReference<>();screen.onActivity(portraitOwner::set);
                 try{
                     device.setOrientationLeft();await(()->device.getDisplayWidth()>device.getDisplayHeight());
+                    await(()->{AtomicBoolean recreated=new AtomicBoolean();screen.onActivity(a->recreated.set(a!=portraitOwner.get()));return recreated.get();});
                     screen.onActivity(a->{try{PlaylistContentsUi.show(a,new Appearance(a),PlaylistSync.current(c,target),new PlaylistContentsUi.Actions(){public void play(JSONObject list,boolean dj){fail("Opening in landscape must not play");}public void edit(JSONObject list){}public void manage(JSONObject list){}});}catch(Exception error){throw new AssertionError(error);}});
                     new androidx.test.uiautomator.UiScrollable(new androidx.test.uiautomator.UiSelector().className("android.widget.ListView")).scrollIntoView(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist"));
                     assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));CardScreenshots.capture("library-playlist-contents-landscape.png");device.findObject(androidx.test.uiautomator.By.text("Close")).click();
