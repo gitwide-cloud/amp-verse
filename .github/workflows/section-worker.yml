@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/section_worker/**'
       - 'tools/verify_section_worker.py'
+      - 'tools/verify_section_stems.py'
+      - 'tools/allinone_frontend_check/**'
       - 'tools/allinone_onnx_cases.py'
       - 'tools/verify_allinone_onnx_ensemble.py'
       - 'tools/verify_allinone_rust_runtime.py'
@@ -70,6 +72,9 @@ jobs:
         with:
           workspaces: tools/section_worker
       - run: cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
+      - run: cargo build --manifest-path tools/allinone_frontend_check/Cargo.toml --release --locked
+      - name: Compare prepared stems against the independent frontend probe
+        run: python -B tools/verify_section_stems.py --worker "$GITHUB_WORKSPACE/tools/section_worker/target/release/amp-section-worker" --reference "$GITHUB_WORKSPACE/tools/allinone_frontend_check/target/release/amp-allinone-frontend-check" --output "$GITHUB_WORKSPACE/test-output/features"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           github-token: ${{ github.token }}
@@ -89,5 +94,6 @@ jobs:
             test-output/worker/receipt.json
             test-output/worker/job-*/receipt.json
             test-output/worker/job-*/stderr.txt
+            test-output/features/receipt.json
           if-no-files-found: warn
           retention-days: 14

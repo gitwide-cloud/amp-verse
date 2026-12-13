@@ -124,7 +124,8 @@ fn asset_path(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
     }
     Ok(absolute.canonicalize()?)
 }
-pub(crate) fn asset(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
+/// Verify a declared relative file's bounded length and checksum without loading code.
+pub fn asset(root: &Path, entry: &Asset, maximum: usize) -> Result<PathBuf> {
     let path = asset_path(root, entry, maximum)?;
     let (bytes, actual) = fingerprint(&path, entry.bytes)?;
     if bytes != entry.bytes || actual != entry.sha256 {

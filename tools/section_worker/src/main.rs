@@ -12,12 +12,14 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+mod frontend;
 #[path = "../../beat_this_worker/src/limits.rs"]
 mod limits;
+mod stems;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const MAX_FRAMES: usize = 32768;
+const MAX_FRAMES: usize = frontend::MAX_FRAMES;
 const INPUT_CHANNELS: usize = 4;
-const BANDS: usize = 81;
+const BANDS: usize = frontend::BANDS;
 const OUTPUTS: usize = 13;
 const DEADLINE: u64 = 240;
 fn hash(bytes: &[u8]) -> String {
@@ -210,12 +212,6 @@ fn run() -> Result<serde_json::Value> {
         return Err("Expected SECTION_MANIFEST MANIFEST_SHA256".into());
     }
     let started = Instant::now();
-    let _memory = limits::install(2048)?;
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(DEADLINE));
-        eprintln!("Section analysis stopped: job exceeded its deadline");
-        std::process::exit(124);
-    });
     let index = section_pack::inspect(Path::new(&args[0]), &args[1])?;
     index.verify_running_worker()?;
     let mut request = Vec::new();
@@ -249,8 +245,25 @@ fn run() -> Result<serde_json::Value> {
         json!({"protocol":1,"operation":"section-logits","engine":"amp-prep-structure-1","job_id":request.job_id,"source_sha256":request.source_sha256,"base_revision_sha256":request.base_revision_sha256,"pack_sha256":request.pack_sha256,"input_sha256":request.input_sha256,"model_sha256":section_pack::MODELS,"runtime_sha256":index.manifest().runtime.sha256,"frames":request.frames,"shape":[1,request.frames,13],"output_sha256":hash(&bytes),"output_bytes":bytes.len(),"provider":"CPUExecutionProvider","threads":{"intra":2,"inter":1},"elapsed_seconds":started.elapsed().as_secs_f64(),"peak_rss_bytes":process_peak_rss()?,"legacy_process_high_water_bytes":limits::peak_rss()?,"memory_limit_mib":2048,"memory_limit_kind":limits::KIND,"deadline_seconds":DEADLINE,"reviewed":false,"preparation_written":false}),
     )
 }
+fn execute() -> Result<serde_json::Value> {
+    let _memory = limits::install(2048)?;
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(DEADLINE));
+        eprintln!("Section analysis stopped: job exceeded its deadline");
+        std::process::exit(124);
+    });
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--prepare-stems") {
+        if args.len() != 2 {
+            return Err("Expected --prepare-stems REQUEST_SHA256".into());
+        }
+        stems::run(&args[1])
+    } else {
+        run()
+    }
+}
 fn main() {
-    match run() {
+    match execute() {
         Ok(report) => println!("{report}"),
         Err(error) => {
             eprintln!("Section analysis stopped: {error}");
