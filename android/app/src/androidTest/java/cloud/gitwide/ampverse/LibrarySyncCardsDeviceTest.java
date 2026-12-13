@@ -165,7 +165,7 @@ public class LibrarySyncCardsDeviceTest {
                 JSONObject before=original.getJSONObject("_sync_envelope").getJSONObject("document"),changed=new JSONObject(before.toString());JSONArray refs=new JSONArray().put(fixture.ref("new-first.wav"));for(int index=0;index<before.getJSONArray("tracks").length();index++)refs.put(before.getJSONArray("tracks").get(index));changed.put("tracks",refs);PlaylistSync.saved(c,original,changed);
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();device.findObject(androidx.test.uiautomator.By.text("Remove from playlist")).click();
                 JSONObject retained=PlaylistSync.current(c,original).getJSONObject("_sync_envelope").getJSONObject("document");assertEquals(changed.toString(),retained.toString());assertEquals(4,retained.getJSONArray("tracks").length());
-                device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+                // ActivityScenario closes the dialog with its owner; do not race a transient UI refresh for cleanup.
             }
         }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
     }
