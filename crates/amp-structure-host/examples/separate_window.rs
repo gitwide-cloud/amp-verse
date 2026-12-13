@@ -49,7 +49,7 @@ fn run() -> Result<(), String> {
         &mut stop,
     ))?;
     std::fs::create_dir(output).map_err(|e| e.to_string())?;
-    let peak = result.peak_rss_bytes;
+    let peak = result.peak_worker_rss_bytes;
     let seconds = result.inference_seconds;
     let mut files = Vec::new();
     for asset in &result.assets {

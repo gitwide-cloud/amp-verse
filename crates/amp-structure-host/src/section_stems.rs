@@ -103,7 +103,7 @@ pub async fn separate(
     let mut source = File::open(&pcm.path).map_err(|e| e.to_string())?;
     let mut assembly = section_audio::Assembly::new(pcm.frames)?;
     let mut windows = 0;
-    let mut peak_worker_rss_bytes = 0;
+    let mut peak_worker_rss_bytes = 0u64;
     let mut inference_seconds = 0.;
     while let Some(window) = assembly.next_window() {
         check(stop)?;
