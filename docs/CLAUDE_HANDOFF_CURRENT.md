@@ -52,6 +52,12 @@ listening and long-run acceptance are not implied by automated checks.
 - Current work assembles complete bounded PCM snapshots using overlapped native
   windows and owned temporary stems. Exact-length, failure and two-window native
   execution checks are in qualification. See `STRUCTURE_SECTION_HOST.md`.
+- The following increment connects the owned temporary stems to the selected
+  frontend and eight-fold inference stages, with host response/file validation.
+  Its combined generated-audio execution checks are pending. Independent pure
+  postprocessing now returns unreviewed labels and optional observed bar counts,
+  with tests for odd lengths and uncertain/no-chorus material. Compressed decode,
+  EDM annotations, Profilev3/UI and proposal publication remain open.
 
 The 10,241-frame compiled-worker case matched original raw logits within
 1.44e-6 under unchanged 1e-4 tolerances. Its latest measured peak was about

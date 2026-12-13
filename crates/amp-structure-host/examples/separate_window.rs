@@ -1,13 +1,20 @@
 //! Explicit disposable PCM diagnostic. No music discovery or preparation publication.
 use amp_structure_host::{
     decoder::Tool,
-    process,
+    process, section_inference,
     section_stems::{self, Pcm},
     separator::{Admission, Separator},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 fn run() -> Result<(), String> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let classify = args.first().is_some_and(|arg| arg == "--classify");
+    if classify {
+        args.remove(0);
+    }
     if args.len() != 10 {
         return Err(
             "Expected HEADER PIN WORKER SHA MODEL SHA PCM SHA JOB NEW_OUTPUT_DIRECTORY".into(),
@@ -48,6 +55,21 @@ fn run() -> Result<(), String> {
         &mut admission,
         &mut stop,
     ))?;
+    let logits = if classify {
+        Some(runtime.block_on(section_inference::classify(
+            &bundle,
+            &result,
+            &section_inference::Identity {
+                job_id: args[8].clone(),
+                source_sha256: args[7].clone(),
+                base_revision_sha256: "0".repeat(64),
+            },
+            &mut admission,
+            &mut stop,
+        ))?)
+    } else {
+        None
+    };
     std::fs::create_dir(output).map_err(|e| e.to_string())?;
     let peak = result.peak_worker_rss_bytes;
     let seconds = result.inference_seconds;
@@ -66,9 +88,24 @@ fn run() -> Result<(), String> {
         target.sync_all().map_err(|e| e.to_string())?;
         files.push(serde_json::json!({"file":file,"bytes":asset.bytes,"sha256":asset.sha256}));
     }
+    let classification = if let Some(logits) = logits {
+        let sections = logits.sections(&[])?;
+        let data: Vec<_> = logits
+            .values
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let mut target = std::fs::File::create_new(output.join("section-logits.f32"))
+            .map_err(|e| e.to_string())?;
+        target.write_all(&data).map_err(|e| e.to_string())?;
+        target.sync_all().map_err(|e| e.to_string())?;
+        serde_json::json!({"frames":logits.frames,"features":logits.features_receipt,"inference":logits.inference_receipt,"sections":sections})
+    } else {
+        serde_json::Value::Null
+    };
     println!(
         "{}",
-        serde_json::json!({"status":"passed","job_id":args[8],"frames":result.frames,"windows":result.windows,"source_sha256":args[7],"worker_sha256":args[3],"model_sha256":args[5],"runtime_sha256":bundle.worker().manifest().runtime.sha256,"parts":files,"peak_worker_rss_bytes":peak,"inference_seconds":seconds,"source_unchanged":true,"preparation_written":false})
+        serde_json::json!({"status":"passed","job_id":args[8],"frames":result.frames,"windows":result.windows,"source_sha256":args[7],"worker_sha256":args[3],"model_sha256":args[5],"runtime_sha256":bundle.worker().manifest().runtime.sha256,"parts":files,"peak_worker_rss_bytes":peak,"inference_seconds":seconds,"classification":classification,"source_unchanged":true,"preparation_written":false})
     );
     Ok(())
 }

@@ -18,6 +18,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("host", "worker", "bundle", "output"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--classify", action="store_true")
     args = p.parse_args()
     if not all(x.is_absolute() for x in (args.host, args.worker, args.bundle, args.output)):
         raise ValueError("Explicit absolute selected-asset qualification paths required")
@@ -44,8 +45,10 @@ def main():
         output = args.output / "separated"
         request = [str(args.host), str(args.bundle), digest(args.bundle), str(args.worker),
                    digest(args.worker), str(model), MODEL.sha256, str(source), source_pin,
-                   "qualified-window-1", str(output)]
-        run = subprocess.run(request, capture_output=True, text=True, timeout=150)
+                   "a" * 32, str(output)]
+        if args.classify:
+            request.insert(1, "--classify")
+        run = subprocess.run(request, capture_output=True, text=True, timeout=420)
         (args.output / "stderr.txt").write_text(run.stderr, encoding="utf-8")
         if run.returncode:
             raise ValueError(f"Owned native separator failed: {run.returncode}: {run.stderr[-2000:]}")
@@ -71,6 +74,27 @@ def main():
         reconstruction = max(abs(sum(p[i] for p in parts) - expected[i]) for i in range(count))
         if reconstruction > 1e-4 or digest(source) != source_pin or digest(model) != MODEL.sha256:
             raise ValueError("Four-part reconstruction or source/model preservation differs")
+        if args.classify:
+            classification = receipt["classification"]
+            frames = (count + 440) // 441
+            file = output / "section-logits.f32"
+            inference = classification["inference"]
+            if (classification["frames"] != frames or inference["shape"] != [1, frames, 13]
+                    or inference["output_bytes"] != frames * 13 * 4
+                    or digest(file) != inference["output_sha256"]
+                    or classification["features"]["samples"] != count):
+                raise ValueError("Complete native-to-section pipeline output differs")
+            values = array.array("f")
+            values.frombytes(file.read_bytes())
+            if len(values) != frames * 13 or not all(math.isfinite(v) for v in values):
+                raise ValueError("Complete pipeline logits are missing or nonfinite")
+            sections = classification["sections"]
+            if (not sections or sections[0]["start"] != 0
+                    or abs(sections[-1]["end"] - count / 44100) > 1e-8
+                    or any(a["end"] != b["start"] for a, b in zip(sections, sections[1:]))
+                    or any(s["source"] != "model" or s["bars"] is not None
+                           or not 0 <= s["confidence"] <= 1 for s in sections)):
+                raise ValueError("Complete pipeline sections lose duration or invent unobserved bars")
         # Existing output directories must survive a rejected repeated invocation.
         before = {p.name: digest(p) for p in output.iterdir()}
         again = subprocess.run(request, capture_output=True, text=True, timeout=20)
@@ -83,7 +107,7 @@ def main():
         broken[0] = float("nan")
         invalid.write_bytes(broken.tobytes())
         bad = request.copy()
-        bad[7:9] = [str(invalid), digest(invalid)]
+        bad[-4:-2] = [str(invalid), digest(invalid)]
         bad[-1] = str(args.output / "rejected-output")
         rejected = subprocess.run(bad, capture_output=True, text=True, timeout=20)
         if (rejected.returncode == 0 or Path(bad[-1]).exists()
@@ -91,7 +115,7 @@ def main():
             raise ValueError("Invalid PCM published output or leaked owned temporary stems")
         report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
                       source_unchanged=True, model_unchanged=True, temporary_stems_cleaned=True,
-                      malformed_input_rejected=True)
+                      malformed_input_rejected=True, classification_executed=args.classify)
     except Exception as error:
         report.update(status="failed", error=str(error))
         raise

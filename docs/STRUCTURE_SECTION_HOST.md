@@ -76,3 +76,41 @@ temporary-file cleanup; those new results are pending.
 
 Compressed-source decoding, section classification and guarded preparation
 proposals are not connected by this increment.
+
+## Owned section-worker stages increment
+
+`section_inference::classify` runs the prepared-stem frontend followed by all
+eight section folds through the same owned, cancellable process transport. The
+selected worker pack is rechecked before and after each stage. Every response
+must match the source/revision/job identity, shape, hashes, recipe and native
+resource policy. Inference additionally checks all eight model identities,
+runtime, CPU provider and thread settings. Output files stay in the owned stem
+directory; the host checks their exact byte counts, fingerprints and finite
+float values before returning raw logits.
+
+The caller still owns the complete source/revision check before handing a
+proposal to the library. This layer returns row-major raw `[T,13]` values and
+can decode unreviewed functional suggestions; it never grants authority to
+replace saved preparation. It uses
+the existing admission and 2GiB/240-second isolated-worker policy. The diagnostic
+can explicitly request `--classify` to execute separation, frontend and inference
+over the generated two-window snapshot; these combined results are pending.
+Compressed decoding, UI and guarded proposal publication remain open. No neural
+model is loaded into the base player.
+
+`amp_core::functional_sections` independently postprocesses the documented
+All-In-One head order (start/end/intro/outro/break/bridge/inst/solo/verse/chorus).
+It uses stable sigmoid/softmax, explicit peak contrast and spacing, then averages
+label probabilities over each section. Its97-frame local peak and12-second
+nonmaximum windows follow the reference scale, with independent plateau and
+contrast handling; upstream decoder parity and musical accuracy are not claimed.
+Sections below0.2 top-label confidence remain unknown instead of forcing a label.
+Boundary peaks within half a second of a file endpoint are ignored; endpoint
+activation must not manufacture a20ms section. Internal odd bar counts remain intact.
+Boundaries snap to supplied downbeat events when available. Bar counts use the
+observed interval count, keeping odd lengths; missing events leave counts unknown.
+`start_bar` is relative to the first supplied event, not a claim to have found
+the song's absolute first bar. Exact audio duration retains a partial final hop.
+Tests cover a9-bar chorus, a steady verse with no invented chorus, snapping,
+extreme finite logits, malformed grids and exact tails. EDM build/drop annotations
+and Profilev3/UI integration remain open.
