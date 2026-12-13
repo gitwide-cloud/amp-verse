@@ -8,25 +8,30 @@ were changed by the engine increments below.
 
 ## Available update
 
-[RC49](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.49)
-is published and immutable. It contains phone playlist contents/checkboxes,
-Remote settings, Android Downloader delivery and protected re-analysis. Android
-build 93; eight owner-signed APKs, 44 release assets. All six final release
-workflows passed and the public catalogs/updater feed were verified. The owner
-entered signing passwords; no new signing keys were created.
+[RC50](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50)
+is published and publicly verified. Source `8e859881` was integrated by PR212 as
+main `4459c7d2`, with an identical file tree. Android build 94; eight owner-signed
+APKs, 49 assets and 15 updater packages. The owner entered signing passwords;
+the historical Android identity is unchanged and no new keys were created.
+RC49 and RC50 assets/tags remain immutable.
 
-The release includes [plain testing instructions](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.49/RC49_TEST_GUIDE.md).
-It does not enable the new section model. Physical phone installation, receiver
-listening and long-run acceptance are not implied by automated checks.
+RC50 includes the optional desktop **Suggest song sections** workflow and separate
+Windows/Linux `amp-sections` model packs with full dependency notices. Existing
+`amp-structure` packs are beat models. Models are explicit imports, separate from
+the base app. Android reads shared Profile v3; it does not run this neural job.
+The phone playlist/Remote/Downloader/re-analysis features shipped in RC49 remain.
 
-## RC50 candidate (not published)
+All seven final-source workflows passed: native build/update/rollback
+[49109633945](https://github.com/gitwide-cloud/amp-verse/actions/runs/49109633945),
+engines 49109636756, Android beta 49109647544, card UI 49109639345 (88 tests),
+owned master 49109641862 (25 tests), server containers 49109644650, and sections
+49109650355. Public asset hashes/catalogs and native updater selection from
+RC48/49 were verified. This was not an installed-household update test.
 
-Branch `release/rc50-section-preview` selects 1.1.0-rc.50 / Android 94 from main
-through PR211. Final-source native build, engine, Android, card UI, owned-master,
-headless server/container and section-model workflows must qualify before release.
-The owner signs Android with the historical key; no passwords are typed by the
-agent and no new signing keys are created. RC49 stays immutable. A candidate is
-not an installed app or a published updater entry.
+Use the [five quick checks](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/RC50_TEST_GUIDE.md)
+and [section listening guide](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.50/SECTION_MODEL_TEST_GUIDE.md).
+No annotated song set is required. Physical phone installation, receiver
+listening and long-run acceptance remain open.
 
 ## Engine source after RC49
 
@@ -70,13 +75,23 @@ require 4 GiB available memory, matching normalized energy analysis, a section
 pack, native Live stems and installed audio tools. MP3s longer than 327.68 seconds
 are rejected explicitly. No automatic library reanalysis occurs.
 
-Task 7 is still partial: EDM build/drop annotations, section colors and real-song
-accuracy/listening remain open. Tasks 8-10 and 27 follow. Task 0 stays postponed until
+Task 7 is still partial. Follow-up PR213 (`feature/section-edm-annotations`,
+`e193276b`) adds separate Build/Drop/Pre-chorus hints with reasons; its source
+review is clear after a boundary-evidence fix, but CI is pending and it is not in
+RC50. Section colors and real-song accuracy/listening remain open. Tasks 8-10
+and 27 follow. Task 0 stays postponed until
 the shared Library merges. Owner permanent IDs are not activated by Profile v3.
 The real-music loudness result remains 19/21; thresholds were not changed to pass it.
 
 The owner has no annotated song set. Do not ask again or block progress on it.
 `SECTION_MODEL_TEST_GUIDE.md` and `RC50_TEST_GUIDE.md` provide optional plain-language
 listening checks. No owner music/tags/cues/playlists, household installs or screens
-were changed during these source/build checks. The next release still needs final
-qualification, same-source main integration and owner Android signing.
+were changed during these source/build checks. RC50's final capacity job measured
+211.19 seconds on Windows (1,311,985,664-byte neural peak) and 313.42 seconds on
+Linux (1,721,950,208-byte neural peak). Those are generated-input observations,
+not speed or accuracy promises.
+
+Observed non-blocking issues remain disclosed in RC50 notes: an Android Add-ons
+heading overlaps the status bar in one capture; one Linux two-deck capture shows
+an ALSA audio-output error. Passing render/native checks do not establish that
+output-device recovery is solved. No automated final release gate failed.
