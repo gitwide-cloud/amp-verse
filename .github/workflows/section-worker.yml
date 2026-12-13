@@ -1,0 +1,42 @@
+name: Verify optional section worker
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/section_worker/**'
+      - 'tools/beat_this_worker/src/limits.rs'
+      - 'crates/amp-structure/**'
+      - '.github/workflows/section-worker.yml'
+permissions:
+  contents: read
+concurrency:
+  group: section-worker-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            tools/section_worker -> target
+      - name: Check pack inspection and existing structure contracts
+        run: |
+          cargo test -p amp-structure --locked
+          cargo clippy -p amp-structure --all-targets --locked -- -D warnings
+      - name: Check and build isolated runtime
+        run: |
+          cargo fmt --manifest-path tools/section_worker/Cargo.toml --check
+          cargo test --manifest-path tools/section_worker/Cargo.toml --locked
+          cargo clippy --manifest-path tools/section_worker/Cargo.toml --all-targets --locked -- -D warnings
+          cargo build --manifest-path tools/section_worker/Cargo.toml --release --locked
