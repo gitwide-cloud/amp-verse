@@ -6,29 +6,33 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
-## RC51 deployment — awaiting owner Android signing
+## Available update — RC51
 
-Owner requested deployment of all currently merged ready work. PR219 merged as
-`80580865`; its tested source `aed2c327` has the identical file tree. Version
-1.1.0-rc.51 / Android95. It includes the merged EDM hints, section colors and
-shared key-score extraction; fluid-key timelines and phrase-aware Auto Mix remain
-unfinished. RC50 stays the current public release until publication completes.
+[RC51](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51)
+is published and publicly verified. Tested source `aed2c327`, PR219 integration
+`80580865`, identical file tree. Android build 95; 49 assets, 15 updater packages
+and eight owner-signed APKs. The historical signing identity is unchanged;
+no new keys or agent password entry. Earlier releases remain immutable.
 
-All seven final-source workflows passed with no source-check failures/retries:
-full 49161347535, engines 49161350208, Android UI 49161353206 (88), native audio
-49161355778 (25), server containers 49161358181, Android beta 49161360812 and
-sections 49161363381. Eight unsigned APKs, native/UI evidence and both section
-packs are staged on NAS. Seven actual desktop and three Android images inspected;
-135 desktop PNGs inventoried. Existing Android status-bar overlap is disclosed.
+This deploys all ready work merged at the cut: separate EDM Build/Drop/Pre-chorus
+hints, shared desktop section colors, and unchanged key scoring prepared for a
+future timeline. Fluid-key timelines, phrase-aware Auto Mix, advanced tricks and
+other unfinished queue items are not claimed completed.
 
-Owner must sign with the historical Android identity locally; no new keys or
-agent password entry. Then finalize catalogs, publish RC51 and verify the public
-updater. Do not claim source/CI artifacts are already deployed. No household
-installs or owner music, tags, cues or playlists changed. Use
-[RC51_TEST_GUIDE.md](RC51_TEST_GUIDE.md) after the release is published. The usual
-loudness 19/21, real-song accuracy, physical/LAN and endurance limits remain.
+All seven exact-source workflows passed without source-check retries: full
+49161347535, engines49161350208, Android UI49161353206 (88), native49161355778
+(25), server49161358181, beta49161360812 and sections49161363381. Update/rollback
+preservation and full-capacity generated model jobs passed on both platforms.
+Seven actual desktop and three Android captures inspected;135 desktop PNGs
+inventoried. Existing Android status-bar overlap remains disclosed.
 
-## Available update
+Public hashes/catalogs and feed selection from RC49/50 were verified; that is a
+feed/catalog check, not execution of an installed household updater. No household
+installs or owner music/tags/cues/playlists changed. Physical/LAN listening,
+endurance, musical accuracy and real-song loudness19/21 remain open.
+Use the [five quick checks](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/RC51_TEST_GUIDE.md).
+
+## Previous release — RC50
 
 [RC50](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50)
 is published and publicly verified. Source `8e859881` was integrated by PR212 as
@@ -108,7 +112,7 @@ Settings → Appearance, including overview, zoom and preparation strips, saved
 preferences and full hover details. Both final source reviews are clear. Android
 beta 49117840422 passed. Native run 49117840404 passed the complete Linux job;
 Windows workspace tests, strict lint, release build and update/rollback passed,
-with final base/packaging checks still running at this checkpoint.
+and the remaining base/packaging checks subsequently passed.
 
 The source-identified UI artifact 16679015828 contains 135 original PNGs,
 SHA-256 `938d4c86f5907822ac8e3998635326795596b48aa77000ece7d42c1f48d36d8d`.
@@ -121,10 +125,9 @@ PR216 (`9a0486a3`) merged as `dc7efa86`: existing key-score extraction only,
 not a key timeline. Spec/Standards reviews and complete Windows/Linux engine
 workflow 49118462182 passed, including all 24 key states, gain/unknown checks and
 existing audio-chroma tests. Android beta 49118462191 passed. Broader native
-49118462180 is still running; it is not claimed fully passed.
+49118462180 subsequently passed on both platforms.
 
-These increments are on main for the next test RC, not immutable RC50. No new
-release is reserved or published here. Next: Task 8 bounded window summaries,
+These increments shipped in RC51; RC50 remains immutable. Next: Task 8 bounded window summaries,
 sustained-change smoothing, validated source-bound timeline proposals and shared
 transition-point key ranking. Manual/reviewed keys retain priority. Real-song
 section accuracy/listening and the rest of Tasks 8-10 and 27 remain open. Task 0 stays postponed until
