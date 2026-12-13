@@ -20,22 +20,25 @@ final class PlaylistContentsUi {
         final int index; final String document;
         Drag(int index, String document) { this.index=index; this.document=document; }
     }
-    private static final class View {
+    private static final class View implements Application.ActivityLifecycleCallbacks {
         final Activity activity; final Appearance colors; final Actions actions;
         final Handler main=new Handler(Looper.getMainLooper());
         final ExecutorService work=Executors.newSingleThreadExecutor();
+        final ExecutorService projectionWork=Executors.newSingleThreadExecutor();
         final LinearLayout body; final ListView songs; final TextView note; final AlertDialog dialog;
         final Rows adapter=new Rows(); final Runnable changed=this::changed;
-        JSONObject list, metadata; JSONArray rows=new JSONArray();
-        volatile boolean closed; boolean savedOnly; volatile long generation; Set<String> downloadedKeys=Collections.emptySet();
+        final SharedPreferences localPreferences;
+        final SharedPreferences.OnSharedPreferenceChangeListener localChanged=(preferences,key)->{if("lists".equals(key)&&!this.list.has("_sync_envelope")&&!this.closed)load();};
+        JSONObject list, metadata; JSONArray rows=new JSONArray();String rowsDocument="";
+        volatile boolean closed; boolean savedOnly; volatile long generation; long projectionGeneration; Set<String> downloadedKeys=Collections.emptySet();
         View(Activity activity, Appearance colors, JSONObject list, Actions actions) {
-            this.activity=activity; this.colors=colors; this.list=list; this.actions=actions;
+            this.activity=activity; this.colors=colors; this.list=list; this.actions=actions;this.localPreferences=activity.getSharedPreferences("phone-playlists",0);
             body=new LinearLayout(activity); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(12),dp(4),dp(12),0);
             LinearLayout controls=new LinearLayout(activity);
-            controls.addView(button("Play",()->actions.play(this.list,false)),new LinearLayout.LayoutParams(0,-2,1));
-            controls.addView(button("Play in DJ",()->actions.play(this.list,true)),new LinearLayout.LayoutParams(0,-2,1));
-            controls.addView(button("Edit",()->actions.edit(this.list)),new LinearLayout.LayoutParams(0,-2,1));
-            controls.addView(button("Manage",()->actions.manage(this.list)),new LinearLayout.LayoutParams(0,-2,1));
+            controls.addView(button("Play",()->freshAction(source->actions.play(source,false))),new LinearLayout.LayoutParams(0,-2,1));
+            controls.addView(button("Play in DJ",()->freshAction(source->actions.play(source,true))),new LinearLayout.LayoutParams(0,-2,1));
+            controls.addView(button("Edit",()->freshAction(actions::edit)),new LinearLayout.LayoutParams(0,-2,1));
+            controls.addView(button("Manage",()->freshAction(actions::manage)),new LinearLayout.LayoutParams(0,-2,1));
             body.addView(controls); note=new TextView(activity);note.setTextColor(colors.muted);note.setPadding(0,dp(8),0,dp(8));
             note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);body.addView(note);
             LinearLayout tools=new LinearLayout(activity);
@@ -43,16 +46,21 @@ final class PlaylistContentsUi {
             if(!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
             body.addView(tools);songs=new ListView(activity);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
             dialog=new AlertDialog.Builder(activity).setTitle(list.optString("name")).setView(body).setNegativeButton("Close",null).create();
-            dialog.setOnDismissListener(d->{closed=true;generation++;PlaylistSync.unlisten(changed);work.shutdownNow();});
+            dialog.setOnDismissListener(d->close());
         }
         int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density);}
         boolean smart(){return list.has("_sync_envelope")?"smart".equals(list.optJSONObject("_sync_envelope").optString("kind")):list.optBoolean("smart");}
         JSONObject document()throws Exception{return list.has("_sync_envelope")?list.getJSONObject("_sync_envelope").getJSONObject("document"):list;}
         Button button(String text,Runnable run){Button button=new Button(activity);button.setText(text);button.setAllCaps(false);button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(dp(48));button.setTextColor(Chrome.ink(colors,false));button.setBackground(Chrome.button(colors,false));button.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return button;}
-        void show(){dialog.show();dialog.getWindow().setLayout(-1,-1);PlaylistSync.listen(changed);load();}
+        void show(){dialog.show();dialog.getWindow().setLayout(-1,-1);activity.getApplication().registerActivityLifecycleCallbacks(this);localPreferences.registerOnSharedPreferenceChangeListener(localChanged);PlaylistSync.listen(changed);load();}
+        void close(){if(closed)return;closed=true;generation++;projectionGeneration++;PlaylistSync.unlisten(changed);localPreferences.unregisterOnSharedPreferenceChangeListener(localChanged);activity.getApplication().unregisterActivityLifecycleCallbacks(this);work.shutdownNow();projectionWork.shutdownNow();}
+        public void onActivityCreated(Activity owner,Bundle state){} public void onActivityStarted(Activity owner){} public void onActivityResumed(Activity owner){} public void onActivityPaused(Activity owner){} public void onActivityStopped(Activity owner){} public void onActivitySaveInstanceState(Activity owner,Bundle state){}
+        public void onActivityDestroyed(Activity owner){if(owner==activity)close();}
+        void freshAction(java.util.function.Consumer<JSONObject> action){try{list=latest();action.accept(list);}catch(Exception error){error(error);}}
         boolean current(long token){return !closed&&!activity.isFinishing()&&!activity.isDestroyed()&&generation==token;}
         void error(Exception error){note.setText(PlainError.message(error));Toast.makeText(activity,PlainError.message(error),Toast.LENGTH_LONG).show();}
         JSONObject latest()throws Exception {
+            if(list.has("_sync_envelope"))return PlaylistSync.current(activity,list);
             JSONArray lists=PhonePlaylists.read(activity);
             for(int index=0;index<lists.length();index++){JSONObject row=lists.getJSONObject(index);if(list.getString("id").equals(row.optString("id"))&&list.optString("_sync_binding").equals(row.optString("_sync_binding")))return row;}
             throw new IllegalStateException("This playlist is no longer saved; reopen Library");
@@ -85,22 +93,30 @@ final class PlaylistContentsUi {
             for(MediaItem item:items){String title=item.mediaMetadata.title==null?"":item.mediaMetadata.title.toString();
                 entries.put(new JSONObject().put("reference",new JSONObject().put("track_key",item.mediaId))
                     .put("title",PlaylistContentsData.title(title,"")).put("artist",item.mediaMetadata.artist==null?"":item.mediaMetadata.artist.toString())
-                    .put("duration",duration(item)).put("included",PlaylistContentsEdits.included(source,item.mediaId)).put("downloaded",true));}
+                    .put("duration",duration(item)).put("included",true).put("downloaded",true));}
             return new JSONObject().put("tracks",entries);
         }
         Object duration(MediaItem item){JSONObject preparation=DjEngine.preparation(item),analysis=preparation.optJSONObject("analysis");double seconds=analysis==null?Double.NaN:analysis.optDouble("duration",Double.NaN);return Double.isFinite(seconds)&&seconds>=0?seconds:JSONObject.NULL;}
         void display()throws Exception {
-            if(metadata==null)return;int first=songs.getFirstVisiblePosition();android.view.View child=songs.getChildAt(0);int top=child==null?0:child.getTop();
-            if(list.has("_sync_envelope"))rows=PlaylistContentsData.rows(metadata,document(),smart());
-            else if(smart()){
-                rows=new JSONArray();JSONArray source=metadata.getJSONArray("tracks");
-                for(int index=0;index<source.length();index++){JSONObject row=new JSONObject(source.getJSONObject(index).toString());row.put("included",PlaylistContentsEdits.included(document(),row.getJSONObject("reference").getString("track_key")));rows.put(row);}
-            }else{
-                Map<String,JSONObject> known=new HashMap<>();JSONArray source=metadata.getJSONArray("tracks");for(int index=0;index<source.length();index++){JSONObject row=source.getJSONObject(index);known.put(row.getJSONObject("reference").getString("track_key"),row);}
-                rows=new JSONArray();JSONArray ids=document().getJSONArray("songs");for(int index=0;index<ids.length();index++){String id=ids.getString(index);JSONObject found=known.get(id);JSONObject row=found==null?new JSONObject().put("title","Unavailable song").put("artist","").put("duration",JSONObject.NULL).put("downloaded",false):new JSONObject(found.toString());row.put("reference",new JSONObject().put("track_key",id)).put("included",true).put("entry_index",index);rows.put(row);}
-            }
-            int included=0;for(int index=0;index<rows.length();index++){JSONObject row=rows.getJSONObject(index);if(list.has("_sync_envelope"))row.put("downloaded",downloadedKeys.contains(row.getJSONObject("reference").getString("track_key")));if(row.getBoolean("included"))included++;}
-            adapter.notifyDataSetChanged();songs.setSelectionFromTop(first,top);note.setText(rows.length()+" songs Â· "+included+" included"+(savedOnly?" Â· saved song list":"")+(list.optBoolean("_sync_pending")?" Â· edits waiting to sync":"")+(smart()?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove."));
+            if(metadata==null||closed)return;
+            final JSONObject capturedList=new JSONObject(list.toString()),capturedDocument=new JSONObject(document().toString()),capturedMetadata=metadata;
+            final boolean smart=smart(),server=list.has("_sync_envelope"),cached=savedOnly;final Set<String> downloaded=new HashSet<>(downloadedKeys);
+            final long token=++projectionGeneration,loadGeneration=generation;
+            projectionWork.execute(()->{try{
+                JSONArray projected;
+                if(server)projected=PlaylistContentsData.rows(capturedMetadata,capturedDocument,smart);
+                else if(smart){
+                    projected=new JSONArray();JSONArray source=capturedMetadata.getJSONArray("tracks");Set<String> excluded=PlaylistContentsEdits.excludedSet(capturedDocument);
+                    for(int index=0;index<source.length();index++){JSONObject row=new JSONObject(source.getJSONObject(index).toString());row.put("included",!excluded.contains(row.getJSONObject("reference").getString("track_key")));projected.put(row);}
+                }else{
+                    Map<String,JSONObject> known=new HashMap<>();JSONArray source=capturedMetadata.getJSONArray("tracks");for(int index=0;index<source.length();index++){JSONObject row=source.getJSONObject(index);known.put(row.getJSONObject("reference").getString("track_key"),row);}
+                    projected=new JSONArray();JSONArray ids=capturedDocument.getJSONArray("songs");for(int index=0;index<ids.length();index++){String id=ids.getString(index);JSONObject found=known.get(id);JSONObject row=found==null?new JSONObject().put("title","Unavailable song").put("artist","").put("duration",JSONObject.NULL).put("downloaded",false):new JSONObject(found.toString());row.put("reference",new JSONObject().put("track_key",id)).put("included",true).put("entry_index",index);projected.put(row);}
+                }
+                int included=0;for(int index=0;index<projected.length();index++){JSONObject row=projected.getJSONObject(index);if(server)row.put("downloaded",downloaded.contains(row.getJSONObject("reference").getString("track_key")));if(row.getBoolean("included"))included++;}
+                final JSONArray ready=projected;final int selected=included;
+                main.post(()->{if(!current(loadGeneration)||token!=projectionGeneration)return;int first=songs.getFirstVisiblePosition();android.view.View child=songs.getChildAt(0);int top=child==null?0:child.getTop();rows=ready;rowsDocument=capturedDocument.toString();adapter.notifyDataSetChanged();songs.setSelectionFromTop(first,top);
+                    note.setText(rows.length()+" songs · "+selected+" included"+(cached?" · saved song list":"")+(capturedList.optBoolean("_sync_pending")?" · edits waiting to sync":"")+(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove."));});
+            }catch(Exception error){main.post(()->{if(current(loadGeneration)&&token==projectionGeneration)error(error);});}});
         }
         void save(JSONObject expected,JSONObject next)throws Exception {
             JSONObject fresh=latest(),visible=fresh.has("_sync_envelope")?fresh.getJSONObject("_sync_envelope").getJSONObject("document"):fresh;
@@ -110,7 +126,7 @@ final class PlaylistContentsUi {
         }
         void include(JSONObject row,boolean checked){try{JSONObject before=document();save(before,PlaylistContentsEdits.include(before,row.getJSONObject("reference").getString("track_key"),checked));}catch(Exception error){error(error);adapter.notifyDataSetChanged();}}
         void move(int from,int to,String expected){try{JSONObject before=document();if(!before.toString().equals(expected))throw new IllegalStateException("Playlist changed; drag the song again");save(before,PlaylistContentsEdits.move(before,from,to));}catch(Exception error){error(error);}}
-        void options(int index){try{JSONObject row=rows.getJSONObject(index);new AlertDialog.Builder(activity).setTitle(row.getString("title")).setItems(new String[]{"Move up","Move down","Remove from playlist"},(d,choice)->{try{JSONObject before=document();if(choice==2)save(before,PlaylistContentsEdits.remove(before,index));else{int to=index+(choice==0?-1:1);if(to>=0&&to<rows.length())move(index,to,before.toString());}}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}catch(Exception error){error(error);}}
+        void options(int index){try{JSONObject row=rows.getJSONObject(index);String expected=rowsDocument;new AlertDialog.Builder(activity).setTitle(row.getString("title")).setItems(new String[]{"Move up","Move down","Remove from playlist"},(d,choice)->{try{JSONObject before=document();if(!expected.equals(before.toString()))throw new IllegalStateException("Playlist changed; reopen the song actions");if(choice==2)save(before,PlaylistContentsEdits.remove(before,index));else{int to=index+(choice==0?-1:1);if(to>=0&&to<rows.length())move(index,to,before.toString());}}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}catch(Exception error){error(error);}}
         void add(){try{
             if(list.has("_sync_envelope")){PlaylistSyncSongPicker.show(activity,PlaylistSync.stateFor(activity,list),"Add song",reference->{JSONObject before=document(),next=new JSONObject(before.toString());next.getJSONArray("tracks").put(reference);save(before,next);load();});}
             else {List<MediaItem> items=LibraryStore.read(activity);String[] labels=new String[items.size()];for(int index=0;index<items.size();index++){MediaItem item=items.get(index);labels[index]=PlaylistContentsData.title(item.mediaMetadata.title==null?"":item.mediaMetadata.title.toString(),"")+" Â· "+(item.mediaMetadata.artist==null?"":item.mediaMetadata.artist);}
@@ -124,7 +140,7 @@ final class PlaylistContentsUi {
                     if(smart()){CheckBox check=new CheckBox(activity);check.setMinWidth(dp(48));check.setMinHeight(dp(48));check.setChecked(song.getBoolean("included"));check.setContentDescription("Include "+song.getString("title")+" in this playlist");check.setOnCheckedChangeListener((button,checked)->include(song,checked));row.addView(check);}
                     TextView title=new TextView(activity);String name=PlaylistContentsData.title(song.getString("title"),song.getJSONObject("reference").optString("relative_path"));String artist=song.optString("artist","");double seconds=song.optDouble("duration",Double.NaN);String length=Double.isFinite(seconds)?String.format(java.util.Locale.ROOT," Â· %d:%02d",(int)seconds/60,(int)seconds%60):"";
                     title.setText(name+"\n"+artist+length+"\n"+(song.optBoolean("downloaded")?"Downloaded":song.optBoolean("unavailable")?"Unavailable":"Not downloaded"));title.setTextColor(song.optBoolean("included")?colors.text:colors.muted);title.setTextSize(15);title.setPadding(dp(6),dp(4),dp(6),dp(4));row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-                    if(!smart()){row.setContentDescription(name+". Hold to reorder. Tap for playlist actions.");row.setOnClickListener(v->options(position));row.setOnLongClickListener(v->{try{v.startDragAndDrop(ClipData.newPlainText("playlist song",""),new android.view.View.DragShadowBuilder(v),new Drag(position,document().toString()),0);return true;}catch(Exception error){error(error);return false;}});
+                    if(!smart()){row.setContentDescription(name+". Hold to reorder. Tap for playlist actions.");row.setOnClickListener(v->options(position));row.setOnLongClickListener(v->{try{v.startDragAndDrop(ClipData.newPlainText("playlist song",""),new android.view.View.DragShadowBuilder(v),new Drag(position,rowsDocument),0);return true;}catch(Exception error){error(error);return false;}});
                         row.setOnDragListener((v,event)->{if(!(event.getLocalState() instanceof Drag))return false;if(event.getAction()==DragEvent.ACTION_DROP){Drag drag=(Drag)event.getLocalState();move(drag.index,position,drag.document);}return true;});}
                 }catch(Exception error){TextView failed=new TextView(activity);failed.setText("Song details unavailable");row.addView(failed);}
                 return row;

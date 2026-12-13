@@ -68,9 +68,10 @@ final class PlaylistContentsData {
     static JSONArray rows(JSONObject metadata, JSONObject document, boolean smart) throws JSONException {
         JSONArray source = metadata.getJSONArray("tracks"), result = new JSONArray();
         if (smart) {
+            Set<String> excluded = PlaylistContentsEdits.excludedSet(document);
             for (int index = 0; index < source.length(); index++) {
                 JSONObject row = new JSONObject(source.getJSONObject(index).toString());
-                row.put("included", PlaylistContentsEdits.included(document, row.getJSONObject("reference").getString("track_key")));
+                row.put("included", !excluded.contains(row.getJSONObject("reference").getString("track_key")));
                 result.put(row);
             }
         } else {

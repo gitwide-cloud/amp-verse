@@ -84,9 +84,7 @@ final class LibraryOffline {
         String name=record.getString("folder");if(!name.matches("library-[0-9a-f]{64}-[0-9a-f-]{36}"))throw new IOException("Invalid offline folder");File folder=new File(root(c),name);if(!folder.getCanonicalFile().getParentFile().equals(root(c).getCanonicalFile())||Files.isSymbolicLink(folder.toPath()))throw new IOException("Offline folder left app storage");return folder;
     }
     static List<MediaItem> items(Context c,JSONObject list)throws Exception {
-        JSONObject current=null;JSONArray lists=PlaylistSync.lists(c);
-        for(int index=0;index<lists.length();index++){JSONObject candidate=lists.getJSONObject(index);if(list.getString("id").equals(candidate.optString("id"))&&list.getString("_sync_binding").equals(candidate.optString("_sync_binding"))){current=candidate;break;}}
-        if(current==null)throw new IOException("This playlist is no longer saved; reopen Library");
+        JSONObject current=PlaylistSync.current(c,list);
         JSONObject record=saved(c,current);if(record==null)throw new IOException("Download this playlist first");
         File directory=folder(c,record);JSONObject album=RadioOffline.album(directory);requireAlbum(c,current,album);
         List<MediaItem> downloaded=RadioOffline.items(directory);JSONArray keys=new JSONArray(),entries=album.getJSONArray("items");

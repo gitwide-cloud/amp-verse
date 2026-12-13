@@ -16,6 +16,13 @@ final class PlaylistContentsEdits {
         return true;
     }
 
+    static java.util.Set<String> excludedSet(JSONObject document) throws JSONException {
+        java.util.Set<String> result = new java.util.HashSet<>();
+        JSONArray values = exclusions(document);
+        for (int index = 0; index < values.length(); index++) result.add(values.getString(index));
+        return result;
+    }
+
     static JSONObject include(JSONObject document, String song, boolean included) throws JSONException {
         if (song == null || song.trim().isEmpty()) throw new JSONException("Song identity is missing");
         JSONObject next = new JSONObject(document.toString());
@@ -69,8 +76,9 @@ final class PlaylistContentsEdits {
     static int[] offlineOrder(JSONObject document, boolean smart, JSONArray downloadedKeys) throws JSONException {
         java.util.List<Integer> order = new java.util.ArrayList<>();
         if (smart) {
+            java.util.Set<String> excluded = excludedSet(document);
             for (int index = 0; index < downloadedKeys.length(); index++) {
-                if (included(document, downloadedKeys.getString(index))) order.add(index);
+                if (!excluded.contains(downloadedKeys.getString(index))) order.add(index);
             }
         } else {
             java.util.Map<String, Integer> available = new java.util.LinkedHashMap<>();
