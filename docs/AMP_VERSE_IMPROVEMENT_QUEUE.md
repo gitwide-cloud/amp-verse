@@ -30,14 +30,30 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
-## Next owner batch after current checks
+## Current delivery — RC50 (2026-12-13)
+
+[RC50](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.50) is
+published and publicly verified: source `8e859881`, PR212, Android 94, 49 assets,
+15 updater packages and eight owner-signed APKs. All seven final-source release
+workflows passed. No new signing keys were created; RC49 stays immutable.
+The optional desktop section engine and separate model packs are available for
+testing; this does not mean Task 7 or phrase-aware Auto Mix is complete.
+See [RC50_TEST_GUIDE.md](RC50_TEST_GUIDE.md) and the current handoff for evidence,
+known visual/output observations and the unchanged 19/21 loudness result.
+
+Next engine follow-up: Task 7 EDM hints in PR213, source `e193276b`, under CI.
+Colors and real-song accuracy remain open. Keep other app/library batches with
+their existing owner; Task 0 still waits for the shared Library.
+
+## Delivered phone test batch
 
 The owner asked to finish the current source fixes/checks, then implement the
 [phone test batch](CODEX_PHONE_TEST_BATCH.md): playlist contents and checkboxes,
 remaining Remote controls, Android Downloader delivery and protected Re-analyse.
 This is a scoped update to Codex ownership; other Claude app-side batches remain
-separate. RC48 is already published; use the next unused RC for these additions,
-with owner-operated Android signing. Do not replace RC48 assets or its tag.
+separate. These additions shipped in RC49 and are retained in RC50. Physical
+phone and LAN listening acceptance remain owner testing, separate from the
+passing automated checks. Preserve earlier release assets and tags.
 
 ## Owner addendum (2026-12-12)
 
