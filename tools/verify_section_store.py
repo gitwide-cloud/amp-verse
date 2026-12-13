@@ -1,18 +1,12 @@
 """Install/rollback the actually qualified worker pack in disposable model storage."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import zipfile
 
 from section_worker_platforms import PLATFORMS
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from package_section_model import create_layout, write_archive, digest
 
 
 def main():
@@ -31,54 +25,12 @@ def main():
                   application_model_enabled=False, actions=[])
     try:
         import onnxruntime
-        platform = PLATFORMS[sys.platform]
-        worker_report = json.loads((args.worker_proof / "receipt.json").read_text())
-        features = json.loads((args.features_proof / "receipt.json").read_text())
-        if worker_report["status"] != "passed" or features["status"] != "passed":
-            raise ValueError("Current compiled-worker prerequisites did not pass")
-        if len(features["cases"]) < 4 or not all(c["bit_exact"] for c in features["cases"]):
-            raise ValueError("Prepared-stem frontend lacks qualified comparisons")
         layout = args.output / "layout"
-        layout.mkdir()
-        shutil.copytree(args.worker_proof / "pack", layout / "worker")
-        (layout / "worker/section.json").rename(layout / "worker/manifest.json")
-        manifest_path = layout / "worker/manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        cases = worker_report["cases"]
-        if (digest(manifest_path) != worker_report["manifest_sha256"]
-                or not all(c["worker"]["runtime_sha256"] == manifest["runtime"]["sha256"]
-                           and c["worker"]["model_sha256"] == [m["sha256"] for m in manifest["models"]]
-                           for c in cases)):
-            raise ValueError("Qualified pack identities differ")
-        qualification = dict(schema=1, status="passed", os=platform["os"],
-            worker_sha256=manifest["worker"]["sha256"], runtime_sha256=manifest["runtime"]["sha256"],
-            model_sha256=[m["sha256"] for m in manifest["models"]],
-            recipe="amp-stems-mono44100-logbands81-1", feature_cases=len(features["cases"]),
-            inference_frames=[c["frames"] for c in cases], atol=1e-4, rtol=1e-4,
-            peak_rss_bytes=max(c["worker"]["peak_rss_bytes"] for c in cases),
-            elapsed_seconds=max(c["worker"]["elapsed_seconds"] for c in cases),
-            inputs_unchanged=True, preparation_written=False, musical_accuracy_qualified=False)
-        (layout / "qualification.json").write_text(json.dumps(qualification), encoding="utf-8")
-        licenses = layout / "licenses"
-        licenses.mkdir()
-        shutil.copyfile(Path(onnxruntime.__file__).parent / "LICENSE", licenses / "ONNXRuntime-MIT.txt")
-        shutil.copyfile(Path(__file__).resolve().parents[1] / "LICENSE", licenses / "AMP-Verse-MIT.txt")
-        files = [dict(file=f.relative_to(layout).as_posix(), bytes=f.stat().st_size, sha256=digest(f))
-                 for f in sorted(layout.rglob("*")) if f.is_file()]
-        archives = []
-        for version in ("0.1.0", "0.1.1"):
-            header = dict(schema=1, component="amp-structure-sections", version=version,
-                          source_revision=args.revision, os=platform["os"], arch="x86_64",
-                          worker_manifest="worker/manifest.json", worker_manifest_sha256=digest(manifest_path),
-                          preprocessing=qualification["recipe"], qualification="qualification.json", files=files)
-            header_path = layout / "structure-package.json"
-            header_path.write_text(json.dumps(header), encoding="utf-8")
-            archive = args.output / f"section-{version}.zip"
-            with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
-                for f in sorted(layout.rglob("*")):
-                    if f.is_file():
-                        z.write(f, f.relative_to(layout).as_posix())
-            archives.append((archive, digest(archive), digest(header_path)))
+        create_layout(args.worker_proof, args.features_proof, layout,
+                      Path(onnxruntime.__file__).parent)
+        archives = [write_archive(layout, version, args.revision,
+                                  args.output / f"section-{version}.zip")
+                    for version in ("0.1.0", "0.1.1")]
         storage = args.output / "models"
 
         def run(binary, *action, success=True, version=None):

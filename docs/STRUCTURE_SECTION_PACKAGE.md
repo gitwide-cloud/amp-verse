@@ -43,10 +43,22 @@ cargo run --locked -p amp-structure --features installation --example section_mo
 cargo run --locked -p amp-structure --features installation --example section_model_store -- STORE rollback
 ```
 
-This is an installation component, not an enabled application feature or a
-published model pack. Host admission/cancellation, song-to-stem association,
-whole-song bounds, section proposals/bar counts, Windows inference resource
-qualification and musical accuracy remain separate work. RC49 is unchanged.
-The PR197 storage tests passed on Windows/Linux, and the actual qualified-pack
-round trip passed on Linux. Windows inference and real-pack replay are now in
-qualification; no result is claimed before their workflow completes.
+`tools/package_section_model.py` packages an already-qualified worker and frontend
+receipt. It verifies the staged bytes, includes the ONNX Runtime license and
+third-party notices, and emits an `.ampmodel` archive plus its checksum receipt.
+It performs no downloads, inference, installation or selection. The installation
+qualification uses this same builder, rather than maintaining a second package
+layout. The workflow retains the real installed/rolled-back archives for 90 days
+after the numerical and source-job checks succeed. These artifacts are release
+inputs, not a public updater catalog or an enabled application feature.
+
+```text
+python tools/package_section_model.py --worker-proof ABSOLUTE_WORKER_PROOF --features-proof ABSOLUTE_FRONTEND_PROOF --runtime-notices ABSOLUTE_ORT_PACKAGE --version 0.1.0 --revision FULL_SOURCE_SHA --output NEW_ABSOLUTE_OUTPUT
+```
+
+The existing store remains the authoritative archive inspector: exact pinned
+model/runtime identities, size limits and selection transactions are unchanged.
+Operational Windows/Linux host, inference, MP3 source-job and storage checks have
+passed in their component PRs. They do not establish musical accuracy or owner
+device acceptance. Full-length capacity, application proposal controls and public
+model-pack delivery remain open. RC49 is unchanged.
