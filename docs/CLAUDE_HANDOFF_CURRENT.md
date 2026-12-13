@@ -19,67 +19,64 @@ The release includes [plain testing instructions](https://github.com/gitwide-clo
 It does not enable the new section model. Physical phone installation, receiver
 listening and long-run acceptance are not implied by automated checks.
 
+## RC50 candidate (not published)
+
+Branch `release/rc50-section-preview` selects 1.1.0-rc.50 / Android 94 from main
+through PR211. Final-source native build, engine, Android, card UI, owned-master,
+headless server/container and section-model workflows must qualify before release.
+The owner signs Android with the historical key; no passwords are typed by the
+agent and no new signing keys are created. RC49 stays immutable. A candidate is
+not an installed app or a published updater entry.
+
 ## Engine source after RC49
 
 PR195-204 built and qualified the optional eight-fold worker, exact prepared-stem
 frontend, shared model Store, owned native separator, complete overlap assembly,
-functional postprocessing, MP3 decode and final source-job verification. Their
-Windows/Linux component checks passed; no owner media was used.
+functional postprocessing, MP3 decode and final source-job verification.
 
-PR205 merged Profile v3 metadata and the pure normalized-energy projection.
-Windows/Linux workspace tests, strict lint, release builds and the broad native
-workflow passed, as did engine/component/Android/owned-master checks. The separate
-Android card run failed one of 88 tests on a redundant cleanup Close-button lookup,
-after the playlist revision assertions passed. PR209 removes only that cleanup
-click and uses the existing ActivityScenario lifetime; emulator requalification
-is pending. No functional assertions were removed.
+PR205 merged Profile v3 metadata and pure normalized-energy projection, including
+shared desktop/server/Android readers. PR206/210 merged the reusable package
+builder and locked worker dependency notices; actual model install, update,
+rollback and failure preservation passed on both platforms. PR207 merged
+independent beat/section model controls. Its initial unused-import strict-check
+failure was fixed; the corrected broad native workflow passed.
 
-PR206 merged the reusable model-package builder. Five local failure/preservation
-fixtures and all four Windows/Linux actual-model component jobs passed, including
-installation, update, rollback and the complete generated-audio source job.
-Qualified platform archives are retained for 90 days; this is not public model
-catalog delivery or application activation.
+PR208 merged explicit **Suggest song sections**, guarded proposal publication and
+review. It keeps primary analysis, reviewed grids, manual cues and active sections
+until explicit review/save. Windows/Linux workspace tests and strict Clippy passed.
+The initial busy-state review bug was corrected with a headless regression.
+Measured 11.025/44.1 kHz decoder rounding is handled only within one energy-analysis
+sample at the final endpoint; larger duration disagreements remain errors.
 
-PR207 merged independent beat/section model controls in Library. Its first strict
-check found a leftover unused PathBuf import; that import was removed. Corrected
-Windows/Linux workspace tests and strict checks passed; broader native packaging
-was still running at merge. Both review axes were clear.
+An earlier Linux native-playback fixture failed with an ALSA I/O error. Its
+failure is retained; the later source passed that step without playback-logic or
+time-limit changes, and diagnostics are now retained. The cause of the transient
+output failure is not claimed resolved. PR209 fixed an independent Android test's
+redundant cleanup click; the complete card/navigation suite then passed 88/88.
 
-The current PR208 connects **Suggest song sections** to the complete owned host
-job and the existing revision/lease-guarded proposal writer. Results stay separate;
-explicit field review and Save preparation are required. It preserves manual cues
-and reviewed grids. Source reviews caught mutable review during an active job;
-the guard and a headless regression now prevent that. Linux workspace tests passed;
-a broader native playback fixture then hit an ALSA output I/O error. Its failure
-is retained, and the next run captures the silent-output server log/state without
-changing time limits or assertions. Full platform acceptance is still pending.
-See `STRUCTURE_SECTION_REVIEW.md`, `STRUCTURE_PROFILE_V3.md` and
-`STRUCTURE_SECTION_PACKAGE.md` for component contracts and remaining limits.
+PR211 qualified a complete generated 327.68-second MP3 source job: 32 separation
+windows, 32,768 inference frames, exact source/duration and temporary-audio cleanup.
+All four component jobs passed. Linux full job: 220.16 seconds, neural inference
+82.83 seconds / 1,719,377,920 bytes measured peak. Windows full job: 321.58 seconds,
+inference 94.80 seconds / 1,312,100,352 bytes. These are operational capacity tests,
+not musical accuracy or owner listening acceptance.
 
-## Resource and accuracy evidence
+## Limits and next work
 
-A local Windows capacity check of the qualified worker completed 32,768 generated
-feature frames in 100.20 seconds with 1,313,054,720 bytes measured peak memory,
-under unchanged 2 GiB / 240-second limits. Input and output hashes were checked.
-This qualifies inference capacity only, not a full-length MP3 pipeline or musical
-accuracy. The earlier 2,132,500,480-byte export measurement remains a separate
-near-ceiling warning; it has not been hidden or used to relax the runtime limit.
-Original-reference raw-logit comparisons retain the unchanged 1e-4 tolerances.
+Neural inference retains the 2 GiB / 240-second ceiling; native separation uses
+its existing 3 GiB ceiling. The earlier export measurement of 2,132,500,480 bytes
+remains a distinct near-ceiling warning. No threshold was relaxed. Optional jobs
+require 4 GiB available memory, matching normalized energy analysis, a section
+pack, native Live stems and installed audio tools. MP3s longer than 327.68 seconds
+are rejected explicitly. No automatic library reanalysis occurs.
 
-Whole-source bounds remain 327.68 seconds, with explicit rejection of longer files.
-Detailed sections require current matching normalized analysis, a section pack,
-native Live stems, installed audio tools and 4 GiB available memory. No automatic
-library reanalysis occurs. The real-music loudness result remains 19/21; thresholds
-have not been changed to pass it.
+Task 7 is still partial: EDM build/drop annotations, section colors and real-song
+accuracy/listening remain open. Tasks 8-10 and 27 follow. Task 0 stays postponed until
+the shared Library merges. Owner permanent IDs are not activated by Profile v3.
+The real-music loudness result remains 19/21; thresholds were not changed to pass it.
 
-## Next work and owner help
-
-Finish platform qualification, model-pack notices/delivery and the application
-review workflow before a new engine test RC. Add EDM annotations and section
-colors, then continue Tasks8-10 and27. Task0 stays postponed until the shared
-Library merges. Owner permanent IDs are not activated by Energy Profile v3.
-
-The owner has no hand-annotated song set. Continue implementation and automated
-checks; do not ask for annotations again or make them a prerequisite. The RC49
-guide and `SECTION_MODEL_TEST_GUIDE.md` explain optional listening help in plain words. Real song/transition
-accuracy, full-source capacity and listening acceptance remain open.
+The owner has no annotated song set. Do not ask again or block progress on it.
+`SECTION_MODEL_TEST_GUIDE.md` and `RC50_TEST_GUIDE.md` provide optional plain-language
+listening checks. No owner music/tags/cues/playlists, household installs or screens
+were changed during these source/build checks. The next release still needs final
+qualification, same-source main integration and owner Android signing.

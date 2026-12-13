@@ -46,18 +46,73 @@ fn fingerprint(path: &Path, maximum: u64) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 fn tool(name: &str) -> Result<Tool> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = executable
-        .parent()
-        .ok_or("App folder unavailable")?
-        .join(if cfg!(windows) {
-            format!("{name}.exe")
-        } else {
-            name.into()
-        });
+    #[cfg(windows)]
+    let path = {
+        let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+        executable
+            .parent()
+            .ok_or("App folder unavailable")?
+            .join(format!("{name}.exe"))
+    };
+    #[cfg(not(windows))]
+    let path = Path::new("/usr/bin").join(name);
     let hash = fingerprint(&path, 512 * 1024 * 1024)
         .map_err(|e| format!("The installed {name} audio tool is required: {e}"))?;
     Tool::selected(path, hash)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod decoder_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the supported Linux system ffmpeg/ffprobe installation"]
+    fn installed_system_tools_probe_generated_mp3() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("generated.mp3");
+        assert!(
+            amp_core::command("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-n",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=1",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "libmp3lame",
+                ])
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let before = std::fs::read(&source).unwrap();
+        let decoder = Decoder {
+            ffmpeg: tool("ffmpeg").unwrap(),
+            ffprobe: tool("ffprobe").unwrap(),
+            native: None,
+        };
+        let (_control, mut stop) = process::cancellation();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .block_on(decoder.probe_mp3(&source, &mut stop))
+                .unwrap(),
+            (44100, 2)
+        );
+        assert_eq!(std::fs::read(source).unwrap(), before);
+    }
 }
 
 mod models;
