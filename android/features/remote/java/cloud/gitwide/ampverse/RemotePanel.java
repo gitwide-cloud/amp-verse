@@ -91,7 +91,7 @@ final class RemotePanel extends LinearLayout {
         removeAllViews();setBackgroundColor(android.graphics.Color.TRANSPARENT);setPadding(dp(6),dp(6),dp(6),dp(6));
         addView(label("Remote control",22));addView(label("Choose a computer to control. Audio stays there.",14));
         LinearLayout discovery=card("Available to control","remote-discovery-card");discoverButton.setText("Refresh");TextView discoveryHeading=(TextView)discovery.getChildAt(0);discovery.removeView(discoveryHeading);LinearLayout header=new LinearLayout(activity);boolean stackHeader=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;header.setOrientation(stackHeader?VERTICAL:HORIZONTAL);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.addView(discoveryHeading,stackHeader?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));header.addView(discoverButton,new LayoutParams(stackHeader?-1:-2,-2));discovery.addView(header);discovery.addView(discoveryStatus);discovery.addView(nearbyDevices);
-        LinearLayout stations=card("Servers & stations","remote-stations-card");stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stations.addView(stationDevices);stations.addView(label("Servers open their full web interface. Station controls and listening open in Listen & Cast. Choosing either keeps playback unchanged.",13));
+        stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stationDevices.setTag("remote-stations-list");discovery.addView(stationDevices);
         LinearLayout host=card("Connected host","remote-host-card");connectedCard=host;host.setVisibility(GONE);connectedHost=label("No host connected",18);connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);host.addView(connectedHost);
         outputRoute=label("Choose a computer above. Audio stays on that computer.",14);host.addView(outputRoute);host.addView(now);host.addView(button("Host settings",this::openConnectionSettings));
         java.util.List<android.view.View> dj=new ArrayList<>();while(controls.getChildCount()>0){android.view.View child=controls.getChildAt(0);controls.removeViewAt(0);dj.add(child);}
@@ -106,7 +106,7 @@ final class RemotePanel extends LinearLayout {
         android.view.ViewGroup searchParent=(android.view.ViewGroup)search.getParent();if(searchParent!=null)searchParent.removeView(search);
         libraryCard=card("Requests · host library","remote-library-card");libraryCard.addView(label("Search the host's whole library. Request a song for its DJ; audio stays on the host. Its saved playlist rules still apply.",14));libraryCard.addView(search);libraryCard.addView(songs);libraryCard.setVisibility(GONE);
         diagnosticDetails=label("No connection problems reported.",14);connectionOptions.addView(diagnosticDetails);connectionOptions.setVisibility(GONE);
-        LinearLayout connection=new LinearLayout(activity);connection.setOrientation(VERTICAL);connection.setBackground(Chrome.panel(colors,false));connection.setTag("remote-address-card");addView(connection,new LayoutParams(-1,-2));connection.addView(button("Connect by address ▾",()->{if(connectionOptions.getVisibility()==VISIBLE)connectionOptions.setVisibility(GONE);else openConnectionSettings();}));connection.addView(connectionOptions);
+        LinearLayout connection=new LinearLayout(activity);connection.setOrientation(VERTICAL);connection.setBackground(Chrome.panel(colors,false));connection.setTag("remote-address-card");addView(connection,new LayoutParams(-1,-2));connection.addView(button("Add manually ▾",()->{if(connectionOptions.getVisibility()==VISIBLE)connectionOptions.setVisibility(GONE);else openConnectionSettings();}));connection.addView(connectionOptions);
         LinearLayout selection=card("Selection","remote-selection-card");selection.addView(status);
         status.setText("Choose a nearby host to connect.");status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
@@ -153,7 +153,7 @@ final class RemotePanel extends LinearLayout {
                     });
     }
     private void addStationHost(CastDiscovery.Server host){
-                    if(host.fullWebUi){addDiscoveredCard(stationDevices,host.hostLabel,"Server · Full web UI · Library on demand","Open server",()->openServer(host));return;}
+                    if(host.fullWebUi){addDiscoveredCard(stationDevices,host.hostLabel,"Server · Library on demand","Web UI",()->openServer(host));return;}
                     addDiscoveredCard(stationDevices,host.hostLabel,CastDiscovery.displayLabel(host.name,"AMP Radio")+" · Update required for remote control","Update required",()->status.setText("Unsupported source: update this server for its event-driven web interface. No alternate control mode was selected."));
     }
 
