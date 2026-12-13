@@ -591,7 +591,8 @@ impl Queue {
         self.access(true,|db|{
         let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;let now=crate::coordination::now()? as i64;
         tx.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE},token=NULL WHERE state='running' AND expires<?1"),[now]).map_err(err)?;
-        tx.execute(&format!("UPDATE analysis_jobs SET state={RECOVERED_STATE} WHERE state='pending'"),[]).map_err(err)?;
+        let scoped:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_refresh_scope)",[],|row|row.get(0)).map_err(err)?;
+        if scoped{tx.execute("UPDATE analysis_jobs SET state='held' WHERE state='pending' AND NOT EXISTS(SELECT 1 FROM analysis_refresh_selection WHERE analysis_refresh_selection.path=analysis_jobs.path)",[]).map_err(err)?;}
         let path:Option<String>=tx.query_row("SELECT path FROM analysis_jobs WHERE state='pending' ORDER BY seq LIMIT 1",[],|r|r.get(0)).optional().map_err(err)?;
         let job=if let Some(path)=path{let token=crate::coordination::token();tx.execute("UPDATE analysis_jobs SET state='running',token=?2,expires=?3,device=?4,attempts=attempts+1 WHERE path=?1",params![path,token,now+90000,crate::coordination::device_id()?]).map_err(err)?;let force=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_refresh_requests WHERE path=?1)",[&path],|r|r.get(0)).map_err(err)?;Some(Job{path:path.into(),token,force})}else{None};tx.commit().map_err(err)?;Ok(job)
     })
