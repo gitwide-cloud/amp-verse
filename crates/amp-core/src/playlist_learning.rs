@@ -412,10 +412,11 @@ mod tests {
             );
         }
         assert!(l.target(Some(6.), 20.).unwrap() > 6.);
-        assert!(l
-            .reasons
-            .iter()
-            .any(|r| r.contains("skipped 6 slow songs in the first hour")));
+        assert!(
+            l.reasons
+                .iter()
+                .any(|r| r.contains("skipped 6 slow songs in the first hour"))
+        );
     }
     #[test]
     fn skipped_and_disliked_songs_rest_but_never_disappear() {
