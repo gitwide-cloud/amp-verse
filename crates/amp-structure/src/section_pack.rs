@@ -18,6 +18,8 @@ pub const MODELS: [&str; 8] = [
     "74c16acb9f53d656e57d1ed36596b1295f5253d9318d3f5fdf1bb3ecabbcc8f8",
 ];
 const MAX_MODEL: usize = 16 * 1024 * 1024;
+pub const WINDOWS_SUPPORT_SHA256: &str =
+    "f6223a3c9d3e39bb37fefb8dc69bc0b524deae4f45bb3e734c747d9ace6ea02d";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -30,6 +32,8 @@ pub struct Manifest {
     pub worker: pack::Asset,
     pub models: Vec<pack::Asset>,
     pub runtime: pack::Asset,
+    #[serde(default)]
+    pub runtime_support: Vec<pack::Asset>,
     pub notices: Vec<pack::Asset>,
 }
 impl Manifest {
@@ -50,6 +54,23 @@ impl Manifest {
                 .any(|(asset, pin)| asset.sha256 != pin)
         {
             return Err("Section pack model order, protocol, runtime or platform differs".into());
+        }
+        if cfg!(windows) {
+            if self.runtime_support.len() != 1 {
+                return Err("Section runtime support library is missing".into());
+            }
+            let support = &self.runtime_support[0];
+            let path = Path::new(&support.file);
+            if support.sha256 != WINDOWS_SUPPORT_SHA256
+                || support.bytes != 22088
+                || path.file_name().and_then(|s| s.to_str())
+                    != Some("onnxruntime_providers_shared.dll")
+                || path.parent() != Path::new(&self.runtime.file).parent()
+            {
+                return Err("Section runtime support identity or location differs".into());
+            }
+        } else if !self.runtime_support.is_empty() {
+            return Err("Unexpected section runtime support library".into());
         }
         Ok(())
     }
@@ -95,6 +116,9 @@ impl Index {
     }
     pub fn verify_runtime(&self) -> Result<()> {
         pack::asset(&self.root, &self.manifest.runtime, 100 * 1024 * 1024)?;
+        for support in &self.manifest.runtime_support {
+            pack::asset(&self.root, support, 1024 * 1024)?;
+        }
         Ok(())
     }
 }
@@ -118,6 +142,7 @@ pub fn inspect(path: &Path, expected: &str) -> Result<Index> {
     for asset in [&manifest.worker, &manifest.runtime]
         .into_iter()
         .chain(&manifest.models)
+        .chain(&manifest.runtime_support)
         .chain(&manifest.notices)
     {
         if !names.insert(asset.file.to_ascii_lowercase()) {
@@ -148,6 +173,9 @@ pub fn inspect(path: &Path, expected: &str) -> Result<Index> {
     }
     let worker = pack::asset(&root, &manifest.worker, 32 * 1024 * 1024)?;
     let runtime = pack::asset(&root, &manifest.runtime, 100 * 1024 * 1024)?;
+    for support in &manifest.runtime_support {
+        pack::asset(&root, support, 1024 * 1024)?;
+    }
     for asset in &manifest.models {
         pack::asset(&root, asset, MAX_MODEL)?;
     }
@@ -166,7 +194,7 @@ pub fn inspect(path: &Path, expected: &str) -> Result<Index> {
 mod tests {
     use super::*;
     fn manifest() -> Manifest {
-        serde_json::from_value(serde_json::json!({"protocol":1,"analysis":"allinone-sections","provider":"cpu","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime_version":"1.22.0","worker":{"file":"worker","bytes":1,"sha256":"a".repeat(64)},"runtime":{"file":"runtime","bytes":1,"sha256":"b".repeat(64)},"models":MODELS.iter().enumerate().map(|(i,sha)|serde_json::json!({"file":format!("fold{i}.onnx"),"bytes":2490747,"sha256":sha})).collect::<Vec<_>>(),"notices":[{"file":"LICENSE","bytes":1,"sha256":"c".repeat(64)}]})).unwrap()
+        serde_json::from_value(serde_json::json!({"protocol":1,"analysis":"allinone-sections","provider":"cpu","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime_version":"1.22.0","worker":{"file":"worker","bytes":1,"sha256":"a".repeat(64)},"runtime":{"file":"runtime","bytes":1,"sha256":"b".repeat(64)},"runtime_support":if cfg!(windows){vec![serde_json::json!({"file":"onnxruntime_providers_shared.dll","bytes":22088,"sha256":WINDOWS_SUPPORT_SHA256})]}else{vec![]},"models":MODELS.iter().enumerate().map(|(i,sha)|serde_json::json!({"file":format!("fold{i}.onnx"),"bytes":2490747,"sha256":sha})).collect::<Vec<_>>(),"notices":[{"file":"LICENSE","bytes":1,"sha256":"c".repeat(64)}]})).unwrap()
     }
     #[test]
     fn every_qualified_fold_is_required_in_its_original_order() {
@@ -192,6 +220,29 @@ mod tests {
         let mut m = manifest();
         m.provider = "cuda".into();
         assert!(m.validate().is_err());
+    }
+    #[test]
+    fn runtime_support_is_platform_specific_and_pinned() {
+        let mut m = manifest();
+        if cfg!(windows) {
+            m.runtime_support.clear();
+        } else {
+            m.runtime_support.push(pack::Asset {
+                file: "onnxruntime_providers_shared.dll".into(),
+                bytes: 22088,
+                sha256: WINDOWS_SUPPORT_SHA256.into(),
+            });
+        }
+        assert!(m.validate().is_err());
+        #[cfg(windows)]
+        {
+            let mut m = manifest();
+            m.runtime_support[0].sha256 = "0".repeat(64);
+            assert!(m.validate().is_err());
+            let mut m = manifest();
+            m.runtime_support[0].file = "elsewhere/onnxruntime_providers_shared.dll".into();
+            assert!(m.validate().is_err());
+        }
     }
     #[test]
     fn wrong_manifest_pin_and_foreign_files_do_not_load_native_code() {

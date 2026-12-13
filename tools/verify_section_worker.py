@@ -9,7 +9,7 @@ import sys
 
 from allinone_onnx_cases import ENSEMBLE_LENGTHS, LENGTHS
 from verify_allinone_onnx_ensemble import aggregate, load_array
-from verify_allinone_rust_runtime import RUNTIME
+from section_worker_platforms import PLATFORMS
 
 
 def digest(path):
@@ -27,8 +27,8 @@ def main():
     parser.add_argument("--runner", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    if sys.platform != "linux" or not all(p.is_absolute() for p in (args.proof, args.runner, args.output)):
-        raise ValueError("Explicit absolute Linux developer paths required")
+    if sys.platform not in PLATFORMS or not all(p.is_absolute() for p in (args.proof, args.runner, args.output)):
+        raise ValueError("Explicit absolute supported-platform developer paths required")
     args.output.mkdir(parents=True, exist_ok=False)
     report = dict(status="running", cases=[], owner_media_touched=False,
                   application_model_enabled=False, musical_accuracy_qualified=False,
@@ -45,14 +45,23 @@ def main():
         roots.sort(key=lambda p: json.loads((p / "receipt.json").read_text())["fold"])
         pack = args.output / "pack"
         pack.mkdir()
-        worker = pack / "amp-section-worker"
+        platform = PLATFORMS[sys.platform]
+        worker = pack / ("amp-section-worker" + platform["suffix"])
         shutil.copyfile(args.runner, worker)
         worker.chmod(0o700)
-        runtime_source = Path(ort.__file__).parent / "capi/libonnxruntime.so.1.22.0"
-        if digest(runtime_source) != RUNTIME:
+        runtime_source = Path(ort.__file__).parent / "capi" / platform["runtime"]
+        if digest(runtime_source) != platform["sha256"]:
             raise ValueError("Official runtime identity differs")
         runtime = pack / runtime_source.name
         shutil.copyfile(runtime_source, runtime)
+        support_assets = []
+        for item in platform["support"]:
+            source = runtime_source.parent / item["file"]
+            if source.stat().st_size != item["bytes"] or digest(source) != item["sha256"]:
+                raise ValueError("Official runtime support identity differs")
+            target = pack / item["file"]
+            shutil.copyfile(source, target)
+            support_assets.append(asset(target, pack))
         models = []
         for fold, root in enumerate(roots):
             path = pack / f"fold{fold}.onnx"
@@ -64,9 +73,9 @@ def main():
             shutil.copyfile(roots[0] / name, path)
             notices.append(asset(path, pack))
         manifest = dict(protocol=1, analysis="allinone-sections", provider="cpu",
-                        os="linux", arch="x86_64", runtime_version="1.22.0",
+                        os=platform["os"], arch="x86_64", runtime_version="1.22.0",
                         worker=asset(worker, pack), runtime=asset(runtime, pack),
-                        models=models, notices=notices)
+                        models=models, notices=notices, runtime_support=support_assets)
         manifest_path = pack / "section.json"
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         pin = digest(manifest_path)
@@ -111,7 +120,7 @@ def main():
                 if actual_receipt[key] != request[key]:
                     raise ValueError(f"Worker receipt identity differs: {key}")
             if (actual_receipt["model_sha256"] != [m["sha256"] for m in models]
-                    or actual_receipt["runtime_sha256"] != RUNTIME
+                    or actual_receipt["runtime_sha256"] != platform["sha256"]
                     or actual_receipt["shape"] != [1, frames, 13]
                     or actual_receipt["output_bytes"] != frames * 13 * 4
                     or actual_receipt["output_sha256"] != digest(output)
@@ -129,7 +138,7 @@ def main():
                                         atol=1e-4, rtol=1e-4))
             del sample, expected, actual
         if digest(manifest_path) != pin or any(digest(pack / a["file"]) != a["sha256"]
-                for a in [manifest["worker"], manifest["runtime"], *models, *notices]):
+                for a in [manifest["worker"], manifest["runtime"], *support_assets, *models, *notices]):
             raise ValueError("Worker or pack changed during qualification")
         report["status"] = "passed"
     except Exception as error:

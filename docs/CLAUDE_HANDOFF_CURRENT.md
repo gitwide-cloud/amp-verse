@@ -31,9 +31,14 @@ listening and long-run acceptance are not implied by automated checks.
   outputs are checked. Eight-fold inference comparisons passed again. Windows/
   Linux contract/lint/build and Android checks passed; broader platform checks
   were still running when merged. This is not an end-to-end owner-song test.
-- Current work adds section packages to the existing shared model store. The
-  implementation, new storage tests and a round trip using actual qualified
-  model bytes are in qualification, not yet claimed complete. See
+- PR197 merged section packages into the existing shared model store. Windows/
+  Linux installation-feature tests, lint and worker builds passed. The actual
+  qualified-model package completed nine Linux diagnostic actions covering
+  install, restart, update, rollback and failure preservation without inference
+  during installation. Broader platform checks were still running at merge.
+- Current work qualifies actual Windows inference, prepared-stem conversion and
+  package round trips. Runtime and support DLL identities come from the official
+  1.22.0 Windows wheel. Execution results are pending. See
   `STRUCTURE_SECTION_PACKAGE.md`.
 
 The 10,241-frame compiled-worker case matched original raw logits within

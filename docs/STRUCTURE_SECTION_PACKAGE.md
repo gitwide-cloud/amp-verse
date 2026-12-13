@@ -15,6 +15,12 @@ inventory. The worker manifest is checked by the eight-fold section-pack reader.
 It pins the original eight exports and ONNX Runtime 1.22.0. Beat packs retain
 their separate 1.22.1 runtime identity.
 
+Windows section packs also declare the official 1.22.0
+`onnxruntime_providers_shared.dll` as `runtime_support`, beside the main runtime.
+Its size and digest are pinned, and both files are checked before and after
+inference. Linux packs use no support asset; the absent optional field still
+loads as an empty list. Windows manifests missing this component are rejected.
+
 Qualification records describe operational comparisons, never musical accuracy:
 matching worker/runtime/model identities, four or more frontend cases, ordered
 inference lengths including 65 and 10,241 frames, unchanged numerical tolerances,
@@ -41,5 +47,6 @@ This is an installation component, not an enabled application feature or a
 published model pack. Host admission/cancellation, song-to-stem association,
 whole-song bounds, section proposals/bar counts, Windows inference resource
 qualification and musical accuracy remain separate work. RC49 is unchanged.
-The new storage tests and actual qualified-pack round trip must pass before this
-increment is considered qualified; their workflow records the actual results.
+The PR197 storage tests passed on Windows/Linux, and the actual qualified-pack
+round trip passed on Linux. Windows inference and real-pack replay are now in
+qualification; no result is claimed before their workflow completes.
