@@ -176,6 +176,22 @@ public class LibrarySyncCardsDeviceTest {
             screen.recreate();PhonePlaylists.save(c,source);InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         }finally{CatalogStore.put(c,"library",oldLibrary==null?"[]":oldLibrary);if(previous==null)drafts.edit().remove("lists").commit();else drafts.edit().putString("lists",previous).commit();first.delete();second.delete();input.delete();}
     }
+    @Test public void savedMembershipUpdatesPreparedDjChoicesWithoutRestartingPlayback()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);downloaded=list(c,"edm");LibraryOffline.start(c,downloaded);finish(c,downloaded);assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());PlaylistSync.pause(c);
+            final JSONObject target=downloaded;List<MediaItem> items=LibraryOffline.items(c,target);java.lang.reflect.Method allowed=DjEngine.class.getDeclaredMethod("contentAllowed",MediaItem.class);allowed.setAccessible(true);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.dj()!=null));return ready.get();});
+                screen.onActivity(a->{assertTrue(PlaybackService.dj().queue(items,target));assertFalse(PlaybackService.dj().auto);});
+                String key=PhonePlaylistDislike.serverKey(items.get(0));JSONObject before=target.getJSONObject("_sync_envelope").getJSONObject("document");PlaylistSync.saved(c,target,PlaylistContentsEdits.include(before,key,false));
+                await(()->{AtomicBoolean rejected=new AtomicBoolean();screen.onActivity(a->{try{rejected.set(!(Boolean)allowed.invoke(PlaybackService.dj(),items.get(0)));assertFalse(PlaybackService.dj().auto);assertEquals(2,PlaybackService.dj().autoQueue.size());}catch(Exception error){throw new AssertionError(error);}});return rejected.get();});
+                JSONObject current=PlaylistSync.current(c,target);PlaylistSync.saved(c,current,PlaylistContentsEdits.include(current.getJSONObject("_sync_envelope").getJSONObject("document"),key,true));
+                await(()->{AtomicBoolean restored=new AtomicBoolean();screen.onActivity(a->{try{restored.set((Boolean)allowed.invoke(PlaybackService.dj(),items.get(0)));}catch(Exception error){throw new AssertionError(error);}});return restored.get();});
+                screen.onActivity(a->{PlaybackService.dj().queue(Collections.emptyList());});
+            }
+        }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
+    }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
         try(Fixture fixture=new Fixture()){
