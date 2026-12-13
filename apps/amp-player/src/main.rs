@@ -75,6 +75,7 @@ mod module_runtime;
 mod monitor;
 mod music_scenes;
 mod organized_library;
+mod reanalysis;
 mod song_lookup;
 mod song_lookup_ui;
 use dj_logic as performance;

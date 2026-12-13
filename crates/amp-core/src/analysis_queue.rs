@@ -13,6 +13,7 @@ pub struct Queue {
 }
 pub struct Job {
     pub path: PathBuf,
+    pub force: bool,
     token: String,
 }
 #[derive(Default, Debug, Clone, Copy)]
@@ -25,7 +26,7 @@ pub struct Stats {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS analysis_jobs(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL UNIQUE,stamp TEXT NOT NULL,state TEXT NOT NULL,token TEXT,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL DEFAULT 0,device TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS analysis_fifo ON analysis_jobs(state,seq);";
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS analysis_jobs(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL UNIQUE,stamp TEXT NOT NULL,state TEXT NOT NULL,token TEXT,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL DEFAULT 0,device TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS analysis_fifo ON analysis_jobs(state,seq); CREATE TABLE IF NOT EXISTS analysis_refresh_requests(path TEXT PRIMARY KEY NOT NULL);";
 impl Queue {
     /// Remove only queue entries classified as spoken audio. Audio and preparation are untouched.
     /// Saved explicit Music overrides win over folder hints; unavailable metadata is retained.
@@ -219,7 +220,7 @@ impl Queue {
             q.shared = true;
             let initialized = q.access(false, |db| {
                 db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='analysis_jobs')",
+                    "SELECT COUNT(*)=2 FROM sqlite_master WHERE type='table' AND name IN ('analysis_jobs','analysis_refresh_requests')",
                     [],
                     |r| r.get::<_, bool>(0),
                 )
@@ -305,6 +306,34 @@ impl Queue {
             ));
         }
         self.enqueue_rows(prepared)
+    }
+    /// Explicit owner action only. Requeue completed analysis without deleting any
+    /// preparation or changing a live claim. Refresh intent survives restarts.
+    pub fn request_refresh(&self, paths: &[PathBuf]) -> Result<usize, String> {
+        self.enqueue(paths.iter().cloned().map(|path| (path, false)))?;
+        let keys: std::collections::HashSet<_> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        let queued = self.access(true, |db| {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+            let mut queued = 0;
+            for path in &keys {
+                let state: Option<String> = tx.query_row("SELECT state FROM analysis_jobs WHERE path=?1", [path], |r| r.get(0)).optional().map_err(err)?;
+                if state.is_none() || state.as_deref() == Some("running") {
+                    continue;
+                }
+                tx.execute("INSERT OR IGNORE INTO analysis_refresh_requests(path) VALUES(?1)", [path]).map_err(err)?;
+                tx.execute("UPDATE analysis_jobs SET state='pending',error=NULL,token=NULL,expires=0,attempts=0 WHERE path=?1", [path]).map_err(err)?;
+                queued += 1;
+            }
+            tx.commit().map_err(err)?;
+            Ok(queued)
+        })?;
+        if queued > 0 && self.shared {
+            crate::library_commits::tasks_committed(&self.root);
+        }
+        Ok(queued)
     }
     /// Call only after a successful, complete scan of every configured source.
     /// A cached/partial library or an offline source is not an authoritative snapshot.
@@ -517,7 +546,7 @@ impl Queue {
         let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;let now=crate::coordination::now()? as i64;
         tx.execute("UPDATE analysis_jobs SET state='pending',token=NULL WHERE state='running' AND expires<?1",[now]).map_err(err)?;
         let path:Option<String>=tx.query_row("SELECT path FROM analysis_jobs WHERE state='pending' ORDER BY seq LIMIT 1",[],|r|r.get(0)).optional().map_err(err)?;
-        let job=if let Some(path)=path{let token=crate::coordination::token();tx.execute("UPDATE analysis_jobs SET state='running',token=?2,expires=?3,device=?4,attempts=attempts+1 WHERE path=?1",params![path,token,now+90000,crate::coordination::device_id()?]).map_err(err)?;Some(Job{path:path.into(),token})}else{None};tx.commit().map_err(err)?;Ok(job)
+        let job=if let Some(path)=path{let token=crate::coordination::token();tx.execute("UPDATE analysis_jobs SET state='running',token=?2,expires=?3,device=?4,attempts=attempts+1 WHERE path=?1",params![path,token,now+90000,crate::coordination::device_id()?]).map_err(err)?;let force=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_refresh_requests WHERE path=?1)",[&path],|r|r.get(0)).map_err(err)?;Some(Job{path:path.into(),token,force})}else{None};tx.commit().map_err(err)?;Ok(job)
     })
     }
     pub fn heartbeat(&self, job: &Job) -> Result<(), String> {
@@ -532,6 +561,7 @@ impl Queue {
         let job = Job {
             path: job.path.clone(),
             token: job.token.clone(),
+            force: job.force,
         };
         let worker = std::thread::spawn(move || {
             renew_until_stopped(
@@ -578,9 +608,12 @@ impl Queue {
             })
             .unwrap_or_default();
         let completed=self.access(true,|db|{
+        let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
         let(state,error)=match result{Ok(())=>("done",String::new()),Err(e)=>("failed",e.chars().take(2048).collect())};
-        let n=db.execute("UPDATE analysis_jobs SET state=?3,error=?4,token=NULL,expires=0,stamp=?6 WHERE path=?1 AND token=?2 AND state='running' AND expires>=?5",params![job.path.to_str(),job.token,state,error,crate::coordination::now()? as i64,stamp]).map_err(err)?;
-        if n!=1{return Err("Queue ownership changed; completion rejected".into());}Ok(())
+        let n=tx.execute("UPDATE analysis_jobs SET state=?3,error=?4,token=NULL,expires=0,stamp=?6 WHERE path=?1 AND token=?2 AND state='running' AND expires>=?5",params![job.path.to_str(),job.token,state,error,crate::coordination::now()? as i64,stamp]).map_err(err)?;
+        if n!=1{return Err("Queue ownership changed; completion rejected".into());}
+        if result.is_ok(){tx.execute("DELETE FROM analysis_refresh_requests WHERE path=?1",[job.path.to_str()]).map_err(err)?;}
+        tx.commit().map_err(err)?;Ok(())
     });
         if completed.is_ok() && self.shared {
             crate::library_commits::tasks_committed(&self.root);
@@ -1124,5 +1157,61 @@ mod isolated_tests {
         drop(other);
         std::fs::remove_file(file).unwrap();
         std::fs::remove_file(other_file).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    #[test]
+    fn refresh_is_durable_deduplicated_and_does_not_steal_claims() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("song.wav"), b"source stays unchanged").unwrap();
+        let file = root.join("queue.db");
+        let queue = Queue::open(&file, root).unwrap();
+        queue.enqueue([("song.wav".into(), true)]).unwrap();
+        assert_eq!(queue.stats().unwrap().done, 1);
+        assert_eq!(
+            queue
+                .request_refresh(&["song.wav".into(), "song.wav".into()])
+                .unwrap(),
+            1
+        );
+        drop(queue);
+        let queue = Queue::open(&file, root).unwrap();
+        let job = queue.next().unwrap().unwrap();
+        assert!(job.force);
+        assert_eq!(queue.request_refresh(&["song.wav".into()]).unwrap(), 0);
+        queue.finish(&job, Err("fixture failure")).unwrap();
+        queue.retry_failed().unwrap();
+        let job = queue.next().unwrap().unwrap();
+        assert!(job.force);
+        queue.finish(&job, Ok(())).unwrap();
+        assert!(queue.next().unwrap().is_none());
+        assert_eq!(
+            std::fs::read(root.join("song.wav")).unwrap(),
+            b"source stays unchanged"
+        );
+        assert!(!root.join("ampdj").exists());
+    }
+    #[test]
+    fn stale_completion_cannot_clear_explicit_refresh() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("song.wav"), b"audio").unwrap();
+        let queue = Queue::open(&root.join("queue.db"), root).unwrap();
+        queue.request_refresh(&["song.wav".into()]).unwrap();
+        let job = queue.next().unwrap().unwrap();
+        let stale = Job {
+            path: job.path.clone(),
+            token: "stale".into(),
+            force: true,
+        };
+        assert!(queue.finish(&stale, Ok(())).is_err());
+        queue.finish(&job, Err("retry")).unwrap();
+        queue.retry_failed().unwrap();
+        assert!(queue.next().unwrap().unwrap().force);
+        assert!(queue.request_refresh(&["../outside.wav".into()]).is_err());
     }
 }

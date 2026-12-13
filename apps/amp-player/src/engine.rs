@@ -27,7 +27,7 @@ pub fn analyze_cancellable(
 ) -> Result<Option<Preparation>, String> {
     let (owner, path_in_source) =
         amp_core::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
-    analyze_with_cancel(path(), &owner, &path_in_source, draft, Some(cancel))
+    analyze_with_cancel(path(), &owner, &path_in_source, draft, false, Some(cancel))
 }
 #[cfg(test)]
 fn analyze_with(
@@ -36,13 +36,24 @@ fn analyze_with(
     relative: &Path,
     draft: Option<&Preparation>,
 ) -> Result<Option<Preparation>, String> {
-    analyze_with_cancel(executable, root, relative, draft, None)
+    analyze_with_cancel(executable, root, relative, draft, false, None)
+}
+/// Explicit refresh uses the engine's existing lease and protected publication path.
+pub fn reanalyze_cancellable(
+    root: &Path,
+    relative: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Option<Preparation>, String> {
+    let (owner, path_in_source) =
+        amp_core::music_sources::owner(root, relative).map_err(|e| e.to_string())?;
+    analyze_with_cancel(path(), &owner, &path_in_source, None, true, Some(cancel))
 }
 fn analyze_with_cancel(
     executable: Option<PathBuf>,
     root: &Path,
     relative: &Path,
     draft: Option<&Preparation>,
+    force: bool,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Option<Preparation>, String> {
     let executable = executable.ok_or("Install the optional AMP Analysis Engine from Plugin Manager to analyze songs. Playback and manual editing remain available.")?;
@@ -51,6 +62,7 @@ fn analyze_with_cancel(
         root: root.into(),
         relative: relative.into(),
         draft: draft.cloned(),
+        force,
     })
     .map_err(|e| e.to_string())?;
     let mut command = Command::new(executable);

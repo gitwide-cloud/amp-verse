@@ -20,6 +20,7 @@ struct Update {
 }
 #[derive(Default)]
 pub struct Preparer {
+    pub reanalysis: crate::reanalysis::Panel,
     structure_models: crate::structure_analysis::Models,
     structure_stop: Option<amp_structure_host::process::Control>,
     pub revision: u64,
@@ -826,6 +827,26 @@ impl Preparer {
             }
         });
     }
+    pub fn reanalyze(&mut self, root: &std::path::Path, paths: Vec<PathBuf>) {
+        if self.busy() || paths.is_empty() {
+            return;
+        }
+        let root = root.to_path_buf();
+        self.queue_root = root.clone();
+        self.queue_enabled = true;
+        self.status = format!("Queuing {} songs for protected re-analysis…", paths.len());
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue_init = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let queue = amp_core::analysis_queue::Queue::for_library(&root, "desktop")?;
+                queue.request_refresh(&paths)?;
+                let stats = queue.stats()?;
+                Ok((queue, stats))
+            })();
+            let _ = tx.send(result);
+        });
+    }
     pub fn retry_failed(&mut self) {
         if self.queue_init.is_some() {
             return;
@@ -913,10 +934,14 @@ impl Preparer {
                             };
                             let _heartbeat = q.keep_alive(&job);
                             let mut skipped = false;
-                            let result = match crate::engine::analyze_cancellable(
-                                root, &job.path, None, stop,
-                            ) {
+                            let analyzed = if job.force {
+                                crate::engine::reanalyze_cancellable(root, &job.path, stop)
+                            } else {
+                                crate::engine::analyze_cancellable(root, &job.path, None, stop)
+                            };
+                            let result = match analyzed {
                                 Ok(Some(p)) => Ok(p),
+                                Ok(None) if job.force => Err("Re-analysis was not performed. Update the analysis engine or retry after the other device finishes.".into()),
                                 Ok(None) => {
                                     skipped = true;
                                     preparation::load(&amp_core::music_sources::audio_path(

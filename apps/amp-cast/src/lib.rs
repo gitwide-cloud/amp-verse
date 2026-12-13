@@ -18,6 +18,7 @@ mod player_control;
 mod playlist_sync;
 mod podcasts_web;
 mod radio;
+mod reanalysis;
 mod recovery;
 mod server_output;
 pub mod sharing;
@@ -343,6 +344,18 @@ pub fn router(cast: Arc<Cast>) -> Router {
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route(
+            "/reanalysis.js",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/javascript; charset=utf-8"),
+                        ("cache-control", "no-cache"),
+                    ],
+                    include_str!("../web/reanalysis.js"),
+                )
+            }),
+        )
+        .route(
             "/studio.js",
             get(|| async {
                 (
@@ -390,6 +403,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
                 )
             }),
         )
+        .merge(reanalysis::routes())
         .route("/api/analysis/pause", post(pause_analysis))
         .route("/api/analysis/resume", post(resume_analysis))
         .route("/health", get(|| async { "ok" }))
