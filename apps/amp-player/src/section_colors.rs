@@ -200,8 +200,9 @@ pub fn details(section: &Section) -> String {
 }
 fn repaint(ctx: &egui::Context) {
     ctx.request_repaint();
-    for name in ["amp-library", "amp-dj", "amp-cast"] {
-        ctx.request_repaint_of(egui::ViewportId::from_hash_of(name));
+    let viewports = ctx.input(|input| input.raw.viewports.keys().copied().collect::<Vec<_>>());
+    for viewport in viewports {
+        ctx.request_repaint_of(viewport);
     }
     ctx.request_repaint_of(egui::ViewportId::ROOT);
 }
