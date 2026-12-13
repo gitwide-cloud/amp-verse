@@ -2,6 +2,7 @@ package cloud.gitwide.ampverse;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Player;
@@ -210,11 +211,13 @@ public final class PlaybackService extends MediaSessionService {
         if(session!=null&&"repeat".equals(key))session.getPlayer().setRepeatMode(prefs.getBoolean("repeat",false)?Player.REPEAT_MODE_ALL:Player.REPEAT_MODE_OFF);
         if(session!=null&&"shuffle".equals(key))session.getPlayer().setShuffleModeEnabled(prefs.getBoolean("shuffle",false));
     };
+    private final Runnable playerPlaylistChanged=()->{if(session!=null)PlaylistPlaybackSource.changed(this,session.getPlayer());};
+    private final SharedPreferences.OnSharedPreferenceChangeListener playerPlaylistDraftChanged=(preferences,key)->{if("lists".equals(key))playerPlaylistChanged.run();};
     @Override public void onCreate() {
         super.onCreate();
         setMediaNotificationProvider(new androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
             .setNotificationId(playbackNotificationId).build());
-        instance=this;
+        instance=this;PlaylistSync.listen(playerPlaylistChanged);getSharedPreferences("phone-playlists",0).registerOnSharedPreferenceChangeListener(playerPlaylistDraftChanged);
         // Every audible master uses the same gain, limiter and presentation clock.
         ownedOutput=new OwnedAudioOutput();
         loudnessProbes=new LoudnessProbeQueue(this);
@@ -345,6 +348,7 @@ public final class PlaybackService extends MediaSessionService {
         return session;
     }
     @Override public void onDestroy() {
+        PlaylistSync.unlisten(playerPlaylistChanged);getSharedPreferences("phone-playlists",0).unregisterOnSharedPreferenceChangeListener(playerPlaylistDraftChanged);
         notificationGate.close();
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();
         if(phoneBroadcast!=null){phoneBroadcast.close();phoneBroadcast=null;}if(phoneAudioStream!=null){phoneAudioStream.close();phoneAudioStream=null;}receiverReady=null;

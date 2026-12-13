@@ -176,6 +176,22 @@ final class DjEngine {
     private final Set<String> requests=new LinkedHashSet<>();
     private int nextAuto;
     private JSONObject autoRules=new JSONObject();
+    private PlaylistMembership playlistMembership;private boolean membershipBound;
+    private final Runnable playlistChanged=this::refreshPlaylistMembership;
+    private final SharedPreferences.OnSharedPreferenceChangeListener playlistDraftChanged=(preferences,key)->{if("lists".equals(key))refreshPlaylistMembership();};
+    private void refreshPlaylistMembership(){
+        if(closed||!autoRules.has("id")){playlistMembership=null;return;}
+        try{
+            JSONObject current=null,mappings=new JSONObject();boolean server=autoRules.has("_sync_envelope");
+            if(server){current=PlaylistSync.current(context,autoRules);mappings=PlaylistSync.stateFor(context,current).getJSONObject("mappings");}
+            else{JSONArray lists=PhonePlaylists.local(context);for(int index=0;index<lists.length();index++){JSONObject row=lists.getJSONObject(index);if(autoRules.getString("id").equals(row.optString("id"))){current=row;break;}}}
+            if(current==null){playlistMembership=membershipBound?PlaylistMembership.unavailable():null;return;}
+            membershipBound=true;
+            JSONObject envelope=current.optJSONObject("_sync_envelope"),document=envelope==null?current:envelope.getJSONObject("document");
+            playlistMembership=PlaylistMembership.capture(document,envelope==null?current.optBoolean("smart"):"smart".equals(envelope.getString("kind")),server,mappings);plannedAuto=-1;
+        }catch(PlaylistSync.PlaylistMissingException missing){playlistMembership=PlaylistMembership.unavailable();}
+        catch(Exception error){message="Playlist changes could not be read. The existing queue is kept; refresh the playlist to apply changes.";}
+    }
     private boolean liveStyleOverride;
     private int plannedAuto=-1;
     private DjLogic.Selection reportSelection;
@@ -200,7 +216,7 @@ final class DjEngine {
         // change may alter entry/exit policy, but must not rewrite that ramp.
         if(autoRules.optJSONObject("energy_progression")!=null)return;
         List<MediaItem> pending=new ArrayList<>(autoQueue.subList(nextAuto,autoQueue.size()));
-        pending.removeIf(item->requests.contains(item.mediaId));
+        pending.removeIf(item->requests.contains(item.mediaId)||!contentAllowed(item));
         JSONObject rankingRules;
         try{
             rankingRules=new JSONObject(autoRules.toString());
@@ -214,6 +230,7 @@ final class DjEngine {
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
     }
     private boolean contentAllowed(MediaItem item){
+        if(item==null||playlistMembership!=null&&!playlistMembership.allows(item.mediaId,PhonePlaylistDislike.serverKey(item)))return false;
         if(!PhoneSmartRules.requiresContent(autoRules))return true;
         try{for(ContentReviewProtocol.SavedReview pending:pendingContent)if(pending!=null){MediaItem changed=pending.adopt(item);if(changed!=null){item=changed;break;}}return PhoneSmartRules.allowsContent(preparation(item),autoRules);}
         catch(Exception invalid){return false;}
@@ -248,7 +265,7 @@ final class DjEngine {
     private boolean refillAuto(){
         if(!autoRules.optBoolean("smart")||autoRules.optString("fallback","relax_recent").equals("stop")||autoSource.isEmpty())return false;
         List<MediaItem> eligible=autoSource;
-        if(PhoneSmartRules.requiresContent(autoRules)){
+        if(PhoneSmartRules.requiresContent(autoRules)||playlistMembership!=null){
             eligible=new ArrayList<>();for(MediaItem item:autoSource)if(contentAllowed(item))eligible.add(item);
         }
         int active=fader<.5?0:1;MediaItem current=decks[active].getCurrentMediaItem();
@@ -307,6 +324,7 @@ final class DjEngine {
         destination=prefs.getInt("destination",0)==1?1:0;setFader(0);
         for(int i=0;i<4;i++){String uri=prefs.getString("prepared-uri-"+i,"");if(!uri.isEmpty())try{android.net.Uri parsed=android.net.Uri.parse(uri);java.io.File file=new java.io.File(parsed.getPath());if(("content".equals(parsed.getScheme())&&readable(service,parsed))||("file".equals(parsed.getScheme())&&file.isFile()&&file.getCanonicalPath().startsWith(service.getFilesDir().getCanonicalPath()+java.io.File.separator))){MediaItem item=new MediaItem.Builder().setMediaId(prefs.getString("prepared-id-"+i,file.getName())).setUri(parsed).setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle(prefs.getString("prepared-title-"+i,file.getName())).setExtras(preparedExtras(prefs.getString("prepared-metadata-"+i,"{}"))).build()).build();decks[i].setMediaItem(item,prefs.getLong("prepared-position-"+i,0));decks[i].prepare();decks[i].pause();}}catch(Exception error){message="A previously prepared phone track is unavailable.";}}
 
+        PlaylistSync.listen(playlistChanged);context.getSharedPreferences("phone-playlists",0).registerOnSharedPreferenceChangeListener(playlistDraftChanged);
     }
     private static boolean readable(Context context,android.net.Uri uri){try(android.content.res.AssetFileDescriptor descriptor=context.getContentResolver().openAssetFileDescriptor(uri,"r")){return descriptor!=null;}catch(Exception e){return false;}}
     static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","perceptual_energy","energy_profile_method","section_activity","auto_mix_sections","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
@@ -434,6 +452,7 @@ final class DjEngine {
         if(!live||!active(other)){
             if(nextAuto>=autoQueue.size())refillAuto();
             List<MediaItem> pending=new ArrayList<>(autoQueue.subList(Math.min(nextAuto,autoQueue.size()),autoQueue.size()));
+            pending.removeIf(value->!contentAllowed(value));
             MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAutoItems,loadedAutoItems(target));
             if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList(),loadedAutoItems(target));
             if(replacement==null){if(!live){pause(target);decks[target].clearMediaItems();checkpoint();}message="Removed from this playlist. No eligible replacement is available.";return;}
@@ -451,13 +470,13 @@ final class DjEngine {
         try{copied=rules==null?new JSONObject():new JSONObject(rules.toString());}
         catch(Exception error){message="Could not read playlist rules; current playback was kept.";return false;}
         if(!queue(items))return false;
-        autoRules=copied;return true;
+        autoRules=copied;refreshPlaylistMembership();return true;
     }
     boolean queue(List<MediaItem> items){
         try{LibraryOffline.requireCurrent(context,items);}catch(Exception unavailable){message=unavailable.getMessage();return false;}
         notificationPauseAt=0;java.util.Arrays.fill(notificationResume,false);
         liveStyleOverride=false;plannedAuto=-1;styleRevision++;
-        autoRules=new JSONObject();autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();recentAutoItems.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
+        autoRules=new JSONObject();playlistMembership=null;membershipBound=false;autoSource.clear();autoSource.addAll(items);autoStreamed=items.stream().anyMatch(item->{android.net.Uri uri=item.localConfiguration==null?null:item.localConfiguration.uri;return PrivateLibraryPlayback.owns(item)||uri!=null&&("https".equals(uri.getScheme())||"http".equals(uri.getScheme()));});recentAuto.clear();recentAutoItems.clear();auto=false;cancelMix();handler.removeCallbacks(autoTick);autoQueue.clear();requests.clear();autoQueue.addAll(items);nextAuto=0;message="Loaded "+items.size()+" songs for Auto DJ. Press Start Auto DJ.";return true;
     }
     /** Explicit playlist playback, unlike staging a queue or loading a manual deck. */
     boolean startPlaylist(List<MediaItem> items,JSONObject rules){
@@ -472,7 +491,7 @@ final class DjEngine {
         if(enabled&&scratch!=null&&scratch.any()){message="Release the vinyl before enabling Auto Mix.";return;}
         if(!enabled){boolean changed=auto;auto=false;if(changed)PlaybackService.phoneStateChanged();cancelMix();handler.removeCallbacks(autoTick);message="Auto DJ off; current playback retained.";return;}
         if(active(0)&&active(1)){message="Stop one main deck before starting Auto DJ.";return;}
-        if(PhoneSmartRules.requiresContent(autoRules))autoQueue.removeIf(item->!contentAllowed(item));
+        autoQueue.removeIf(item->!contentAllowed(item));
         if(autoQueue.isEmpty()){message="No songs meet this playlist's content setting; current decks retained.";return;}
         decks[0].setRepeatMode(Player.REPEAT_MODE_OFF);decks[1].setRepeatMode(Player.REPEAT_MODE_OFF);
         int current=active(1)?1:0;setFader(current);
@@ -566,5 +585,5 @@ final class DjEngine {
     void releaseScratches(){if(scratch!=null)scratch.releaseAll();}
     long scratchPosition(int deck){return scratch==null?decks[deck].getCurrentPosition():scratch.position(deck);}
     void checkpoint(){SharedPreferences.Editor edit=prefs.edit();for(int i=0;i<4;i++){MediaItem item=decks[i].getCurrentMediaItem();if(item!=null&&item.localConfiguration!=null)edit.putString("prepared-uri-"+i,item.localConfiguration.uri.toString()).putString("prepared-title-"+i,String.valueOf(item.mediaMetadata.title)).putString("prepared-id-"+i,item.mediaId).putLong("prepared-position-"+i,decks[i].getCurrentPosition()).putString("prepared-metadata-"+i,preparation(item).toString());else edit.remove("prepared-uri-"+i).remove("prepared-title-"+i).remove("prepared-id-"+i).remove("prepared-position-"+i);}edit.apply();}
-    void close(PlaybackService service){closed=true;if(contentWork!=null)contentWork.cancel(true);Arrays.fill(pendingContent,null);for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();mixReports.close();}
+    void close(PlaybackService service){closed=true;PlaylistSync.unlisten(playlistChanged);context.getSharedPreferences("phone-playlists",0).unregisterOnSharedPreferenceChangeListener(playlistDraftChanged);if(contentWork!=null)contentWork.cancel(true);Arrays.fill(pendingContent,null);for(int deck=0;deck<4;deck++)cancelSectionLoop(deck);if(scratch!=null)scratch.close();pauseAll();checkpoint();manager.abandonAudioFocusRequest(focus);for(MediaSession session:sessions){service.removeSession(session);session.release();}for(ExoPlayer deck:decks)deck.release();if(pool!=null)pool.release();if(ownedSamples!=null)ownedSamples.close();mixReports.close();}
 }

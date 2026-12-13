@@ -83,6 +83,7 @@ final class PhoneRemotePlayback implements PhoneRemoteServer.Backend {
   }finally{if(!admitted.get())discard(resolved);}
  }
  private void applyPlaylist(JSONObject selected,List<MediaItem> items)throws Exception{
+  items=PlaylistPlaybackSource.bind(context,items,selected);
   boolean ownedDj=dj();DjEngine e=ownedDj?engine():null;Player p=ownedDj?e.decks[current(e)]:player();boolean playing=p.getPlayWhenReady();
   if(ownedDj){boolean automatic=e.auto;int deck=current(e);e.auto(false);e.pause(0);e.pause(1);e.queue(items,selected);e.load(deck,items.get(0),0);e.setFader(deck);if(e.decks[deck].getCurrentMediaItem()==null||!items.get(0).mediaId.equals(e.decks[deck].getCurrentMediaItem().mediaId))throw new java.io.IOException("Playlist source became unavailable");if(playing)e.play(deck);if(automatic&&playing)e.auto(true);}else{p.setMediaItems(items);p.prepare();if(playing)p.play();else p.pause();}playlist=selected.optString("name","Playlist");
  }
