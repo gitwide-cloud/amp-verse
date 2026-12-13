@@ -1,6 +1,7 @@
 //! Authenticated server-owned Player uses the station's single audio timeline.
 use super::*;
 mod content_review;
+mod playlist_contents;
 use serde::Deserialize;
 use serde_json::{Value, json};
 #[derive(Clone, Deserialize)]
@@ -25,6 +26,10 @@ pub(super) fn routes() -> Router<Arc<Cast>> {
             get(playback_settings).post(save_playback_settings),
         )
         .route("/api/player/playlist", get(playlist))
+        .route(
+            "/api/player/playlist/contents",
+            get(playlist_contents::read),
+        )
         .route("/api/player/play", post(play))
         .route("/api/player/queue", post(queue))
 }

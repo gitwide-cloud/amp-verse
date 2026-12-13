@@ -21,6 +21,8 @@ import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
+import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -263,15 +265,34 @@ public final class MainActivity extends Activity {
         LinearLayout tabs=new LinearLayout(this);for(String section:new String[]{"Songs","Folders","Playlists","Offline"}){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));}top.addView(tabs);
         LinearLayout counts=new LinearLayout(this);int songs=0,lists=0,offline=RadioOffline.albums(this).size();boolean sync=false;
         try{songs=LibraryStore.read(this).size();lists=PhonePlaylists.read(this).length();sync=PlaylistSync.enabled(this);}catch(Exception ignored){}
-        Button[] stats=new Button[4];String[] values={songs+"\nSongs",lists+"\nPlaylists",offline+"\nOffline lists","Sync\n"+(sync?"Enabled":"Paused")};
+        Button[] stats=new Button[4];String[] values={songs+"\nPhone songs",lists+"\nPlaylists",offline+"\nOffline lists","Sync\n"+(sync?"Enabled":"Paused")};
         for(int i=0;i<values.length;i++){final int section=i;Button stat=button(values[i],()->{if(section==3)PlaylistSyncUi.settings(this);else{libraryTab=section==0?"Songs":section==1?"Playlists":"Offline";draw();}});stats[i]=stat;stat.setTextSize(12);if(i==3)stat.setTextColor(0xff38d6df);stat.setMinHeight(dp(64));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1);slot.setMargins(dp(2),dp(6),dp(2),0);counts.addView(stat,slot);}top.addView(counts);
+        top.addView(label("Phone songs counts imported songs and folders. Downloaded playlists are listed separately under Offline.",12,muted));
         if(libraryTab.equals("Songs")||libraryTab.equals("Folders"))drawQueue(true);
         else if(libraryTab.equals("Offline")){
             LinearLayout downloads=card();downloads.addView(label("Offline playlists",16,accent));
             List<File> albums=RadioOffline.albums(this);if(albums.isEmpty())downloads.addView(label("Download a server playlist from Library to listen offline.",14,muted));
-            for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->{try{List<MediaItem> items=RadioOffline.items(folder);LibraryOffline.requireCurrent(this,items);if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();}}catch(Exception e){message=PlainError.message(e);refresh();}});offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton);}catch(Exception ignored){}
+            for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->openDownloadedPlaylist(folder));offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton);}catch(Exception ignored){}
         }
         else page.addView(new PhoneLibraryPanel(this,appearance,new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();message="Playlist playing";}}public void dj(List<MediaItem> items,org.json.JSONObject rules){DjEngine engine=PlaybackService.dj();if(engine==null){Toast.makeText(MainActivity.this,"DJ is starting. Try again in a moment.",Toast.LENGTH_SHORT).show();return;}if(!engine.startPlaylist(items,rules))Toast.makeText(MainActivity.this,engine.message,Toast.LENGTH_LONG).show();selectModule("AMP DJ");}public void summary(int playlists,int offline,boolean synced){stats[1].setText(playlists+"\nPlaylists");stats[2].setText(offline+"\nOffline lists");stats[3].setText("Sync\n"+PlaylistSync.connectionLabel(MainActivity.this));}}));
+    }
+    private void openDownloadedPlaylist(File folder){try{
+        JSONObject album=RadioOffline.album(folder),selected=PlaylistPlaybackSource.offlineList(this,folder);
+        if(selected!=null){PlaylistContentsUi.show(this,appearance,selected,new PlaylistContentsUi.Actions(){
+            public void play(JSONObject list,boolean dj){try{playDownloadedPlaylist(LibraryOffline.items(MainActivity.this,list),list,dj);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}}
+            public void edit(JSONObject list){PlaylistSyncUi.edit(MainActivity.this,list,()->{try{playDownloadedPlaylist(LibraryOffline.items(MainActivity.this,list),list,false);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}});}
+            public void manage(JSONObject list){new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Downloaded playlist").setItems(new String[]{"Update downloaded songs","Review sync changes","Remove download from phone"},(dialog,choice)->{try{if(choice==0)LibraryOffline.start(MainActivity.this,list);else if(choice==1)RadioOffline.reviewConflicts(MainActivity.this,folder);else new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(d,n)->{try{LibraryOffline.remove(MainActivity.this,list);draw();}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).setNegativeButton("Keep",null).show();}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).setNegativeButton("Close",null).show();}
+        });return;}
+        // Older station downloads have no editable synchronized playlist. Keep browsing and explicit playback.
+        JSONArray entries=album.getJSONArray("items");String[] titles=new String[entries.length()];for(int index=0;index<entries.length();index++){JSONObject item=entries.getJSONObject(index);titles[index]=PlaylistContentsData.title(item.optString("title"),item.optString("file"))+" · Downloaded";}
+        new android.app.AlertDialog.Builder(this).setTitle(album.optString("name","Downloaded playlist")).setMessage("This older download has no linked playlist to edit. Songs remain playable.").setItems(titles,null)
+            .setPositiveButton("Play",(d,n)->{try{playDownloadedPlaylist(RadioOffline.items(folder),new JSONObject(),false);}catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}})
+            .setNeutralButton("Play in DJ",(d,n)->{try{playDownloadedPlaylist(RadioOffline.items(folder),new JSONObject(),true);}catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).setNegativeButton("Close",null).show();
+    }catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}}
+    private void playDownloadedPlaylist(List<MediaItem> items,JSONObject list,boolean dj)throws Exception {
+        LibraryOffline.requireCurrent(this,items);if(items.isEmpty())throw new IllegalStateException("No downloaded songs are included in this playlist");
+        if(dj){DjEngine engine=PlaybackService.dj();if(engine==null)throw new IllegalStateException("DJ is starting; try again in a moment");if(!engine.startPlaylist(items,list))throw new IllegalStateException(engine.message);selectModule("AMP DJ");}
+        else{if(player==null)throw new IllegalStateException("Player is starting; try again in a moment");player.setMediaItems(PlaylistPlaybackSource.bind(this,items,list));player.prepare();player.play();message="Downloaded playlist playing";}
     }
     private void drawQueue(boolean editable){
         LinearLayout queue=card();queue.addView(label(editable?"Songs":"Now Playing",16,accent));

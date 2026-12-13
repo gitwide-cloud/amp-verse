@@ -44,7 +44,7 @@ public class LibrarySyncCardsDeviceTest {
         }
         JSONObject ref(String path)throws Exception{return new JSONObject().put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path).put("library_id",library);}
         JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav")).put(ref("a.wav"))));}
-        JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1"));}
+        JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1").put("playlist_contents",1));}
         JSONArray documents()throws Exception{JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));for(JSONObject entry:published.values())docs.put(entry);return docs;}
         void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
             if(path.equals("/api/library/events")){
@@ -67,6 +67,12 @@ public class LibrarySyncCardsDeviceTest {
                 body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
             }
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
+            else if(path.startsWith("/api/player/playlist/contents?")){
+                assertNull("Membership browsing never sends a control password",headers.get("x-amp-password"));
+                String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");boolean smart=id.startsWith("smart_");JSONArray rows=new JSONArray();
+                for(String name:new String[]{"a","b"})rows.put(new JSONObject().put("reference",ref(name+".wav")).put("title","Generated "+name.toUpperCase(Locale.ROOT)).put("artist","Fixture artist").put("duration",1).put("included",true));
+                body=new JSONObject().put("contents_version",1).put("selection_mode","playlist_contents").put("server_id",identity).put("library_id",library).put("playlist_id",id).put("kind",smart?"smart":"normal").put("unavailable",0).put("tracks",rows);
+            }
             else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
@@ -114,6 +120,105 @@ public class LibrarySyncCardsDeviceTest {
             device.findObject(androidx.test.uiautomator.By.res("android:id/button2")).click();
             assertEquals("Cancelling both editors must preserve the saved playlist",before,list.toString());
         }
+    }
+    @Test public void openingPlaylistIsSilentAndOfflineCheckboxEditsSurviveReopen()throws Exception{
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");JSONObject downloaded=null;
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);downloaded=list(c,"edm");LibraryOffline.start(c,downloaded);finish(c,downloaded);assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());
+            final JSONObject target=downloaded;AtomicInteger plays=new AtomicInteger();
+            JSONObject alias=new JSONObject(target.toString()).put("id","qa-local-projection");assertEquals(target.getJSONObject("_sync_envelope").getString("document_id"),PlaylistSync.current(c,alias).getJSONObject("_sync_envelope").getString("document_id"));
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->{PhoneLibraryPanel panel=new PhoneLibraryPanel(a,new Appearance(a),new PhoneLibraryPanel.Host(){public void play(List<MediaItem> items){plays.incrementAndGet();}public void dj(List<MediaItem> items,JSONObject rules){plays.incrementAndGet();}});a.setContentView(panel);});
+                click(screen,"Open playlist edm");
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));
+                await(()->fixture.requests.stream().anyMatch(x->x.contains("/api/player/playlist/contents?")));assertEquals("Opening must not play in either engine",0,plays.get());
+                CardScreenshots.capture("library-playlist-smart-contents.png");PlaylistSync.pause(c);fixture.server.close();
+                device.findObject(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist")).click();
+                await(()->LibraryOffline.items(c,target).size()==1);assertEquals(0,plays.get());assertTrue(device.hasObject(androidx.test.uiautomator.By.textContains("Generated A")));assertFalse(device.findObject(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist")).isChecked());
+                device.findObject(androidx.test.uiautomator.By.text("Close")).click();click(screen,"Open playlist edm");
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));assertFalse("Unchecked songs remain visible after reopening offline",device.findObject(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist")).isChecked());
+                device.findObject(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist")).click();await(()->LibraryOffline.items(c,target).size()==2);assertEquals(0,plays.get());
+                CardScreenshots.capture("library-playlist-offline-checkboxes.png");
+                device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+                AtomicReference<MainActivity> portraitOwner=new AtomicReference<>();screen.onActivity(portraitOwner::set);
+                try{
+                    device.setOrientationLeft();await(()->device.getDisplayWidth()>device.getDisplayHeight());
+                    await(()->{AtomicBoolean recreated=new AtomicBoolean();screen.onActivity(a->recreated.set(a!=portraitOwner.get()));return recreated.get();});
+                    screen.onActivity(a->{try{PlaylistContentsUi.show(a,new Appearance(a),PlaylistSync.current(c,target),new PlaylistContentsUi.Actions(){public void play(JSONObject list,boolean dj){fail("Opening in landscape must not play");}public void edit(JSONObject list){}public void manage(JSONObject list){}});}catch(Exception error){throw new AssertionError(error);}});
+                    new androidx.test.uiautomator.UiScrollable(new androidx.test.uiautomator.UiSelector().className("android.widget.ListView")).scrollIntoView(new androidx.test.uiautomator.UiSelector().description("Include Generated A in this playlist"));
+                    assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")),5000));CardScreenshots.capture("library-playlist-contents-landscape.png");device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+                }finally{device.setOrientationNatural();device.unfreezeRotation();}
+            }
+            assertTrue("Browsing and checkboxes never start server audio",fixture.requests.stream().noneMatch(x->x.startsWith("POST /api/player/play")||x.startsWith("POST /api/start")));
+        }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void openSongMenuRejectsAnEntryThatMovedDuringAnotherEdit()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);JSONObject original=list(c,"Office mix");PlaylistSync.pause(c);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(a->PlaylistContentsUi.show(a,new Appearance(a),original,new PlaylistContentsUi.Actions(){public void play(JSONObject list,boolean dj){fail("Browsing must not play");}public void edit(JSONObject list){}public void manage(JSONObject list){}}));
+                androidx.test.uiautomator.UiObject2 b=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("Generated B\n")),5000);assertNotNull(b);device.findObject(new androidx.test.uiautomator.UiSelector().textStartsWith("Generated B\n")).click();
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Remove from playlist")),3000));
+                JSONObject before=original.getJSONObject("_sync_envelope").getJSONObject("document"),changed=new JSONObject(before.toString());JSONArray refs=new JSONArray().put(fixture.ref("new-first.wav"));for(int index=0;index<before.getJSONArray("tracks").length();index++)refs.put(before.getJSONArray("tracks").get(index));changed.put("tracks",refs);PlaylistSync.saved(c,original,changed);
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();device.findObject(androidx.test.uiautomator.By.text("Remove from playlist")).click();
+                JSONObject retained=PlaylistSync.current(c,original).getJSONObject("_sync_envelope").getJSONObject("document");assertEquals(changed.toString(),retained.toString());assertEquals(4,retained.getJSONArray("tracks").length());
+                device.findObject(androidx.test.uiautomator.By.text("Close")).click();
+            }
+        }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void localEditorRefreshesVisibleSongsAndExplicitPlayUsesItsSavedDocument()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();String oldLibrary=CatalogStore.get(c,"library");SharedPreferences drafts=c.getSharedPreferences("phone-playlists",0);String previous=drafts.getString("lists",null);
+        File input=OwnedMixerSettingsDeviceTest.input(c),audio=new File(c.getFilesDir(),"audio");audio.mkdirs();File first=File.createTempFile("qa-contents-a-",".wav",audio),second=File.createTempFile("qa-contents-b-",".wav",audio);java.nio.file.Files.copy(input.toPath(),first.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);java.nio.file.Files.copy(input.toPath(),second.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        MediaItem a=LibraryStore.item(first,"QA contents first"),b=LibraryStore.item(second,"QA contents second");LibraryStore.write(c,LibraryStore.snapshot(c),Arrays.asList(a,b));
+        JSONObject source=new JSONObject().put("id","contents-local-"+UUID.randomUUID()).put("name","Local contents fixture").put("smart",false).put("songs",new JSONArray().put(a.mediaId));PhonePlaylists.save(c,source);AtomicReference<JSONObject> played=new AtomicReference<>();
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+            screen.onActivity(activity->PlaylistContentsUi.show(activity,new Appearance(activity),source,new PlaylistContentsUi.Actions(){
+                public void play(JSONObject list,boolean dj){played.set(list);}
+                public void edit(JSONObject list){try{PhonePlaylists.save(c,new JSONObject(list.toString()).put("songs",new JSONArray().put(b.mediaId)));}catch(Exception error){throw new AssertionError(error);}}
+                public void manage(JSONObject list){}
+            }));
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents first\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Edit")).click();
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents second\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Play")).click();assertNotNull(played.get());assertEquals(b.mediaId,played.get().getJSONArray("songs").getString(0));
+            JSONObject repeated=new JSONObject(source.toString()).put("songs",new JSONArray().put(a.mediaId).put(b.mediaId).put(a.mediaId));PhonePlaylists.save(c,PlaylistContentsEdits.remove(repeated,0));
+            try{PlaylistPlaybackSource.bind(c,Arrays.asList(a,b,a),repeated);fail("Removing a repeated occurrence during preparation must require reopening");}catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("order changed"));}
+            PhonePlaylists.save(c,PlaylistContentsEdits.move(repeated,0,1));
+            try{PlaylistPlaybackSource.bind(c,Arrays.asList(a,b,a),repeated);fail("Reordering during preparation must require reopening");}catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("order changed"));}
+            screen.recreate();PhonePlaylists.save(c,source);InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }finally{CatalogStore.put(c,"library",oldLibrary==null?"[]":oldLibrary);if(previous==null)drafts.edit().remove("lists").commit();else drafts.edit().putString("lists",previous).commit();first.delete();second.delete();input.delete();}
+    }
+    @Test public void savedMembershipUpdatesPreparedDjChoicesWithoutRestartingPlayback()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);downloaded=list(c,"edm");LibraryOffline.start(c,downloaded);finish(c,downloaded);assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());PlaylistSync.pause(c);
+            final JSONObject target=downloaded;List<MediaItem> items=LibraryOffline.items(c,target);java.lang.reflect.Method allowed=DjEngine.class.getDeclaredMethod("contentAllowed",MediaItem.class);allowed.setAccessible(true);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.dj()!=null));return ready.get();});
+                screen.onActivity(a->{assertTrue(PlaybackService.dj().queue(items,target));assertFalse(PlaybackService.dj().auto);});
+                String key=PhonePlaylistDislike.serverKey(items.get(0));JSONObject before=target.getJSONObject("_sync_envelope").getJSONObject("document");PlaylistSync.saved(c,target,PlaylistContentsEdits.include(before,key,false));
+                await(()->{AtomicBoolean rejected=new AtomicBoolean();screen.onActivity(a->{try{rejected.set(!(Boolean)allowed.invoke(PlaybackService.dj(),items.get(0)));assertFalse(PlaybackService.dj().auto);assertEquals(2,PlaybackService.dj().autoQueue.size());}catch(Exception error){throw new AssertionError(error);}});return rejected.get();});
+                JSONObject current=PlaylistSync.current(c,target);PlaylistSync.saved(c,current,PlaylistContentsEdits.include(current.getJSONObject("_sync_envelope").getJSONObject("document"),key,true));
+                await(()->{AtomicBoolean restored=new AtomicBoolean();screen.onActivity(a->{try{restored.set((Boolean)allowed.invoke(PlaybackService.dj(),items.get(0)));}catch(Exception error){throw new AssertionError(error);}});return restored.get();});
+                screen.onActivity(a->{PlaybackService.dj().queue(Collections.emptyList());});
+            }
+        }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void savedExclusionRemovesUpcomingPlayerSongWithoutRestartingCurrentSong()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);downloaded=list(c,"edm");LibraryOffline.start(c,downloaded);finish(c,downloaded);assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());PlaylistSync.pause(c);
+            final JSONObject target=downloaded;List<MediaItem> items=LibraryOffline.items(c,target);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.player()!=null));return ready.get();});
+                screen.onActivity(a->{try{Player player=PlaybackService.player();player.pause();player.setMediaItems(PlaylistPlaybackSource.bind(c,items,target));assertEquals(2,player.getMediaItemCount());}catch(Exception error){throw new AssertionError(error);}});
+                JSONObject before=target.getJSONObject("_sync_envelope").getJSONObject("document");PlaylistSync.saved(c,target,PlaylistContentsEdits.include(before,PhonePlaylistDislike.serverKey(items.get(1)),false));
+                await(()->{AtomicBoolean applied=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();applied.set(player.getMediaItemCount()==1);assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);assertFalse(player.getPlayWhenReady());});return applied.get();});
+                screen.onActivity(a->{try{Player player=PlaybackService.player();player.clearMediaItems();player.setMediaItems(PlaylistPlaybackSource.bind(c,items,target));assertEquals("A prepared copy must be rechecked even after the change event already fired",1,player.getMediaItemCount());assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);player.clearMediaItems();}catch(Exception error){throw new AssertionError(error);}});
+            }
+        }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
@@ -224,7 +329,8 @@ public class LibrarySyncCardsDeviceTest {
                 assertEquals(3,streamed.items.size());assertNotEquals("Different streamed songs need different DJ identities",streamed.items.get(0).mediaId,streamed.items.get(1).mediaId);
                 assertEquals("Repeated source keeps one streamed song identity",streamed.items.get(0).mediaId,streamed.items.get(2).mediaId);
                 assertNotNull(PrivateLibraryPlayback.binding(streamed.items.get(0)));PrivateLibraryPlayback.discard(streamed.token);
-                click(screen,"Preview playlist edm");
+                click(screen,"Playlist options for edm");
+                androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Preview")),3000).click();
                 screen.onActivity(a->{assertNotNull("Preview must not replace the main queue",PlaybackService.player());});
                 androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
                 assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Send to Player")),5000));

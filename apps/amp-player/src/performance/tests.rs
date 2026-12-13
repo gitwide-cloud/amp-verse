@@ -702,7 +702,9 @@ fn regular_playlist_automatic_preload_shuffle_cancel_and_handoff() {
     assert_eq!(player.queue, [1, 0, 2, 1]);
     assert_eq!(player.run.preloaded.map(|(_, i)| i), Some(1));
     wait(&mut player, |p| {
-        p.audio.as_ref().unwrap().controls.ready[p.run.preloaded.unwrap().0].load(Relaxed)
+        p.run
+            .preloaded
+            .is_some_and(|(deck, _)| p.audio.as_ref().unwrap().controls.ready[deck].load(Relaxed))
     });
     player
         .execute_control(Action::AutoDj { enabled: true })

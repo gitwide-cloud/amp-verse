@@ -81,6 +81,63 @@ pub(crate) fn normal_playlist_data(
 fn normal_playlist(cast: &Cast, path: &std::path::Path) -> Result<amp_core::Playlist, String> {
     normal_playlist_data(cast, path).map(|(playlist, _)| playlist)
 }
+fn visible_playlist_path(cast: &Cast, path: &std::path::Path) -> bool {
+    path.starts_with(cast.root.join("ampdj/playlists"))
+        && !(path.exists()
+            && path
+                .canonicalize()
+                .is_ok_and(|path| !path.starts_with(&cast.root)))
+}
+
+/// Read only the requested editor source; do not evaluate unrelated playlists.
+pub(super) fn contents_source(cast: &Cast, id: &str) -> Result<Option<Value>, String> {
+    if let Some(id) = id.strip_prefix("smart_") {
+        let settings = amp_core::show::Settings::load(&cast.root)?;
+        return Ok(settings
+            .playlists
+            .into_iter()
+            .find(|playlist| playlist.id == id)
+            .map(|playlist| json!({"kind":"smart","rules":playlist})));
+    }
+    let Some(id) = id.strip_prefix("normal_") else {
+        return Ok(None);
+    };
+    let mut paths = amp_core::catalog_db::playlist_paths(&cast.root)?;
+    paths.sort();
+    let Some(path) = paths.into_iter().take(1000).find(|path| {
+        visible_playlist_path(cast, path)
+            && path.file_stem().unwrap_or_default().to_string_lossy() == id
+    }) else {
+        return Ok(None);
+    };
+    let (playlist, raw) = normal_playlist_data(cast, &path)?;
+    if amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
+        return Ok(None);
+    }
+    let wanted: std::collections::HashSet<_> = playlist
+        .tracks
+        .iter()
+        .map(|path| player_control::portable_path(path))
+        .collect();
+    let available: std::collections::HashMap<_, _> = cast
+        .tracks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, track)| {
+            let path = player_control::portable_path(&track.path);
+            wanted.contains(&path).then_some((path, index))
+        })
+        .collect();
+    let tracks: Vec<_> = playlist
+        .tracks
+        .iter()
+        .filter_map(|path| available.get(&player_control::portable_path(path)).copied())
+        .collect();
+    Ok(Some(
+        json!({"kind":"playlist","unavailable":playlist.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}),
+    ))
+}
+
 pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
     let mut result = Vec::new();
     let settings = amp_core::show::Settings::load(&cast.root)?;
@@ -103,14 +160,7 @@ pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
         .map(|(i, t)| (player_control::portable_path(&t.path), i))
         .collect();
     for path in files.into_iter().take(1000) {
-        if !path.starts_with(cast.root.join("ampdj/playlists")) {
-            continue;
-        }
-        if path.exists()
-            && path
-                .canonicalize()
-                .is_ok_and(|p| !p.starts_with(&cast.root))
-        {
+        if !visible_playlist_path(cast, &path) {
             continue;
         }
         if let Ok((p, raw)) = normal_playlist_data(cast, &path) {
@@ -299,7 +349,7 @@ async fn manifest(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
-fn basic_tags(track: &Track) -> serde_json::Map<String, Value> {
+pub(super) fn basic_tags(track: &Track) -> serde_json::Map<String, Value> {
     let mut tags = serde_json::Map::new();
     for key in [
         "title",

@@ -10,6 +10,7 @@ pub(super) fn route(method: &Method, path: &str) -> bool {
             | "/api/player/audio"
             | "/api/player/metadata"
             | "/api/player/playlist"
+            | "/api/player/playlist/contents"
             | "/api/library/playback"
             | "/api/library/content"
             | "/api/smart/manifest"
@@ -37,6 +38,7 @@ mod tests {
             "/api/player/audio",
             "/api/player/metadata",
             "/api/player/playlist",
+            "/api/player/playlist/contents",
             "/api/sync/v1/playlists",
             "/api/library/playback",
             "/api/library/content",

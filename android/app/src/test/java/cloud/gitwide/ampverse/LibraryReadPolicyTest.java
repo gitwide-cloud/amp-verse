@@ -3,7 +3,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 public class LibraryReadPolicyTest {
     @Test public void publicReadsDoNotRequireControlCredentials() {
-        for(String path:new String[]{"/api/status","/api/playlist","/api/sync/v1/playlists","/api/player/audio?library_id=one&path=Album%2Fsong.mp3","/api/player/playlist","/api/player/metadata","/api/library/playback","/api/library/content","/api/library/events","/api/smart/manifest","/api/smart/tracks/42/audio","/api/smart/tracks/42/preparation","/api/station/playlists","/api/station/requests"}) {
+        for(String path:new String[]{"/api/status","/api/playlist","/api/sync/v1/playlists","/api/player/audio?library_id=one&path=Album%2Fsong.mp3","/api/player/playlist","/api/player/playlist/contents","/api/player/metadata","/api/library/playback","/api/library/content","/api/library/events","/api/smart/manifest","/api/smart/tracks/42/audio","/api/smart/tracks/42/preparation","/api/station/playlists","/api/station/requests"}) {
             assertTrue(path,LibraryReadPolicy.anonymous("GET",path));
             assertTrue(path,LibraryReadPolicy.anonymous("HEAD",path));
         }
