@@ -12,11 +12,7 @@ use amp_structure_host::{
 };
 use eframe::egui;
 use sha2::{Digest, Sha256};
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{io::Read, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, String>;
 
 fn store() -> Result<Store> {
