@@ -56,8 +56,7 @@ fn run() -> Result<(), String> {
         let file = &asset.file;
         amp_structure::pack::asset(result.directory(), asset, result.frames * 4)
             .map_err(|e| e.to_string())?;
-        let mut target =
-            std::fs::File::create_new(output.join(file)).map_err(|e| e.to_string())?;
+        let mut target = std::fs::File::create_new(output.join(file)).map_err(|e| e.to_string())?;
         let mut source =
             std::fs::File::open(result.directory().join(file)).map_err(|e| e.to_string())?;
         let copied = std::io::copy(&mut source, &mut target).map_err(|e| e.to_string())?;
