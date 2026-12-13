@@ -8,7 +8,7 @@ final class PhoneMixSections {
     private static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
     private static JSONObject object(JSONObject p,String key){Object value=field(p,key);return value instanceof JSONObject?(JSONObject)value:null;}
     private static boolean version(JSONObject profile,long expected){Object value=profile==null?null:profile.opt("version");return (value instanceof Integer||value instanceof Long)&&((Number)value).longValue()==expected;}
-    static boolean comparableProfile(JSONObject p){return version(object(p,"energy_profile"),2);}
+    static boolean comparableProfile(JSONObject p){JSONObject profile=object(p,"energy_profile");return version(profile,2)||version(profile,3);}
     private static double validEnergy(JSONObject p,String key){Object measured=field(p,key);double value=measured instanceof Number?((Number)measured).doubleValue():Double.NaN;return Double.isFinite(value)&&value>=0&&value<=1?value:Double.NaN;}
     static double trackEnergy(JSONObject p){
         JSONObject analysis=object(p,"analysis"),profile=object(p,"energy_profile");

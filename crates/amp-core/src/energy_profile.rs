@@ -1,7 +1,10 @@
-//! Portable activity profiles and section selection; not semantic verse/chorus recognition.
+//! Portable activity profiles and optional functional metadata. No model inference.
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
 pub const FIELD: &str = "energy_profile";
+#[path = "energy_profile/structure.rs"]
+mod structure;
+pub use structure::{SectionSource, with_sections};
 pub(crate) fn mean_between(curve: &[f64], step: f64, start: f64, end: f64) -> f64 {
     if end <= start || step <= 0. {
         return 0.;
@@ -31,13 +34,23 @@ pub fn entry_bound(p: &Preparation) -> f64 {
         p.cue_in
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Section {
     pub id: String,
     pub name: String,
     pub start: f64,
     pub end: f64,
     pub energy: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<crate::functional_sections::Label>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bars: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_bar: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SectionSource>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -49,7 +62,7 @@ pub struct Profile {
 }
 impl Profile {
     pub fn validate(&self) -> Result<(), String> {
-        if !matches!(self.version, 1 | 2)
+        if !matches!(self.version, 1..=3)
             || !self.duration.is_finite()
             || !(0. ..=21600.).contains(&self.duration)
             || !self.step.is_finite()
@@ -77,10 +90,14 @@ impl Profile {
                 || s.end > self.duration + 0.001
                 || !s.energy.is_finite()
                 || !(0. ..=1.).contains(&s.energy)
+                || !structure::valid_metadata(s, self.version)
             {
                 return Err("Invalid or overlapping energy sections".into());
             }
             end = s.end;
+        }
+        if self.version == 3 && !self.covered() {
+            return Err("Functional sections must cover the exact audio duration".into());
         }
         Ok(())
     }
@@ -97,19 +114,10 @@ impl Profile {
     }
     /// Common track/section scale, weighted by the actual final partial bin.
     pub fn mean_energy(&self) -> Option<f64> {
-        if self.version != 2 || self.duration <= 0. {
+        if !matches!(self.version, 2 | 3) || self.duration <= 0. {
             return None;
         }
-        let covered = self.sections.first().is_some_and(|s| s.start == 0.)
-            && self
-                .sections
-                .last()
-                .is_some_and(|s| (s.end - self.duration).abs() < 1e-6)
-            && self
-                .sections
-                .windows(2)
-                .all(|w| (w[0].end - w[1].start).abs() < 1e-6);
-        if covered {
+        if self.covered() {
             Some(
                 self.sections
                     .iter()
@@ -121,6 +129,18 @@ impl Profile {
             (!self.curve.is_empty() && self.curve.len() as f64 * self.step >= self.duration)
                 .then(|| mean_between(&self.curve, self.step, 0., self.duration))
         }
+    }
+    fn covered(&self) -> bool {
+        self.duration > 0.
+            && self.sections.first().is_some_and(|s| s.start == 0.)
+            && self
+                .sections
+                .last()
+                .is_some_and(|s| (s.end - self.duration).abs() < 1e-6)
+            && self
+                .sections
+                .windows(2)
+                .all(|w| (w[0].end - w[1].start).abs() < 1e-6)
     }
     pub fn entry(&self, target: f64, first: f64, last: f64, minimum: f64) -> Option<&Section> {
         self.sections
@@ -143,7 +163,7 @@ pub fn read(p: &Preparation) -> Option<Profile> {
 /// Legacy RMS sections remain viewable, but cannot be compared to normalized
 /// analyzed track scores. Saved cues and explicit track values remain separate.
 pub fn mixing_profile(p: &Preparation) -> Option<Profile> {
-    read(p).filter(|profile| profile.version == 2)
+    read(p).filter(|profile| matches!(profile.version, 2 | 3))
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutomaticEntry {
@@ -260,6 +280,7 @@ pub(crate) fn build(
                 start: w[0],
                 end: w[1],
                 energy,
+                ..Default::default()
             }
         })
         .collect();
@@ -295,6 +316,7 @@ mod tests {
                     start: 0.,
                     end: 20.,
                     energy: 0.2,
+                    ..Default::default()
                 },
                 Section {
                     id: "strong".into(),
@@ -302,6 +324,7 @@ mod tests {
                     start: 20.,
                     end: 45.,
                     energy: 0.8,
+                    ..Default::default()
                 },
                 Section {
                     id: "tail".into(),
@@ -309,6 +332,7 @@ mod tests {
                     start: 45.,
                     end: 60.,
                     energy: 0.4,
+                    ..Default::default()
                 },
             ],
         }

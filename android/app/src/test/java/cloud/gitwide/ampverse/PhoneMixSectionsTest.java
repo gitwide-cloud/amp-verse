@@ -4,6 +4,14 @@ import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 public class PhoneMixSectionsTest {
+    @Test public void functionalVersionKeepsTheNormalizedEnergyScale()throws Exception{
+        JSONObject p=fixture();double before=PhoneMixSections.sectionEnergy(p,24000);
+        p.getJSONObject("energy_profile").put("version",3);
+        assertTrue(PhoneMixSections.comparableProfile(p));
+        assertEquals(before,PhoneMixSections.sectionEnergy(p,24000),.00001);
+        p.getJSONObject("energy_profile").put("version",4);assertFalse(PhoneMixSections.comparableProfile(p));
+        p.getJSONObject("energy_profile").put("version","3");assertFalse(PhoneMixSections.comparableProfile(p));
+    }
     @Test public void topLevelPreparationWinsOverLegacyNestedFieldsWithoutMutatingEither()throws Exception{
         JSONObject p=fixture(),nested=new JSONObject().put("energy",0.9).put("energy_profile",new JSONObject().put("version",1));
         p.put("extensions",nested).put("energy",0.3).put("energy_source","manual").put("perceptual_energy",0.7);

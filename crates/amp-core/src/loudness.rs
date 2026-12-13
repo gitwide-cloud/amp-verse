@@ -216,6 +216,7 @@ mod tests {
                     start: 0.,
                     end: 16.,
                     energy: 0.2,
+                    ..Default::default()
                 },
                 Section {
                     id: "main".into(),
@@ -223,6 +224,7 @@ mod tests {
                     start: 16.,
                     end: 32.,
                     energy: 0.8,
+                    ..Default::default()
                 },
             ],
         }

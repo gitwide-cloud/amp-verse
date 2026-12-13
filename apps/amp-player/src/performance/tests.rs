@@ -125,6 +125,7 @@ fn automatic_energy_entry_and_feature_snap_stay_early_without_restricting_manual
                 start: 0.,
                 end: 30.,
                 energy: 0.2,
+                ..Default::default()
             },
             Section {
                 id: "early".into(),
@@ -132,6 +133,7 @@ fn automatic_energy_entry_and_feature_snap_stay_early_without_restricting_manual
                 start: 30.,
                 end: 80.,
                 energy: 0.6,
+                ..Default::default()
             },
             Section {
                 id: "outro".into(),
@@ -139,6 +141,7 @@ fn automatic_energy_entry_and_feature_snap_stay_early_without_restricting_manual
                 start: 132.,
                 end: 150.,
                 energy: 0.9,
+                ..Default::default()
             },
         ],
     };

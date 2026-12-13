@@ -389,6 +389,7 @@ pub(super) fn build_with_high(
             start: w[0],
             end: w[1],
             energy: crate::energy_profile::mean_between(&profile.curve, profile.step, w[0], w[1]),
+            ..Default::default()
         })
         .collect();
     profile.validate().ok()?;

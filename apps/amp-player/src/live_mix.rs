@@ -831,6 +831,7 @@ mod tests {
                             start: 0.,
                             end: 6.,
                             energy: if first { 0.9 } else { 0.1 },
+                            ..Default::default()
                         },
                         amp_core::energy_profile::Section {
                             id: "loud".into(),
@@ -838,6 +839,7 @@ mod tests {
                             start: 6.,
                             end: 12.,
                             energy: if first { 0.1 } else { 0.9 },
+                            ..Default::default()
                         },
                     ],
                 };
