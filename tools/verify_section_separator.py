@@ -180,6 +180,12 @@ def main():
             bad[-4:-2] = [str(damaged), digest(damaged)]
             bad[-1] = str(args.output / "damaged-output")
             rejected = subprocess.run(bad, capture_output=True, text=True, timeout=30)
+            (args.output / "damaged-rejection.json").write_text(json.dumps({
+                "returncode": rejected.returncode, "stderr": rejected.stderr[-4000:],
+                "stdout": rejected.stdout[-4000:], "output_exists": Path(bad[-1]).exists(),
+                "temporary_stems": [p.name for p in args.output.glob("section-stems-*")],
+                "temporary_decode": [p.name for p in args.output.glob("section-decoded-*")],
+            }, indent=2), encoding="utf-8")
             if (rejected.returncode == 0 or Path(bad[-1]).exists()
                     or list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*"))):
                 raise ValueError("Damaged MP3 published shortened audio or leaked owned temporary files")

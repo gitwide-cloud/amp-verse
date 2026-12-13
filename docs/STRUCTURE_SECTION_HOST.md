@@ -125,6 +125,9 @@ is not resampled. A missing codec/filter is an error; no alternate recipe runs.
 The stream codec must actually beMP3 (the MPEG demuxer also admits LayerII).
 Decode errors are fatal with `-xerror -err_detect explode`; damaged interior
 packets must not silently yield a shortened successful snapshot.
+The decoder transport also rejects error-level stderr on a successful exit,
+covering codec versions that report packet errors without a failing exit code.
+Other worker transports retain their existing diagnostic-stderr behavior.
 
 The complete output has its own115,605,504-byte process cap and60-second
 deadline. Existing beat and JSON caps remain unchanged. Nonfinite, partial,

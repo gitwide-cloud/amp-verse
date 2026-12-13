@@ -26,6 +26,10 @@ fn fixture_process() {
             eprintln!("owned explicit failure");
             std::process::exit(7);
         }
+        "error-success" => {
+            eprintln!("reported decode error");
+            println!("partial audio");
+        }
         "flood" => {
             let _ = std::io::stdout().write_all(&vec![0xab; 2 * 1024 * 1024]);
         }
@@ -107,6 +111,19 @@ fn fixture_process() {
         "sleep" => std::thread::sleep(Duration::from_secs(30)),
         _ => panic!("Unknown owned fixture mode"),
     }
+}
+#[tokio::test]
+async fn a_successful_exit_cannot_hide_reported_section_decode_errors() {
+    let (_control, mut stop) = cancellation();
+    let error = run_section_decode(command("error-success"), &mut stop)
+        .await
+        .unwrap_err();
+    assert!(error.contains("reported decode error"), "{error}");
+    // Other worker protocols may legitimately log diagnostics on stderr.
+    let output = run_section(command("error-success"), b"", &mut stop)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output).contains("partial audio"));
 }
 #[tokio::test]
 async fn output_and_explicit_failure_are_distinguished() {
