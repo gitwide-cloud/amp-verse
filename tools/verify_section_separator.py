@@ -1,0 +1,87 @@
+"""Execute the selected native four-part separator through the owned analysis host."""
+import argparse
+import array
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+
+from setup_live_stems import MODEL, MODEL_LICENSE, fetch_asset
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ("host", "worker", "bundle", "output"):
+        p.add_argument("--" + name, type=Path, required=True)
+    args = p.parse_args()
+    if not all(x.is_absolute() for x in (args.host, args.worker, args.bundle, args.output)):
+        raise ValueError("Explicit absolute selected-asset qualification paths required")
+    args.output.mkdir(parents=True, exist_ok=False)
+    report = dict(status="running", owner_media_touched=False, preparation_written=False,
+                  musical_accuracy_qualified=False)
+    try:
+        # Explicit developer provisioning; the application host never downloads tools/models.
+        model = args.output / "scnet.int8.onnx"
+        model.write_bytes(fetch_asset(MODEL))
+        (args.output / "SCNet-MIT.txt").write_bytes(fetch_asset(MODEL_LICENSE))
+        count = 44100
+        pcm = array.array("f")
+        for i in range(count):
+            left = 0.18 * math.sin(2 * math.pi * 110 * i / 44100)
+            right = 0.14 * math.sin(2 * math.pi * 221 * i / 44100)
+            pcm.extend((left, right))
+        expected = [(float(pcm[i]) + float(pcm[i + 1])) * 0.5 for i in range(0, len(pcm), 2)]
+        source = args.output / "input-stereo44100.f32"
+        source.write_bytes(pcm.tobytes())
+        source_pin = digest(source)
+        output = args.output / "separated"
+        request = [str(args.host), str(args.bundle), digest(args.bundle), str(args.worker),
+                   digest(args.worker), str(model), MODEL.sha256, str(source), source_pin,
+                   "qualified-window-1", str(output)]
+        run = subprocess.run(request, capture_output=True, text=True, timeout=90)
+        (args.output / "stderr.txt").write_text(run.stderr, encoding="utf-8")
+        if run.returncode:
+            raise ValueError(f"Owned native separator failed: {run.returncode}: {run.stderr[-2000:]}")
+        receipt = json.loads(run.stdout)
+        if (receipt["status"] != "passed" or receipt["frames"] != count
+                or receipt["source_sha256"] != source_pin
+                or receipt["worker_sha256"] != digest(args.worker)
+                or receipt["model_sha256"] != MODEL.sha256
+                or receipt["source_unchanged"] is not True
+                or receipt["preparation_written"] is not False):
+            raise ValueError("Native separator identity or preservation differs")
+        parts = []
+        for name, entry in zip(("bass", "drums", "other", "vocals"), receipt["parts"], strict=True):
+            file = output / f"{name}.f32"
+            if (entry["file"] != file.name or entry["bytes"] != count * 4
+                    or file.stat().st_size != count * 4 or digest(file) != entry["sha256"]):
+                raise ValueError("Native separated output identity or length differs")
+            values = array.array("f")
+            values.frombytes(file.read_bytes())
+            if not all(math.isfinite(v) for v in values):
+                raise ValueError("Native separated output is nonfinite")
+            parts.append(values)
+        reconstruction = max(abs(sum(p[i] for p in parts) - expected[i]) for i in range(count))
+        if reconstruction > 1e-4 or digest(source) != source_pin or digest(model) != MODEL.sha256:
+            raise ValueError("Four-part reconstruction or source/model preservation differs")
+        # Existing output directories must survive a rejected repeated invocation.
+        before = {p.name: digest(p) for p in output.iterdir()}
+        again = subprocess.run(request, capture_output=True, text=True, timeout=20)
+        if again.returncode == 0 or before != {p.name: digest(p) for p in output.iterdir()}:
+            raise ValueError("Repeated invocation replaced completed separation output")
+        report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
+                      source_unchanged=True, model_unchanged=True)
+    except Exception as error:
+        report.update(status="failed", error=str(error))
+        raise
+    finally:
+        (args.output / "receipt.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

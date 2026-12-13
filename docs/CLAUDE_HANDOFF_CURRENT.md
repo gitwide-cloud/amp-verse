@@ -41,8 +41,13 @@ listening and long-run acceptance are not implied by automated checks.
   455,495,680 bytes peak RSS and 48.38 seconds on its runner, with raw-logit error
   at most 1.44e-6. The first Windows source-integrity failure was fixed by
   preserving pinned source bytes at checkout; no tolerance was relaxed.
-- Current work adds the owned host transport and four-part separator response
-  contract. It is in qualification, not an activated analysis caller. See
+- PR199 merged the owned host transport and four-part separator response
+  contract. Both OS host suites passed 23 tests (one owned subprocess fixture is
+  deliberately ignored as a top-level test), plus strict lint and existing
+  actual worker/frontend/store regressions. The public app remains unchanged.
+- Current work verifies and runs the selected native separator with shared memory
+  admission and a generated-audio diagnostic. This execution increment is in
+  qualification, not an activated whole-song caller. See
   `STRUCTURE_SECTION_HOST.md`.
 
 The 10,241-frame compiled-worker case matched original raw logits within

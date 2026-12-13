@@ -31,3 +31,22 @@ executables/model/runtime assets, admit memory/concurrency, snapshot source and
 revision, overlap raw windows, own temporary files and pass cancellation through
 both workers. Only a validated result may reach the existing guarded proposal API.
 Whole-song capacity and musical accuracy remain open. No owner data is changed.
+
+## Selected native separator increment
+
+`separator::Separator` verifies the explicitly selected worker and pinned SCNet
+model, uses the selected section pack's verified runtime/support files, and
+launches one CPU request with the existing 3 GiB native worker policy. Assets are
+checked again before accepting its output. No tools are found on PATH and no
+model is downloaded by the host.
+
+`separator::Admission` requires 4 GiB available memory and shares the beat host's
+single-job gate. Hold it for the complete song job and pass it mutably through
+separation stages. Its drop releases admission on errors and cancellation. This
+is a per-process admission guard, not a claim of a machine-wide resource broker.
+
+The `separate_window` diagnostic and generated-stereo qualification exercise the
+selected native worker, four-part reconstruction, source preservation and
+existing-output rejection in disposable storage. These new execution results are
+pending. Full-song overlap assembly, decoding, section classification and guarded
+preparation proposals are not connected by this increment.
