@@ -148,13 +148,16 @@ fn save(root: &Path, list: &Sources) -> Result<(), String> {
     }
     Ok(())
 }
-fn identity_matches(root: &Path, id: &str) -> bool {
-    // Older clients must skip selected-file sources rather than scan the entire parent.
-    let id = id.strip_prefix("selected:").unwrap_or(id);
+fn saved_library_id(root: &Path) -> Option<String> {
     fs::read(root.join("ampdj/library.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|value| value["id"].as_str() == Some(id))
+        .and_then(|value| value["id"].as_str().map(str::to_owned))
+}
+fn identity_matches(root: &Path, id: &str) -> bool {
+    // Older clients must skip selected-file sources rather than scan the entire parent.
+    let id = id.strip_prefix("selected:").unwrap_or(id);
+    saved_library_id(root).as_deref() == Some(id)
 }
 pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -191,6 +194,14 @@ pub fn add(root: &Path, folder: &Path) -> Result<Vec<Source>, String> {
             && crate::folder_contains(&folder, s.locations.get(&device).unwrap_or(&s.root))
     }) {
         return Err("That folder is already included in a music source.".into());
+    }
+    if sources.sources.len() >= MAX_SOURCES
+        && !saved_library_id(&folder)
+            .is_some_and(|id| sources.sources.iter().any(|source| source.library_id == id))
+    {
+        return Err(
+            "Music source list is full; remove a source before adding another folder.".into(),
+        );
     }
     let library_id = coordination::library_id(&folder)?;
     if let Some(source) = sources
@@ -440,6 +451,10 @@ mod tests {
         save(root.path(), &sources).unwrap();
         let before = fs::read(document(root.path())).unwrap();
         assert!(add(root.path(), extra.path()).is_err());
+        assert!(
+            !extra.path().join("ampdj").exists(),
+            "rejected addition must not enroll the new folder"
+        );
         assert_eq!(fs::read(document(root.path())).unwrap(), before);
         assert_eq!(read(root.path()).unwrap().sources.len(), MAX_SOURCES);
         let mut invalid = read(root.path()).unwrap();
