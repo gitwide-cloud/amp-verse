@@ -189,7 +189,8 @@ final class DjEngine {
             membershipBound=true;
             JSONObject envelope=current.optJSONObject("_sync_envelope"),document=envelope==null?current:envelope.getJSONObject("document");
             playlistMembership=PlaylistMembership.capture(document,envelope==null?current.optBoolean("smart"):"smart".equals(envelope.getString("kind")),server,mappings);plannedAuto=-1;
-        }catch(Exception error){playlistMembership=PlaylistMembership.unavailable();message="Playlist changes could not be read. Current audio is kept; refresh the playlist before the next mix.";}
+        }catch(PlaylistSync.PlaylistMissingException missing){playlistMembership=PlaylistMembership.unavailable();}
+        catch(Exception error){message="Playlist changes could not be read. The existing queue is kept; refresh the playlist to apply changes.";}
     }
     private boolean liveStyleOverride;
     private int plannedAuto=-1;
@@ -451,6 +452,7 @@ final class DjEngine {
         if(!live||!active(other)){
             if(nextAuto>=autoQueue.size())refillAuto();
             List<MediaItem> pending=new ArrayList<>(autoQueue.subList(Math.min(nextAuto,autoQueue.size()),autoQueue.size()));
+            pending.removeIf(value->!contentAllowed(value));
             MediaItem replacement=DjLogic.replacement(context,outgoing,pending,autoRules,recentAutoItems,loadedAutoItems(target));
             if(replacement==null&&!autoRules.optString("fallback","relax_recent").equals("stop"))replacement=DjLogic.replacement(context,outgoing,pending,autoRules,Collections.emptyList(),loadedAutoItems(target));
             if(replacement==null){if(!live){pause(target);decks[target].clearMediaItems();checkpoint();}message="Removed from this playlist. No eligible replacement is available.";return;}

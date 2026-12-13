@@ -192,6 +192,20 @@ public class LibrarySyncCardsDeviceTest {
             }
         }finally{PlaylistSync.pause(c);if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
+    @Test public void savedExclusionRemovesUpcomingPlayerSongWithoutRestartingCurrentSong()throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);downloaded=list(c,"edm");LibraryOffline.start(c,downloaded);finish(c,downloaded);assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());PlaylistSync.pause(c);
+            final JSONObject target=downloaded;List<MediaItem> items=LibraryOffline.items(c,target);
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->ready.set(PlaybackService.player()!=null));return ready.get();});
+                screen.onActivity(a->{try{Player player=PlaybackService.player();player.pause();player.setMediaItems(PlaylistPlaybackSource.bind(items,target));assertEquals(2,player.getMediaItemCount());}catch(Exception error){throw new AssertionError(error);}});
+                JSONObject before=target.getJSONObject("_sync_envelope").getJSONObject("document");PlaylistSync.saved(c,target,PlaylistContentsEdits.include(before,PhonePlaylistDislike.serverKey(items.get(1)),false));
+                await(()->{AtomicBoolean applied=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();applied.set(player.getMediaItemCount()==1);assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);assertFalse(player.getPlayWhenReady());});return applied.get();});
+                screen.onActivity(a->PlaybackService.player().clearMediaItems());
+            }
+        }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
+    }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
         try(Fixture fixture=new Fixture()){

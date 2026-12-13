@@ -295,7 +295,7 @@ public final class MainActivity extends Activity {
     private void playDownloadedPlaylist(List<MediaItem> items,JSONObject list,boolean dj)throws Exception {
         LibraryOffline.requireCurrent(this,items);if(items.isEmpty())throw new IllegalStateException("No downloaded songs are included in this playlist");
         if(dj){DjEngine engine=PlaybackService.dj();if(engine==null)throw new IllegalStateException("DJ is starting; try again in a moment");if(!engine.startPlaylist(items,list))throw new IllegalStateException(engine.message);selectModule("AMP DJ");}
-        else{if(player==null)throw new IllegalStateException("Player is starting; try again in a moment");player.setMediaItems(items);player.prepare();player.play();message="Downloaded playlist playing";}
+        else{if(player==null)throw new IllegalStateException("Player is starting; try again in a moment");player.setMediaItems(PlaylistPlaybackSource.bind(items,list));player.prepare();player.play();message="Downloaded playlist playing";}
     }
     private void drawQueue(boolean editable){
         LinearLayout queue=card();queue.addView(label(editable?"Songs":"Now Playing",16,accent));
