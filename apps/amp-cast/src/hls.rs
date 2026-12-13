@@ -65,18 +65,6 @@ pub fn routes() -> Router<Arc<Cast>> {
         .route("/api/audio/hls/master.m3u8", get(master))
         .route("/api/audio/hls/{epoch}/{profile}/{file}", get(asset))
 }
-fn identity(cast: &Cast, headers: &HeaderMap) -> bool {
-    [
-        ("x-amp-server", &cast.server_id),
-        ("x-amp-station", &cast.station_id),
-    ]
-    .iter()
-    .all(|(key, expected)| {
-        headers
-            .get(*key)
-            .is_none_or(|v| v.to_str().ok() == Some(expected.as_str()))
-    })
-}
 fn pending() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -86,7 +74,7 @@ fn pending() -> Response {
         .into_response()
 }
 async fn master(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
-    if !identity(&cast, &headers) {
+    if !cast.request_allowed(&headers) {
         return StatusCode::CONFLICT.into_response();
     }
     let station = cast.station.lock().await;
@@ -166,7 +154,7 @@ async fn asset(
     Path((epoch, profile, file)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if !identity(&cast, &headers) {
+    if !cast.request_allowed(&headers) {
         return StatusCode::CONFLICT.into_response();
     }
     if !PROFILES.contains(&profile.as_str()) {
@@ -382,6 +370,47 @@ mod tests {
             None,
         );
         (root, cast)
+    }
+    #[tokio::test]
+    async fn adaptive_routes_share_request_context_before_creating_a_worker() {
+        let (_root, cast) = cast();
+        let app = router(cast.clone());
+        cast.station.lock().await.running = true;
+        for path in [
+            format!("{PREFIX}/master.m3u8"),
+            format!("{PREFIX}/1/low/index.m3u8"),
+        ] {
+            for (origin, site) in [
+                ("http://other.invalid", "cross-site"),
+                ("null", "same-origin"),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::get(&path)
+                            .header("host", "music-box:8787")
+                            .header("origin", origin)
+                            .header("sec-fetch-site", site)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+            }
+        }
+        assert!(cast.hls.state.lock().unwrap().worker.is_none());
+        cast.station.lock().await.running = false;
+        let allowed = Request::get(format!("{PREFIX}/master.m3u8"))
+            .header("host", "music-box:8787")
+            .header("origin", "http://music-box:8787")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.oneshot(allowed).await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
     #[tokio::test]
     async fn stopped_sources_never_start_and_stale_epochs_never_serve_audio() {
