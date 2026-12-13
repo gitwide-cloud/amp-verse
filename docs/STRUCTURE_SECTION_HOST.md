@@ -160,3 +160,21 @@ The complete-job diagnostic exports a proposal only to a new disposable fixture
 directory, then checks source identity, exact duration and cleanup. That new
 execution proof is pending. Profilev3, app controls and model-pack delivery remain
 open; no owner analysis is started by adding this API.
+
+
+## Full-source capacity qualification
+
+`tools/verify_section_source_capacity.py` generates a fresh 327.68-second MP3
+(14,450,688 stereo PCM frames) and invokes the complete source-job diagnostic.
+It checks all 32 separation windows, 32,768 inference frames, exact duration,
+source/job identity, proposal-only output and temporary-audio cleanup. Native
+separation and inference retain their original 3 GiB / 2 GiB ceilings, and the
+inference deadline stays 240 seconds. The developer harness has a 600-second
+end-to-end timeout; it does not change production worker bounds.
+
+Windows and Linux receipts are uploaded even on failure. The workflow retains
+model archives only after this check and the existing shorter parity/recovery
+checks succeed. This is generated-audio operational capacity, never evidence of
+section-label accuracy or owner listening. Results are pending until the platform
+jobs finish; no full-source pass is inferred from the separate local Windows
+inference-only capacity result.

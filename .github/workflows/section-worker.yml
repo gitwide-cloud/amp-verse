@@ -10,6 +10,7 @@ on:
       - 'tools/package_section_model.py'
       - 'tools/test_package_section_model.py'
       - 'tools/verify_section_separator.py'
+      - 'tools/verify_section_source_capacity.py'
       - 'tools/setup_live_stems.py'
       - 'tools/setup_ci_ffmpeg.py'
       - 'crates/amp-stem-worker/**'
@@ -147,6 +148,8 @@ jobs:
           cargo build -p amp-structure-host --example separate_window --locked
       - name: Execute selected native SCNet window through the owned host
         run: python -B tools/verify_section_separator.py --classify --compressed --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --output "$GITHUB_WORKSPACE/test-output/separator"
+      - name: Qualify maximum-length generated MP3 through the complete source job
+        run: python -B tools/verify_section_source_capacity.py --host "$GITHUB_WORKSPACE/target/debug/examples/separate_window${{ matrix.suffix }}" --worker "$GITHUB_WORKSPACE/target/release/amp-stem-worker${{ matrix.suffix }}" --bundle "$GITHUB_WORKSPACE/test-output/store/layout/structure-package.json" --model "$GITHUB_WORKSPACE/test-output/separator/scnet.int8.onnx" --output "$GITHUB_WORKSPACE/test-output/capacity"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -160,6 +163,8 @@ jobs:
             test-output/separator/receipt.json
             test-output/separator/stderr.txt
             test-output/separator/damaged-rejection.json
+            test-output/capacity/receipt.json
+            test-output/capacity/stderr.txt
             test-output/separator/proposal-stderr.txt
             test-output/separator/proposal/proposal.json
           if-no-files-found: warn
