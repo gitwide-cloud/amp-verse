@@ -149,5 +149,7 @@ jobs:
             test-output/separator/receipt.json
             test-output/separator/stderr.txt
             test-output/separator/damaged-rejection.json
+            test-output/separator/proposal-stderr.txt
+            test-output/separator/proposal/proposal.json
           if-no-files-found: warn
           retention-days: 14

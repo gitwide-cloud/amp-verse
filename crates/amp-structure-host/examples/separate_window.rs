@@ -1,7 +1,7 @@
 //! Explicit disposable PCM diagnostic. No music discovery or preparation publication.
 use amp_structure_host::{
     decoder::{Decoder, Tool},
-    process, section_decode, section_inference,
+    process, section_decode, section_inference, section_job,
     section_stems::{self, Pcm},
     separator::{Admission, Separator},
 };
@@ -11,6 +11,10 @@ use std::{
 };
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let proposal = args.first().is_some_and(|arg| arg == "--proposal");
+    if proposal {
+        args.remove(0);
+    }
     let classify = args.first().is_some_and(|arg| arg == "--classify");
     if classify {
         args.remove(0);
@@ -48,12 +52,44 @@ fn run() -> Result<(), String> {
     }
     amp_structure::pack::original_path(output.parent().ok_or("Output parent missing")?)
         .map_err(|e| e.to_string())?;
-    let mut admission = Admission::acquire()?;
     let (_control, mut stop) = process::cancellation();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    if proposal {
+        let decoder = decoder
+            .as_ref()
+            .ok_or("A complete proposal requires explicit MP3 tools")?;
+        let job = amp_structure_host::job::Job {
+            source: pcm.to_owned(),
+            source_sha256: args[7].clone(),
+            base_revision_sha256: "0".repeat(64),
+            job_id: args[8].clone(),
+        };
+        let result = runtime.block_on(section_job::analyze(
+            &bundle,
+            decoder,
+            &separator,
+            &job,
+            output.parent().ok_or("Output parent missing")?,
+            &[],
+            &mut stop,
+        ))?;
+        std::fs::create_dir(output).map_err(|e| e.to_string())?;
+        let mut target =
+            std::fs::File::create_new(output.join("proposal.json")).map_err(|e| e.to_string())?;
+        target
+            .write_all(&serde_json::to_vec(result.proposal()).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        target.sync_all().map_err(|e| e.to_string())?;
+        println!(
+            "{}",
+            serde_json::json!({"status":"passed","proposal":result.proposal(),"preparation_written":false})
+        );
+        return Ok(());
+    }
+    let mut admission = Admission::acquire()?;
     let decoded = if let Some(decoder) = decoder.as_ref() {
         Some(runtime.block_on(section_decode::prepare(
             decoder,

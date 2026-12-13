@@ -8,6 +8,7 @@ pub mod process;
 pub mod section_audio;
 pub mod section_decode;
 pub mod section_inference;
+pub mod section_job;
 pub mod section_stems;
 pub mod separator;
 pub mod stem_window;

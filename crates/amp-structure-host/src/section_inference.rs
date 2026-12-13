@@ -11,7 +11,7 @@ pub struct Identity {
     pub base_revision_sha256: String,
 }
 impl Identity {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.job_id.len() != 32
             || !self
                 .job_id

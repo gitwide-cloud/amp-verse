@@ -201,6 +201,24 @@ def main():
             if (rejected.returncode == 0 or "MP3 audio stream" not in rejected.stderr
                     or Path(bad[-1]).exists() or list(args.output.glob("section-decoded-*"))):
                 raise ValueError("MPEG LayerII was not explicitly rejected by the MP3 codec gate")
+        if codecs and args.classify:
+            proposal_request = request.copy()
+            proposal_request.insert(1, "--proposal")
+            proposal_request[-1] = str(args.output / "proposal")
+            proposed = subprocess.run(proposal_request, capture_output=True, text=True, timeout=420)
+            (args.output / "proposal-stderr.txt").write_text(proposed.stderr, encoding="utf-8")
+            if proposed.returncode:
+                raise ValueError(f"Complete source job failed: {proposed.stderr[-2000:]}")
+            candidate = json.loads(proposed.stdout)["proposal"]
+            if (candidate["source_sha256"] != source_pin or candidate["job_id"] != "a" * 32
+                    or candidate["base_revision_sha256"] != "0" * 64
+                    or candidate["reviewed"] is not False or candidate["preparation_written"] is not False
+                    or abs(candidate["duration"] - count / 44100) > 1e-8
+                    or candidate["provenance"]["separator"]["windows"] != 2
+                    or not candidate["sections"] or digest(source) != source_pin
+                    or list(args.output.glob("section-stems-*")) or list(args.output.glob("section-decoded-*"))):
+                raise ValueError("Complete source proposal identity, duration or ownership differs")
+            report["source_job_proposal"] = candidate
         report.update(status="passed", native=receipt, max_reconstruction_error=reconstruction,
                       source_unchanged=True, model_unchanged=True, temporary_stems_cleaned=True,
                       malformed_input_rejected=True, classification_executed=args.classify,
