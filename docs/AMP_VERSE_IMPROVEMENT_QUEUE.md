@@ -30,6 +30,15 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
+## Next owner batch after current checks
+
+The owner asked to finish the current source fixes/checks, then implement the
+[phone test batch](CODEX_PHONE_TEST_BATCH.md): playlist contents and checkboxes,
+remaining Remote controls, Android Downloader delivery and protected Re-analyse.
+This is a scoped update to Codex ownership; other Claude app-side batches remain
+separate. RC48 is already published; use the next unused RC for these additions,
+with owner-operated Android signing. Do not replace RC48 assets or its tag.
+
 ## Owner addendum (2026-12-12)
 
 This adds to the queue. Claude Code owns app-side playlist sync, Remote/web UI,
