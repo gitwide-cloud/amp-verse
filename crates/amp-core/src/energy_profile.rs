@@ -2,6 +2,7 @@
 use crate::Preparation;
 use serde::{Deserialize, Serialize};
 pub const FIELD: &str = "energy_profile";
+pub const ACTIVITY_METHOD: &str = "amp-section-activity-1";
 #[path = "energy_profile/structure.rs"]
 mod structure;
 pub use structure::{SectionSource, with_sections};
@@ -51,6 +52,9 @@ pub struct Section {
     pub confidence: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SectionSource>,
+    /// An independent heuristic hint; the model's functional label stays intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation: Option<crate::edm_sections::Annotation>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -59,6 +63,14 @@ pub struct Profile {
     pub step: f64,
     pub curve: Vec<f64>,
     pub sections: Vec<Section>,
+}
+impl Section {
+    pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        self.annotation.as_ref().map_or_else(
+            || self.name.as_str().into(),
+            |a| format!("{} · {}", a.label.title(), self.name).into(),
+        )
+    }
 }
 impl Profile {
     /// Scale compatibility only; consumers must still validate the complete profile.
@@ -95,6 +107,9 @@ impl Profile {
                 || !s.energy.is_finite()
                 || !(0. ..=1.).contains(&s.energy)
                 || !structure::valid_metadata(s, self.version)
+                || s.annotation
+                    .as_ref()
+                    .is_some_and(|a| self.version != 3 || !a.valid())
             {
                 return Err("Invalid or overlapping energy sections".into());
             }

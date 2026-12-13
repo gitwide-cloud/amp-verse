@@ -93,6 +93,7 @@ pub fn with_sections(
                 start_bar: section.start_bar,
                 confidence: Some(section.confidence),
                 source: Some(source),
+                annotation: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

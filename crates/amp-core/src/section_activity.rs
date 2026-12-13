@@ -3,7 +3,7 @@
 use crate::energy_profile::Profile;
 use serde::Serialize;
 
-pub const METHOD: &str = "amp-section-activity-1";
+pub const METHOD: &str = crate::energy_profile::ACTIVITY_METHOD;
 #[derive(Clone)]
 pub(super) struct Spectrum {
     pub seconds: f64,
