@@ -21,6 +21,7 @@ final class LibraryReadPolicy {
             case "/api/player/audio":
             case "/api/player/metadata":
             case "/api/player/playlist":
+            case "/api/player/playlist/contents":
             case "/api/library/playback":
             case "/api/library/content":
             case "/api/library/events":

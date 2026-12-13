@@ -299,7 +299,7 @@ async fn manifest(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
-fn basic_tags(track: &Track) -> serde_json::Map<String, Value> {
+pub(super) fn basic_tags(track: &Track) -> serde_json::Map<String, Value> {
     let mut tags = serde_json::Map::new();
     for key in [
         "title",
