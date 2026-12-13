@@ -61,6 +61,28 @@ must agree on Server/Client/Add-ons grouping. RC48 retains existing verified
 asset names; distribution changes follow separately. No new signing keys,
 password entry, owner music/tag/cue/playlist changes or D: project storage.
 
+## Latest delivery - RC48 published
+
+[RC48 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.48)
+is live: source/tag e9d8c75807b159424a58691d8f706e97f38e7f53,
+PR181 integrated as55874b4d, Android92. All six exact-source workflows passed:
+full49054180476, native49054182750, engines49054184863, UI49054187136,
+server49054189654 and beta49054152587. Public catalogs and updater feed verified;
+41 assets,14 updater packages,7 APKs signed with the existing identity.
+No new keys, password entry, household installs or owner media changes.
+
+Includes beat/grid preview and counter fixes, original eight-fold section-model
+comparison/export/Rust-binding qualifications and updated manuals. Production
+section worker/model-pack integration and musical accuracy remain unfinished.
+Peak model memory2132500480 bytes leaves only14983168 bytes below2GiB; this is
+not robust device-memory qualification. Strict real-music loudness stays19/21.
+Physical phone, LAN, listening and endurance checks remain open.
+
+Legacy PR43/44/45 closed because their heads were already merged; PR51 closed
+because its documentation-only Task30 has been folded into Task37. PR110 is
+being updated and qualified separately for a later release. RC48 is immutable.
+The earlier RC47 delivery below is retained as history.
+
 ## Current delivery and source — RC47 published
 
 [RC47 test update](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.47)
