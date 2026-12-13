@@ -182,7 +182,10 @@ public class LibrarySyncCardsDeviceTest {
                 public void manage(JSONObject list){}
             }));
             assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents first\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Edit")).click();
-            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents second\n")),5000));device.findObject(androidx.test.uiautomator.By.text("Play")).click();assertNotNull(played.get());assertEquals(b.mediaId,played.get().getJSONArray("songs").getString(0));
+            assertNotNull("Saved edit must refresh the visible song",device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textStartsWith("QA contents second\n")),5000));
+            device.findObject(androidx.test.uiautomator.By.text("Play")).click();
+            await(()->played.get()!=null);
+            assertEquals("Explicit Play must use the saved edit",b.mediaId,played.get().getJSONArray("songs").getString(0));
             JSONObject repeated=new JSONObject(source.toString()).put("songs",new JSONArray().put(a.mediaId).put(b.mediaId).put(a.mediaId));PhonePlaylists.save(c,PlaylistContentsEdits.remove(repeated,0));
             try{PlaylistPlaybackSource.bind(c,Arrays.asList(a,b,a),repeated);fail("Removing a repeated occurrence during preparation must require reopening");}catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("order changed"));}
             PhonePlaylists.save(c,PlaylistContentsEdits.move(repeated,0,1));
