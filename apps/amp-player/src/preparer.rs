@@ -206,11 +206,15 @@ impl Preparer {
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(structure_enabled && !self.structure_models.busy(), egui::Button::new("Suggest beat grid"))
                 .on_hover_text("Run the explicitly installed optional model on this MP3; save an alternative without replacing the active grid or cues")
-                .clicked() { self.start_structure(ui.ctx()); }
+                .clicked() { self.start_structure(ui.ctx(), false); }
+            if ui.add_enabled(structure_enabled && !self.structure_models.busy(), egui::Button::new("Suggest song sections"))
+                .on_hover_text("Run the installed optional section model and Live stems engine; save reviewable suggestions without replacing active sections or cues. Requires current energy analysis and at least 4 GiB available memory.")
+                .clicked() { self.start_structure(ui.ctx(), true); }
             if let Some(control) = &self.structure_stop
-                && ui.button("Cancel beat suggestion").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
+                && ui.button("Cancel optional analysis").on_hover_text("Stop the owned analysis process; keep the current grid and preparation").clicked() { control.cancel(); }
         });
         crate::structure_analysis::show_grid_proposals(ui, &self.draft);
+        crate::structure_analysis::show_section_proposals(ui, &mut self.draft);
         if self.structure_stop.is_some() {
             ui.label(&self.status);
             return;
@@ -1074,7 +1078,7 @@ impl Preparer {
             });
         });
     }
-    fn start_structure(&mut self, ctx: &egui::Context) {
+    fn start_structure(&mut self, ctx: &egui::Context, sections: bool) {
         let (control, mut stop) = amp_structure_host::process::cancellation();
         let (tx, rx) = mpsc::channel();
         let root = self.root.clone();
@@ -1088,17 +1092,23 @@ impl Preparer {
         self.done = 0;
         self.failures = 0;
         self.skipped = 0;
-        self.status = "Preparing an optional beat-grid suggestion…".into();
+        self.status = if sections {
+            "Preparing song-section suggestions. This may take several minutes…"
+        } else {
+            "Preparing an optional beat-grid suggestion…"
+        }
+        .into();
         std::thread::spawn(move || {
-            let (result, saved_revision) = match crate::structure_analysis::run(
-                &root,
-                &path,
-                revision.as_deref(),
-                &mut stop,
-            ) {
-                Ok((preparation, revision)) => (Ok(preparation), revision),
-                Err(error) => (Err(error), None),
+            let analyze = if sections {
+                crate::structure_analysis::run_sections
+            } else {
+                crate::structure_analysis::run
             };
+            let (result, saved_revision) =
+                match analyze(&root, &path, revision.as_deref(), &mut stop) {
+                    Ok((preparation, revision)) => (Ok(preparation), revision),
+                    Err(error) => (Err(error), None),
+                };
             let _ = tx.send(Update {
                 saved_revision,
                 root,
@@ -1258,7 +1268,7 @@ impl Preparer {
                             {
                                 track.preparation = self.draft.clone();
                             }
-                            self.status = "Beat suggestion saved as an alternative. Current grid, cues and preparation remain active.".into();
+                            self.status = "Optional analysis saved as an alternative. Current grid, cues and preparation remain active.".into();
                             continue;
                         }
                         self.status =
@@ -1351,7 +1361,7 @@ impl Preparer {
         let mut open = true;
         let mut library = library;
         egui::Window::new("AMP Preparation / key, tempo and cues").open(&mut open).default_width(700.).default_height(650.).vscroll(true).show(ctx,|ui|{
-        if self.structure_stop.is_some(){ui.label(&self.status);ui.label("Cancel the beat suggestion before editing preparation.");if ui.button("Cancel beat suggestion").on_hover_text("Stop the optional job without changing the active grid").clicked()&&let Some(control)=&self.structure_stop{control.cancel();}return;}
+        if self.structure_stop.is_some(){ui.label(&self.status);ui.label("Cancel the optional analysis before editing preparation.");if ui.button("Cancel optional analysis").on_hover_text("Stop the optional job without changing the active grid").clicked()&&let Some(control)=&self.structure_stop{control.cancel();}return;}
         ui.strong(&self.title);ui.label("Independent heuristic analyzer: review estimates before using them in a DJ set.");
         ui.add_enabled_ui(!self.busy(),|ui|{ui.horizontal(|ui|{
             if ui.button("Analyze track").clicked(){self.total=1;self.done=0;self.failures=0;let track=Track{path:self.path.clone(),title:self.title.clone(),preparation:self.draft.clone()};self.status="Analyzing decoded audio...".into();self.start(self.root.clone(),vec![track],true);}
