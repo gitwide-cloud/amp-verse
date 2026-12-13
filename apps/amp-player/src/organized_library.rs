@@ -1425,7 +1425,17 @@ impl Player {
                 )
                 .clicked()
             {
+                self.preparer.use_global_queue();
                 self.request_library_analysis();
+            }
+            if ui
+                .add_enabled(
+                    !self.preparer.busy() && !self.root.as_os_str().is_empty(),
+                    egui::Button::new("Re-analyse library…"),
+                )
+                .clicked()
+            {
+                self.preparer.reanalysis.open = true;
             }
             if self.preparer.failed() > 0 && ui.button("Retry failed songs").clicked() {
                 self.preparer.retry_failed();
@@ -1444,6 +1454,16 @@ impl Player {
             }
             ui.weak("Analysis requires the optional engine add-on. Manual edits remain protected.");
         });
+        let busy = self.preparer.busy();
+        if let Some(paths) = self.preparer.reanalysis.show(
+            ui,
+            self.library.as_ref(),
+            &self.dj_browser.playlists,
+            &self.run.settings.playlists,
+            busy,
+        ) {
+            self.preparer.reanalyze(&self.root, paths);
+        }
         ui.add_space(18.);
         skin::panel(ui, false, |ui| {
             ui.set_min_width(ui.available_width());

@@ -299,6 +299,7 @@ pub(super) fn watch(host: &Arc<crate::catalog::Catalog>) -> tokio::task::JoinHan
             }
             if latest.preparation != previous.preparation || latest.library != previous.library {
                 cast.ingest_analysis.wake(false);
+                cast.refresh_analysis.wake(false);
             }
             previous = latest;
         }

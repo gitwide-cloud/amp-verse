@@ -18,6 +18,7 @@ mod player_control;
 mod playlist_sync;
 mod podcasts_web;
 mod radio;
+mod reanalysis;
 mod recovery;
 mod server_output;
 pub mod sharing;
@@ -77,6 +78,7 @@ pub(crate) struct Station {
 pub struct Cast {
     pub(crate) status_events: Arc<status_events::Hub>,
     pub(crate) ingest_analysis: Arc<ingest_analysis::Worker>,
+    pub(crate) refresh_analysis: Arc<ingest_analysis::Worker>,
     pub(crate) library_events: Arc<library_events::Hub>,
     pub updater: Arc<updater::Updater>,
     operation: Arc<Mutex<()>>,
@@ -157,6 +159,7 @@ impl Cast {
             status_events: status_events.clone(),
             updater: Arc::new(Default::default()),
             ingest_analysis: ingest_analysis::Worker::new(),
+            refresh_analysis: ingest_analysis::Worker::refresh(),
             library_events: Arc::new(library_events::Hub::new()),
             operation: Arc::new(Mutex::new(())),
             google_cast: Arc::new(Default::default()),
@@ -205,6 +208,7 @@ impl Cast {
         });
         cast.analysis.attach_events(&status_events);
         cast.ingest_analysis.attach_events(&status_events);
+        cast.refresh_analysis.attach_events(&status_events);
         cast.updater.attach_events(&status_events);
         cast
     }
@@ -227,6 +231,7 @@ impl Cast {
         self.recovery.reset();
         self.hls.reset().await;
         self.ingest_analysis.wake(false);
+        self.refresh_analysis.wake(false);
         self.analysis.wake(false, false);
     }
     fn authorized(&self, headers: &HeaderMap) -> bool {
@@ -343,6 +348,18 @@ pub fn router(cast: Arc<Cast>) -> Router {
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route(
+            "/reanalysis.js",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/javascript; charset=utf-8"),
+                        ("cache-control", "no-cache"),
+                    ],
+                    include_str!("../web/reanalysis.js"),
+                )
+            }),
+        )
+        .route(
             "/studio.js",
             get(|| async {
                 (
@@ -390,6 +407,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
                 )
             }),
         )
+        .merge(reanalysis::routes())
         .route("/api/analysis/pause", post(pause_analysis))
         .route("/api/analysis/resume", post(resume_analysis))
         .route("/health", get(|| async { "ok" }))
@@ -416,7 +434,7 @@ async fn status(State(cast): State<Arc<Cast>>) -> Json<serde_json::Value> {
             .load(std::sync::atomic::Ordering::Relaxed);
     let capabilities = serde_json::json!({"mix_reports":1,"full_web_ui":1,"status_events":1,"library_events":1,"coordination_version":1,"stations_per_server":1,"live_dj":true,"host_master_launch":true,"server_output_control":true,"live_upload_sequence":true,"live_guarded_resume":true,"song_requests":1,"device_pairing":1,"playlist_playback":true,"player_queue":1,"player_track_refs":"library_path_v1","private_audio":"library_path_v1","playlist_snapshot":"library_path_v1","playlist_contents":1,"loudness_target":1,"content_review":1,"playlist_preparation":"playback_v2","google_cast":true,"google_cast_server_owned":true,"hls":hls["ready"],"reliable_audio":1,"dual_path":true,"smart_sharing":cast.sharing.load(std::sync::atomic::Ordering::Relaxed)});
     Json(
-        serde_json::json!({"server_role":"library_server","mix_report":cast.reports.snapshot(),"casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"music_locations":cast.music_locations,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":capabilities,"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
+        serde_json::json!({"server_role":"library_server","mix_report":cast.reports.snapshot(),"casting":casting::summary(&cast, &station),"catalog_state":if cast.catalog_ready {"ready"} else {"loading"},"build":{"version":env!("CARGO_PKG_VERSION"),"release_channel":if env!("CARGO_PKG_VERSION").contains('-') {"rc"} else {"stable"}},"hls":hls,"hls_url":"/api/audio/hls/master.m3u8","mix_requested":cast.mix.lock().unwrap().clone(),"mix_applied_revision":station.mix_revision,"library_id":cast.library_id,"music_locations":cast.music_locations,"source":station.source,"current_source":if station.source=="live_dj" {serde_json::json!("Player/DJ master")} else {cast.selection.lock().unwrap().as_ref().map_or(serde_json::Value::Null,|v|v["name"].clone())},"capabilities":capabilities,"server_id":cast.server_id,"station_id":cast.station_id,"owner_server_id":cast.server_id,"station_name":station.name.as_ref().unwrap_or(&cast.station_name),"analysis":analysis,"ingest_analysis":cast.ingest_analysis.snapshot(),"refresh_analysis":cast.refresh_analysis.snapshot(),"running":station.running && (station.source!="live_dj" || station.audio_ready),"on_air":station.running && station.audio_ready,"preparing":station.running && !station.audio_ready,"server_output":station_control::output_running(&cast),"server_output_error":cast.server_output_error.lock().unwrap().clone(),"now_playing":station.now_playing,"current_index":station.current_index,"player_failures":station.player_failures,"player_last_issue":station.player_last_issue,"error":station.error,"tracks":cast.tracks.len(),"listeners":cast.audio.receiver_count()+cast.recovery.listeners(),"password_required":cast.password.is_some()}),
     )
 }
 async fn pause_analysis(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
@@ -514,6 +532,7 @@ async fn start_unlocked(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Re
         station.running = false;
         worker_cast.analysis.wake(false, false);
         worker_cast.ingest_analysis.wake(false);
+        worker_cast.refresh_analysis.wake(false);
         station.now_playing = None;
         station.current_index = None;
         station.error = outcome.err();

@@ -1,7 +1,7 @@
 """Exercise the separately packaged engine using generated local audio only."""
-import json, math, struct, subprocess, sys, tempfile, wave
+import hashlib, json, math, struct, subprocess, sys, tempfile, wave
 from pathlib import Path
-from fixture_catalog import raw
+from fixture_catalog import raw, read, write
 from smoke_profile import isolated_env, spawn, stop
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
@@ -23,10 +23,27 @@ with tempfile.TemporaryDirectory() as tmp:
     before = raw(root,key)
     assert request()['status'] == 'skipped'
     assert raw(root,key) == before
+    audio_hash = hashlib.sha256((root / 'tone.wav').read_bytes()).hexdigest()
+    protected = read(root, key)
+    protected['cue_in'], protected['cue_out'] = 0.25, 2.5
+    protected['manual_override'] = True
+    protected['bpm'] = 128
+    protected['analysis']['reviewed'] = True
+    protected['manual_cues'] = [dict(id='fixture-manual-cue', label='Keep me', seconds=0.5, kind='hot', number=1)]
+    protected['genre'] = 'Fixture reviewed genre'
+    write(root, key, protected)
+    refreshed = request(force=True)
+    assert refreshed['status'] == 'prepared', refreshed
+    after = read(root, key)
+    for field in ('cue_in', 'cue_out', 'manual_override', 'bpm', 'manual_cues', 'genre'):
+        assert after[field] == protected[field], ('Re-analysis changed protected work', field)
+    assert after['analysis']['reviewed'] is True
+    assert hashlib.sha256((root / 'tone.wav').read_bytes()).hexdigest() == audio_hash
+    before = raw(root, key)
     assert request(relative='../outside.wav')['status'] == 'error'
     assert raw(root,key) == before
     draft = first['preparation']; draft['bpm'] = 127; draft['manual_override'] = True
     reviewed = request(draft=draft)
     assert reviewed['status'] == 'prepared' and reviewed['preparation']['bpm'] == 127
     assert raw(root,key) == before, 'Draft analysis must not publish canonical metadata'
-print('PASS: optional process protocol, version rejection, coordinated analysis/reuse, path confinement and manual draft protection')
+print('PASS: optional process protocol, version rejection, coordinated analysis/reuse/explicit refresh, path confinement and manual draft protection')

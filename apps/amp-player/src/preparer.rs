@@ -20,6 +20,7 @@ struct Update {
 }
 #[derive(Default)]
 pub struct Preparer {
+    pub reanalysis: crate::reanalysis::Panel,
     structure_models: crate::structure_analysis::Models,
     structure_stop: Option<amp_structure_host::process::Control>,
     pub revision: u64,
@@ -64,6 +65,7 @@ pub struct Preparer {
     >,
     queue_discovery: Option<mpsc::Receiver<Result<amp_core::analysis_queue::Stats, String>>>,
     queue_root: PathBuf,
+    refresh_only: bool,
     queue_retry_at: Option<std::time::Instant>,
     pub queue_enabled: bool,
     stop_queue: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -716,11 +718,21 @@ impl Preparer {
     pub fn resume_cached(&mut self, root: PathBuf, tracks: &[Track]) {
         self.queue_inputs(root, tracks, false);
     }
+    pub fn use_global_queue(&mut self) {
+        if self.refresh_only && !self.busy() {
+            self.queue = None;
+            self.refresh_only = false;
+        }
+    }
     fn queue_inputs(&mut self, root: PathBuf, tracks: &[Track], verify: bool) {
+        if self.refresh_only && self.queue_root == root {
+            return;
+        }
         if self.queue_init.is_some() || self.queue_discovery.is_some() {
             return;
         }
         if self.queue_root != root {
+            self.refresh_only = false;
             // Until this library's saved queue opens, never display the previous
             // library's completed/failed counts as this library's progress.
             self.queue = None;
@@ -826,6 +838,33 @@ impl Preparer {
             }
         });
     }
+    pub fn reanalyze(&mut self, root: &std::path::Path, paths: Vec<PathBuf>) {
+        if self.busy() || paths.is_empty() {
+            return;
+        }
+        self.queue = None;
+        self.queue_retry_at = None;
+        let root = root.to_path_buf();
+        self.queue_root = root.clone();
+        self.refresh_only = true;
+        self.queue_enabled = true;
+        self.status = format!("Queuing {} songs for protected re-analysis…", paths.len());
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue_init = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let queue = amp_core::analysis_queue::Queue::isolated_for_library(
+                    &root,
+                    "desktop-refresh",
+                    &amp_core::coordination::library_id(&root)?,
+                )?;
+                queue.replace_refresh_scope(&paths)?;
+                let stats = queue.stats()?;
+                Ok((queue, stats))
+            })();
+            let _ = tx.send(result);
+        });
+    }
     pub fn retry_failed(&mut self) {
         if self.queue_init.is_some() {
             return;
@@ -853,6 +892,9 @@ impl Preparer {
         self.status = "Stopping analysis; unfinished songs remain queued.".into();
     }
     fn start_queue(&mut self) {
+        if self.queue_init.is_some() || self.queue_discovery.is_some() || self.job.is_some() {
+            return;
+        }
         let root = self.queue_root.clone();
         self.queue_retry_at = None;
         let Some(q) = self.queue.clone() else { return };
@@ -913,10 +955,14 @@ impl Preparer {
                             };
                             let _heartbeat = q.keep_alive(&job);
                             let mut skipped = false;
-                            let result = match crate::engine::analyze_cancellable(
-                                root, &job.path, None, stop,
-                            ) {
+                            let analyzed = if job.force {
+                                crate::engine::reanalyze_cancellable(root, &job.path, stop)
+                            } else {
+                                crate::engine::analyze_cancellable(root, &job.path, None, stop)
+                            };
+                            let result = match analyzed {
                                 Ok(Some(p)) => Ok(p),
+                                Ok(None) if job.force => Err("Re-analysis was not performed. Update the analysis engine or retry after the other device finishes.".into()),
                                 Ok(None) => {
                                     skipped = true;
                                     preparation::load(&amp_core::music_sources::audio_path(
@@ -1078,6 +1124,7 @@ impl Preparer {
             self.job_library = None;
             self.structure_stop = None;
             self.queue_root.clear();
+            self.refresh_only = false;
             self.total = 0;
             self.done = 0;
             self.failures = 0;
@@ -1107,6 +1154,9 @@ impl Preparer {
                 Err(e) => {
                     self.status = e;
                     self.queue_discovery = None;
+                    if self.refresh_only {
+                        self.queue_enabled = false;
+                    }
                 }
             }
         }
@@ -1955,5 +2005,36 @@ mod library_scope_tests {
         assert!(preparer.job.is_none());
         assert!(preparer.job_library.is_none());
         assert_eq!(preparer.progress(), (0, 0));
+    }
+    #[test]
+    fn refresh_detaches_previous_global_queue_and_retry_before_initializing() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("global.wav"), b"fixture").unwrap();
+        let queue =
+            amp_core::analysis_queue::Queue::open(&root.path().join("old.ampdb"), root.path())
+                .unwrap();
+        queue.enqueue([("global.wav".into(), false)]).unwrap();
+        let mut preparer = Preparer {
+            queue: Some(queue.clone()),
+            queue_root: root.path().into(),
+            queue_retry_at: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
+        preparer.reanalyze(root.path(), vec!["missing.wav".into()]);
+        assert!(preparer.queue.is_none());
+        assert!(preparer.queue_retry_at.is_none());
+        assert!(preparer.queue_init.is_some());
+        preparer.start_queue();
+        assert!(preparer.job.is_none());
+        assert!(
+            preparer
+                .queue_init
+                .take()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(queue.stats().unwrap().pending, 1);
     }
 }
