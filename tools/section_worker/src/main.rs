@@ -237,7 +237,7 @@ fn run() -> Result<serde_json::Value> {
             .runtime()
             .to_str()
             .ok_or("Runtime path is not Unicode")?,
-    )?
+    )
     .with_name("AMP optional section worker")
     .commit()?;
     let bytes = infer(&index, &values, request.frames)?;
