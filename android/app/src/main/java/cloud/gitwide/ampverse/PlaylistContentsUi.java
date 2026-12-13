@@ -52,7 +52,7 @@ final class PlaylistContentsUi {
         boolean smart(){return list.has("_sync_envelope")?"smart".equals(list.optJSONObject("_sync_envelope").optString("kind")):list.optBoolean("smart");}
         JSONObject document()throws Exception{return list.has("_sync_envelope")?list.getJSONObject("_sync_envelope").getJSONObject("document"):list;}
         Button button(String text,Runnable run){Button button=new Button(activity);button.setText(text);button.setAllCaps(false);button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(dp(48));button.setTextColor(Chrome.ink(colors,false));button.setBackground(Chrome.button(colors,false));button.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return button;}
-        void show(){dialog.show();dialog.getWindow().setLayout(-1,-1);activity.getApplication().registerActivityLifecycleCallbacks(this);localPreferences.registerOnSharedPreferenceChangeListener(localChanged);PlaylistSync.listen(changed);load();}
+        void show(){dialog.show();dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false);dialog.getWindow().setLayout(-1,-1);activity.getApplication().registerActivityLifecycleCallbacks(this);localPreferences.registerOnSharedPreferenceChangeListener(localChanged);PlaylistSync.listen(changed);load();}
         void close(){if(closed)return;closed=true;generation++;projectionGeneration++;PlaylistSync.unlisten(changed);localPreferences.unregisterOnSharedPreferenceChangeListener(localChanged);activity.getApplication().unregisterActivityLifecycleCallbacks(this);work.shutdownNow();projectionWork.shutdownNow();if(dialog.isShowing())dialog.dismiss();}
         public void onActivityCreated(Activity owner,Bundle state){} public void onActivityStarted(Activity owner){} public void onActivityResumed(Activity owner){} public void onActivityPaused(Activity owner){} public void onActivityStopped(Activity owner){} public void onActivitySaveInstanceState(Activity owner,Bundle state){}
         public void onActivityDestroyed(Activity owner){if(owner==activity)close();}
@@ -61,7 +61,7 @@ final class PlaylistContentsUi {
         void error(Exception error){note.setText(PlainError.message(error));Toast.makeText(activity,PlainError.message(error),Toast.LENGTH_LONG).show();}
         JSONObject latest()throws Exception {
             if(list.has("_sync_envelope"))return PlaylistSync.current(activity,list);
-            JSONArray lists=PhonePlaylists.read(activity);
+            JSONArray lists=PhonePlaylists.local(activity);
             for(int index=0;index<lists.length();index++){JSONObject row=lists.getJSONObject(index);if(list.getString("id").equals(row.optString("id"))&&list.optString("_sync_binding").equals(row.optString("_sync_binding")))return row;}
             throw new IllegalStateException("This playlist is no longer saved; reopen Library");
         }

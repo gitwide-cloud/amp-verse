@@ -240,7 +240,8 @@ final class PlaylistSync {
     static JSONObject current(Context c,JSONObject list)throws Exception {
         synchronized(LOCK){String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");JSONObject state=read(c,key),entry=state.getJSONObject("documents").optJSONObject(id);
             if(entry==null||!entry.has("baseline")&&!entry.has("desired")||entry.optBoolean("delete"))throw new PlaylistMissingException();
-            JSONObject row=projectRow(state,key,id,entry);if(!list.getString("id").equals(row.getString("id")))throw new IOException("Playlist identity changed; reopen Library");return row;}
+            // The UI may use a local-draft alias; binding and document ID own the saved identity.
+            return projectRow(state,key,id,entry);}
     }
     static void saved(Context c,JSONObject list,JSONObject document)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject state=read(c,key);PlaylistSyncModel.save(state,list.getJSONObject("_sync_envelope"),document);write(c,key,state);}phase=Phase.WAITING;status="Saved phone edit queued; waiting for server acknowledgment.";wake(c);changed();}
     static JSONObject stateFor(Context c,JSONObject list)throws Exception {synchronized(LOCK){return read(c,list.getString("_sync_binding")).put("_publication_generation",selectionGeneration).put("_asset_generation",bindingGeneration);}}
