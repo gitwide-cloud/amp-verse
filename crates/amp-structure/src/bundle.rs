@@ -145,7 +145,13 @@ fn read_json<T: serde::de::DeserializeOwned>(
     name: &str,
 ) -> Result<T> {
     let asset = entry(manifest, name)?;
-    let bytes = pack::bounded(&root.join(name), 65536)?;
+    read_metadata(root, asset)
+}
+pub(crate) fn read_metadata<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    asset: &pack::Asset,
+) -> Result<T> {
+    let bytes = pack::bounded(&root.join(&asset.file), 65536)?;
     if bytes.len() != asset.bytes || hash(&bytes) != asset.sha256 {
         return Err("Model package metadata changed during inspection".into());
     }

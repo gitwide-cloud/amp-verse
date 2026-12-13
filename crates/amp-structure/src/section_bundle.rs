@@ -111,7 +111,7 @@ impl Bundle {
     }
 }
 pub fn inspect(header: &Path, expected: &str) -> Result<Bundle> {
-    if !digest(expected) {
+    if !digest(expected) || header.file_name().and_then(|p| p.to_str()) != Some(bundle::HEADER) {
         return Err("Section package header SHA256 is required".into());
     }
     pack::original_path(header)?;
@@ -181,10 +181,8 @@ pub fn inspect(header: &Path, expected: &str) -> Result<Bundle> {
         &root.join(&manifest.worker_manifest),
         &manifest.worker_manifest_sha256,
     )?;
-    let qualification: Qualification = serde_json::from_slice(&pack::bounded(
-        &pack::asset(&root, find(&manifest.qualification)?, 65536)?,
-        65536,
-    )?)?;
+    let qualification: Qualification =
+        bundle::read_metadata(&root, find(&manifest.qualification)?)?;
     qualification.validate(worker.manifest())?;
     Ok(Bundle {
         root,
