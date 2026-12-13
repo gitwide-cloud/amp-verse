@@ -346,7 +346,11 @@ impl Lane {
                 let hovered = response
                     .hover_pos()
                     .is_some_and(|p| section_rect.contains(p));
-                let color = if allowed { accent } else { egui::Color32::GRAY };
+                let color = if allowed {
+                    crate::section_colors::color(ui.ctx(), section, accent)
+                } else {
+                    egui::Color32::GRAY
+                };
                 painter.rect_filled(
                     section_rect,
                     1.,
@@ -366,14 +370,18 @@ impl Lane {
                     egui::pos2(section_rect.left(), (rect.bottom() - 14.).max(rect.top())),
                     section_rect.right_bottom(),
                 );
-                painter.rect_filled(band, 0., color.gamma_multiply(0.5));
+                painter.rect_filled(band, 0., color);
                 if section_rect.width() >= 16. {
-                    painter.text(
+                    painter.with_clip_rect(band).text(
                         band.center(),
                         egui::Align2::CENTER_CENTER,
-                        format!("{}", index + 1),
+                        if section_rect.width() >= 100. {
+                            crate::section_colors::caption(section)
+                        } else {
+                            format!("{}", index + 1)
+                        },
                         egui::FontId::monospace(10.),
-                        egui::Color32::WHITE,
+                        crate::section_colors::text(color),
                     );
                 }
                 #[cfg(test)]
@@ -386,7 +394,7 @@ impl Lane {
                 if hovered {
                     response.clone().on_hover_text(format!(
                         "{} · {:.1}–{:.1}s · energy {:.0}/10\n{}",
-                        section.display_name(),
+                        crate::section_colors::caption(section),
                         section.start,
                         section.end,
                         1. + section.energy * 9.,
@@ -537,6 +545,7 @@ impl Lane {
             let activity = amp_core::energy_profile::read(&t.preparation);
             if let Some(profile) = &activity {
                 for (index, section) in profile.sections.iter().enumerate() {
+                    let section_color = crate::section_colors::color(ui.ctx(), section, color);
                     let left = time_x(section.start, camera, span, rect).max(rect.left());
                     let right = time_x(section.end, camera, span, rect).min(rect.right());
                     if right > left {
@@ -544,10 +553,18 @@ impl Lane {
                             egui::pos2(left, rect.top()),
                             egui::pos2(right, rect.bottom()),
                         );
+                        if response
+                            .hover_pos()
+                            .is_some_and(|point| band.contains(point))
+                        {
+                            response
+                                .clone()
+                                .on_hover_text(crate::section_colors::details(section));
+                        }
                         painter.rect_filled(
                             band,
                             0.,
-                            color.gamma_multiply(
+                            section_color.gamma_multiply(
                                 if position >= section.start && position < section.end {
                                     0.18
                                 } else {
@@ -558,20 +575,20 @@ impl Lane {
                         painter.vline(
                             left,
                             rect.y_range(),
-                            Stroke::new(1., color.gamma_multiply(0.5)),
+                            Stroke::new(1., section_color.gamma_multiply(0.5)),
                         );
                         let label_rect = egui::Rect::from_min_max(
                             egui::pos2(left, rect.top()),
                             egui::pos2(right, graph.top()),
                         );
                         if label_rect.height() >= 10. && label_rect.width() >= 50. {
-                            painter.rect_filled(label_rect, 0., color.gamma_multiply(0.3));
+                            painter.rect_filled(label_rect, 0., section_color);
                             painter.with_clip_rect(label_rect.shrink(1.)).text(
                                 label_rect.left_center() + egui::vec2(3., 0.),
                                 egui::Align2::LEFT_CENTER,
-                                section.display_name(),
+                                crate::section_colors::caption(section),
                                 egui::FontId::proportional(11.),
-                                color,
+                                crate::section_colors::text(section_color),
                             );
                         }
                         if right - left >= 28. {

@@ -374,14 +374,28 @@ impl Preparer {
                     (90. + 70. * section.energy) as u8,
                     45,
                 );
+                let color = crate::section_colors::color(ui.ctx(), section, color);
                 ui.painter().rect_filled(r.shrink(1.), 3., color);
+                if response.hover_pos().is_some_and(|point| r.contains(point)) {
+                    response
+                        .clone()
+                        .on_hover_text(crate::section_colors::details(section));
+                }
                 if r.width() > 25. {
-                    ui.painter().text(
+                    ui.painter().with_clip_rect(r.shrink(2.)).text(
                         r.center(),
                         egui::Align2::CENTER_CENTER,
-                        format!("{:.0}", 1. + section.energy * 9.),
+                        if section.label.is_some() {
+                            format!(
+                                "{}\n{:.0}/10",
+                                crate::section_colors::caption(section),
+                                1. + section.energy * 9.
+                            )
+                        } else {
+                            format!("{:.0}", 1. + section.energy * 9.)
+                        },
                         egui::FontId::proportional(13.),
-                        egui::Color32::WHITE,
+                        crate::section_colors::text(color),
                     );
                 }
                 if self.section.as_deref() == Some(&section.id) {
