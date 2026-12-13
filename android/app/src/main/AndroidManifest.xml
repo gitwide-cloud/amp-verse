@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <permission android:name="cloud.gitwide.ampverse.permission.MODULE" android:protectionLevel="signature" />
     <permission android:name="cloud.gitwide.ampverse.permission.LIBRARY_NAMES" android:protectionLevel="dangerous" android:label="Read AMP Library song names" android:description="@string/library_names_permission" />
-    <queries><package android:name="cloud.gitwide.ampverse.dj"/><package android:name="cloud.gitwide.ampverse.lab"/><package android:name="cloud.gitwide.ampverse.cast"/><package android:name="cloud.gitwide.ampverse.podcasts"/><package android:name="cloud.gitwide.ampverse.remote"/><intent><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent></queries>
+    <queries><package android:name="cloud.gitwide.ampverse.downloader"/><package android:name="cloud.gitwide.ampverse.dj"/><package android:name="cloud.gitwide.ampverse.lab"/><package android:name="cloud.gitwide.ampverse.cast"/><package android:name="cloud.gitwide.ampverse.podcasts"/><package android:name="cloud.gitwide.ampverse.remote"/><intent><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent></queries>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.faketouch" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />

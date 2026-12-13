@@ -10,13 +10,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from package_android_modules import companion_interface
 
 
 def valid_version(version):
     return re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)\.[1-9]\d*)?", version) is not None
 
 
-def package(root, destination, sdk):
+def package(root, destination, sdk, downloader_apk=None):
     destination.mkdir(parents=True, exist_ok=True)
     tools = sdk / "build-tools/35.0.0"
     signer = tools / "lib/apksigner.jar"
@@ -29,8 +34,11 @@ def package(root, destination, sdk):
         shutil.copy2(tools / "NOTICE.txt", local_tools / "NOTICE.txt")
     report = {"schema": 1, "kind": "unsigned-beta-requires-local-signing", "source_commit": os.environ.get("GITHUB_SHA", "local"), "build_tools": "35.0.0", "release_channel": "rc" if "-rc." in (root / "release.properties").read_text() else "beta", "packages": []}
     common_version = None
-    for module in ("lite", "full", "dj", "lab", "cast", "podcasts", "remote"):
+    modules = ("lite", "full", "dj", "lab", "cast", "podcasts", "remote") + (("downloader",) if downloader_apk is not None else ())
+    for module in modules:
         folder = root / (f"app/build/outputs/apk/{module}/release" if module in ("lite", "full") else f"modules/{module}/build/outputs/apk/release")
+        if module == "downloader":
+            folder = downloader_apk.resolve().parent
         metadata_file = folder / "output-metadata.json"
         metadata = json.loads(metadata_file.read_text())
         if len(metadata["elements"]) != 1:
@@ -38,6 +46,8 @@ def package(root, destination, sdk):
         apk = (folder / metadata["elements"][0]["outputFile"]).resolve()
         if apk.parent != folder.resolve() or not apk.name.endswith("-unsigned.apk") or not apk.is_file():
             raise ValueError("Expected an unsigned release APK inside its output folder")
+        if module == "downloader" and apk != downloader_apk.resolve():
+            raise ValueError("Downloader APK disagrees with its output metadata")
         badging = subprocess.check_output([str(tools / "aapt"), "dump", "badging", str(apk)], text=True)
         identity = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
         if not identity:
@@ -47,9 +57,19 @@ def package(root, destination, sdk):
         if package_id != expected or not valid_version(version):
             raise ValueError("Unexpected APK package identity/version")
         pair = version, int(version_code)
-        if common_version is not None and pair != common_version:
+        if module != "downloader" and common_version is not None and pair != common_version:
             raise ValueError("Editions and modules must share one version")
-        common_version = pair
+        if module != "downloader":
+            common_version = pair
+        else:
+            companion_interface(apk, sdk, module, common_version[1])
+            with zipfile.ZipFile(apk) as archive:
+                abis = {name.split("/")[1] for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")}
+            if abis != {"arm64-v8a"}:
+                raise ValueError("Downloader release must contain only the arm64 ABI")
+            unsigned = subprocess.run([str(tools / ("apksigner.bat" if os.name == "nt" else "apksigner")), "verify", str(apk)], capture_output=True, text=True)
+            if unsigned.returncode == 0 or "DOES NOT VERIFY" not in unsigned.stdout + unsigned.stderr:
+                raise ValueError("Downloader must be an unsigned release awaiting owner signing")
         aligned = subprocess.run([str(tools / "zipalign"), "-c", "-P", "16", "4", str(apk)], capture_output=True, text=True)
         if aligned.returncode:
             raise ValueError("Unsigned release APK failed alignment verification: " + aligned.stderr)
@@ -92,5 +112,6 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path("android"))
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, default=Path(os.environ.get("ANDROID_HOME", os.environ.get("ANDROID_SDK_ROOT", ""))))
+    parser.add_argument("--downloader-apk", type=Path, help="Pinned producer unsigned release APK")
     args = parser.parse_args()
-    package(args.root, args.destination, args.sdk)
+    package(args.root, args.destination, args.sdk, args.downloader_apk)

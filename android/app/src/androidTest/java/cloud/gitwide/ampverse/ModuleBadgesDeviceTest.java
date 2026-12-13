@@ -14,6 +14,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ModuleBadgesDeviceTest {
+ @Test public void separatelyVersionedDownloaderAppearsAndOpensFromAddonsAndLab()throws Exception{
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  assertFalse("Downloader is a separate app even in Full",Modules.embedded("downloader"));
+  PackageInfo installed=Modules.installed(context,"downloader");assertEquals(4,installed.getLongVersionCode());assertEquals("0.1.4",installed.versionName);
+  androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
+   screen.onActivity(a->{ModuleManager manager=new ModuleManager(a,false);assertNotNull(manager.findViewWithTag("addon-card-downloader"));assertEquals(ModuleInstallState.INSTALLED,manager.state(null,installed,false));Modules.open(a,"downloader");});
+   assertTrue("Add-ons opens the actual Downloader",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.pkg("cloud.gitwide.ampverse.downloader")),5000));
+   assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Audio link")));CardScreenshots.capture("android-downloader-open.png");device.pressBack();InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   screen.onActivity(DownloadAddons::open);
+   device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("AMP Downloader")),3000).click();
+   assertTrue("Lab opens the same Downloader",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.pkg("cloud.gitwide.ampverse.downloader")),5000));device.pressBack();
+   screen.onActivity(a->{try{ModuleManager manager=new ModuleManager(a,false,new Modules.UpdateActions(){public void core(){fail("Downloader must not update the core");}public void module(String id){assertEquals("downloader",id);}});JSONObject available=new JSONObject().put("api",1).put("min_core",92).put("min_sdk",28).put("version_code",5);assertEquals(ModuleInstallState.UPDATE_AVAILABLE,manager.state(available,installed,false));manager.rows.removeAllViews();manager.addCard("downloader",available,null,false);assertEquals(ModuleInstallState.AVAILABLE,manager.state(available,null,false));assertNotNull(manager.findViewWithTag("addon-action-downloader"));}catch(Exception error){throw new AssertionError(error);}});
+  }
+ }
  @Test public void cardAndBadgePerformDifferentUpdateActionsAndInstalledExpandsDetails()throws Exception{
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();final ModuleManager[] manager=new ModuleManager[1];int[] starts={0};androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
   try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
