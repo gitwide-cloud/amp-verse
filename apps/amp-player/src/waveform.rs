@@ -444,7 +444,7 @@ impl Lane {
         // no new analysis, decoding, or profile copy runs in the paint path.
         if let Some(profile) = profile
             .as_ref()
-            .filter(|profile| profile.version == 2 && profile.curve.len() > 1)
+            .filter(|profile| profile.normalized() && profile.curve.len() > 1)
         {
             let budget = rect.width().clamp(2., 1024.) as usize;
             let stride = profile.curve.len().div_ceil(budget);

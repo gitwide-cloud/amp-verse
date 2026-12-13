@@ -74,7 +74,7 @@ pub fn auto_gain_db(p: &Preparation) -> f32 {
 /// seconds / 128 intervals). Preserve original time order and expose the ranges.
 pub fn main_ranges(profile: &crate::energy_profile::Profile) -> Result<Vec<[f64; 2]>, String> {
     profile.validate()?;
-    if profile.version != 2 || profile.sections.is_empty() {
+    if !profile.normalized() || profile.sections.is_empty() {
         return Err("Main-section loudness requires the normalized section profile".into());
     }
     let mut sections: Vec<_> = profile.sections.iter().collect();

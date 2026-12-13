@@ -61,6 +61,10 @@ pub struct Profile {
     pub sections: Vec<Section>,
 }
 impl Profile {
+    /// Scale compatibility only; consumers must still validate the complete profile.
+    pub fn normalized(&self) -> bool {
+        matches!(self.version, 2 | 3)
+    }
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.version, 1..=3)
             || !self.duration.is_finite()
@@ -114,7 +118,7 @@ impl Profile {
     }
     /// Common track/section scale, weighted by the actual final partial bin.
     pub fn mean_energy(&self) -> Option<f64> {
-        if !matches!(self.version, 2 | 3) || self.duration <= 0. {
+        if !self.normalized() || self.duration <= 0. {
             return None;
         }
         if self.covered() {
@@ -163,7 +167,7 @@ pub fn read(p: &Preparation) -> Option<Profile> {
 /// Legacy RMS sections remain viewable, but cannot be compared to normalized
 /// analyzed track scores. Saved cues and explicit track values remain separate.
 pub fn mixing_profile(p: &Preparation) -> Option<Profile> {
-    read(p).filter(|profile| matches!(profile.version, 2 | 3))
+    read(p).filter(Profile::normalized)
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutomaticEntry {

@@ -11,6 +11,8 @@ finite confidence. Version1 still loads for viewing and stays incomparable with
 normalized energy. Version2 retains its current behavior. Desktop/server shared
 readers and Android's normalized section reader accept version3; unknown versions
 are rejected rather than treated as a known scale.
+Rust scale compatibility is centralized in `Profile::normalized`, shared by
+mixing, main-section loudness, atomic preparation review and waveform curves.
 
 `energy_profile::with_sections` builds a separate candidate from an existing
 complete normalized profile and functional suggestions of the same duration.

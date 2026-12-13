@@ -52,7 +52,7 @@ pub fn with_sections(
     sections: &[functional_sections::Section],
 ) -> Result<Profile, String> {
     base.validate()?;
-    if !matches!(base.version, 2 | 3)
+    if !base.normalized()
         || base.mean_energy().is_none()
         || !base.sections.is_empty() && !base.covered()
         || sections.is_empty()
@@ -206,5 +206,45 @@ mod tests {
         let mut malformed = with_sections(&base(), &labels()).unwrap();
         malformed.sections[0].source = None;
         assert!(malformed.validate().is_err());
+    }
+    #[test]
+    fn normalized_readers_and_review_keep_version3_scale_and_manual_cues() {
+        let profile = with_sections(&base(), &labels()).unwrap();
+        assert_eq!(
+            crate::loudness::main_ranges(&profile).unwrap(),
+            vec![[5., 10.]]
+        );
+        let mut current = crate::Preparation {
+            cue_in: 1.,
+            manual_override: true,
+            manual_cues: vec![crate::preparation::Cue {
+                id: "mine".into(),
+                label: "My cue".into(),
+                seconds: 2.,
+                kind: "hotcue".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        current
+            .extensions
+            .insert("perceptual_energy".into(), serde_json::json!(0.1));
+        let mut proposed = current.clone();
+        proposed.extensions.remove("perceptual_energy");
+        proposed.extensions.insert(
+            super::super::FIELD.into(),
+            serde_json::to_value(&profile).unwrap(),
+        );
+        current.extensions.insert(
+            "analysis_recommendation".into(),
+            serde_json::to_value(proposed).unwrap(),
+        );
+        let before = current.clone();
+        let accepted = crate::review::decide(&current, &["energy_profile".into()], true).unwrap();
+        assert!((accepted.extensions["perceptual_energy"].as_f64().unwrap() - 0.68).abs() < 1e-12);
+        assert_eq!(accepted.manual_cues, current.manual_cues);
+        assert_eq!(accepted.cue_in, current.cue_in);
+        assert!(accepted.manual_override);
+        assert_eq!(current, before);
     }
 }

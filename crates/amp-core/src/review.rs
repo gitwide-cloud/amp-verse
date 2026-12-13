@@ -26,7 +26,7 @@ pub fn proposal(p: &Preparation) -> Option<Preparation> {
 fn value(p: &Preparation, field: &str) -> serde_json::Value {
     let mut v = serde_json::to_value(p).unwrap_or_default()[field].clone();
     if field == "energy_profile"
-        && crate::energy_profile::read(p).is_some_and(|profile| profile.version == 2)
+        && crate::energy_profile::read(p).is_some_and(|profile| profile.normalized())
     {
         let mut group = serde_json::Map::new();
         group.insert("profile".into(), v);
@@ -67,7 +67,7 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
     let mut selected = fields.to_vec();
     let mut candidate = proposal(p).ok_or("No pending recommendation")?;
     if fields.iter().any(|field| field == "energy_profile")
-        && crate::energy_profile::read(&candidate).is_some_and(|profile| profile.version == 2)
+        && crate::energy_profile::read(&candidate).is_some_and(|profile| profile.normalized())
     {
         // Approval/rejection of section measurements is atomic with its scale,
         // normalized track aggregate and provenance; cues are never included.
