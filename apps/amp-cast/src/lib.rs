@@ -535,7 +535,10 @@ async fn stop(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
 async fn broadcast_tracks(cast: Arc<Cast>, owner: u64) -> Result<(), String> {
     radio::broadcast(cast, owner).await
 }
-async fn listen(State(cast): State<Arc<Cast>>) -> Response {
+async fn listen(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
+    if !cast.request_allowed(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut rx = cast.audio.subscribe();
     if !cast.station.lock().await.running {
         return (StatusCode::SERVICE_UNAVAILABLE, "Station stopped").into_response();
@@ -600,6 +603,41 @@ mod tests {
                 status == StatusCode::MISDIRECTED_REQUEST,
                 refused,
                 "{host} browser={browser}"
+            );
+        }
+    }
+    #[tokio::test]
+    async fn listener_uses_shared_request_context_without_requiring_a_password() {
+        let app = app(Some("fixture-only".into()));
+        for (origin, site, expected) in [
+            (None, None, StatusCode::SERVICE_UNAVAILABLE),
+            (
+                Some("http://music-box:8787"),
+                Some("same-origin"),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                Some("http://other.invalid"),
+                Some("cross-site"),
+                StatusCode::FORBIDDEN,
+            ),
+            (Some("null"), None, StatusCode::FORBIDDEN),
+            (None, Some("cross-site"), StatusCode::FORBIDDEN),
+        ] {
+            let mut request = Request::get("/listen.mp3").header("host", "music-box:8787");
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            assert_eq!(
+                app.clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status(),
+                expected
             );
         }
     }
