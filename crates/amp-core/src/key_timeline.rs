@@ -297,6 +297,59 @@ mod tests {
     }
 
     #[test]
+    fn playback_entry_plan_controls_harmony_across_a_modulation() {
+        let make = |name: &str, hash: &str, reverse: bool| {
+            let mut preparation = prepared();
+            preparation.source_sha256 = Some(hash.repeat(64));
+            preparation.extensions.get_mut(FIELD).unwrap()["source_sha256"] =
+                hash.repeat(64).into();
+            if reverse {
+                preparation.extensions.get_mut(FIELD).unwrap()["segments"][0]["harmonic_key"] =
+                    "3B".into();
+                preparation.extensions.get_mut(FIELD).unwrap()["segments"][1]["harmonic_key"] =
+                    "8B".into();
+            }
+            crate::Track {
+                path: name.into(),
+                title: name.into(),
+                preparation,
+            }
+        };
+        let tracks = [
+            make("out.wav", "a", false),
+            make("landing.wav", "b", false),
+            make("preroll.wav", "c", true),
+        ];
+        let rules = crate::show::Settings::default().playlists.remove(0);
+        let rank = |entry: f64| {
+            let plan = |_: &crate::Track| Ok((entry, None));
+            crate::show::ranked_candidates(
+                &rules,
+                &tracks,
+                Some(0),
+                &[],
+                None,
+                crate::show::RankingContext {
+                    preparation: Some(&tracks[0].preparation),
+                    outgoing_position: Some(24.),
+                    entry_plan: Some(&plan),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(rank(24.)[0].1, 1, "the landing belongs to the later key");
+        assert_eq!(
+            rank(14.)[0].1,
+            2,
+            "ten-second pre-roll starts in the earlier key"
+        );
+        assert_eq!(
+            tracks[1].preparation.cue_in, 0.,
+            "ranking never moves saved cues"
+        );
+    }
+
+    #[test]
     fn cached_lookup_detects_record_changes_even_without_revision() {
         let mut p = prepared();
         let mut cache = Cache::default();

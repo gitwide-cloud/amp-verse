@@ -657,58 +657,19 @@ impl Player {
         }
         (hold.is_finite() && (0.1..=120.).contains(&hold)).then_some((grid, hold as f32))
     }
-    fn call_track(
-        &mut self,
-        index: usize,
-        cue: Option<&str>,
-        deck: Deck,
+    /// Session-only plan shared by ranking and the decoder load path.
+    fn plan_track_start(
+        &self,
+        track: &mut amp_core::Track,
+        cue: Option<f64>,
+        d: usize,
         execution: Execution,
-    ) -> Result<(), String> {
-        self.call_track_with_learning(index, cue, deck, execution, None)
-    }
-    fn call_track_with_learning(
-        &mut self,
-        index: usize,
-        cue: Option<&str>,
-        deck: Deck,
-        execution: Execution,
-        learning: Option<crate::learning_hooks::ManualLearning>,
-    ) -> Result<(), String> {
-        let d = if deck == Deck::Auto {
-            let active = self.active_deck();
-            if self.audio.as_ref().is_some_and(|a| a.playing(active)) {
-                self.other_deck(active)
-            } else {
-                active
-            }
-        } else {
-            self.requested_deck(deck, true)
-        };
-        self.note_remote_intent(d);
-        self.remote_loads[d] = None;
+    ) -> Result<f32, String> {
         let active = self.active_deck();
         let paired = self.pair().contains(&d);
-        if !paired && execution == Execution::AutoFade {
-            return Err("Transitions target the assigned crossfade pair; use Play Now for a background layer".into());
-        }
-        if execution == Execution::LoadOnly && self.audio.as_ref().is_some_and(|a| a.playing(d)) {
-            return Err("Load Only cannot replace a playing deck; select the idle deck".into());
-        }
-        if execution == Execution::AutoFade
-            && self.audio.as_ref().is_some_and(|a| a.playing(active))
-            && d != self.pair()[1 - usize::from(self.audio.as_ref().unwrap().fader() >= 0.5)]
-        {
-            return Err("Auto Fade requires the opposite deck".into());
-        }
-        if !self.remote_asset_ready(index)? {
-            return Err(crate::library_remote::BUFFERING.into());
-        }
-        let admission = self.admit_remote_track(index, d)?;
-        let playback_root = self.root_for_track(index);
-        let mut track = self.fresh_track(index)?;
         let mut automatic_section = false;
         if let Some(cue) = cue {
-            track.preparation.cue_in = self.cue_seconds(index, cue)?;
+            track.preparation.cue_in = cue;
         } else if paired
             && self.run.style == Style::Hype
             && let Some(p) = self.run.profile.as_ref()
@@ -744,7 +705,6 @@ impl Player {
             automatic_section = true;
         }
         track.preparation.validate()?;
-        self.ensure_audio()?;
         let saved_rate = track
             .preparation
             .extensions
@@ -829,6 +789,60 @@ impl Player {
                 serde_json::json!(plan.landing),
             );
         }
+        Ok(rate)
+    }
+    fn call_track(
+        &mut self,
+        index: usize,
+        cue: Option<&str>,
+        deck: Deck,
+        execution: Execution,
+    ) -> Result<(), String> {
+        self.call_track_with_learning(index, cue, deck, execution, None)
+    }
+    fn call_track_with_learning(
+        &mut self,
+        index: usize,
+        cue: Option<&str>,
+        deck: Deck,
+        execution: Execution,
+        learning: Option<crate::learning_hooks::ManualLearning>,
+    ) -> Result<(), String> {
+        let d = if deck == Deck::Auto {
+            let active = self.active_deck();
+            if self.audio.as_ref().is_some_and(|a| a.playing(active)) {
+                self.other_deck(active)
+            } else {
+                active
+            }
+        } else {
+            self.requested_deck(deck, true)
+        };
+        self.note_remote_intent(d);
+        self.remote_loads[d] = None;
+        let active = self.active_deck();
+        let paired = self.pair().contains(&d);
+        if !paired && execution == Execution::AutoFade {
+            return Err("Transitions target the assigned crossfade pair; use Play Now for a background layer".into());
+        }
+        if execution == Execution::LoadOnly && self.audio.as_ref().is_some_and(|a| a.playing(d)) {
+            return Err("Load Only cannot replace a playing deck; select the idle deck".into());
+        }
+        if execution == Execution::AutoFade
+            && self.audio.as_ref().is_some_and(|a| a.playing(active))
+            && d != self.pair()[1 - usize::from(self.audio.as_ref().unwrap().fader() >= 0.5)]
+        {
+            return Err("Auto Fade requires the opposite deck".into());
+        }
+        if !self.remote_asset_ready(index)? {
+            return Err(crate::library_remote::BUFFERING.into());
+        }
+        let admission = self.admit_remote_track(index, d)?;
+        let playback_root = self.root_for_track(index);
+        let mut track = self.fresh_track(index)?;
+        let cue = cue.map(|cue| self.cue_seconds(index, cue)).transpose()?;
+        self.ensure_audio()?;
+        let rate = self.plan_track_start(&mut track, cue, d, execution)?;
         let engine = self.audio.as_mut().unwrap();
         if self.run.auto || self.auto {
             engine.load_automix(d, &playback_root, &track, execution == Execution::PlayNow)?;
@@ -1108,19 +1122,37 @@ impl Player {
             let outgoing_energy = self.exit_energy();
             let outgoing_position = self.automatic_exit(self.active_deck());
             let learning = self.run.learning.clone();
-            let ranked = self.run.smart_cycle.ranked_with_context(
-                &self.root.to_string_lossy(),
-                &p,
-                tracks,
-                current,
-                target,
-                show::RankingContext {
-                    preparation: snapshot.as_ref(),
-                    outgoing_energy,
-                    outgoing_position,
-                    learning: learning.as_ref(),
-                },
-            );
+            let mut cycle = std::mem::take(&mut self.run.smart_cycle);
+            let ranked = {
+                let entry_plan = |candidate: &amp_core::Track| {
+                    let mut planned = candidate.clone();
+                    self.plan_track_start(
+                        &mut planned,
+                        None,
+                        self.other_deck(self.active_deck()),
+                        Execution::LoadOnly,
+                    )?;
+                    let at = planned.preparation.cue_in;
+                    let energy = amp_core::energy_profile::mixing_profile(&candidate.preparation)
+                        .and_then(|profile| profile.at(at));
+                    Ok((at, energy))
+                };
+                cycle.ranked_with_context(
+                    &self.root.to_string_lossy(),
+                    &p,
+                    tracks,
+                    current,
+                    target,
+                    show::RankingContext {
+                        preparation: snapshot.as_ref(),
+                        outgoing_energy,
+                        outgoing_position,
+                        entry_plan: Some(&entry_plan),
+                        learning: learning.as_ref(),
+                    },
+                )
+            };
+            self.run.smart_cycle = cycle;
             let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
             let wants_mashup = self.run.force_mashup
                 || self.run.transitions.pick(self.run.completed_handoffs)
@@ -1158,15 +1190,21 @@ impl Player {
                                 .or(out.preparation.cue_out)
                                 .or_else(|| out.preparation.analysis.as_ref().map(|a| a.duration))
                                 .unwrap_or(out.preparation.cue_in),
-                            amp_core::show::candidate_entry(
-                                &p,
-                                &next.preparation,
-                                target
-                                    .or(p.target_energy)
-                                    .or(outgoing_energy.map(|e| 1. + 9. * e))
-                                    .or_else(|| show::energy(&out.preparation)),
-                            )
-                            .0,
+                            {
+                                let mut planned = next.clone();
+                                if self
+                                    .plan_track_start(
+                                        &mut planned,
+                                        None,
+                                        self.other_deck(self.active_deck()),
+                                        Execution::LoadOnly,
+                                    )
+                                    .is_err()
+                                {
+                                    return false;
+                                }
+                                planned.preparation.cue_in
+                            },
                         ],
                     )
                     .unwrap_or_else(|error| {
@@ -3339,3 +3377,63 @@ impl Player {
 mod tests;
 
 include!("deck_dislike.rs");
+
+#[cfg(test)]
+mod entry_plan_tests {
+    use super::*;
+    #[test]
+    fn decode_plan_uses_fade_passage_and_preroll_without_saved_cue_changes() {
+        let mut player = Player::default();
+        player.run.auto = true;
+        player.run.style = Style::Steady;
+        player.run.target = Some(9.1);
+        player.run.profile = Some(show::Settings::default().playlists.remove(0));
+        let mut preparation = amp_core::Preparation {
+            bpm: Some(120.),
+            beat_offset: Some(0.),
+            cue_out: Some(30.),
+            analysis: Some(amp_core::preparation::AnalysisInfo {
+                engine: "amp-prep-heuristic-7".into(),
+                duration: 30.,
+                tempo_confidence: 1.,
+                key_confidence: 1.,
+                reviewed: false,
+            }),
+            ..Default::default()
+        };
+        preparation.extensions.insert(
+            "rhythm_quality".into(),
+            json!({"stable":true,"windows":4,"confidence":1.}),
+        );
+        preparation
+            .extensions
+            .insert("mix_phrase_anchor".into(), json!(0.));
+        preparation.extensions.insert("energy_profile".into(), json!({"version":2,"duration":30.,"step":1.,"curve":vec![0.5;30],"sections":[{"id":"intro","name":"Intro","start":0.,"end":12.,"energy":0.2},{"id":"drop","name":"Drop","start":12.,"end":30.,"energy":0.9}]}));
+        let saved = preparation.clone();
+        let track = amp_core::Track {
+            path: "generated.wav".into(),
+            title: "Generated".into(),
+            preparation,
+        };
+        let destination = player.other_deck(player.active_deck());
+        player.fade_seconds = 3.;
+        let mut short = track.clone();
+        player
+            .plan_track_start(&mut short, None, destination, Execution::LoadOnly)
+            .unwrap();
+        assert_eq!(
+            short.preparation.cue_in, 9.,
+            "three-second pre-roll before the twelve-second landing"
+        );
+        player.fade_seconds = 10.;
+        let mut long = track.clone();
+        player
+            .plan_track_start(&mut long, None, destination, Execution::LoadOnly)
+            .unwrap();
+        assert_eq!(
+            long.preparation.cue_in, 0.,
+            "twenty seconds of passage do not fit after the short drop"
+        );
+        assert_eq!(track.preparation, saved);
+    }
+}

@@ -533,12 +533,15 @@ pub fn choose_with_snapshot(
         .get(alternate.min(ranked.len().saturating_sub(1)))
         .copied()
 }
+pub type CandidateEntryPlan<'a> = &'a dyn Fn(&Track) -> Result<(f64, Option<f64>), String>;
 #[derive(Clone, Copy, Default)]
 pub struct RankingContext<'a> {
     pub preparation: Option<&'a Preparation>,
     pub outgoing_energy: Option<f64>,
     /// Planned source-time handoff end, supplied by the playback owner.
     pub outgoing_position: Option<f64>,
+    /// Exact session-only decode start, including pre-roll, supplied by its owner.
+    pub entry_plan: Option<CandidateEntryPlan<'a>>,
     /// What this playlist has learned: rests often-skipped songs and avoids
     /// energy jumps the owner flagged. Never changes eligibility.
     pub learning: Option<&'a crate::playlist_learning::Learning>,
@@ -561,6 +564,7 @@ pub fn ranked_with_snapshot(
             preparation: snapshot,
             outgoing_energy: None,
             outgoing_position: None,
+            entry_plan: None,
             learning: None,
         },
     )
@@ -676,7 +680,10 @@ pub(crate) fn ranked_candidates(
     };
     let score = |t: &Track| -> Result<f64, String> {
         let prepared = &t.preparation;
-        let (entry_at, entry) = candidate_entry(p, prepared, wanted);
+        let (entry_at, entry) = match context.entry_plan {
+            Some(plan) => plan(t)?,
+            None => candidate_entry(p, prepared, wanted),
+        };
         let incoming_key = crate::key_timeline::harmonic_at(prepared, entry_at)?;
         let base = outgoing.map_or_else(
             || {
@@ -1023,6 +1030,7 @@ mod tests {
                 preparation: Some(&tracks[0].preparation),
                 outgoing_energy: Some(0.8),
                 outgoing_position: None,
+                entry_plan: None,
                 learning: None,
             },
         );

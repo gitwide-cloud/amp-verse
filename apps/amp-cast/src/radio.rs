@@ -399,8 +399,9 @@ impl SmartSession {
         current: Option<usize>,
         target: Option<f64>,
     ) -> Result<usize, String> {
-        self.pick_with_snapshot(cast, p, current, target, None, None)
+        self.pick_with_snapshot(cast, p, current, target, None, None, None)
     }
+    #[allow(clippy::too_many_arguments)]
     fn pick_with_snapshot(
         &self,
         cast: &Cast,
@@ -409,11 +410,22 @@ impl SmartSession {
         target: Option<f64>,
         snapshot: Option<&Preparation>,
         outgoing_position: Option<f64>,
+        out_bpm: Option<f64>,
     ) -> Result<usize, String> {
         // Same learning file the desktop writes (shared library folder):
         // learned energy for this point in the session, rested songs and
         // flagged jumps. Never changes which songs are eligible.
         let learning = amp_core::playlist_learning::Learning::load(&cast.root, &p.id);
+        let entry_plan = |track: &amp_core::Track| {
+            let mut planned = track.preparation.clone();
+            prepare_start(&mut planned, Some(p), target, out_bpm, fade_seconds());
+            let at = planned.cue_in;
+            Ok((
+                at,
+                amp_core::energy_profile::mixing_profile(&track.preparation)
+                    .and_then(|profile| profile.at(at)),
+            ))
+        };
         self.cycle
             .lock()
             .unwrap()
@@ -427,6 +439,7 @@ impl SmartSession {
                     preparation: snapshot,
                     outgoing_energy: None,
                     outgoing_position,
+                    entry_plan: Some(&entry_plan),
                     learning: Some(&learning),
                 },
             )
@@ -559,7 +572,17 @@ async fn prepare_next(
             cursor = 0;
         }
         let next = if let (Some(cycle), Some(rules)) = (&cycle, &profile) {
-            cycle.pick(&cast, rules, current, target)
+            cycle.pick_with_snapshot(
+                &cast,
+                rules,
+                current,
+                target,
+                current
+                    .and_then(|i| cast.tracks.get(i))
+                    .map(|t| &t.preparation),
+                None,
+                bpm,
+            )
         } else {
             pick(
                 &cast,
@@ -961,6 +984,11 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                 selection_target,
                 Some(&current.preparation),
                 Some(source_end),
+                current
+                    .preparation
+                    .bpm
+                    .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
+                    .map(|bpm| bpm * current.rate),
             )
         } else {
             pick(

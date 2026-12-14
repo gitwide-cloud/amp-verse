@@ -2,6 +2,7 @@
 All writers must be stopped. This helper is never used on personal libraries.
 """
 import json,sqlite3,tempfile,uuid
+from contextlib import closing
 from pathlib import Path
 
 def _snapshot(root,name):
@@ -14,12 +15,12 @@ def _snapshot(root,name):
 def raw(root,key):
  root=Path(root);database=root/"ampdj/catalog.ampdb"
  if database.exists():
-  with sqlite3.connect(database.as_uri()+"?mode=ro",uri=True) as db:
+  with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db, db:
    version=db.execute("PRAGMA user_version").fetchone()[0]
    if version==2 and key.startswith("tracks/"):
     row=db.execute("SELECT shards.file FROM locations JOIN shards ON locations.shard=shards.id WHERE locations.key=?",(key,)).fetchone()
     if row:
-     with sqlite3.connect(_snapshot(root,row[0]).as_uri()+"?mode=ro",uri=True) as songs:
+     with closing(sqlite3.connect(_snapshot(root,row[0]).as_uri()+"?mode=ro",uri=True)) as songs, songs:
       value=songs.execute("SELECT document FROM records WHERE key=?",(key,)).fetchone()
       if value:return value[0].encode()
    else:
@@ -38,7 +39,7 @@ def write(root,key,value):
  if ".." in Path(key).parts or Path(key).is_absolute():raise ValueError("Invalid fixture document")
  data=json.dumps(value);database=root/"ampdj/catalog.ampdb"
  if database.exists():
-  with sqlite3.connect(database) as db:
+  with closing(sqlite3.connect(database)) as db, db:
    version=db.execute("PRAGMA user_version").fetchone()[0]
    if version==2 and key.startswith("tracks/"):
     row=db.execute("SELECT shards.id,shards.file FROM locations JOIN shards ON locations.shard=shards.id WHERE locations.key=?",(key,)).fetchone()
@@ -47,7 +48,7 @@ def write(root,key,value):
      ident=db.execute("SELECT COALESCE(MAX(id),0)+1 FROM shards").fetchone()[0]
      row=(ident,"songs-%06d-%s.ampdb"%(ident,uuid.uuid4()))
     ident,name=row;path=_snapshot(root,name);path.parent.mkdir(parents=True,exist_ok=True)
-    with sqlite3.connect(path) as songs:
+    with closing(sqlite3.connect(path)) as songs, songs:
      songs.execute("CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,document TEXT NOT NULL)")
      songs.execute("INSERT INTO records VALUES(?,?) ON CONFLICT(key) DO UPDATE SET document=excluded.document",(key,data))
      count=songs.execute("SELECT COUNT(*) FROM records").fetchone()[0]
