@@ -16,6 +16,29 @@ struct Decoded {
     candidates: Vec<amp_core::transition_report::Candidate>,
     normalization: amp_core::loudness::probe::Decision,
 }
+/// Immutable source-time evidence retained across every decode retry.
+#[derive(Clone)]
+struct PlaybackExit {
+    preparation: Preparation,
+    position: f64,
+    bpm: Option<f64>,
+}
+impl PlaybackExit {
+    fn new(preparation: &Preparation, frames: u64, rate: f64) -> Self {
+        let position = preparation.cue_in + frames as f64 / RATE as f64 * rate;
+        Self {
+            position: preparation
+                .analysis
+                .as_ref()
+                .map_or(position, |a| position.min(a.duration)),
+            bpm: preparation
+                .bpm
+                .filter(|_| amp_core::mix_schedule::timing_reliable(preparation))
+                .map(|b| b * rate),
+            preparation: preparation.clone(),
+        }
+    }
+}
 /// Decoding may finish minutes before a handoff. Review once at that boundary,
 /// off the streaming task, rather than trusting the preloaded catalog/PCM.
 async fn admit_preloaded(
@@ -385,6 +408,13 @@ impl SmartSession {
             started: std::time::Instant::now(),
         }
     }
+    /// Bind once before both ranking and decoder preparation; retries retain it.
+    fn selection_target(&self, cast: &Cast, p: &SmartPlaylist, base: Option<f64>) -> Option<f64> {
+        let learning = amp_core::playlist_learning::Learning::load(&cast.root, &p.id);
+        learning
+            .target(base, self.started.elapsed().as_secs_f64() / 60.)
+            .or(base)
+    }
     fn pick(
         &self,
         cast: &Cast,
@@ -392,12 +422,33 @@ impl SmartSession {
         current: Option<usize>,
         target: Option<f64>,
     ) -> Result<usize, String> {
+        self.pick_with_snapshot(cast, p, current, target, None, None, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn pick_with_snapshot(
+        &self,
+        cast: &Cast,
+        p: &SmartPlaylist,
+        current: Option<usize>,
+        target: Option<f64>,
+        snapshot: Option<&Preparation>,
+        outgoing_position: Option<f64>,
+        out_bpm: Option<f64>,
+    ) -> Result<usize, String> {
         // Same learning file the desktop writes (shared library folder):
         // learned energy for this point in the session, rested songs and
         // flagged jumps. Never changes which songs are eligible.
         let learning = amp_core::playlist_learning::Learning::load(&cast.root, &p.id);
-        let minute = self.started.elapsed().as_secs_f64() / 60.;
-        let target = learning.target(target, minute).or(target);
+        let entry_plan = |track: &amp_core::Track| {
+            let mut planned = track.preparation.clone();
+            prepare_start(&mut planned, Some(p), target, out_bpm, fade_seconds());
+            let at = planned.cue_in;
+            Ok((
+                at,
+                amp_core::energy_profile::mixing_profile(&track.preparation)
+                    .and_then(|profile| profile.at(at)),
+            ))
+        };
         self.cycle
             .lock()
             .unwrap()
@@ -408,8 +459,10 @@ impl SmartSession {
                 current,
                 target,
                 amp_core::show::RankingContext {
-                    preparation: None,
+                    preparation: snapshot,
                     outgoing_energy: None,
+                    outgoing_position,
+                    entry_plan: Some(&entry_plan),
                     learning: Some(&learning),
                 },
             )
@@ -470,6 +523,7 @@ async fn prepare_next(
     target: Option<f64>,
     bpm: Option<f64>,
     cycle: Option<SmartSession>,
+    outgoing: Option<PlaybackExit>,
 ) -> Result<Decoded, String> {
     let mut index = first;
     let mut failed = std::collections::HashSet::new();
@@ -542,7 +596,15 @@ async fn prepare_next(
             cursor = 0;
         }
         let next = if let (Some(cycle), Some(rules)) = (&cycle, &profile) {
-            cycle.pick(&cast, rules, current, target)
+            cycle.pick_with_snapshot(
+                &cast,
+                rules,
+                current,
+                target,
+                outgoing.as_ref().map(|exit| &exit.preparation),
+                outgoing.as_ref().map(|exit| exit.position),
+                bpm,
+            )
         } else {
             pick(
                 &cast,
@@ -717,8 +779,11 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
     let mut cursor = 0;
     let mut recent = Vec::new();
     let mut target = profile.as_ref().and_then(|p| p.target_energy);
+    let first_target = profile
+        .as_ref()
+        .map_or(target, |p| cycle.selection_target(&cast, p, target));
     let first = if let Some(p) = &profile {
-        cycle.pick(&cast, p, None, target)?
+        cycle.pick(&cast, p, None, first_target)?
     } else {
         pick(&cast, None, &indices, &mut cursor, None, &recent, target)?
     };
@@ -736,9 +801,10 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             indices.clone(),
             None,
             recent.clone(),
-            target,
+            first_target,
             None,
             Some(cycle.clone()),
+            None,
         )
         .await?
     };
@@ -915,18 +981,28 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             target = Some(plan.next());
         }
         let selection_target = profile.as_ref().and_then(|p| {
-            target.or_else(|| {
+            let base = target.or_else(|| {
                 let progress = (clock.frames as f64 / RATE as f64).rem_euclid(1800.) / 1800.;
                 show::style_target(p.style, progress)
-            })
+            });
+            cycle.selection_target(&cast, p, base)
         });
         let requested_song = super::song_requests::take(&cast, owner)?;
+        let outgoing = PlaybackExit::new(&current.preparation, current.frames, current.rate);
         let candidate = if let Some(index) = requested_song {
             Ok(index)
         } else if let Some(p) = &profile {
             // Continuous stations shape a thirty-minute audible-time cycle;
             // explicit user targets/progression always take precedence.
-            cycle.pick(&cast, p, Some(current.index), selection_target)
+            cycle.pick_with_snapshot(
+                &cast,
+                p,
+                Some(current.index),
+                selection_target,
+                Some(&outgoing.preparation),
+                Some(outgoing.position),
+                outgoing.bpm,
+            )
         } else {
             pick(
                 &cast,
@@ -948,22 +1024,23 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         };
         let source = cast.clone();
         let rules = profile.clone();
-        let bpm = current
-            .preparation
-            .bpm
-            .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
-            .map(|b| b * current.rate);
+        let bpm = outgoing.bpm;
         let pending_indices = indices.clone();
         let pending_recent = recent.clone();
         let pending_cycle = cycle.clone();
         let outgoing_index = current.index;
+        let planned_target = if profile.is_some() {
+            selection_target
+        } else {
+            target
+        };
         let mut prefetch = AbortTask(tokio::spawn(async move {
             if requested_song.is_some() {
                 // An explicit request may be outside the active playlist. Never
                 // silently substitute another song and mark the request played.
                 tokio::time::timeout(
                     std::time::Duration::from_secs(120),
-                    decode(source, next_index, rules, target, bpm),
+                    decode(source, next_index, rules, planned_target, bpm),
                 )
                 .await
                 .map_err(|_| "Requested song preparation timed out".to_string())?
@@ -975,9 +1052,10 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                     pending_indices,
                     Some(outgoing_index),
                     pending_recent,
-                    target,
+                    planned_target,
                     bpm,
                     Some(pending_cycle),
+                    Some(outgoing),
                 )
                 .await
             }
@@ -1153,6 +1231,84 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
 
 #[cfg(test)]
 mod automatic_entry_tests {
+    #[test]
+    fn bound_target_is_not_shifted_again_during_selection() {
+        use super::*;
+        let root = tempfile::tempdir().unwrap();
+        let mut library = amp_core::scan(root.path()).unwrap();
+        for (i, energy) in [0.2, 0.7, 0.9].into_iter().enumerate() {
+            let mut preparation = Preparation::default();
+            preparation
+                .extensions
+                .insert("perceptual_energy".into(), serde_json::json!(energy));
+            library.tracks.push(amp_core::Track {
+                path: format!("fixture-{i}.wav").into(),
+                title: format!("Fixture {i}"),
+                preparation,
+            });
+        }
+        let cast = Cast::new(root.path().into(), library, None);
+        let rules = show::Settings::default().playlists.remove(0);
+        let mut learning = amp_core::playlist_learning::Learning::new(&rules.id);
+        learning.slots[0].offset = 2.;
+        learning.slots[0].confidence = 1.;
+        learning.save(root.path()).unwrap();
+        let session = SmartSession::new(&cast);
+        let bound = session.selection_target(&cast, &rules, Some(5.));
+        assert_eq!(bound, Some(7.));
+        assert_eq!(session.pick(&cast, &rules, None, bound).unwrap(), 1);
+        assert_eq!(
+            bound,
+            Some(7.),
+            "The same bound target is retained for decoder preparation"
+        );
+        let mut incoming = prepared();
+        incoming.extensions.get_mut("energy_profile").unwrap()["sections"][0]["energy"] =
+            serde_json::json!(0.4);
+        incoming.extensions.get_mut("energy_profile").unwrap()["sections"][1]["energy"] =
+            serde_json::json!(0.7);
+        let mut base_plan = incoming.clone();
+        prepare_start(&mut base_plan, Some(&rules), Some(5.), None, 3.);
+        prepare_start(&mut incoming, Some(&rules), bound, None, 3.);
+        assert_eq!(base_plan.cue_in, 0.);
+        assert_eq!(
+            incoming.cue_in, 30.,
+            "decoder must retain the learned target that ranked this section"
+        );
+    }
+
+    #[test]
+    fn retry_exit_keeps_runtime_position_and_effective_tempo() {
+        use super::*;
+        let mut preparation: Preparation = serde_json::from_str(include_str!(
+            "../../../crates/amp-core/tests/fixtures/key-timeline-v1.json"
+        ))
+        .unwrap();
+        preparation.cue_in = 2.;
+        preparation.beat_offset = Some(0.);
+        preparation.extensions.insert(
+            "rhythm_quality".into(),
+            serde_json::json!({"stable":true,"windows":4,"confidence":1.}),
+        );
+        // Decoded playback stops before the catalog end; its end must survive retries.
+        let exit = PlaybackExit::new(&preparation, RATE * 11, 2.);
+        assert_eq!(exit.position, 24.);
+        assert_eq!(exit.bpm, Some(256.));
+        assert_eq!(exit.preparation, preparation);
+        assert_eq!(
+            amp_core::key_timeline::harmonic_at(&exit.preparation, exit.position)
+                .unwrap()
+                .0,
+            15
+        );
+        preparation.cue_out = Some(12.);
+        assert_eq!(
+            exit.preparation.cue_out,
+            Some(32.),
+            "a retry retains its immutable audible snapshot"
+        );
+    }
+
     #[test]
     fn preloaded_handoff_rechecks_marking_without_adopting_new_cues_or_gain() {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1676,6 +1832,7 @@ mod reliability_tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1685,10 +1842,21 @@ mod reliability_tests {
             amp_core::preparation::load(&root.path().join("good.wav")).unwrap(),
             before
         );
-        let failure = prepare_next(cast, bad, None, vec![bad], None, vec![], None, None, None)
-            .await
-            .err()
-            .unwrap();
+        let failure = prepare_next(
+            cast,
+            bad,
+            None,
+            vec![bad],
+            None,
+            vec![],
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(failure.contains("No playable next song"));
     }
 }

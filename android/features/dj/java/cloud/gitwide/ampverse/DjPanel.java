@@ -244,7 +244,7 @@ final class DjPanel extends LinearLayout {
         String style=engine.mixStyle();if(!style.equals(paintedMixStyle)){for(Button choice:mixStyles)if(choice!=null){boolean selected=style.equals(choice.getText().toString());choice.setSelected(selected);choice.setBackground(Chrome.button(colors,selected));choice.setTextColor(selected?Color.BLACK:colors.text);}paintedMixStyle=style;}
         engine.prepareScratch();
         for(int i=0;i<4;i++)if(info[i]!=null){ExoPlayer deck=engine.decks[i];long duration=deck.getDuration();MediaItem item=deck.getCurrentMediaItem();String id=item==null?"":item.mediaId;if(!Objects.equals(coverIds[i],id)||!Arrays.equals(coverData[i],item==null?null:item.mediaMetadata.artworkData)){coverIds[i]=id;coverData[i]=item==null?null:item.mediaMetadata.artworkData;Chrome.artwork(covers[i],item,i%2==0?DjEngine.AMBER:DjEngine.CYAN);}
-            double bpm=item==null?0:PhonePlaylists.bpm(activity,item);String key=item==null?"":activity.getSharedPreferences("phone-track-details",0).getString(item.mediaId+":key","");
+            double bpm=item==null?0:PhonePlaylists.bpm(activity,item);String key=engine.currentKey(i);
             info[i].setText(engine.title(i)+"\n"+MainActivity.time(engine.scratchPosition(i))+" / "+(duration>0?MainActivity.time(duration):"--:--")+" · "+(item==null?"Empty":engine.active(i)?"Playing":"Paused")+(bpm>0?"\n"+String.format(Locale.ROOT,"%.1f BPM",bpm):"")+(key.isEmpty()?"":" · "+key)+(engine.staged[i]!=null?" · replacement staged":""));
             if(timelines[i]!=null&&!timelines[i].isPressed())timelines[i].setProgress(duration>0?(int)(engine.scratchPosition(i)*1000/duration):0);
         }

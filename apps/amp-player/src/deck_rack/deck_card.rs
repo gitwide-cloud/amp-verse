@@ -130,18 +130,22 @@ impl Player {
             .and_then(|t| t.preparation.bpm)
             .map_or("--".into(), |b| format!("{:.1}", b * self.deck_rate(d)));
         let pitch = format!("{:+.1}%", self.pitch[d]);
-        let key = track
+        let key_result = self.deck_harmonic_key(d);
+        let key = key_result
             .as_ref()
-            .and_then(|t| t.preparation.harmonic_key.clone())
-            .unwrap_or_else(|| "--".into());
+            .ok()
+            .and_then(|s| s.as_deref())
+            .unwrap_or("--")
+            .to_owned();
         let other = self.pair()[usize::from(d.is_multiple_of(2))];
-        let other_key = self
-            .loaded_track(other)
-            .and_then(|t| t.preparation.harmonic_key.clone());
+        let other_key = self.deck_harmonic_key(other).ok().flatten();
         let (key_text, key_color) =
             match other_key.as_deref().and_then(|o| keys_compatible(&key, o)) {
                 Some(true) => ("Key match", egui::Color32::from_rgb(124, 224, 166)),
                 Some(false) => ("Key clash", egui::Color32::from_rgb(242, 162, 162)),
+                None if key_result.is_err() => {
+                    ("Key unavailable", egui::Color32::from_rgb(242, 190, 92))
+                }
                 None => ("", LCD_LABEL),
             };
         // Engine values: the current section's energy (what the room hears

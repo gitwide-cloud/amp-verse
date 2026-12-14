@@ -37,6 +37,13 @@ pub(super) fn estimate(chroma: &[f64; 12]) -> (Option<String>, Option<String>, f
     if best < 0.45 || confidence < 0.06 {
         return (None, None, confidence);
     }
+    let (key, camelot) = spelling(tonic * 2 + usize::from(minor));
+    (Some(key), Some(camelot), confidence)
+}
+/// State indices are emitted only by the bounded24-state estimator.
+pub(super) fn spelling(state: usize) -> (String, String) {
+    let tonic = state / 2;
+    let minor = state % 2 == 1;
     let names = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
     ];
@@ -46,13 +53,8 @@ pub(super) fn estimate(chroma: &[f64; 12]) -> (Option<String>, Option<String>, f
         [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
     };
     (
-        Some(format!(
-            "{} {}",
-            names[tonic],
-            if minor { "minor" } else { "major" }
-        )),
-        Some(format!("{}{}", wheel[tonic], if minor { "A" } else { "B" })),
-        confidence,
+        format!("{} {}", names[tonic], if minor { "minor" } else { "major" }),
+        format!("{}{}", wheel[tonic], if minor { "A" } else { "B" }),
     )
 }
 

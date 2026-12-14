@@ -233,6 +233,24 @@ mod android {
         tail_fade(s, r)
     }
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_cloud_gitwide_ampverse_SharedDjLogic_pairCostWithContext(
+        _: *mut c_void,
+        _: *mut c_void,
+        a: f64,
+        b: f64,
+        ae: f64,
+        be: f64,
+        t: f64,
+        ak: i32,
+        bk: i32,
+        ac: f64,
+        bc: f64,
+        ar: f64,
+        br: f64,
+    ) -> f64 {
+        pair_cost_with_context(a, b, ae, be, t, ak, bk, ac, bc, ar, br, true, true)
+    }
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_cloud_gitwide_ampverse_SharedDjLogic_pairCost(
         _: *mut c_void,
         _: *mut c_void,

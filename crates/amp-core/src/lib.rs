@@ -27,6 +27,7 @@ pub mod engine_api;
 pub mod functional_sections;
 pub mod genius;
 pub mod grid_review;
+pub mod key_timeline;
 pub mod knowledge;
 pub mod library_commits;
 pub mod local_host;

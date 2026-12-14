@@ -55,6 +55,8 @@ impl SmartCycle {
             show::RankingContext {
                 preparation: snapshot,
                 outgoing_energy: None,
+                outgoing_position: None,
+                entry_plan: None,
                 learning: None,
             },
         )
@@ -190,6 +192,8 @@ mod tests {
                 show::RankingContext {
                     preparation: Some(&songs[0].preparation),
                     outgoing_energy: Some(0.2),
+                    outgoing_position: None,
+                    entry_plan: None,
                     learning: None,
                 },
             );

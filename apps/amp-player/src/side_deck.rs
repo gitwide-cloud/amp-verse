@@ -52,6 +52,7 @@ pub struct SideDeck {
     pub config: Config,
     pub audio: Option<Engine>,
     pub track: Option<amp_core::Track>,
+    key_cache: amp_core::key_timeline::Cache,
     root: PathBuf,
     side: usize,
     seek: f64,
@@ -86,6 +87,7 @@ impl SideDeck {
             config,
             audio: None,
             track: None,
+            key_cache: Default::default(),
             root: PathBuf::new(),
             side,
             seek: 0.,
@@ -356,19 +358,24 @@ impl SideDeck {
             self.status = error;
         }
         ui.add_space(8.);
+        let position = self.position();
         if let Some(track) = &self.track {
+            let key = match self.key_cache.at(&track.preparation, position) {
+                Ok((code, _)) if code > 0 => format!(
+                    "{}{}",
+                    if code > 12 { code - 12 } else { code },
+                    if code > 12 { "B" } else { "A" }
+                ),
+                Ok(_) => "--".into(),
+                Err(_) => "Key unavailable".into(),
+            };
             ui.weak(format!(
                 "{} BPM · {}",
                 track
                     .preparation
                     .bpm
                     .map_or("--".into(), |bpm| format!("{bpm:.1}")),
-                track
-                    .preparation
-                    .harmonic_key
-                    .as_deref()
-                    .or(track.preparation.key.as_deref())
-                    .unwrap_or("--")
+                key
             ));
         }
         ui.label(format!(

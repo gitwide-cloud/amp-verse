@@ -6,8 +6,9 @@ const ENERGY_COMPANIONS: [&str; 4] = [
     "section_activity",
     "auto_mix_sections",
 ];
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "energy_profile",
+    "key_timeline",
     "cue_in",
     "cue_out",
     "bpm",
@@ -85,6 +86,34 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
                 .insert("perceptual_energy".into(), serde_json::json!(energy));
         }
     }
+    if fields.iter().any(|f| f == crate::key_timeline::FIELD) {
+        selected.extend(
+            ["key", "harmonic_key", "key_source"]
+                .into_iter()
+                .map(str::to_owned),
+        );
+        if accept {
+            let mut timeline = crate::key_timeline::Timeline::read(&candidate)?
+                .ok_or("Missing proposed key timeline")?;
+            timeline.reviewed = true;
+            candidate.extensions.insert(
+                crate::key_timeline::FIELD.into(),
+                serde_json::to_value(timeline).map_err(|e| e.to_string())?,
+            );
+            candidate
+                .extensions
+                .insert("key_source".into(), "timeline".into());
+        }
+    }
+    if accept
+        && !fields.iter().any(|f| f == crate::key_timeline::FIELD)
+        && fields.iter().any(|f| f == "key" || f == "harmonic_key")
+    {
+        selected.push("key_source".into());
+        candidate
+            .extensions
+            .insert("key_source".into(), "manual".into());
+    }
     candidate.validate()?;
     let mut current = p.clone();
     current.extensions.remove("analysis_recommendation");
@@ -98,6 +127,10 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
         }
     }
     current = serde_json::from_value(a).map_err(|e| e.to_string())?;
+    if accept && fields.iter().any(|f| f == crate::key_timeline::FIELD) {
+        crate::key_timeline::Timeline::read(&current)?.ok_or("Approved key timeline is missing")?;
+    }
+
     if accept && !fields.is_empty() {
         current.manual_override = true;
         if let Some(a) = &mut current.analysis {

@@ -5,7 +5,7 @@ import java.util.Locale;
 
 /** Consumes the offline engine's portable decisions. No phone-side analysis. */
 final class PhoneMixSections {
-    private static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
+    static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
     private static JSONObject object(JSONObject p,String key){Object value=field(p,key);return value instanceof JSONObject?(JSONObject)value:null;}
     private static boolean version(JSONObject profile,long expected){Object value=profile==null?null:profile.opt("version");return (value instanceof Integer||value instanceof Long)&&((Number)value).longValue()==expected;}
     static boolean comparableProfile(JSONObject p){JSONObject profile=object(p,"energy_profile");return version(profile,2)||version(profile,3);}
@@ -37,7 +37,7 @@ final class PhoneMixSections {
         if(p.optBoolean("manual_override")||manual!=null&&manual.length()>0||analysis!=null&&analysis.optBoolean("reviewed")||Boolean.FALSE.equals(field(p,"energy_section_mixing"))||plan==null||!comparableProfile(p))return null;
         double duration=plan.optDouble("duration",Double.NaN),entry=plan.optDouble("entry",Double.NaN);
         double measured=analysis==null?Double.NaN:analysis.optDouble("duration",Double.NaN),passage=plan.optDouble("minimum_passage",Double.NaN);
-        if(plan.optInt("version")!=1||!plan.optString("method").equals("amp-section-activity-1")||!plan.optString("engine").equals("amp-prep-heuristic-6")||!Double.isFinite(duration)||duration<=0||duration>21600||analysis==null||!analysis.optString("engine").equals(plan.optString("engine"))||!Double.isFinite(measured)||Math.abs(measured-duration)>.01||!Double.isFinite(entry)||entry<0||entry>=duration||!Double.isFinite(passage)||passage<12||passage>120||entry+passage>duration||entry+passage>end(p))return null;
+        if(plan.optInt("version")!=1||!plan.optString("method").equals("amp-section-activity-1")||!(plan.optString("engine").equals("amp-prep-heuristic-6")||plan.optString("engine").equals("amp-prep-heuristic-7"))||!Double.isFinite(duration)||duration<=0||duration>21600||analysis==null||!analysis.optString("engine").equals(plan.optString("engine"))||!Double.isFinite(measured)||Math.abs(measured-duration)>.01||!Double.isFinite(entry)||entry<0||entry>=duration||!Double.isFinite(passage)||passage<12||passage>120||entry+passage>duration||entry+passage>end(p))return null;
         return plan;
     }
     private static boolean exitKind(String kind){return kind.equals("drop_end")||kind.equals("chorus_end")||kind.equals("mix_out")||kind.equals("section_end");}
