@@ -16,7 +16,7 @@ public final class PlaylistServiceActivity extends Activity {
  final java.util.concurrent.ExecutorService work=java.util.concurrent.Executors.newSingleThreadExecutor();
  JSONObject access=new JSONObject();String link,kind;EditText field;TextView status;Button read,connect,save;volatile boolean closed;volatile ServerSocket callback;
  @Override public void onCreate(Bundle saved){super.onCreate(saved);try{link=getIntent().getStringExtra("url");if(link==null||link.length()>2048)throw new IOException("Paste one playlist link");kind=PlaylistService.source(link)[0];}catch(Exception e){fail(e);return;}
-  LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(20,20,20,30);ScrollView scroll=new ScrollView(this);scroll.setFitsSystemWindows(true);scroll.addView(body);setContentView(scroll);
+  LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(20,20,20,30);ScrollView scroll=new ScrollView(this);scroll.setFitsSystemWindows(true);scroll.addView(body);setContentView(scroll);
   add(body,"Playlist source access",24);add(body,"Read song names only, then review Library matches in Downloader.",16);add(body,link,14);
   add(body,kind.equals("youtube")?"YouTube Data API key":"Spotify application client ID",18);field=new EditText(this);field.setSingleLine(true);if(kind.equals("youtube"))field.setInputType(129);body.addView(field);
   Button help=button("Service setup guide",()->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(kind.equals("youtube")?"https://developers.google.com/youtube/v3/getting-started":"https://developer.spotify.com/dashboard"))));body.addView(help);

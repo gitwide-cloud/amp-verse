@@ -119,7 +119,7 @@ impl Manager {
                         ui.weak("Enable YouTube Data API v3 for your key. Private playlists require a service export or an account-enabled provider.");
                     }
                     Ok(playlist_service::Source::Spotify(_))=>{
-                        ui.label("Spotify application client ID");ui.text_edit_singleline(&mut self.access.spotify_client);
+                        ui.label("Spotify application client ID");if ui.text_edit_singleline(&mut self.access.spotify_client).changed(){self.access.spotify_access.clear();self.access.spotify_refresh.clear();self.access.spotify_expires=0;}
                         ui.label("Register redirect URI: http://127.0.0.1:43871/callback");
                         ui.hyperlink_to("Spotify developer setup","https://developer.spotify.com/dashboard");
                         if ui.button(if self.access.spotify_access.is_empty(){"Connect Spotify…"}else{"Reconnect Spotify…"}).clicked(){

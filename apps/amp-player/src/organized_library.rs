@@ -643,7 +643,7 @@ impl Player {
             .plugins
             .imports
             .source_view
-            .show(ui.ctx(), self.library.as_ref());
+            .show(ui.ctx(), &self.root, self.library.as_ref());
         if self.addons.plugins.imports.source_view.take_changed() {
             self.scan();
         }

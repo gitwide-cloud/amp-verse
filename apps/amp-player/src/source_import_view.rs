@@ -15,6 +15,7 @@ pub struct Manager {
     choosing: Option<String>,
     search: String,
     changed: bool,
+    pending_write: bool,
 }
 impl Manager {
     pub fn open(&mut self, root: &Path, path: PathBuf, ctx: egui::Context) {
@@ -37,10 +38,14 @@ impl Manager {
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }
-    pub fn show(&mut self, ctx: &egui::Context, library: Option<&amp_core::Library>) {
+    pub fn show(&mut self, ctx: &egui::Context, root: &Path, library: Option<&amp_core::Library>) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(value) => {
+                    if self.pending_write && value.is_ok() {
+                        self.changed = true;
+                    }
+                    self.pending_write = false;
                     self.data = Some(value);
                     self.pending = None;
                 }
@@ -54,6 +59,11 @@ impl Manager {
             }
         }
         if !self.open {
+            return;
+        }
+        if root != self.root {
+            self.open = false;
+            self.choosing = None;
             return;
         }
         let mut open = self.open;
@@ -76,7 +86,7 @@ impl Manager {
             self.pending = Some(receive);
             self.data = None;
             self.choosing = None;
-            self.changed = true;
+            self.pending_write = true;
             std::thread::spawn(move || {
                 let result = amp_core::playlist_source::fill_exact(&root, &import, &row, &audio)
                     .and_then(|_| amp_core::playlist_source::read(&path));
