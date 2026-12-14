@@ -1518,6 +1518,9 @@ the Genius button on a song builds a 25-song list that respects Clean only.
 
 ## Task 41 — Import a streaming playlist by link and match it to the library
 
+Implementation checkpoint: dedicated Downloader importer and To find completion are being qualified in host PR223 / Downloader PR8. See `PLAYLIST_IMPORTER_TEST_GUIDE.md` for setup and remaining scope. This is not a claim that every Task41 acceptance scenario has passed.
+
+
 Owner request (2026-12-06): paste a link to a Spotify / YouTube Music / other
 playlist, import its **track list only**, match it to the library, and show
 missing songs in red. Never downloads audio from streaming services.

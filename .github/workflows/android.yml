@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gitwide-cloud/amp-downloader
-          ref: f08bb890cc6c1d24323869d6b0a978b7704dd5ed
+          ref: cb6fbefa12aa45b5e4d6944c5bcd1a9104a4e76d
           path: .ci/amp-downloader
           persist-credentials: false
       - name: Build Downloader companion with the same CI debug identity

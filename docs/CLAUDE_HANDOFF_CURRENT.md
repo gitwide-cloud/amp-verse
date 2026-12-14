@@ -6,6 +6,12 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
+## Next update — playlist importer qualification
+
+Host PR223 and Downloader PR8 add a dedicated Playlist importer, official metadata-only YouTube/Spotify readers, saved missing positions, explicit Library matching, and retained exact download delivery. Phone source access stays in the host's encrypted store; native access uses its existing protected secret mechanism. Render responses remain read-only; completion uses a restricted background action driven by existing change notifications.
+
+Qualification is in progress. No RC52 or Downloader 0.1.5 is published yet. Initial Android lint/access errors and native artist-field mismatch were corrected; their newer exact-source runs must pass before delivery. The test guide is `docs/PLAYLIST_IMPORTER_TEST_GUIDE.md`. Remaining Task41 work includes cross-device unresolved placeholders, source-update review, ISRC/duration-assisted matching and private YouTube login. No owner media or installed application was changed.
+
 ## Available update — RC51
 
 [RC51](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51)

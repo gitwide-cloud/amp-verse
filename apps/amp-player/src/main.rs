@@ -56,13 +56,18 @@ mod music_upload;
 mod onnx_stem_stream;
 mod onnx_stem_worker;
 mod output_admission;
+mod playlist_oauth;
+mod playlist_service;
+mod playlist_service_ui;
 mod playlist_stem_prep;
 mod plugin_import;
+mod plugin_playlist_names;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
 mod section_colors;
 mod server_folder;
+mod source_import_view;
 mod startup_index;
 mod station_receiver;
 mod stem_capability;
@@ -776,6 +781,9 @@ impl Player {
         }
         for (path, playlist) in snapshot.playlists {
             self.dj_browser.upsert_playlist(path, playlist);
+        }
+        if !snapshot.import_notices.is_empty() {
+            self.status = format!("Library loaded. {}", snapshot.import_notices.join(" · "));
         }
     }
     fn accept_library_scan(&mut self, mut lib: Library) {
@@ -3932,6 +3940,11 @@ impl Player {
         };
     }
     fn complete_download_import(&mut self, ui: &mut egui::Ui) {
+        self.addons.plugins.source_reader.show(ui.ctx());
+        if let Some(metadata) = self.addons.plugins.source_reader.take() {
+            self.addons.plugins.source_result(metadata);
+        }
+
         if let Some(message) = self.addons.plugins.imports.show_playlist_chooser(ui.ctx()) {
             self.addons.plugins.status = message;
         }
@@ -4010,7 +4023,7 @@ impl Player {
             ui.set_min_size(ui.available_size());
             self.header(ui, "Plugin Manager", false);
             if self.addons.plugins.needs_context(self.library_generation) {
-                let context = serde_json::json!({"schema":1,"revision":format!("{}:{}",self.root.display(),self.library_generation),"available":self.library.is_some(),"tracks":self.library.as_ref().map(|l|l.tracks.iter().map(|t|serde_json::json!({"title":t.preparation.extensions.get("title").and_then(|v|v.as_str()).unwrap_or(&t.title),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or(""),"version":t.preparation.extensions.get("version").and_then(|v|v.as_str()).unwrap_or(""),"filename":t.path.file_name().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default()});
+                let context = serde_json::json!({"_library_root":self.root,"schema":1,"revision":format!("{}:{}",self.root.display(),self.library_generation),"available":self.library.is_some(),"tracks":self.library.as_ref().map(|l|l.tracks.iter().map(|t|serde_json::json!({"title":t.preparation.extensions.get("title").and_then(|v|v.as_str()).unwrap_or(&t.title),"artist":t.preparation.extensions.get("artist").and_then(|v|v.as_str()).unwrap_or(""),"version":t.preparation.extensions.get("version").and_then(|v|v.as_str()).unwrap_or(""),"filename":t.path.file_name().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default()});
                 self.addons
                     .plugins
                     .set_context(self.library_generation, context, ui.ctx());
@@ -4026,6 +4039,64 @@ impl Player {
                     }
                     amp_plugin::Call::LibraryAddReference { path } => {
                         self.add_download_references(ui, std::slice::from_ref(path));
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistRead { url } => {
+                        self.addons.plugins.status = match self
+                            .addons
+                            .plugins
+                            .source_reader
+                            .open(url.clone(), ui.ctx().clone())
+                        {
+                            Ok(()) => "Choose service access, then read the playlist.".into(),
+                            Err(error) => error,
+                        };
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistFill {
+                        import_id,
+                        row_id,
+                        path,
+                    } => {
+                        self.addons.plugins.status = match self.addons.plugins.imports.fill_import(
+                            self.root.clone(),
+                            path.into(),
+                            import_id.clone(),
+                            row_id.clone(),
+                            ui.ctx().clone(),
+                        ) {
+                            Ok(()) => {
+                                "Adding downloaded song to its imported playlist position…".into()
+                            }
+                            Err(error) => error,
+                        };
+                        continue;
+                    }
+                    amp_plugin::Call::LibraryPlaylistImportNames {
+                        name,
+                        tracks,
+                        import_id,
+                        source_url,
+                    } => {
+                        if self.text_import.is_some() {
+                            self.addons.plugins.status =
+                                "Finish or cancel the open playlist import first.".into();
+                        } else if let Some(library) = &self.library {
+                            let import = crate::plugin_playlist_names::preview(
+                                library,
+                                name,
+                                tracks,
+                                self.library_generation,
+                                import_id,
+                                source_url,
+                            );
+                            self.activate(ui, Some(skin::Module::Library));
+                            self.library_page = 2;
+                            self.text_import = Some(import);
+                        } else {
+                            self.addons.plugins.status =
+                                "Open your Library before importing this playlist.".into();
+                        }
                         continue;
                     }
                     amp_plugin::Call::LibraryPlaylistImport { paths, name } => {
@@ -4068,7 +4139,10 @@ impl Player {
                     amp_plugin::Call::LabOpen { .. }
                     | amp_plugin::Call::LibraryAddReference { .. }
                     | amp_plugin::Call::LibraryAddReferences { .. }
-                    | amp_plugin::Call::LibraryPlaylistImport { .. } => {}
+                    | amp_plugin::Call::LibraryPlaylistImport { .. }
+                    | amp_plugin::Call::LibraryPlaylistImportNames { .. }
+                    | amp_plugin::Call::LibraryPlaylistFill { .. }
+                    | amp_plugin::Call::LibraryPlaylistRead { .. } => {}
                 }
             }
             self.activate(ui, action);

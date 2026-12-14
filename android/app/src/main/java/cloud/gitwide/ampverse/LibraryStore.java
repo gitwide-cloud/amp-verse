@@ -19,6 +19,7 @@ final class LibraryStore {
         final List<MediaItem> items;
         private final File catalog, legacy;
         private final String expected, legacyDocument;
+        String sourceImportStamp(){return String.valueOf(expected)+"\n"+String.valueOf(legacyDocument);}
         private Snapshot(Context context,List<MediaItem> items,String expected,File legacy,String legacyDocument){
             this.catalog=CatalogStore.file(context).getAbsoluteFile();this.items=items;this.expected=expected;this.legacy=legacy;this.legacyDocument=legacyDocument;
         }

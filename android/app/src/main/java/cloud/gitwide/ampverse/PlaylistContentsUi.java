@@ -43,6 +43,7 @@ final class PlaylistContentsUi {
             note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout tools=new LinearLayout(activity);
             tools.addView(button("Refresh songs",this::load),new LinearLayout.LayoutParams(0,-2,1));
+            if(list.has(PhoneSourcePlaylists.FIELD))tools.addView(button("Imported positions",()->PhoneSourcePlaylists.show(activity,list)),new LinearLayout.LayoutParams(0,-2,1));
             if(!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
             songs=new ListView(activity);LinearLayout details=new LinearLayout(activity);details.setOrientation(LinearLayout.VERTICAL);details.addView(note);details.addView(tools);songs.addHeaderView(details,null,false);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
             dialog=new AlertDialog.Builder(activity).setTitle(list.optString("name")).setView(body).setNegativeButton("Close",null).create();

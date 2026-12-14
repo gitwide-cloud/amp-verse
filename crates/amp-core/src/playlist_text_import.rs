@@ -418,3 +418,239 @@ mod tests {
         assert_eq!(got[1].track, Some(0), "title alone matches a single song");
     }
 }
+
+/// Retain explicit version metadata; a word in the song title is not a qualifier.
+pub fn recording_title(title: &str, version: &str) -> String {
+    let version = version.trim();
+    if version.is_empty() {
+        return title.into();
+    }
+    let expected = words(&version.to_lowercase());
+    let mut group = String::new();
+    let mut opening = None;
+    for c in title.chars() {
+        match c {
+            '(' | '[' => {
+                group.clear();
+                opening = Some(c);
+            }
+            ')' | ']' => {
+                if matches!((opening, c), (Some('('), ')') | (Some('['), ']'))
+                    && words(&group.to_lowercase()) == expected
+                {
+                    return title.into();
+                }
+                opening = None;
+            }
+            _ if opening.is_some() => group.push(c),
+            _ => {}
+        }
+    }
+    format!("{title} ({version})")
+}
+
+fn recording_key(title: &str) -> String {
+    let mut key = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        match c {
+            '(' | '[' => key.push_str(" ( "),
+            ')' | ']' => key.push_str(" ) "),
+            _ if c.is_alphanumeric() => key.push(c),
+            _ => key.push(' '),
+        }
+    }
+    key.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Conservative recording matching. Keep all mix/clean/live qualifiers and leave
+/// ambiguous or artist-free service rows unresolved for review.
+pub fn match_recordings(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
+    use std::collections::BTreeMap;
+    let mut names: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for (i, t) in library.tracks.iter().enumerate() {
+        let (artist, mut title) = track_artist_title(t);
+        if let Some(version) = t
+            .preparation
+            .extensions
+            .get("version")
+            .and_then(|v| v.as_str())
+        {
+            title = recording_title(&title, version);
+        }
+        names
+            .entry((words(&artist.to_lowercase()), recording_key(&title)))
+            .or_default()
+            .push(i);
+    }
+    wanted
+        .iter()
+        .map(|w| {
+            let key = (words(&w.artist.to_lowercase()), recording_key(&w.title));
+            let track = (!key.0.is_empty())
+                .then(|| names.get(&key))
+                .flatten()
+                .filter(|hits| hits.len() == 1)
+                .map(|hits| hits[0]);
+            Matched {
+                wanted: w.clone(),
+                track,
+            }
+        })
+        .collect()
+}
+
+/// Save the matched entries in source order, including deliberate repetitions.
+/// This always creates a new playlist and never edits songs or existing lists.
+pub fn save_ordered(
+    root: &std::path::Path,
+    name: &str,
+    tracks: &[std::path::PathBuf],
+) -> Result<crate::playlist_import::Saved, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 180 || tracks.len() > 1000 {
+        return Err("Use a playlist name of 1–180 characters and at most 1000 songs.".into());
+    }
+    for track in tracks {
+        crate::resolve(root, track).map_err(|e| e.to_string())?;
+    }
+    let path = root
+        .join("ampdj/playlists")
+        .join(format!("import-{}.json", uuid::Uuid::new_v4()));
+    let list = crate::Playlist {
+        song_references: Vec::new(),
+        companion_available: false,
+        sync: None,
+        version: 1,
+        name: name.into(),
+        tracks: tracks.to_vec(),
+    };
+    list.save_in_library(&path, root)
+        .map_err(|e| e.to_string())?;
+    Ok(crate::playlist_import::Saved {
+        path,
+        name: name.into(),
+        added: tracks.len(),
+        total: tracks.len(),
+    })
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+    #[test]
+    fn qualifier_boundaries_survive_normalization() {
+        assert_ne!(
+            recording_key("Forever (Live)"),
+            recording_key("Forever Live")
+        );
+        assert_eq!(
+            recording_key("Forever [Live]"),
+            recording_key("Forever (Live)")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Artist - Forever Live.mp3"), b"audio").unwrap();
+        let library = crate::scan(dir.path()).unwrap();
+        assert!(
+            match_recordings(
+                &library,
+                &[Wanted {
+                    artist: "Artist".into(),
+                    title: recording_title("Forever", "Live")
+                }]
+            )[0]
+            .track
+            .is_none()
+        );
+    }
+    #[test]
+    fn natural_title_words_are_not_version_qualifiers() {
+        assert_eq!(
+            recording_title("Live Forever", "Live"),
+            "Live Forever (Live)"
+        );
+        assert_eq!(
+            recording_title("Live Forever (Live)", "Live"),
+            "Live Forever (Live)"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Oasis - Live Forever.mp3"), b"audio").unwrap();
+        let mut lib = crate::scan(dir.path()).unwrap();
+        let live = Wanted {
+            artist: "Oasis".into(),
+            title: recording_title("Live Forever", "Live"),
+        };
+        assert!(
+            match_recordings(&lib, std::slice::from_ref(&live))[0]
+                .track
+                .is_none()
+        );
+        lib.tracks[0]
+            .preparation
+            .extensions
+            .insert("version".into(), serde_json::json!("Live"));
+        assert!(
+            match_recordings(
+                &lib,
+                &[Wanted {
+                    artist: "Oasis".into(),
+                    title: "Live Forever".into()
+                }]
+            )[0]
+            .track
+            .is_none()
+        );
+        assert!(match_recordings(&lib, &[live])[0].track.is_some());
+    }
+    #[test]
+    fn versions_are_not_silently_swapped_and_duplicate_candidates_need_review() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["Artist - Song (Clean).mp3", "Artist - Song (Dirty).mp3"] {
+            std::fs::write(dir.path().join(file), b"unchanged").unwrap();
+        }
+        let library = crate::scan(dir.path()).unwrap();
+        let wanted = vec![
+            Wanted {
+                artist: "Artist".into(),
+                title: "Song (Clean)".into(),
+            },
+            Wanted {
+                artist: "Artist".into(),
+                title: "Song (Remix)".into(),
+            },
+        ];
+        let result = match_recordings(&library, &wanted);
+        assert!(result[0].track.is_some());
+        assert!(result[1].track.is_none());
+        let mut duplicate = library;
+        duplicate.tracks.push(duplicate.tracks[0].clone());
+        let first = &duplicate.tracks[0];
+        let (artist, title) = track_artist_title(first);
+        assert!(
+            match_recordings(&duplicate, &[Wanted { artist, title }])[0]
+                .track
+                .is_none()
+        );
+    }
+    #[test]
+    fn ordered_save_keeps_repeats_and_all_missing_can_create_an_empty_playlist() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.mp3"), b"audio").unwrap();
+        std::fs::write(dir.path().join("b.mp3"), b"audio2").unwrap();
+        let tracks = vec!["a.mp3".into(), "b.mp3".into(), "a.mp3".into()];
+        let saved = save_ordered(dir.path(), "Repeated", &tracks).unwrap();
+        assert_eq!(
+            crate::Playlist::load(&saved.path, dir.path())
+                .unwrap()
+                .tracks,
+            tracks
+        );
+        let empty = save_ordered(dir.path(), "Find later", &[]).unwrap();
+        assert!(
+            crate::Playlist::load(&empty.path, dir.path())
+                .unwrap()
+                .tracks
+                .is_empty()
+        );
+        assert_eq!(std::fs::read(dir.path().join("a.mp3")).unwrap(), b"audio");
+    }
+}
