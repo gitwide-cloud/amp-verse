@@ -118,6 +118,7 @@ pub struct Controls {
     source_origin: [AtomicU64; 6],
     section_epoch: [AtomicU64; 6],
     section_ack: [AtomicU64; 6],
+    section_desired: [AtomicU64; 6],
     pub eq: [[AtomicU32; 3]; 6],
     pub trim_db: [AtomicU32; 6],
     pub tempo_recovery: [AtomicBool; 6],
@@ -254,6 +255,7 @@ impl Default for Controls {
             source_origin: std::array::from_fn(|_| AtomicU64::new(0)),
             section_epoch: std::array::from_fn(|_| AtomicU64::new(0)),
             section_ack: std::array::from_fn(|_| AtomicU64::new(0)),
+            section_desired: std::array::from_fn(|_| AtomicU64::new(0)),
             eq: std::array::from_fn(|_| std::array::from_fn(|_| atom(0.))),
             trim_db: std::array::from_fn(|_| atom(0.)),
             tempo_recovery: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -764,6 +766,15 @@ impl Mixer {
                 }
                 Command::Section(d, s) => {
                     let request = s.request;
+                    if request != 0
+                        && self.controls.section_desired[d]
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            != request
+                    {
+                        self.controls.section_ack[d]
+                            .store(request, std::sync::atomic::Ordering::Release);
+                        continue;
+                    }
                     self.sections[d] = Some(*s);
                     self.controls.section_state[d].store(1, Relaxed);
                     self.controls.section_ack[d]
@@ -1421,6 +1432,9 @@ impl Mixer {
                     continue;
                 };
                 if pending.expected != c.deck_generation[d].load(Relaxed)
+                    || (pending.request != 0
+                        && c.section_desired[d].load(std::sync::atomic::Ordering::Acquire)
+                            != pending.request)
                     || *scratch
                     || c.scratching[d].load(Relaxed)
                     || c.looping[d].load(Relaxed)
@@ -2687,7 +2701,9 @@ impl Engine {
             let request_serial = self.section_request_serial[deck]
                 .checked_add(1)
                 .ok_or("Section request counter exhausted; restart audio")?;
-            self.send(Command::Section(
+            self.controls.section_desired[deck]
+                .store(request_serial, std::sync::atomic::Ordering::Release);
+            let submitted = self.send(Command::Section(
                 deck,
                 Box::new(SectionChange {
                     request: request_serial,
@@ -2703,7 +2719,11 @@ impl Engine {
                     elapsed: 0,
                     old: None,
                 }),
-            ))?;
+            ));
+            if submitted.is_err() {
+                self.controls.section_desired[deck].store(0, std::sync::atomic::Ordering::Release);
+            }
+            submitted?;
             self.section_cancel[deck] = Some(cancel);
             self.section_requested[deck] = Some(request_serial);
             self.section_request_serial[deck] = request_serial;
@@ -3155,6 +3175,8 @@ impl Engine {
             .section_busy(deck, self.section_requested[deck])
     }
     pub fn cancel_section(&mut self, deck: usize) {
+        // Cancellation must reach even a buffered source when the command queue is full.
+        self.controls.section_desired[deck].store(0, std::sync::atomic::Ordering::Release);
         self.section_requested[deck] = None;
         // A committed section's decoder is now the current voice; retain it until load/stop.
         let epoch = self.controls.section_epoch[deck].load(Relaxed);

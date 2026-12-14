@@ -2790,6 +2790,7 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     let old = gate.epoch();
     let mut queued = section(source(0.1, 48000), 1);
     queued.request = 9;
+    controls.section_desired[0].store(9, Relaxed);
     tx.send(Command::Admitted(
         old,
         Box::new(Command::Section(0, queued)),
@@ -2839,6 +2840,7 @@ fn accepted_section_blocks_automation_before_callback_acknowledgement() {
     controls.section_state[0].store(3, Relaxed);
     let mut queued = section(source(0.1, 3000), 1);
     queued.request = 7;
+    controls.section_desired[0].store(7, Relaxed);
     tx.send(Command::Section(0, queued)).unwrap();
     assert!(controls.section_busy(0, Some(7)));
     mixer.render(1, |_, _| {});
@@ -2852,4 +2854,36 @@ fn accepted_section_blocks_automation_before_callback_acknowledgement() {
     tx.send(Command::CancelSection(0)).unwrap();
     mixer.render(1, |_, _| {});
     assert!(!controls.section_busy(0, None));
+}
+
+#[test]
+fn section_cancel_and_replacement_do_not_depend_on_command_queue_capacity() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    let mut queued = section(source(0.1, 3000), 0);
+    queued.request = 1;
+    controls.section_desired[0].store(1, Relaxed);
+    tx.try_send(Command::Section(0, queued)).unwrap();
+    // Same synchronous invalidation used by Engine::cancel_section, before try_send.
+    controls.section_desired[0].store(0, std::sync::atomic::Ordering::Release);
+    assert!(tx.try_send(Command::CancelSection(0)).is_err());
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert_eq!(controls.section_ack[0].load(Relaxed), 1);
+    assert!(!controls.section_busy(0, None));
+    // A stale buffered request cannot stand in for its newer accepted replacement.
+    let mut old = section(source(0.1, 3000), 0);
+    old.request = 2;
+    controls.section_desired[0].store(3, std::sync::atomic::Ordering::Release);
+    tx.send(Command::Section(0, old)).unwrap();
+    assert!(controls.section_busy(0, Some(3)));
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert!(controls.section_busy(0, Some(3)));
+    let mut new = section(source(0.1, 3000), 0);
+    new.request = 3;
+    tx.send(Command::Section(0, new)).unwrap();
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_ack[0].load(Relaxed), 3);
 }
