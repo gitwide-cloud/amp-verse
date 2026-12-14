@@ -2788,6 +2788,14 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     controls.scratching[0].store(true, Relaxed);
     controls.section_state[0].store(1, Relaxed);
     let old = gate.epoch();
+    let mut queued = section(source(0.1, 48000), 1);
+    queued.request = 9;
+    tx.send(Command::Admitted(
+        old,
+        Box::new(Command::Section(0, queued)),
+    ))
+    .unwrap();
+    assert!(controls.section_busy(0, Some(9)));
     let lease = gate.acquire(&AtomicBool::new(false)).unwrap();
     assert!(gate.local_allowed().unwrap_err().contains("Stop listening"));
     tx.send(Command::Admitted(old, Box::new(Command::Play(0))))
@@ -2795,6 +2803,10 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     controls.play[0].store(true, Relaxed); // Legacy direct-admission paths.
     mixer.render(512, |_, frame| assert_eq!(frame, [0., 0.]));
     assert_eq!(controls.position[0].load(Relaxed), position);
+    assert!(
+        !controls.section_busy(0, Some(9)),
+        "rejected intent must retire its ticket"
+    );
     assert!(!controls.play[0].load(Relaxed));
     assert!(!controls.mashup_active.load(Relaxed));
     assert!(!controls.scratching[0].load(Relaxed));
