@@ -437,12 +437,40 @@ fn attach_key_timeline(
             })
             .collect()
     };
-    let segments = convert(key_windows::build(
-        spectra.iter().map(|s| (s.seconds, s.chroma)),
-        duration,
-        p.bpm,
-        &starts,
-    )?);
+    p.source_sha256 = Some(source.into());
+    let measured = crate::beat_timeline::Timeline::read(p)?
+        .filter(|t| t.downbeats().len() >= 9)
+        .map(|t| {
+            let mut points: Vec<_> = t
+                .downbeats()
+                .iter()
+                .step_by(8)
+                .copied()
+                .filter(|s| *s < duration)
+                .collect();
+            if let Some(&last) = t.downbeats().last().filter(|s| **s < duration) {
+                points.push(last);
+            }
+            points.sort_by(f64::total_cmp);
+            points.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            points
+        });
+    let segments = convert(if let Some(measured) = measured.as_deref() {
+        key_windows::build_with_windows(
+            spectra.iter().map(|s| (s.seconds, s.chroma)),
+            duration,
+            p.bpm,
+            &starts,
+            Some(measured),
+        )?
+    } else {
+        key_windows::build(
+            spectra.iter().map(|s| (s.seconds, s.chroma)),
+            duration,
+            p.bpm,
+            &starts,
+        )?
+    });
     let section_keys = convert(key_windows::sections(
         spectra.iter().map(|s| (s.seconds, s.chroma)),
         duration,

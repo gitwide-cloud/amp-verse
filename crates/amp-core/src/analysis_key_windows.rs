@@ -28,6 +28,15 @@ pub(super) fn build(
     bpm: Option<f64>,
     section_starts: &[f64],
 ) -> Result<Vec<Segment>, String> {
+    build_with_windows(frames, duration, bpm, section_starts, None)
+}
+pub(super) fn build_with_windows(
+    frames: impl IntoIterator<Item = (f64, [f64; 12])>,
+    duration: f64,
+    bpm: Option<f64>,
+    section_starts: &[f64],
+    measured_starts: Option<&[f64]>,
+) -> Result<Vec<Segment>, String> {
     if !duration.is_finite() || !(0. ..=21600.).contains(&duration) || duration == 0. {
         return Err("Invalid key-analysis duration".into());
     }
@@ -40,10 +49,24 @@ pub(super) fn build(
         return Err("Too many key-analysis sections".into());
     }
     let mut bounds = vec![0., duration];
-    let mut at = span;
-    while at < duration {
-        bounds.push(at);
-        at += span;
+    if let Some(starts) = measured_starts {
+        if starts.len() > MAX_WINDOWS {
+            return Err("Too many measured key windows".into());
+        }
+        let mut previous = -1.;
+        for &start in starts {
+            if !start.is_finite() || start < 0. || start >= duration || start <= previous {
+                return Err("Invalid measured key windows".into());
+            }
+            bounds.push(start);
+            previous = start;
+        }
+    } else {
+        let mut at = span;
+        while at < duration {
+            bounds.push(at);
+            at += span;
+        }
     }
     for &start in section_starts {
         if !start.is_finite() || start < 0. || start > duration {
@@ -307,6 +330,22 @@ mod tests {
                 .iter()
                 .all(|s| s.state.is_none())
         );
+    }
+
+    #[test]
+    fn measured_windows_follow_variable_source_bars_without_periodic_resnapping() {
+        let result = build_with_windows(
+            frames(100, |s| chord(usize::from(s >= 44))),
+            100.,
+            Some(120.),
+            &[],
+            Some(&[0., 20., 44., 70.]),
+        )
+        .unwrap();
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[1].start, 44.);
+        assert_eq!(result[1].state, Some(2));
+        assert!(build_with_windows([], 100., Some(120.), &[], Some(&[20., 0.])).is_err());
     }
 
     #[test]
