@@ -86,6 +86,14 @@ impl Player {
                         if close.clicked() {
                             self.mini.dismissed = true;
                         }
+                        // Minimise this compact window only; music keeps playing.
+                        let minimise = ui
+                            .button("–")
+                            .on_hover_text("Minimise compact controls; keep playing");
+                        if minimise.clicked() {
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
                         let full = ui.button("Full window");
                         #[cfg(test)]
                         ui.ctx().data_mut(|data| {

@@ -820,3 +820,4 @@ mod folder_visibility_tests {
 }
 
 pub mod playlist_import;
+pub mod playlist_text_import;
