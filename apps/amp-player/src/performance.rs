@@ -3409,6 +3409,12 @@ mod entry_plan_tests {
             .extensions
             .insert("mix_phrase_anchor".into(), json!(0.));
         preparation.extensions.insert("energy_profile".into(), json!({"version":2,"duration":30.,"step":1.,"curve":vec![0.5;30],"sections":[{"id":"intro","name":"Intro","start":0.,"end":12.,"energy":0.2},{"id":"drop","name":"Drop","start":12.,"end":30.,"energy":0.9}]}));
+        preparation.cues.push(amp_core::preparation::Cue {
+            id: "auto-in".into(),
+            seconds: 0.,
+            kind: "boundary".into(),
+            ..Default::default()
+        });
         let saved = preparation.clone();
         let track = amp_core::Track {
             path: "generated.wav".into(),
