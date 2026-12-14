@@ -66,36 +66,7 @@ pub(super) fn build(
             frames: 0,
         })
         .collect();
-    let mut index = 0;
-    let mut previous = -1.;
-    for (seconds, chroma) in frames {
-        if !seconds.is_finite()
-            || seconds < previous
-            || seconds < 0.
-            || seconds > duration
-            || chroma.iter().any(|v| !v.is_finite() || *v < 0.)
-        {
-            return Err("Invalid or unordered key-analysis frame".into());
-        }
-        previous = seconds;
-        if seconds == duration {
-            continue;
-        }
-        while index + 1 < windows.len() && seconds >= windows[index].end {
-            index += 1;
-        }
-        let total: f64 = chroma.iter().sum();
-        if !total.is_finite() {
-            return Err("Key-analysis frame overflow".into());
-        }
-        if total > 1e-12 {
-            let window = &mut windows[index];
-            for (sum, value) in window.chroma.iter_mut().zip(chroma) {
-                *sum += value / total;
-            }
-            window.frames += 1;
-        }
-    }
+    accumulate(&mut windows, frames, duration)?;
     let mut scores = [0.; 24];
     let mut paths = Vec::with_capacity(windows.len());
     for window in &windows {
@@ -157,6 +128,97 @@ pub(super) fn build(
         }
     }
     Ok(result)
+}
+
+fn accumulate(
+    windows: &mut [Window],
+    frames: impl IntoIterator<Item = (f64, [f64; 12])>,
+    duration: f64,
+) -> Result<(), String> {
+    let mut index = 0;
+    let mut previous = -1.;
+    for (seconds, chroma) in frames {
+        if !seconds.is_finite()
+            || seconds < previous
+            || seconds < 0.
+            || seconds > duration
+            || chroma.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err("Invalid or unordered key-analysis frame".into());
+        }
+        previous = seconds;
+        if seconds == duration {
+            continue;
+        }
+        while index + 1 < windows.len() && seconds >= windows[index].end {
+            index += 1;
+        }
+        let total: f64 = chroma.iter().sum();
+        if !total.is_finite() {
+            return Err("Key-analysis frame overflow".into());
+        }
+        if total > 1e-12 {
+            let window = &mut windows[index];
+            for (sum, value) in window.chroma.iter_mut().zip(chroma) {
+                *sum += value / total;
+            }
+            window.frames += 1;
+        }
+    }
+    Ok(())
+}
+/// Independent full-section estimates, in addition to the smoothed timeline.
+/// Original boundaries remain intact; no eight-bar fragmentation is substituted.
+pub(super) fn sections(
+    frames: impl IntoIterator<Item = (f64, [f64; 12])>,
+    duration: f64,
+    starts: &[f64],
+) -> Result<Vec<Segment>, String> {
+    if !duration.is_finite() || duration <= 0. || duration > 21600. || starts.len() > MAX_WINDOWS {
+        return Err("Invalid key section bounds".into());
+    }
+    let mut bounds = vec![0.];
+    for (i, &start) in starts.iter().enumerate() {
+        if i == 0 && start == 0. {
+            continue;
+        }
+        if !start.is_finite() || start <= *bounds.last().unwrap_or(&0.) || start >= duration {
+            return Err("Unordered key section boundaries".into());
+        }
+        bounds.push(start);
+    }
+    bounds.push(duration);
+    if bounds.len() > MAX_WINDOWS + 1 {
+        return Err("Too many full-section key estimates".into());
+    }
+    let mut windows: Vec<_> = bounds
+        .windows(2)
+        .map(|b| Window {
+            start: b[0],
+            end: b[1],
+            section_start: true,
+            chroma: [0.; 12],
+            frames: 0,
+        })
+        .collect();
+    accumulate(&mut windows, frames, duration)?;
+    Ok(windows
+        .iter()
+        .map(|w| {
+            let scores = keys::correlations(&w.chroma);
+            let mut ranked: Vec<_> = scores.into_iter().enumerate().collect();
+            ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let (state, best) = ranked[0];
+            let confidence = ((best - ranked[1].1) * 4.).clamp(0., 1.);
+            let known = w.frames > 0 && best >= 0.45 && confidence >= 0.06;
+            Segment {
+                start: w.start,
+                end: w.end,
+                state: known.then_some(state),
+                confidence: if known { confidence } else { 0. },
+            }
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -223,6 +285,30 @@ mod tests {
             assert!((a.confidence - b.confidence).abs() < 1e-10);
         }
     }
+    #[test]
+    fn section_estimates_keep_full_original_sections_and_all_states() {
+        let major = [6., 0.1, 2., 0.1, 4., 2., 0.1, 4., 0.1, 2., 0.1, 1.5];
+        let minor = [6., 0.1, 2., 4., 0.1, 2., 0.1, 4., 2., 0.1, 1.5, 0.1];
+        for tonic in 0..12 {
+            for (mode, profile) in [(0, major), (1, minor)] {
+                let chroma = std::array::from_fn(|i| profile[(i + 12 - tonic) % 12]);
+                let timeline = build(frames(64, |_| chroma), 64., Some(120.), &[]).unwrap();
+                assert_eq!(timeline.len(), 1);
+                assert_eq!(timeline[0].state, Some(tonic * 2 + mode));
+                let sections = sections(frames(64, |_| chroma), 64., &[0., 24.]).unwrap();
+                assert_eq!(sections.len(), 2);
+                assert_eq!((sections[0].start, sections[0].end), (0., 24.));
+                assert_eq!(sections[1].state, Some(tonic * 2 + mode));
+            }
+        }
+        assert!(
+            build(frames(64, |_| [1.; 12]), 64., Some(120.), &[])
+                .unwrap()
+                .iter()
+                .all(|s| s.state.is_none())
+        );
+    }
+
     #[test]
     fn native_fft_frames_follow_a_semitone_modulation() {
         use super::super::{FFT, RATE, chroma_engine};

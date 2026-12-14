@@ -247,7 +247,11 @@ fn result_with_activity(
         || existing.manual_override
         || existing.analysis.as_ref().is_some_and(|a| a.reviewed)
         || (existing.analysis.is_none()
-            && (existing.cue_in > 0. || existing.cue_out.is_some() || existing.bpm.is_some()));
+            && (existing.cue_in > 0.
+                || existing.cue_out.is_some()
+                || existing.bpm.is_some()
+                || existing.key.is_some()
+                || existing.harmonic_key.is_some()));
     p.manual_override = locked;
     if !locked {
         p.cue_in = cue_in;
@@ -413,24 +417,32 @@ fn attach_key_timeline(
         .duration;
     let sections = crate::energy_profile::read(p).ok_or("Key timeline needs prepared sections")?;
     let starts: Vec<_> = sections.sections.iter().map(|s| s.start).collect();
-    let segments = key_windows::build(
+    let convert = |segments: Vec<key_windows::Segment>| {
+        segments
+            .into_iter()
+            .map(|s| {
+                let spelling = s.state.map(keys::spelling);
+                crate::key_timeline::Segment {
+                    start: s.start,
+                    end: s.end,
+                    key: spelling.as_ref().map(|v| v.0.clone()),
+                    harmonic_key: spelling.map(|v| v.1),
+                    confidence: s.confidence,
+                }
+            })
+            .collect()
+    };
+    let segments = convert(key_windows::build(
         spectra.iter().map(|s| (s.seconds, s.chroma)),
         duration,
         p.bpm,
         &starts,
-    )?
-    .into_iter()
-    .map(|s| {
-        let spelling = s.state.map(keys::spelling);
-        crate::key_timeline::Segment {
-            start: s.start,
-            end: s.end,
-            key: spelling.as_ref().map(|v| v.0.clone()),
-            harmonic_key: spelling.map(|v| v.1),
-            confidence: s.confidence,
-        }
-    })
-    .collect();
+    )?);
+    let section_keys = convert(key_windows::sections(
+        spectra.iter().map(|s| (s.seconds, s.chroma)),
+        duration,
+        &starts,
+    )?);
     let timeline = crate::key_timeline::Timeline {
         version: 1,
         method: crate::key_timeline::METHOD.into(),
@@ -438,6 +450,7 @@ fn attach_key_timeline(
         duration,
         reviewed: false,
         segments,
+        section_keys,
     };
     timeline.validate()?;
     let dominant = timeline.dominant();

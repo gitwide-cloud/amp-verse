@@ -105,6 +105,15 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
                 .insert("key_source".into(), "timeline".into());
         }
     }
+    if accept
+        && !fields.iter().any(|f| f == crate::key_timeline::FIELD)
+        && fields.iter().any(|f| f == "key" || f == "harmonic_key")
+    {
+        selected.push("key_source".into());
+        candidate
+            .extensions
+            .insert("key_source".into(), "manual".into());
+    }
     candidate.validate()?;
     let mut current = p.clone();
     current.extensions.remove("analysis_recommendation");
@@ -118,6 +127,10 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
         }
     }
     current = serde_json::from_value(a).map_err(|e| e.to_string())?;
+    if accept && fields.iter().any(|f| f == crate::key_timeline::FIELD) {
+        crate::key_timeline::Timeline::read(&current)?.ok_or("Approved key timeline is missing")?;
+    }
+
     if accept && !fields.is_empty() {
         current.manual_override = true;
         if let Some(a) = &mut current.analysis {

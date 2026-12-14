@@ -20,6 +20,8 @@ pub struct Timeline {
     #[serde(default)]
     pub reviewed: bool,
     pub segments: Vec<Segment>,
+    #[serde(default)]
+    pub section_keys: Vec<Segment>,
 }
 impl Timeline {
     pub fn validate(&self) -> Result<(), String> {
@@ -31,43 +33,53 @@ impl Timeline {
             || self.duration <= 0.
             || self.duration > 21600.
             || self.segments.is_empty()
-            || self.segments.len() > 8192
+            || self.segments.len().saturating_add(self.section_keys.len()) > 8192
         {
             return Err("Invalid key timeline identity, version or bounds".into());
         }
-        let mut previous = 0.;
-        for s in &self.segments {
-            if !s.start.is_finite()
-                || !s.end.is_finite()
-                || (s.start - previous).abs() > 1e-6
-                || s.end <= s.start
-                || s.end > self.duration
-                || !s.confidence.is_finite()
-                || !(0. ..=1.).contains(&s.confidence)
-            {
-                return Err("Invalid key timeline segment".into());
+        for series in [&self.segments, &self.section_keys] {
+            if series.is_empty() {
+                continue;
             }
-            match (&s.key, &s.harmonic_key) {
-                (None, None) if s.confidence == 0. => (),
-                (Some(key), Some(code)) if key.len() <= 16 && s.confidence >= 0.06 => {
-                    let id = amp_dj_policy::key_code(code);
-                    if id == 0
-                        || code
-                            != &format!(
-                                "{}{}",
-                                if id > 12 { id - 12 } else { id },
-                                if id > 12 { "B" } else { "A" }
-                            )
-                    {
-                        return Err("Invalid timeline harmonic code".into());
-                    }
+            let mut previous = 0.;
+            for s in series {
+                if !s.start.is_finite()
+                    || !s.end.is_finite()
+                    || (s.start - previous).abs() > 1e-6
+                    || s.end <= s.start
+                    || s.end > self.duration
+                    || !s.confidence.is_finite()
+                    || !(0. ..=1.).contains(&s.confidence)
+                {
+                    return Err("Invalid key timeline segment".into());
                 }
-                _ => return Err("Incomplete key timeline evidence".into()),
+                match (&s.key, &s.harmonic_key) {
+                    (None, None) if s.confidence == 0. => (),
+                    (Some(key), Some(code))
+                        if !key.is_empty()
+                            && key.len() <= 16
+                            && !key.chars().any(char::is_control)
+                            && s.confidence >= 0.06 =>
+                    {
+                        let id = amp_dj_policy::key_code(code);
+                        if id == 0
+                            || code
+                                != &format!(
+                                    "{}{}",
+                                    if id > 12 { id - 12 } else { id },
+                                    if id > 12 { "B" } else { "A" }
+                                )
+                        {
+                            return Err("Invalid timeline harmonic code".into());
+                        }
+                    }
+                    _ => return Err("Incomplete key timeline evidence".into()),
+                }
+                previous = s.end;
             }
-            previous = s.end;
-        }
-        if (previous - self.duration).abs() > 1e-6 {
-            return Err("Incomplete key timeline duration".into());
+            if (previous - self.duration).abs() > 1e-6 {
+                return Err("Incomplete key timeline duration".into());
+            }
         }
         Ok(())
     }
@@ -78,11 +90,18 @@ impl Timeline {
         if value["segments"].as_array().is_none_or(|v| v.len() > 8192) {
             return Err("Invalid key timeline segment count".into());
         }
+        if value
+            .get("section_keys")
+            .is_some_and(|v| v.as_array().is_none_or(|v| v.len() > 8192))
+        {
+            return Err("Invalid section-key count".into());
+        }
         let timeline: Self = serde_json::from_value(value.clone())
             .map_err(|e| format!("Invalid key timeline: {e}"))?;
         timeline.validate()?;
-        if p.source_sha256.as_deref() != Some(timeline.source_sha256.as_str())
-            || p.analysis.as_ref().is_none_or(|a| {
+        if (p.analysis.is_none() && !timeline.reviewed)
+            || p.source_sha256.as_deref() != Some(timeline.source_sha256.as_str())
+            || p.analysis.as_ref().is_some_and(|a| {
                 !a.duration.is_finite() || (a.duration - timeline.duration).abs() > 1e-6
             })
         {
@@ -148,6 +167,7 @@ mod tests {
             source_sha256: "a".repeat(64),
             duration: 32.,
             reviewed: false,
+            section_keys: vec![],
             segments: vec![
                 Segment {
                     start: 0.,
@@ -200,6 +220,41 @@ mod tests {
         let rejected = crate::review::decide(&current, &[FIELD.into()], false).unwrap();
         assert!(Timeline::read(&rejected).unwrap().is_none());
         assert_eq!(rejected.cue_in, 4.);
+    }
+
+    #[test]
+    fn legacy_timeline_approval_and_later_scalar_approval_work() {
+        let proposal = prepared();
+        let mut current = proposal.clone();
+        current.analysis = None;
+        current.manual_override = true;
+        current.extensions.remove(FIELD);
+        current.extensions.insert(
+            "analysis_recommendation".into(),
+            serde_json::to_value(&proposal).unwrap(),
+        );
+        let mut accepted = crate::review::decide(&current, &[FIELD.into()], true).unwrap();
+        assert!(accepted.analysis.is_none());
+        assert_eq!(harmonic_at(&accepted, 24.).unwrap(), (15, 0.9));
+        let mut scalar = proposal;
+        scalar.harmonic_key = Some("3A".into());
+        accepted.extensions.insert(
+            "analysis_recommendation".into(),
+            serde_json::to_value(scalar).unwrap(),
+        );
+        let accepted = crate::review::decide(&accepted, &["harmonic_key".into()], true).unwrap();
+        assert_eq!(harmonic_at(&accepted, 8.).unwrap(), (3, 1.));
+    }
+    #[test]
+    fn longest_stretch_is_not_the_average_or_first_segment() {
+        let mut p = prepared();
+        p.extensions.get_mut(FIELD).unwrap()["segments"][0]["end"] = 8.into();
+        p.extensions.get_mut(FIELD).unwrap()["segments"][1]["start"] = 8.into();
+        let timeline = Timeline::read(&p).unwrap().unwrap();
+        assert_eq!(
+            timeline.dominant().unwrap().harmonic_key.as_deref(),
+            Some("3B")
+        );
     }
 
     #[test]
