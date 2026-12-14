@@ -769,6 +769,7 @@ impl Manager {
         };
         if p.grants.contains(&Capability::LibraryAddReference) {
             context["playlist_import"] = json!(true);
+            context["playlist_names_import"] = json!(true);
         }
         context
     }

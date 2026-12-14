@@ -262,6 +262,13 @@ pub struct Reply {
     #[serde(default)]
     pub calls: Vec<Call>,
 }
+/// Track names supplied for a reviewable Library playlist import, never audio paths.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistImportName {
+    pub title: String,
+    pub artist: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
@@ -279,6 +286,11 @@ pub enum Call {
         paths: Vec<String>,
         name: String,
     },
+    /// Opens Library matching/review; does not start playback or fetch audio.
+    LibraryPlaylistImportNames {
+        name: String,
+        tracks: Vec<PlaylistImportName>,
+    },
     PlayerPlay,
     PlayerPause,
     PlayerStop,
@@ -290,7 +302,8 @@ impl Call {
             Self::LabOpen { .. } => Capability::LabOpen,
             Self::LibraryAddReference { .. }
             | Self::LibraryAddReferences { .. }
-            | Self::LibraryPlaylistImport { .. } => Capability::LibraryAddReference,
+            | Self::LibraryPlaylistImport { .. }
+            | Self::LibraryPlaylistImportNames { .. } => Capability::LibraryAddReference,
             _ => Capability::PlayerControl,
         }
     }
@@ -310,6 +323,22 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
         return Err("Module requested an ungranted capability".into());
     }
     for call in &reply.calls {
+        if let Call::LibraryPlaylistImportNames { name, tracks } = call
+            && (name.trim().is_empty()
+                || name.len() > 1000
+                || tracks.is_empty()
+                || tracks.len() > 1000
+                || tracks.iter().any(|t| {
+                    t.title.trim().is_empty() || t.title.len() > 2000 || t.artist.len() > 1000
+                })
+                || tracks
+                    .iter()
+                    .map(|t| t.title.len() + t.artist.len())
+                    .sum::<usize>()
+                    > 250_000)
+        {
+            return Err("Invalid playlist song names".into());
+        }
         if let Call::LibraryAddReferences { paths } | Call::LibraryPlaylistImport { paths, .. } =
             call
             && (paths.is_empty()
@@ -332,6 +361,30 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn metadata_playlist_import_requires_grant_and_bounded_song_names() {
+        let mut reply = Reply {
+            request_id: 9,
+            tree: serde_json::from_value(
+                serde_json::json!({"kind":"label","id":"metadata-test","text":"Ready"}),
+            )
+            .unwrap(),
+            state: serde_json::json!({}),
+            calls: vec![Call::LibraryPlaylistImportNames {
+                name: "Wanted".into(),
+                tracks: vec![PlaylistImportName {
+                    title: "Song".into(),
+                    artist: "Artist".into(),
+                }],
+            }],
+        };
+        assert!(validate_reply(&reply, 9, &[]).is_err());
+        assert!(validate_reply(&reply, 9, &[Capability::LibraryAddReference]).is_ok());
+        if let Call::LibraryPlaylistImportNames { tracks, .. } = &mut reply.calls[0] {
+            tracks[0].title.clear();
+        }
+        assert!(validate_reply(&reply, 9, &[Capability::LibraryAddReference]).is_err());
+    }
     #[test]
     fn playlist_import_requires_reference_grant_and_bounded_paths() {
         let mut reply = Reply {

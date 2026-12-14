@@ -58,6 +58,7 @@ mod onnx_stem_worker;
 mod output_admission;
 mod playlist_stem_prep;
 mod plugin_import;
+mod plugin_playlist_names;
 mod prepared_stem_cache;
 mod prepared_stem_playback;
 mod receiver_process;
@@ -4028,6 +4029,22 @@ impl Player {
                         self.add_download_references(ui, std::slice::from_ref(path));
                         continue;
                     }
+                    amp_plugin::Call::LibraryPlaylistImportNames { name, tracks } => {
+                        if self.text_import.is_some() {
+                            self.addons.plugins.status =
+                                "Finish or cancel the open playlist import first.".into();
+                        } else if let Some(library) = &self.library {
+                            let import =
+                                crate::plugin_playlist_names::preview(library, name, tracks);
+                            self.activate(ui, Some(skin::Module::Library));
+                            self.library_page = 2;
+                            self.text_import = Some(import);
+                        } else {
+                            self.addons.plugins.status =
+                                "Open your Library before importing this playlist.".into();
+                        }
+                        continue;
+                    }
                     amp_plugin::Call::LibraryPlaylistImport { paths, name } => {
                         self.addons.plugins.status =
                             match self.addons.plugins.imports.offer_playlist(
@@ -4068,7 +4085,8 @@ impl Player {
                     amp_plugin::Call::LabOpen { .. }
                     | amp_plugin::Call::LibraryAddReference { .. }
                     | amp_plugin::Call::LibraryAddReferences { .. }
-                    | amp_plugin::Call::LibraryPlaylistImport { .. } => {}
+                    | amp_plugin::Call::LibraryPlaylistImport { .. }
+                    | amp_plugin::Call::LibraryPlaylistImportNames { .. } => {}
                 }
             }
             self.activate(ui, action);
