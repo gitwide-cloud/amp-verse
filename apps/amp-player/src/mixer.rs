@@ -3039,7 +3039,63 @@ impl Engine {
         grid: Option<crate::mix_schedule::Grid>,
         seconds: f32,
     ) -> Result<(), String> {
-        if !self.loaded(deck) || !seconds.is_finite() || !(0.05..=30.).contains(&seconds) {
+        self.schedule_section_request(
+            deck,
+            root,
+            track,
+            SectionRequest {
+                grid,
+                seconds,
+                fixed: None,
+            },
+        )
+    }
+    /// Queue against the current source clock before decoding. A late decoder
+    /// expires at this boundary instead of selecting a later phrase.
+    pub fn schedule_section_at(
+        &mut self,
+        deck: usize,
+        root: &Path,
+        track: &amp_core::Track,
+        boundary: f64,
+    ) -> Result<(), String> {
+        use amp_core::section_navigation::{Passage, QueuedJump};
+        if deck >= DECKS || !self.playing(deck) {
+            return Err("Play this deck before queuing a section".into());
+        }
+        let position = self.source_position(deck);
+        let section =
+            Passage::new(position, boundary).ok_or("The current section has already ended")?;
+        let plan = QueuedJump::new(
+            section,
+            position,
+            track.preparation.cue_in,
+            self.requested_generation[deck],
+        )
+        .ok_or("Choose a valid section start")?;
+        self.schedule_section_request(
+            deck,
+            root,
+            track,
+            SectionRequest {
+                grid: None,
+                seconds: 0.05,
+                fixed: Some(plan),
+            },
+        )
+    }
+    fn schedule_section_request(
+        &mut self,
+        deck: usize,
+        root: &Path,
+        track: &amp_core::Track,
+        request: SectionRequest,
+    ) -> Result<(), String> {
+        if deck >= DECKS
+            || !self.loaded(deck)
+            || !request.seconds.is_finite()
+            || !(0.05..=30.).contains(&request.seconds)
+        {
             return Err("Load a deck and choose a fade between 0.05 and 30 seconds".into());
         }
         let path = amp_core::resolve(root, &track.path).map_err(|e| e.to_string())?;
@@ -3061,11 +3117,7 @@ impl Engine {
             false,
             stems,
             DecodeOptions {
-                section: Some(SectionRequest {
-                    grid,
-                    seconds,
-                    fixed: None,
-                }),
+                section: Some(request),
                 original: !live && !self.controls.stems_loaded[deck].load(Relaxed),
                 ..Default::default()
             },

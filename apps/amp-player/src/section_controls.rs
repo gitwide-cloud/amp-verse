@@ -20,6 +20,7 @@ impl Player {
             })
             .map_or(at.max(0.), |section| section.start.max(start));
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("section-target", deck)), target));
+        ctx.data_mut(|data| data.remove::<f64>(egui::Id::unique(("section-boundary", deck))));
         self.select_deck_section(deck, target);
     }
     pub(super) fn deck_sections(&mut self, ui: &mut egui::Ui, deck: usize) {
@@ -32,6 +33,18 @@ impl Player {
         let (start, out) = crate::manual_load::bounds(&track.preparation);
         let position = self.audio.as_ref().map_or(0., |a| a.source_position(deck));
         let mut choice = None;
+        let queued = self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.controls.section_state[deck].load(Relaxed) == 1);
+        let queued_target = ui
+            .ctx()
+            .data(|data| data.get_temp::<f64>(egui::Id::unique(("section-target", deck))));
+        let blink = ui.input(|input| input.time).rem_euclid(0.8) < 0.4;
+        if queued {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        }
         ui.horizontal_wrapped(|ui| {
             let old = self.run.transitions.timing;
             egui::ComboBox::from_id_salt(("section-timing", deck))
@@ -96,7 +109,13 @@ impl Player {
                                 )
                             })
                             .unwrap_or_default();
-                        ui.label(format!("Queued: {name} · preparing / waiting for grid"));
+                        if let Some(boundary) = ui.ctx().data(|data| {
+                            data.get_temp::<f64>(egui::Id::unique(("section-boundary", deck)))
+                        }) {
+                            ui.label(format!("Queued: {name} · jump at {boundary:.1}s"));
+                        } else {
+                            ui.label(format!("Queued: {name} · preparing / waiting for grid"));
+                        }
                         if ui.button("Cancel queued section").clicked() {
                             audio.cancel_section(deck);
                         }
@@ -125,32 +144,84 @@ impl Player {
                         if ui
                             .add_enabled_ui(allowed, |ui| {
                                 ui.selectable_label(
-                                    current,
+                                    if queued && queued_target == Some(section.start) {blink} else {current},
                                     format!("{} · {:.0}", section.name, 1. + section.energy * 9.),
                                 )
                             })
                             .inner
                             .on_hover_text(format!(
-                                "{:.1}–{:.1} seconds · click to select / queue",
+                                "{:.1}–{:.1} seconds · click to select; Shift-click to jump when the playing section ends; click a queued section again to cancel",
                                 section.start, section.end
                             ))
                             .clicked()
                         {
-                            choice = Some(section.start);
+                            choice = Some((section.start,ui.input(|input| input.modifiers.shift)));
                         }
                     }
                 });
             });
-        if let Some(at) = choice {
+        if let Some((at, pretrigger)) = choice {
+            if queued && queued_target == Some(at) {
+                if let Some(audio) = &mut self.audio {
+                    audio.cancel_section(deck);
+                }
+                self.status = "Queued section cancelled".into();
+                return;
+            }
+            let boundary = if pretrigger {
+                let Some(end) = profile
+                    .sections
+                    .iter()
+                    .find(|section| position >= section.start && position < section.end)
+                    .map(|section| section.end)
+                else {
+                    self.status = "The current position has no section boundary".into();
+                    return;
+                };
+                if out.is_some_and(|out| end > out) {
+                    self.status = "The section ends beyond the protected cue-out".into();
+                    return;
+                }
+                Some(end)
+            } else {
+                None
+            };
             ui.ctx()
                 .data_mut(|data| data.insert_temp(egui::Id::unique(("section-target", deck)), at));
-            self.select_deck_section(deck, at);
+            ui.ctx().data_mut(|data| {
+                let id = egui::Id::unique(("section-boundary", deck));
+                if let Some(boundary) = boundary {
+                    data.insert_temp(id, boundary);
+                } else {
+                    data.remove::<f64>(id);
+                }
+            });
+            self.select_deck_section_plan(deck, at, boundary);
         }
     }
     pub(super) fn select_deck_section(&mut self, deck: usize, at: f64) {
+        self.select_deck_section_plan(deck, at, None);
+    }
+    fn select_deck_section_plan(&mut self, deck: usize, at: f64, boundary: Option<f64>) {
         if deck >= 6 || !at.is_finite() {
             self.status = "Choose a valid deck section".into();
             return;
+        }
+        if boundary.is_some() {
+            let Some(audio) = self.audio.as_ref().filter(|audio| audio.playing(deck)) else {
+                self.status = "Play this deck before queuing a section".into();
+                return;
+            };
+            if audio.controls.looping[deck].load(Relaxed)
+                || audio.controls.scratching[deck].load(Relaxed)
+            {
+                self.status = "Stop the loop or scratch before queuing a section".into();
+                return;
+            }
+            if audio.controls.section_state[deck].load(Relaxed) == 2 {
+                self.status = "Let the current section jump finish before queuing another".into();
+                return;
+            }
         }
         let Some(mut track) = self.loaded_track(deck).cloned() else {
             return;
@@ -177,7 +248,7 @@ impl Player {
         // Work only on this session clone; approved source bounds stay intact.
         let rate = f64::from(audio.controls.effective_rate(deck));
         let pre_roll = at - f64::from(self.fade_seconds) * rate;
-        if playing && pre_roll >= original.cue_in {
+        if boundary.is_none() && playing && pre_roll >= original.cue_in {
             track.preparation.cue_in = pre_roll;
         }
         let grid = crate::mix_schedule::grid(
@@ -195,7 +266,9 @@ impl Player {
         if deck == 0 {
             self.auto = false;
         }
-        let result = if playing {
+        let result = if let Some(boundary) = boundary {
+            audio.schedule_section_at(deck, &root, &track, boundary)
+        } else if playing {
             audio.schedule_section(deck, &root, &track, grid, self.fade_seconds)
         } else {
             audio.load(deck, &root, &track, false)
