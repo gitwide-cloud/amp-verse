@@ -141,7 +141,8 @@ impl QueuedJump {
         })
     }
     /// Called against the renderer's source clock. The owner consumes this plan
-    /// on every terminal result, so Fire cannot be replayed. No readiness timer.
+    /// on every terminal result, so Fire cannot be replayed. `source_step` is the
+    /// actual preceding advancement, retained across callback rate changes. No timer.
     pub fn decision(
         self,
         position: f64,

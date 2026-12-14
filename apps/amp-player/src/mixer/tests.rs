@@ -988,6 +988,7 @@ fn rendered_preroll_drop_lands_after_exact_three_second_phrase_blend() {
 }
 fn section(source: Source, expected: u64) -> Box<SectionChange> {
     Box::new(SectionChange {
+        previous_step: None,
         fixed: None,
         source: Some(source),
         origin: 10.,
@@ -1114,6 +1115,23 @@ fn fixed_jump_uses_the_same_rate_snapshot_as_source_advancement() {
         }
     });
     assert_eq!(fired, Some(501));
+}
+#[test]
+fn fixed_jump_uses_the_preceding_advancement_across_callback_rate_changes() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut change = section(source(0.4, 6000), 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5001).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    mixer.render(501, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 0);
+    set(&controls.rate[0], 0.84);
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
 }
 #[test]
 fn unready_fixed_jump_expires_without_moving_current_audio() {
@@ -2751,6 +2769,7 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     let position = controls.position[0].load(Relaxed);
     assert!(position > 0);
     mixer.sections[0] = Some(SectionChange {
+        previous_step: None,
         fixed: None,
         source: None,
         origin: 0.,

@@ -530,6 +530,7 @@ impl Command {
 }
 
 struct SectionChange {
+    previous_step: Option<f64>,
     fixed: Option<amp_core::section_navigation::QueuedJump>,
     source: Option<Source>,
     origin: f64,
@@ -1440,9 +1441,15 @@ impl Mixer {
                             pos + f64::from_bits(c.source_origin[d].load(Relaxed)),
                             source.primed,
                             c.deck_generation[d].load(Relaxed),
-                            f64::from(rates[d]) / f64::from(self.rate),
+                            pending
+                                .previous_step
+                                .unwrap_or(f64::from(rates[d]) / f64::from(self.rate)),
                         ) {
-                            JumpDecision::Wait => continue,
+                            JumpDecision::Wait => {
+                                pending.previous_step =
+                                    Some(f64::from(rates[d]) / f64::from(self.rate));
+                                continue;
+                            }
                             JumpDecision::Fire => true,
                             JumpDecision::Expired | JumpDecision::Cancelled => {
                                 self.sections[d] = None;
@@ -2660,6 +2667,7 @@ impl Engine {
             self.send(Command::Section(
                 deck,
                 Box::new(SectionChange {
+                    previous_step: None,
                     fixed,
                     source: Some(source),
                     origin: track.preparation.cue_in,
