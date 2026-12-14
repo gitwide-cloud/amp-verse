@@ -16,6 +16,29 @@ struct Decoded {
     candidates: Vec<amp_core::transition_report::Candidate>,
     normalization: amp_core::loudness::probe::Decision,
 }
+/// Immutable source-time evidence retained across every decode retry.
+#[derive(Clone)]
+struct PlaybackExit {
+    preparation: Preparation,
+    position: f64,
+    bpm: Option<f64>,
+}
+impl PlaybackExit {
+    fn new(preparation: &Preparation, frames: u64, rate: f64) -> Self {
+        let position = preparation.cue_in + frames as f64 / RATE as f64 * rate;
+        Self {
+            position: preparation
+                .analysis
+                .as_ref()
+                .map_or(position, |a| position.min(a.duration)),
+            bpm: preparation
+                .bpm
+                .filter(|_| amp_core::mix_schedule::timing_reliable(preparation))
+                .map(|b| b * rate),
+            preparation: preparation.clone(),
+        }
+    }
+}
 /// Decoding may finish minutes before a handoff. Review once at that boundary,
 /// off the streaming task, rather than trusting the preloaded catalog/PCM.
 async fn admit_preloaded(
@@ -500,6 +523,7 @@ async fn prepare_next(
     target: Option<f64>,
     bpm: Option<f64>,
     cycle: Option<SmartSession>,
+    outgoing: Option<PlaybackExit>,
 ) -> Result<Decoded, String> {
     let mut index = first;
     let mut failed = std::collections::HashSet::new();
@@ -577,10 +601,8 @@ async fn prepare_next(
                 rules,
                 current,
                 target,
-                current
-                    .and_then(|i| cast.tracks.get(i))
-                    .map(|t| &t.preparation),
-                None,
+                outgoing.as_ref().map(|exit| &exit.preparation),
+                outgoing.as_ref().map(|exit| exit.position),
                 bpm,
             )
         } else {
@@ -782,6 +804,7 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             first_target,
             None,
             Some(cycle.clone()),
+            None,
         )
         .await?
     };
@@ -965,30 +988,20 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
             cycle.selection_target(&cast, p, base)
         });
         let requested_song = super::song_requests::take(&cast, owner)?;
+        let outgoing = PlaybackExit::new(&current.preparation, current.frames, current.rate);
         let candidate = if let Some(index) = requested_song {
             Ok(index)
         } else if let Some(p) = &profile {
             // Continuous stations shape a thirty-minute audible-time cycle;
             // explicit user targets/progression always take precedence.
-            let source_end =
-                current.preparation.cue_in + current.frames as f64 / RATE as f64 * current.rate;
-            let source_end = current
-                .preparation
-                .analysis
-                .as_ref()
-                .map_or(source_end, |a| source_end.min(a.duration));
             cycle.pick_with_snapshot(
                 &cast,
                 p,
                 Some(current.index),
                 selection_target,
-                Some(&current.preparation),
-                Some(source_end),
-                current
-                    .preparation
-                    .bpm
-                    .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
-                    .map(|bpm| bpm * current.rate),
+                Some(&outgoing.preparation),
+                Some(outgoing.position),
+                outgoing.bpm,
             )
         } else {
             pick(
@@ -1011,22 +1024,23 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         };
         let source = cast.clone();
         let rules = profile.clone();
-        let bpm = current
-            .preparation
-            .bpm
-            .filter(|_| amp_core::mix_schedule::timing_reliable(&current.preparation))
-            .map(|b| b * current.rate);
+        let bpm = outgoing.bpm;
         let pending_indices = indices.clone();
         let pending_recent = recent.clone();
         let pending_cycle = cycle.clone();
         let outgoing_index = current.index;
+        let planned_target = if profile.is_some() {
+            selection_target
+        } else {
+            target
+        };
         let mut prefetch = AbortTask(tokio::spawn(async move {
             if requested_song.is_some() {
                 // An explicit request may be outside the active playlist. Never
                 // silently substitute another song and mark the request played.
                 tokio::time::timeout(
                     std::time::Duration::from_secs(120),
-                    decode(source, next_index, rules, target, bpm),
+                    decode(source, next_index, rules, planned_target, bpm),
                 )
                 .await
                 .map_err(|_| "Requested song preparation timed out".to_string())?
@@ -1038,9 +1052,10 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
                     pending_indices,
                     Some(outgoing_index),
                     pending_recent,
-                    target,
+                    planned_target,
                     bpm,
                     Some(pending_cycle),
+                    Some(outgoing),
                 )
                 .await
             }
@@ -1246,6 +1261,47 @@ mod automatic_entry_tests {
             bound,
             Some(7.),
             "The same bound target is retained for decoder preparation"
+        );
+        let mut incoming = prepared();
+        incoming.extensions.get_mut("energy_profile").unwrap()["sections"][0]["energy"] =
+            serde_json::json!(0.4);
+        incoming.extensions.get_mut("energy_profile").unwrap()["sections"][1]["energy"] =
+            serde_json::json!(0.7);
+        let mut base_plan = incoming.clone();
+        prepare_start(&mut base_plan, Some(&rules), Some(5.), None, 3.);
+        prepare_start(&mut incoming, Some(&rules), bound, None, 3.);
+        assert_eq!(base_plan.cue_in, 0.);
+        assert_eq!(
+            incoming.cue_in, 30.,
+            "decoder must retain the learned target that ranked this section"
+        );
+    }
+
+    #[test]
+    fn retry_exit_keeps_runtime_position_and_effective_tempo() {
+        use super::*;
+        let mut preparation: Preparation = serde_json::from_str(include_str!(
+            "../../../crates/amp-core/tests/fixtures/key-timeline-v1.json"
+        ))
+        .unwrap();
+        preparation.cue_in = 2.;
+        preparation.manual_override = true;
+        // Decoded playback stops before the catalog end; its end must survive retries.
+        let exit = PlaybackExit::new(&preparation, RATE * 11, 2.);
+        assert_eq!(exit.position, 24.);
+        assert_eq!(exit.bpm, Some(256.));
+        assert_eq!(exit.preparation, preparation);
+        assert_eq!(
+            amp_core::key_timeline::harmonic_at(&exit.preparation, exit.position)
+                .unwrap()
+                .0,
+            15
+        );
+        preparation.cue_out = Some(12.);
+        assert_eq!(
+            exit.preparation.cue_out,
+            Some(32.),
+            "a retry retains its immutable audible snapshot"
         );
     }
 
@@ -1772,6 +1828,7 @@ mod reliability_tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1781,10 +1838,21 @@ mod reliability_tests {
             amp_core::preparation::load(&root.path().join("good.wav")).unwrap(),
             before
         );
-        let failure = prepare_next(cast, bad, None, vec![bad], None, vec![], None, None, None)
-            .await
-            .err()
-            .unwrap();
+        let failure = prepare_next(
+            cast,
+            bad,
+            None,
+            vec![bad],
+            None,
+            vec![],
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(failure.contains("No playable next song"));
     }
 }
