@@ -6,8 +6,9 @@ const ENERGY_COMPANIONS: [&str; 4] = [
     "section_activity",
     "auto_mix_sections",
 ];
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "energy_profile",
+    "key_timeline",
     "cue_in",
     "cue_out",
     "bpm",
@@ -83,6 +84,25 @@ pub fn decide(p: &Preparation, fields: &[String], accept: bool) -> Result<Prepar
             candidate
                 .extensions
                 .insert("perceptual_energy".into(), serde_json::json!(energy));
+        }
+    }
+    if fields.iter().any(|f| f == crate::key_timeline::FIELD) {
+        selected.extend(
+            ["key", "harmonic_key", "key_source"]
+                .into_iter()
+                .map(str::to_owned),
+        );
+        if accept {
+            let mut timeline = crate::key_timeline::Timeline::read(&candidate)?
+                .ok_or("Missing proposed key timeline")?;
+            timeline.reviewed = true;
+            candidate.extensions.insert(
+                crate::key_timeline::FIELD.into(),
+                serde_json::to_value(timeline).map_err(|e| e.to_string())?,
+            );
+            candidate
+                .extensions
+                .insert("key_source".into(), "timeline".into());
         }
     }
     candidate.validate()?;

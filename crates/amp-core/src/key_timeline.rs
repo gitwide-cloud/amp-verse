@@ -1,0 +1,247 @@
+//! Source-bound generated harmonic observations. Read/lookup never changes preparation.
+use crate::Preparation;
+use serde::{Deserialize, Serialize};
+pub const FIELD: &str = "key_timeline";
+pub const METHOD: &str = "amp-chroma-viterbi-1";
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Segment {
+    pub start: f64,
+    pub end: f64,
+    pub key: Option<String>,
+    pub harmonic_key: Option<String>,
+    pub confidence: f64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Timeline {
+    pub version: u32,
+    pub method: String,
+    pub source_sha256: String,
+    pub duration: f64,
+    #[serde(default)]
+    pub reviewed: bool,
+    pub segments: Vec<Segment>,
+}
+impl Timeline {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != 1
+            || self.method != METHOD
+            || self.source_sha256.len() != 64
+            || !self.source_sha256.bytes().all(|v| v.is_ascii_hexdigit())
+            || !self.duration.is_finite()
+            || self.duration <= 0.
+            || self.duration > 21600.
+            || self.segments.is_empty()
+            || self.segments.len() > 8192
+        {
+            return Err("Invalid key timeline identity, version or bounds".into());
+        }
+        let mut previous = 0.;
+        for s in &self.segments {
+            if !s.start.is_finite()
+                || !s.end.is_finite()
+                || (s.start - previous).abs() > 1e-6
+                || s.end <= s.start
+                || s.end > self.duration
+                || !s.confidence.is_finite()
+                || !(0. ..=1.).contains(&s.confidence)
+            {
+                return Err("Invalid key timeline segment".into());
+            }
+            match (&s.key, &s.harmonic_key) {
+                (None, None) if s.confidence == 0. => (),
+                (Some(key), Some(code)) if key.len() <= 16 && s.confidence >= 0.06 => {
+                    let id = amp_dj_policy::key_code(code);
+                    if id == 0
+                        || code
+                            != &format!(
+                                "{}{}",
+                                if id > 12 { id - 12 } else { id },
+                                if id > 12 { "B" } else { "A" }
+                            )
+                    {
+                        return Err("Invalid timeline harmonic code".into());
+                    }
+                }
+                _ => return Err("Incomplete key timeline evidence".into()),
+            }
+            previous = s.end;
+        }
+        if (previous - self.duration).abs() > 1e-6 {
+            return Err("Incomplete key timeline duration".into());
+        }
+        Ok(())
+    }
+    pub fn read(p: &Preparation) -> Result<Option<Self>, String> {
+        let Some(value) = p.extensions.get(FIELD) else {
+            return Ok(None);
+        };
+        if value["segments"].as_array().is_none_or(|v| v.len() > 8192) {
+            return Err("Invalid key timeline segment count".into());
+        }
+        let timeline: Self = serde_json::from_value(value.clone())
+            .map_err(|e| format!("Invalid key timeline: {e}"))?;
+        timeline.validate()?;
+        if p.source_sha256.as_deref() != Some(timeline.source_sha256.as_str())
+            || p.analysis.as_ref().is_none_or(|a| {
+                !a.duration.is_finite() || (a.duration - timeline.duration).abs() > 1e-6
+            })
+        {
+            return Err("Key timeline does not match its source".into());
+        }
+        Ok(Some(timeline))
+    }
+    pub fn at(&self, seconds: f64) -> Option<&Segment> {
+        if !seconds.is_finite() || seconds < 0. || seconds > self.duration {
+            return None;
+        }
+        let i = self
+            .segments
+            .partition_point(|s| s.start <= seconds)
+            .saturating_sub(1);
+        self.segments.get(i)
+    }
+    pub fn dominant(&self) -> Option<&Segment> {
+        self.segments
+            .iter()
+            .filter(|s| s.harmonic_key.is_some())
+            .max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
+    }
+}
+/// Missing timeline means legacy whole-track evidence. Present-but-invalid is
+/// an error. Unknown measured passages never borrow the whole-track key.
+pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
+    let scalar = || {
+        (
+            amp_dj_policy::key_code(p.harmonic_key.as_deref().unwrap_or("")),
+            if p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed) {
+                1.
+            } else {
+                p.analysis.as_ref().map_or(0., |a| a.key_confidence)
+            },
+        )
+    };
+    let Some(timeline) = Timeline::read(p)? else {
+        return Ok(scalar());
+    };
+    if p.extensions.get("key_source").and_then(|v| v.as_str()) == Some("manual")
+        || ((!timeline.reviewed)
+            && (p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed)))
+    {
+        return Ok(scalar());
+    }
+    let s = timeline
+        .at(seconds)
+        .ok_or("Key lookup outside source duration")?;
+    Ok((
+        amp_dj_policy::key_code(s.harmonic_key.as_deref().unwrap_or("")),
+        s.confidence,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn prepared() -> Preparation {
+        let timeline = Timeline {
+            version: 1,
+            method: METHOD.into(),
+            source_sha256: "a".repeat(64),
+            duration: 32.,
+            reviewed: false,
+            segments: vec![
+                Segment {
+                    start: 0.,
+                    end: 16.,
+                    key: Some("C major".into()),
+                    harmonic_key: Some("8B".into()),
+                    confidence: 0.8,
+                },
+                Segment {
+                    start: 16.,
+                    end: 32.,
+                    key: Some("C# major".into()),
+                    harmonic_key: Some("3B".into()),
+                    confidence: 0.9,
+                },
+            ],
+        };
+        let mut p = Preparation {
+            source_sha256: Some("a".repeat(64)),
+            harmonic_key: Some("8B".into()),
+            analysis: Some(crate::preparation::AnalysisInfo {
+                engine: "fixture".into(),
+                duration: 32.,
+                tempo_confidence: 1.,
+                key_confidence: 0.8,
+                reviewed: false,
+            }),
+            ..Default::default()
+        };
+        p.extensions
+            .insert(FIELD.into(), serde_json::to_value(timeline).unwrap());
+        p
+    }
+    #[test]
+    fn review_of_timeline_is_explicit_and_keeps_cues() {
+        let proposal = prepared();
+        let mut current = proposal.clone();
+        current.extensions.remove(FIELD);
+        current.manual_override = true;
+        current.cue_in = 4.;
+        current.cue_out = Some(28.);
+        current.extensions.insert(
+            "analysis_recommendation".into(),
+            serde_json::to_value(&proposal).unwrap(),
+        );
+        let accepted = crate::review::decide(&current, &[FIELD.into()], true).unwrap();
+        assert_eq!(accepted.cue_in, 4.);
+        assert_eq!(accepted.cue_out, Some(28.));
+        assert_eq!(harmonic_at(&accepted, 24.).unwrap(), (15, 0.9));
+        let rejected = crate::review::decide(&current, &[FIELD.into()], false).unwrap();
+        assert!(Timeline::read(&rejected).unwrap().is_none());
+        assert_eq!(rejected.cue_in, 4.);
+    }
+
+    #[test]
+    fn source_time_and_roundtrip_choose_actual_key() {
+        let p = prepared();
+        let saved = serde_json::to_vec(&p).unwrap();
+        let p: Preparation = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(harmonic_at(&p, 8.).unwrap(), (20, 0.8));
+        assert_eq!(harmonic_at(&p, 16.).unwrap(), (15, 0.9));
+        assert_eq!(harmonic_at(&p, 32.).unwrap(), (15, 0.9));
+        assert!(harmonic_at(&p, 33.).is_err());
+        assert_eq!(serde_json::to_vec(&p).unwrap(), saved);
+    }
+    #[test]
+    fn invalid_present_is_error_and_manual_key_wins() {
+        let mut p = prepared();
+        p.source_sha256 = Some("b".repeat(64));
+        assert!(harmonic_at(&p, 8.).is_err());
+        p = prepared();
+        p.extensions.get_mut(FIELD).unwrap()["version"] = 2.into();
+        assert!(harmonic_at(&p, 8.).is_err());
+        p = prepared();
+        p.manual_override = true;
+        assert_eq!(harmonic_at(&p, 24.).unwrap(), (20, 1.));
+        p.extensions.get_mut(FIELD).unwrap()["reviewed"] = true.into();
+        assert_eq!(harmonic_at(&p, 24.).unwrap(), (15, 0.9));
+        p.extensions.insert("key_source".into(), "manual".into());
+        assert_eq!(harmonic_at(&p, 24.).unwrap(), (20, 1.));
+    }
+    #[test]
+    fn unknown_interval_does_not_use_track_key_and_bounds_are_checked() {
+        let mut p = prepared();
+        let value = &mut p.extensions.get_mut(FIELD).unwrap()["segments"][1];
+        value["key"] = serde_json::Value::Null;
+        value["harmonic_key"] = serde_json::Value::Null;
+        value["confidence"] = 0.into();
+        assert_eq!(harmonic_at(&p, 24.).unwrap(), (0, 0.));
+        p.extensions.get_mut(FIELD).unwrap()["segments"][1]["start"] = 15.into();
+        assert!(Timeline::read(&p).is_err());
+        p = prepared();
+        p.extensions.get_mut(FIELD).unwrap()["segments"] =
+            serde_json::json!(vec![serde_json::Value::Null; 8193]);
+        assert!(Timeline::read(&p).is_err());
+    }
+}

@@ -11,6 +11,8 @@ const BLOCK: usize = 110;
 const FFT: usize = 4096;
 #[path = "analysis_chroma.rs"]
 mod chroma_engine;
+#[path = "analysis_key_windows.rs"]
+mod key_windows;
 #[path = "analysis_keys.rs"]
 mod keys;
 use keys::estimate as key;
@@ -399,6 +401,58 @@ fn result_with_activity(
     p.validate()?;
     Ok(p)
 }
+fn attach_key_timeline(
+    p: &mut Preparation,
+    spectra: &[section_activity::Spectrum],
+    source: &str,
+) -> Result<(), String> {
+    let duration = p
+        .analysis
+        .as_ref()
+        .ok_or("Key timeline needs analysis duration")?
+        .duration;
+    let sections = crate::energy_profile::read(p).ok_or("Key timeline needs prepared sections")?;
+    let starts: Vec<_> = sections.sections.iter().map(|s| s.start).collect();
+    let segments = key_windows::build(
+        spectra.iter().map(|s| (s.seconds, s.chroma)),
+        duration,
+        p.bpm,
+        &starts,
+    )?
+    .into_iter()
+    .map(|s| {
+        let spelling = s.state.map(keys::spelling);
+        crate::key_timeline::Segment {
+            start: s.start,
+            end: s.end,
+            key: spelling.as_ref().map(|v| v.0.clone()),
+            harmonic_key: spelling.map(|v| v.1),
+            confidence: s.confidence,
+        }
+    })
+    .collect();
+    let timeline = crate::key_timeline::Timeline {
+        version: 1,
+        method: crate::key_timeline::METHOD.into(),
+        source_sha256: source.into(),
+        duration,
+        reviewed: false,
+        segments,
+    };
+    timeline.validate()?;
+    let dominant = timeline.dominant();
+    p.key = dominant.and_then(|s| s.key.clone());
+    p.harmonic_key = dominant.and_then(|s| s.harmonic_key.clone());
+    if let Some(a) = p.analysis.as_mut() {
+        a.key_confidence = dominant.map_or(0., |s| s.confidence);
+    }
+    p.source_sha256 = Some(source.into());
+    p.extensions.insert(
+        crate::key_timeline::FIELD.into(),
+        serde_json::to_value(timeline).map_err(|e| e.to_string())?,
+    );
+    Ok(())
+}
 pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, String> {
     crate::background::checkpoint()?;
     existing.validate()?;
@@ -437,7 +491,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
         .map_err(|e| e.to_string())?;
     let mut audio_hash = Sha256::new();
     audio_hash.update(b"amp-decoded-mono-f32le-11025-v1\0");
-    let decoded = (|| {
+    let decoded: Result<Preparation, String> = (|| {
         let mut stream =
             std::io::BufReader::new(child.stdout.take().ok_or("Decoder output unavailable")?);
         let mut buffer = [0u8; BLOCK * 4];
@@ -549,7 +603,7 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             })
             .ok_or("Section activity could not be measured; preparation was not changed")?;
         perceptual_energy = activity.0.mean_energy();
-        result_with_activity(
+        let mut prepared = result_with_activity(
             &energy,
             &rhythmic,
             &chroma_sum,
@@ -557,7 +611,19 @@ pub fn analyze(path: &Path, existing: &Preparation) -> Result<Preparation, Strin
             existing,
             Some(activity),
             Some(&bass),
-        )
+        )?;
+        if let Some(value) = prepared.extensions.get("analysis_recommendation") {
+            let mut proposal: Preparation =
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            attach_key_timeline(&mut proposal, &spectra, &fingerprint)?;
+            prepared.extensions.insert(
+                "analysis_recommendation".into(),
+                serde_json::to_value(proposal).map_err(|e| e.to_string())?,
+            );
+        } else {
+            attach_key_timeline(&mut prepared, &spectra, &fingerprint)?;
+        }
+        Ok(prepared)
     })();
     if decoded.is_err() {
         let _ = child.kill();

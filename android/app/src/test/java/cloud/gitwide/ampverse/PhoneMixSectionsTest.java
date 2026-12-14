@@ -4,6 +4,18 @@ import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 public class PhoneMixSectionsTest {
+    @Test public void newKeyEngineKeepsExistingSectionSemantics()throws Exception{
+        JSONObject p=fixture();
+        for(String engine:new String[]{"amp-prep-heuristic-6","amp-prep-heuristic-7"}){
+            p.getJSONObject("analysis").put("engine",engine);
+            p.getJSONObject("auto_mix_sections").put("engine",engine);
+            assertEquals(24000,PhoneMixSections.entry(p,hype(),0));
+            assertEquals(72000,PhoneMixSections.exit(p,hype(),24000,120000,3));
+        }
+        p.getJSONObject("analysis").put("engine","unknown");
+        p.getJSONObject("auto_mix_sections").put("engine","unknown");
+        assertEquals(0,PhoneMixSections.entry(p,hype(),0));
+    }
     @Test public void functionalVersionKeepsTheNormalizedEnergyScale()throws Exception{
         JSONObject p=fixture();double before=PhoneMixSections.sectionEnergy(p,24000);
         p.getJSONObject("energy_profile").put("version",3);
