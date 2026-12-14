@@ -1,6 +1,17 @@
 use crate::{Player, mix_schedule::Timing};
 use eframe::egui;
 use std::sync::atomic::Ordering::Relaxed;
+fn section_target(preparation: &amp_core::Preparation, at: f64) -> f64 {
+    let (start, _) = crate::manual_load::bounds(preparation);
+    amp_core::energy_profile::read(preparation)
+        .and_then(|profile| {
+            profile
+                .sections
+                .into_iter()
+                .find(|section| at >= section.start && at < section.end)
+        })
+        .map_or(at.max(0.), |section| section.start.max(start))
+}
 impl Player {
     /// Live waveforms select musical sections, rather than abruptly seeking audio.
     pub(super) fn mix_to_waveform_section(&mut self, ctx: &egui::Context, deck: usize, at: f64) {
@@ -10,15 +21,7 @@ impl Player {
         let Some(track) = self.loaded_track(deck) else {
             return;
         };
-        let (start, _) = crate::manual_load::bounds(&track.preparation);
-        let target = amp_core::energy_profile::read(&track.preparation)
-            .and_then(|profile| {
-                profile
-                    .sections
-                    .into_iter()
-                    .find(|section| at >= section.start && at < section.end)
-            })
-            .map_or(at.max(0.), |section| section.start.max(start));
+        let target = section_target(&track.preparation, at);
         if self.select_deck_section_plan(deck, target, None) {
             ctx.data_mut(|data| {
                 data.insert_temp(egui::Id::unique(("section-target", deck)), target);
@@ -395,7 +398,7 @@ mod tests {
         assert_eq!(player.status, "unchanged");
     }
     #[test]
-    fn live_waveform_selects_section_start_without_editing_saved_cues() {
+    fn live_waveform_targets_protected_sections_without_a_phantom_pending_action() {
         let ctx = egui::Context::default();
         let mut player = Player::default();
         let mut track = amp_core::Track {
@@ -406,11 +409,14 @@ mod tests {
         track.preparation.extensions.insert("energy_profile".into(), serde_json::json!({"version":1,"duration":20.,"step":1.,"curve":[],"sections":[{"id":"intro","name":"Intro","start":0.,"end":10.,"energy":0.3},{"id":"drop","name":"Drop","start":10.,"end":20.,"energy":0.9}]}));
         track.preparation.cue_in = 5.;
         track.preparation.manual_override = true;
+        assert_eq!(section_target(&track.preparation, 16.), 10.);
+        assert_eq!(section_target(&track.preparation, 7.), 5.);
         player.loaded_snapshot[0] = Some(track);
         player.mix_to_waveform_section(&ctx, 0, 16.);
         assert_eq!(
             ctx.data(|d| d.get_temp::<f64>(egui::Id::unique(("section-target", 0usize)))),
-            Some(10.)
+            None,
+            "no audio engine accepted the action"
         );
         assert_eq!(
             player.loaded_snapshot[0]
@@ -423,7 +429,8 @@ mod tests {
         player.mix_to_waveform_section(&ctx, 0, 7.);
         assert_eq!(
             ctx.data(|d| d.get_temp::<f64>(egui::Id::unique(("section-target", 0usize)))),
-            Some(5.)
+            None,
+            "a rejected action must not advertise a queued jump"
         );
     }
 }
