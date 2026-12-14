@@ -12,6 +12,7 @@ pub struct Prepared {
 type PlaylistChoices = Result<Vec<(PathBuf, amp_core::Playlist)>, String>;
 #[derive(Default)]
 pub struct Manager {
+    pub source_view: crate::source_import_view::Manager,
     pending: Option<mpsc::Receiver<Result<Prepared, String>>>,
     chooser: Option<Chooser>,
     choices_rx: Option<mpsc::Receiver<PlaylistChoices>>,
@@ -187,7 +188,13 @@ impl Manager {
                 amp_core::playlist_import::Destination::New(choice.name)
             };
             return Some(
-                match self.start_to(choice.root, choice.paths, ctx.clone(), Some(destination)) {
+                match self.start_to(
+                    choice.root,
+                    choice.paths,
+                    ctx.clone(),
+                    Some(destination),
+                    None,
+                ) {
                     Ok(()) => "Adding checked downloads to your playlist…".into(),
                     Err(e) => e,
                 },
@@ -201,7 +208,17 @@ impl Manager {
         paths: Vec<PathBuf>,
         ctx: eframe::egui::Context,
     ) -> Result<(), String> {
-        self.start_to(root, paths, ctx, None)
+        self.start_to(root, paths, ctx, None, None)
+    }
+    pub fn fill_import(
+        &mut self,
+        root: PathBuf,
+        path: PathBuf,
+        import_id: String,
+        row_id: String,
+        ctx: eframe::egui::Context,
+    ) -> Result<(), String> {
+        self.start_to(root, vec![path], ctx, None, Some((import_id, row_id)))
     }
     fn start_to(
         &mut self,
@@ -209,6 +226,7 @@ impl Manager {
         paths: Vec<PathBuf>,
         ctx: eframe::egui::Context,
         destination: Option<amp_core::playlist_import::Destination>,
+        binding: Option<(String, String)>,
     ) -> Result<(), String> {
         if self.pending.is_some() {
             return Err("A Library handoff is already in progress.".into());
@@ -264,6 +282,17 @@ impl Manager {
                         title,
                         preparation,
                     });
+                }
+                if let Some((import_id, row_id)) = binding {
+                    if unreadable > 0 || tracks.len() != 1 {
+                        return Err("The downloaded song could not be read; its playlist position was kept.".into());
+                    }
+                    amp_core::playlist_source::fill_exact(
+                        &root,
+                        &import_id,
+                        &row_id,
+                        &tracks[0].path,
+                    )?;
                 }
                 let playlist = if let Some(destination) = destination {
                     if unreadable > 0 {

@@ -503,6 +503,7 @@ impl Playlist {
         }
         let mut proposed = serde_json::to_value(&portable).map_err(io::Error::other)?;
         song_registry::attach_playlist_document(root, &mut proposed).map_err(io::Error::other)?;
+        playlist_source::preserve(path, &mut proposed).map_err(io::Error::other)?;
         let result = (|| {
             let tracks: Vec<PathBuf> =
                 serde_json::from_value(proposed["tracks"].clone()).map_err(|e| e.to_string())?;
@@ -820,4 +821,5 @@ mod folder_visibility_tests {
 }
 
 pub mod playlist_import;
+pub mod playlist_source;
 pub mod playlist_text_import;

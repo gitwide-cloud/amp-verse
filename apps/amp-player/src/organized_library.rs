@@ -624,6 +624,24 @@ impl Player {
                 });
             });
         }
+        if let Some((path, _)) = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .or(self.playlist_snapshot.as_ref())
+        {
+            if ui
+                .button("Imported playlist positions / missing songs…")
+                .clicked()
+            {
+                self.addons
+                    .plugins
+                    .imports
+                    .source_view
+                    .open(path.clone(), ui.ctx().clone());
+            }
+        }
+        self.addons.plugins.imports.source_view.show(ui.ctx());
         self.text_import_ui(ui);
         ui.add_space(12.);
         let narrow = ui.available_width() < 760.;
@@ -775,6 +793,7 @@ impl Player {
                 {
                     match std::fs::read(&path) {
                         Ok(bytes) => {
+                            state.source = None;
                             state.text = String::from_utf8_lossy(&bytes).into_owned();
                             if state.name.trim().is_empty() {
                                 state.name = path
@@ -799,6 +818,7 @@ impl Player {
                     if ui
                         .add(
                             egui::TextEdit::multiline(&mut state.text)
+                                .interactive(state.source.is_none())
                                 .hint_text("Daft Punk - One More Time\nQueen - Bohemian Rhapsody")
                                 .desired_rows(6)
                                 .desired_width(f32::INFINITY),
@@ -885,11 +905,10 @@ impl Player {
                         .map(|t| t.path.clone())
                         .take(1000)
                         .collect();
-                    match amp_core::playlist_text_import::save_ordered(
-                        &self.root,
-                        state.name.trim(),
-                        &paths,
-                    ) {
+                    let saved=if let Some(source)=state.source.clone() {
+                        self.library.as_ref().ok_or_else(||"Open Library before saving the import.".into()).and_then(|library|amp_core::playlist_source::create(&self.root,state.name.trim(),source,library))
+                    } else {amp_core::playlist_text_import::save_ordered(&self.root,state.name.trim(),&paths)};
+                    match saved {
                         Ok(saved) => match Playlist::load(&saved.path, &self.root) {
                             Ok(list) => {
                                 let index = self.dj_browser.upsert_playlist(saved.path, list);
@@ -901,7 +920,7 @@ impl Player {
                                     if missing.is_empty() {
                                         String::new()
                                     } else {
-                                        format!(" {} songs weren't in your Library.", missing.len())
+                                        format!(" {} missing song positions were kept for future downloads.", missing.len())
                                     }
                                 );
                                 keep = false;
@@ -2627,6 +2646,7 @@ mod tests {
 /// State of the "Import a playlist" panel on the Playlists page.
 #[derive(Default)]
 pub(crate) struct TextImport {
+    pub source: Option<amp_core::playlist_source::Source>,
     pub strict_recordings: bool,
     pub library_generation: Option<u64>,
     pub name: String,

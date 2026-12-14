@@ -266,6 +266,10 @@ pub struct Reply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlaylistImportName {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
     pub title: String,
     pub artist: String,
     #[serde(default)]
@@ -290,8 +294,20 @@ pub enum Call {
     },
     /// Opens Library matching/review; does not start playback or fetch audio.
     LibraryPlaylistImportNames {
+        #[serde(default)]
+        import_id: String,
+        #[serde(default)]
+        source_url: String,
         name: String,
         tracks: Vec<PlaylistImportName>,
+    },
+    LibraryPlaylistFill {
+        import_id: String,
+        row_id: String,
+        path: String,
+    },
+    LibraryPlaylistRead {
+        url: String,
     },
     PlayerPlay,
     PlayerPause,
@@ -305,7 +321,9 @@ impl Call {
             Self::LibraryAddReference { .. }
             | Self::LibraryAddReferences { .. }
             | Self::LibraryPlaylistImport { .. }
-            | Self::LibraryPlaylistImportNames { .. } => Capability::LibraryAddReference,
+            | Self::LibraryPlaylistImportNames { .. }
+            | Self::LibraryPlaylistFill { .. }
+            | Self::LibraryPlaylistRead { .. } => Capability::LibraryAddReference,
             _ => Capability::PlayerControl,
         }
     }
@@ -325,20 +343,50 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
         return Err("Module requested an ungranted capability".into());
     }
     for call in &reply.calls {
-        if let Call::LibraryPlaylistImportNames { name, tracks } = call
-            && (name.trim().is_empty()
+        if let Call::LibraryPlaylistRead { url } = call
+            && (url.is_empty() || url.len() > 2048)
+        {
+            return Err("Invalid playlist source link.".into());
+        }
+        if let Call::LibraryPlaylistFill {
+            import_id,
+            row_id,
+            path,
+        } = call
+            && (import_id.is_empty()
+                || import_id.len() > 128
+                || row_id.is_empty()
+                || row_id.len() > 128
+                || path.is_empty()
+                || path.len() > 16384)
+        {
+            return Err("Invalid imported playlist completion.".into());
+        }
+        if let Call::LibraryPlaylistImportNames {
+            name,
+            tracks,
+            import_id,
+            source_url,
+        } = call
+            && (import_id.len() > 128
+                || source_url.len() > 2048
+                || name.trim().is_empty()
                 || name.len() > 1000
                 || tracks.is_empty()
                 || tracks.len() > 1000
                 || tracks.iter().any(|t| {
-                    t.title.trim().is_empty()
+                    t.id.len() > 128
+                        || t.url.len() > 2048
+                        || t.title.trim().is_empty()
                         || t.title.len() > 2000
                         || t.artist.len() > 1000
                         || t.version.len() > 1000
                 })
                 || tracks
                     .iter()
-                    .map(|t| t.title.len() + t.artist.len() + t.version.len())
+                    .map(|t| {
+                        t.title.len() + t.artist.len() + t.version.len() + t.url.len() + t.id.len()
+                    })
                     .sum::<usize>()
                     > 250_000)
         {
@@ -376,11 +424,15 @@ mod tests {
             .unwrap(),
             state: serde_json::json!({}),
             calls: vec![Call::LibraryPlaylistImportNames {
+                import_id: String::new(),
+                source_url: String::new(),
                 name: "Wanted".into(),
                 tracks: vec![PlaylistImportName {
                     title: "Song".into(),
                     artist: "Artist".into(),
                     version: String::new(),
+                    id: String::new(),
+                    url: String::new(),
                 }],
             }],
         };

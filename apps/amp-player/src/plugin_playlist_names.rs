@@ -6,6 +6,8 @@ pub(crate) fn preview(
     name: &str,
     rows: &[amp_plugin::PlaylistImportName],
     generation: u64,
+    import_id: &str,
+    source_url: &str,
 ) -> TextImport {
     let wanted: Vec<_> = rows
         .iter()
@@ -14,7 +16,35 @@ pub(crate) fn preview(
             title: amp_core::playlist_text_import::recording_title(&r.title, &r.version),
         })
         .collect();
+    let source = amp_core::playlist_source::Source {
+        version: 1,
+        id: if import_id.is_empty() {
+            amp_core::playlist_source::new_id()
+        } else {
+            import_id.into()
+        },
+        url: source_url.into(),
+        auto_fill: true,
+        entries: rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| amp_core::playlist_source::Entry {
+                id: if r.id.is_empty() {
+                    i.to_string()
+                } else {
+                    r.id.clone()
+                },
+                artist: r.artist.clone(),
+                title: r.title.clone(),
+                version: r.version.clone(),
+                url: r.url.clone(),
+                path: None,
+                reference: None,
+            })
+            .collect(),
+    };
     TextImport {
+        source:Some(source),
         name:name.into(),
         strict_recordings:true,
         library_generation:Some(generation),
@@ -41,14 +71,20 @@ mod tests {
                     artist: "Missing artist".into(),
                     title: "Not here".into(),
                     version: String::new(),
+                    id: String::new(),
+                    url: String::new(),
                 },
                 amp_plugin::PlaylistImportName {
                     artist: "First".into(),
                     title: "Owned".into(),
                     version: String::new(),
+                    id: String::new(),
+                    url: String::new(),
                 },
             ],
             1,
+            "import-test",
+            "https://example.invalid/list",
         );
         let rows = state.results.unwrap();
         assert!(rows[0].track.is_none());

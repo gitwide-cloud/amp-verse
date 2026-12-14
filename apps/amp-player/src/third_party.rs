@@ -41,6 +41,8 @@ pub struct Manager {
     pub status: String,
     pub calls: Vec<amp_plugin::Call>,
     pub imports: crate::plugin_import::Manager,
+    pub source_reader: crate::playlist_service_ui::Manager,
+    source_metadata: Value,
     context: Value,
     context_generation: Option<u64>,
     names_job: Option<mpsc::Receiver<Result<Value, String>>>,
@@ -313,6 +315,16 @@ impl Manager {
                     .map_err(|e| e.to_string())?
                     .as_nanos();
                 let path = settings.with_file_name(format!("module-library-names-{stamp}.json"));
+                let mut context = context;
+                if let Some(root) = context["_library_root"]
+                    .as_str()
+                    .map(std::path::PathBuf::from)
+                {
+                    context["playlist_imports"] = amp_core::playlist_source::receipts(&root)?;
+                }
+                if let Some(object) = context.as_object_mut() {
+                    object.remove("_library_root");
+                }
                 let bytes = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
                 crate::addon_root::atomic_write(&path, &bytes)?;
                 if let Some(previous) = previous {
@@ -770,8 +782,16 @@ impl Manager {
         if p.grants.contains(&Capability::LibraryAddReference) {
             context["playlist_import"] = json!(true);
             context["playlist_names_import"] = json!(true);
+            context["playlist_source_slots"] = json!(p.grants.contains(&Capability::LibraryRead));
+            context["playlist_service_reader"] = json!(true);
+            context["playlist_source_result"] = self.source_metadata.clone();
         }
         context
+    }
+    pub fn source_result(&mut self, mut metadata: Value) {
+        metadata["import_id"] = json!(amp_core::playlist_source::new_id());
+        self.source_metadata = metadata;
+        self.refresh_view = true;
     }
     fn submit(&mut self, message: HostMessage) {
         self.render_pending = matches!(&message, HostMessage::Render { .. });

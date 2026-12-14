@@ -141,6 +141,7 @@ dependencies = [
  "amp-structure-host",
  "amp-updater",
  "axum",
+ "base64 0.22.1",
  "cc",
  "cpal",
  "ctor",

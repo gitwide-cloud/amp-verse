@@ -11,6 +11,8 @@ const MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub import_notices: Vec<String>,
     version: u32,
     #[serde(default)]
     preparation_authority: Option<String>,
@@ -118,6 +120,7 @@ pub fn scan(root: &Path) -> Result<Snapshot, String> {
     let library = amp_core::scan(root).map_err(|e| e.to_string())?;
     let sources = amp_core::music_sources::list(root)?;
     require_complete_sources(&library, &sources)?;
+    let import_notices = amp_core::playlist_source::reconcile(root, &library)?.warnings;
     let settings = Some(amp_core::show::Settings::load(root)?);
     let mut playlists = Vec::new();
     for path in amp_core::catalog_db::playlist_paths(root)? {
@@ -133,6 +136,7 @@ pub fn scan(root: &Path) -> Result<Snapshot, String> {
         );
     }
     Ok(Snapshot {
+        import_notices,
         version: 1,
         preparation_authority: after.map(|(hash, _)| hash),
         root: root.into(),
@@ -295,6 +299,7 @@ mod tests {
             serde_json::json!({"bins":[1,2,3],"keep":"all fields"}),
         );
         let mut snapshot = Snapshot {
+            import_notices: Vec::new(),
             version: 1,
             preparation_authority: None,
             root: root.clone(),
