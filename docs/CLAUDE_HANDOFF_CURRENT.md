@@ -6,6 +6,14 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
+## Engine development after RC52
+
+Task8 fluid keys merged in PR227: qualified source669ecfb, main integration bd1303d4 with matching tree. All five final-source workflows passed: full49406549632, engines49406549730, beta49406549578, cardUI49406550263 and native49406550250 (25 tests). Windows/Linux workspace tests, strict lint, packaging/update/restart/rollback and generated-audio checks passed. Three desktop and two Android captures were inspected; compact/high-scale controls still need scrolling. No physical-phone install/listening claim.
+
+The laptop's final Windows artifact processed four existing music test copies without altering audio. Timelines are structurally valid but43.5–71.5% remained unknown; accuracy is not established. Synthetic decoding found a64s semitone change at63.855s. [Acceptance and limitations](FLUID_KEY.md); [optional owner guide](FLUID_KEY_TEST_GUIDE.md). Loudness remains19/21. RC52 assets are unchanged: this merged engine work is not yet deployed.
+
+Task9 is separate draft PR228 on feature/section-aware-controls, now based on main. Shared planners and native fixed-boundary/Shift-click wiring are implemented in progress; six isolated planner tests pass, expanded render/UI qualification is pending. Phrase-sync/countdown UI, cue proposals, playlist learning and Android Remote parity remain open. Task0 continues to wait for Task32 shared Library. Existing app/library ownership is unchanged.
+
 ## Available update — RC52
 
 [RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and [Downloader 0.1.5](https://github.com/gitwide-cloud/amp-downloader/releases/tag/v0.1.5) are published and publicly verified. Tested host source `379c7dff` merged through PR223 as `bc714b1e`, with the same file tree. Android96; 49 release assets, 15 updater packages and eight owner-signed APKs. The historical certificate is unchanged; no new signing keys or agent-entered passwords. Prior releases remain immutable. The Downloader catalog now offers 0.1.5.

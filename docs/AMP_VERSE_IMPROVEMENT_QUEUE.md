@@ -832,6 +832,9 @@ forced to contain a chorus; a known 9-bar chorus is reported as 9 bars.
 
 ## Task 8 — Fluid key (key changes over time)
 
+Implementation merged after RC52 via PR227 (source669ecfb/mainbd1303d4); all five final-source platform workflows passed. Not published yet. Real-song accuracy remains open: four test songs retained43.5–71.5% unknown passages. See [acceptance evidence](FLUID_KEY.md) and [optional listening guide](FLUID_KEY_TEST_GUIDE.md). Task9 proceeds separately; no automatic reanalysis or owner-data changes.
+
+
 **Where:** `crates/amp-core/src/analysis_chroma.rs`, `analysis.rs`.
 
 **Do:**
