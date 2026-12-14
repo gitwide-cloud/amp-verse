@@ -268,6 +268,8 @@ pub struct Reply {
 pub struct PlaylistImportName {
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub version: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
@@ -329,11 +331,14 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
                 || tracks.is_empty()
                 || tracks.len() > 1000
                 || tracks.iter().any(|t| {
-                    t.title.trim().is_empty() || t.title.len() > 2000 || t.artist.len() > 1000
+                    t.title.trim().is_empty()
+                        || t.title.len() > 2000
+                        || t.artist.len() > 1000
+                        || t.version.len() > 1000
                 })
                 || tracks
                     .iter()
-                    .map(|t| t.title.len() + t.artist.len())
+                    .map(|t| t.title.len() + t.artist.len() + t.version.len())
                     .sum::<usize>()
                     > 250_000)
         {
@@ -375,6 +380,7 @@ mod tests {
                 tracks: vec![PlaylistImportName {
                     title: "Song".into(),
                     artist: "Artist".into(),
+                    version: String::new(),
                 }],
             }],
         };

@@ -4034,8 +4034,12 @@ impl Player {
                             self.addons.plugins.status =
                                 "Finish or cancel the open playlist import first.".into();
                         } else if let Some(library) = &self.library {
-                            let import =
-                                crate::plugin_playlist_names::preview(library, name, tracks);
+                            let import = crate::plugin_playlist_names::preview(
+                                library,
+                                name,
+                                tracks,
+                                self.library_generation,
+                            );
                             self.activate(ui, Some(skin::Module::Library));
                             self.library_page = 2;
                             self.text_import = Some(import);

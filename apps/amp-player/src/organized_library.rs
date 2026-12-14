@@ -749,6 +749,14 @@ impl Player {
         let Some(mut state) = self.text_import.take() else {
             return;
         };
+        if state
+            .library_generation
+            .is_some_and(|g| g != self.library_generation)
+        {
+            state.results = None;
+            state.message = "Library changed. Match songs again before saving.".into();
+        }
+
         let mut keep = true;
         cards::panel(ui, |ui| {
             ui.strong("Import a playlist");
@@ -811,8 +819,12 @@ impl Player {
                 {
                     match &self.library {
                         Some(lib) => {
-                            state.results =
-                                Some(amp_core::playlist_text_import::match_library(lib, &wanted));
+                            state.results = Some(if state.strict_recordings {
+                                amp_core::playlist_text_import::match_recordings(lib, &wanted)
+                            } else {
+                                amp_core::playlist_text_import::match_library(lib, &wanted)
+                            });
+                            state.library_generation = Some(self.library_generation);
                             state.message.clear();
                         }
                         None => state.message = "Open your music library first.".into(),
@@ -862,22 +874,20 @@ impl Player {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
-                        found > 0 && !state.name.trim().is_empty(),
+                        !results.is_empty() && !state.name.trim().is_empty(),
                         cards::primary(&format!("Create playlist with {found} songs")),
                     )
                     .clicked()
                 {
-                    let mut seen = std::collections::BTreeSet::new();
                     let paths: Vec<_> = results
                         .iter()
                         .filter_map(|m| self.library.as_ref()?.tracks.get(m.track?))
                         .map(|t| t.path.clone())
-                        .filter(|p| seen.insert(p.clone()))
                         .take(1000)
                         .collect();
-                    match amp_core::playlist_import::save(
+                    match amp_core::playlist_text_import::save_ordered(
                         &self.root,
-                        amp_core::playlist_import::Destination::New(state.name.trim().into()),
+                        state.name.trim(),
                         &paths,
                     ) {
                         Ok(saved) => match Playlist::load(&saved.path, &self.root) {
@@ -2617,6 +2627,8 @@ mod tests {
 /// State of the "Import a playlist" panel on the Playlists page.
 #[derive(Default)]
 pub(crate) struct TextImport {
+    pub strict_recordings: bool,
+    pub library_generation: Option<u64>,
     pub name: String,
     pub text: String,
     pub results: Option<Vec<amp_core::playlist_text_import::Matched>>,

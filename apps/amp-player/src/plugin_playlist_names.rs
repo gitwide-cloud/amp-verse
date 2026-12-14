@@ -5,18 +5,27 @@ pub(crate) fn preview(
     library: &amp_core::Library,
     name: &str,
     rows: &[amp_plugin::PlaylistImportName],
+    generation: u64,
 ) -> TextImport {
     let wanted: Vec<_> = rows
         .iter()
         .map(|r| amp_core::playlist_text_import::Wanted {
             artist: r.artist.clone(),
-            title: r.title.clone(),
+            title: if r.version.trim().is_empty()
+                || r.title.to_lowercase().contains(&r.version.to_lowercase())
+            {
+                r.title.clone()
+            } else {
+                format!("{} ({})", r.title, r.version)
+            },
         })
         .collect();
     TextImport {
         name:name.into(),
+        strict_recordings:true,
+        library_generation:Some(generation),
         text:wanted.iter().map(|w|w.label()).collect::<Vec<_>>().join("\n"),
-        results:Some(amp_core::playlist_text_import::match_library(library,&wanted)),
+        results:Some(amp_core::playlist_text_import::match_recordings(library,&wanted)),
         message:"Imported song names from Downloader. Review matches before creating a new playlist. Missing songs remain visible here; no audio was downloaded.".into(),
     }
 }
@@ -37,12 +46,15 @@ mod tests {
                 amp_plugin::PlaylistImportName {
                     artist: "Missing artist".into(),
                     title: "Not here".into(),
+                    version: String::new(),
                 },
                 amp_plugin::PlaylistImportName {
                     artist: "First".into(),
                     title: "Owned".into(),
+                    version: String::new(),
                 },
             ],
+            1,
         );
         let rows = state.results.unwrap();
         assert!(rows[0].track.is_none());
