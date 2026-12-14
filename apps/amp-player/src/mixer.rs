@@ -1437,10 +1437,10 @@ impl Mixer {
                     let fixed_fire = if let Some(plan) = pending.fixed {
                         use amp_core::section_navigation::JumpDecision;
                         match plan.decision(
-                            pos,
+                            pos + f64::from_bits(c.source_origin[d].load(Relaxed)),
                             source.primed,
                             c.deck_generation[d].load(Relaxed),
-                            f64::from(c.effective_rate(d)) / f64::from(self.rate),
+                            f64::from(rates[d]) / f64::from(self.rate),
                         ) {
                             JumpDecision::Wait => continue,
                             JumpDecision::Fire => true,

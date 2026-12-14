@@ -158,7 +158,8 @@ impl QueuedJump {
         if position < self.boundary {
             return JumpDecision::Wait;
         }
-        if !ready || position - self.boundary >= source_step * 1.01 {
+        let tolerance = 4. * f64::EPSILON * position.abs().max(self.boundary.abs()).max(1.);
+        if !ready || position - self.boundary >= source_step - tolerance {
             return JumpDecision::Expired;
         }
         JumpDecision::Fire
@@ -285,6 +286,21 @@ mod tests {
         assert!(phrase_sync(&c, s, 1.1, 2., 0.).is_none());
     }
     #[test]
+    fn a_full_sample_late_is_expired_even_with_float_rounding() {
+        for boundary in [0.5, 1000.] {
+            let plan = QueuedJump::new(Passage::new(0., boundary).unwrap(), 0., 0., 1).unwrap();
+            assert_eq!(
+                plan.decision(boundary + 0.001, true, 1, 0.001),
+                JumpDecision::Expired
+            );
+            assert_eq!(
+                plan.decision(boundary + 0.0005, true, 1, 0.001),
+                JumpDecision::Fire
+            );
+        }
+    }
+
+    #[test]
     fn fixed_jump_never_rolls_forward_when_decode_is_late() {
         for bpm in [90., 128., 174.] {
             let end = 32. * 60. / bpm;
@@ -301,7 +317,7 @@ mod tests {
                 JumpDecision::Fire
             );
             assert_eq!(
-                plan.decision(end + 2. * step, true, 7, step),
+                plan.decision(end + step, true, 7, step),
                 JumpDecision::Expired
             );
             assert_eq!(plan.decision(end, true, 8, step), JumpDecision::Cancelled);

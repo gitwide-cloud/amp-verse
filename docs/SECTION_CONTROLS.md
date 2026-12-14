@@ -21,3 +21,5 @@ Acceptance before claiming complete:
 Task0 file split stays postponed until Task32 shared Library merges. Task8 must qualify and merge independently. Initial pure shared-policy planners are implemented and passed isolated generated-clock tests; runtime/UI wiring, cue proposals, playlist learning and full platform/render qualification remain open.
 
 Runtime checkpoint: native renderer now accepts an optional immutable fixed-boundary plan through the existing section command. Existing grid behavior is unchanged when absent. Added render regressions for90/128/174BPM one-shot boundary launch and late unready decode retaining current audio. These new render tests await CI; there is no UI entry point yet.
+
+Independent review corrected fixed-deadline comparisons to use full source coordinates (including a nonzero cue-in or previous section origin) and the render callback's captured rate. A request a full output sample late now expires with bounded floating-point tolerance. New regressions cover a second jump after source origin changes and a concurrent pitch edit during rendering. Six isolated planner tests pass; the expanded render tests still need platform CI.

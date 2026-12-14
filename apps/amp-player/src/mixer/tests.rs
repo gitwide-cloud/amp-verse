@@ -1056,6 +1056,66 @@ fn fixed_section_jump_fires_once_at_the_chosen_source_boundary() {
     }
 }
 #[test]
+fn fixed_jump_tracks_nonzero_origins_and_subsequent_section_changes() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    controls.source_origin[0].store(20f64.to_bits(), Relaxed);
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut first = section(source(0.4, 6000), 1);
+    first.fixed = Some(QueuedJump::new(Passage::new(20., 20.5).unwrap(), 20., 10., 1).unwrap());
+    tx.send(Command::Section(0, first)).unwrap();
+    mixer.render(700, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
+    assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 10.);
+    let position = controls.position[0].load(Relaxed);
+    let mut next = section(source(0.5, 6000), 1);
+    next.origin = 30.;
+    next.fixed = Some(
+        QueuedJump::new(
+            Passage::new(10., 10.8).unwrap(),
+            10. + position as f64 / 1000.,
+            30.,
+            1,
+        )
+        .unwrap(),
+    );
+    tx.send(Command::Section(0, next)).unwrap();
+    let mut fired = None;
+    mixer.render(1000, |i, _| {
+        if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 2 {
+            fired = Some(i);
+        }
+    });
+    let absolute = 10. + (position + fired.unwrap() as u64) as f64 / 1000.;
+    assert!((absolute - 10.8).abs() < 0.001 + 1e-10);
+    assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 30.);
+}
+#[test]
+fn fixed_jump_uses_the_same_rate_snapshot_as_source_advancement() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut change = section(source(0.4, 6000), 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5001).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    let mut fired = None;
+    mixer.render(700, |i, _| {
+        if i == 200 {
+            set(&controls.rate[0], 0.84);
+        }
+        if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 1 {
+            fired = Some(i);
+        }
+    });
+    assert_eq!(fired, Some(501));
+}
+#[test]
 fn unready_fixed_jump_expires_without_moving_current_audio() {
     use amp_core::section_navigation::{Passage, QueuedJump};
     let controls = Arc::new(Controls::default());
