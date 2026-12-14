@@ -11,7 +11,7 @@
 
 - Fluid keys: section and eight-bar chroma measurements, smoothed key changes and a source-bound timeline. Reviewed variable downbeats are used when available; estimated4/4 windows do not become reviewed grids.
 - Auto Mix compares keys at the actual incoming decode start and outgoing source exit. Desktop pre-roll and long-fade planning share the decoder's plan. Server selection and retries retain the same target and audible outgoing snapshot.
-- Desktop/server/Android readers share validation and confidence-aware harmonic policy. Native and phone deck readouts follow the current source position. Explicit manual keys stay authoritative.
+- Desktop/server/Android readers share validation and confidence-aware harmonic policy. Native and phone deck readouts follow the current source position, including the older manual-mixing panel. Explicit manual keys stay authoritative.
 - Re-analysis preserves protected preparation as a proposal. No automatic library re-analysis is scheduled, and this update does not move or rewrite music, tags, cues or playlists.
 
 ## Checks and limits
