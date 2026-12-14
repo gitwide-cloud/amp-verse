@@ -30,6 +30,10 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
+## Additional owner fix backlog — 2026-12-14
+
+[The supplemental fix backlog](AMP_VERSE_FIX_BACKLOG.md) adds Batches1–15 and the owner's release-acceptance rules. It supplements this queue. Reported completed items require code/release verification; private audit details stay outside the public repository. Engine Task8 continues; app/library edits must respect current ownership. Future release notes start with **Not in this build yet**.
+
 ## Current delivery — RC52 (2026-12-14)
 
 [RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and Downloader 0.1.5 are published and publicly verified. Host source379c7dff / PR223 integrationbc714b1e have identical file trees. Android 96, 49 assets, 15 updater packages and eight owner-signed APKs; existing signing identity retained. All seven final-source workflows passed, including 92 phone UI cases and 25 native audio/JNI cases. Windows/Linux update, restart, rollback and preservation checks passed. Earlier releases are immutable.
