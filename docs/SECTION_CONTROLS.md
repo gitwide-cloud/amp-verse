@@ -1,0 +1,21 @@
+# Section controls acceptance contract
+
+Task9 is in progress. This contract is not a completion or release claim.
+
+Existing pieces inspected on fluid-key3b692dc:
+- section_controls.rs already queues a decoded same-track landing, preserves saved preparation and can cancel a pending decoder. Alt-click waveform currently means timed section selection; Shift has existing deck-selection meaning on stacked waveforms, so add Shift-click behavior on actual section strip/buttons rather than stealing global waveform gestures.
+- mixer::schedule_section -> DecodeOptions.section -> SectionChange provides a privately prepared source, generation guard, cancel and per-frame clock. Existing arming computes the next periodic grid only after priming. Task9 needs an explicit fixed source boundary: retain the selected current section END before decoding, arm only that boundary, and refuse a late/unprimed action instead of silently moving to the next phrase.
+- SectionChange.at already exists internally but is populated after priming. Extend explicit boundary in the control message/options rather than a UI timer. Never add allocations/locks/logging in the callback.
+- Functional energy Profilev3 has label/bars/start_bar/confidence/source and EDM annotations; reviewed_beat_timeline supplies actual variable downbeats. Use event counts for bar countdown; don't round odd-length sections or call estimated bars reviewed.
+- Existing hotcue UI has saved manual data. Generated fixed-slot cues must remain proposals, never overwrite cue banks or silently fill a track with saved cues.
+
+Acceptance before claiming complete:
+1. Fixed-boundary render: current section END fires to exact target with all sample clocks, rates and cancellation; late decode keeps current audio and reports failure. Exercise90/128/174BPM plus variable reviewed events.
+2. Repeat selection cancels pending action, including decoder epoch races. Manual DJ lock and looping/scratching protection retained.
+3. Phrase-sync bounded by one source section, whole observed beats, variable-event phase alignment; unknown/unreviewed timing visibly estimated or unavailable.
+4. Bar counts preserve9/10/12 and partial tails; no fake downbeat claim.
+5. Fixed cue slots1–8 and rules are source-bound preview proposals. Empty saved-cue requirement, explicit apply, revision conflict and undo through existing preparation review.
+6. Playlist learning aggregates label+bar-offset support;10fixturetracks reproduce8bar/4bar/verse-start pattern, uncertainty and minority cases stay proposals.
+7. Native adaptive layout and Android Remote command parity, not a second scheduler.
+
+Task0 file split stays postponed until Task32 shared Library merges. Task8 must qualify and merge independently. Initial pure shared-policy planners are implemented and passed isolated generated-clock tests; runtime/UI wiring, cue proposals, playlist learning and full platform/render qualification remain open.
