@@ -450,19 +450,16 @@ pub fn recording_title(title: &str, version: &str) -> String {
 }
 
 fn recording_key(title: &str) -> String {
-    title
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            '[' => '(',
-            ']' => ')',
-            _ if c.is_alphanumeric() || matches!(c, '(' | ')') => c,
-            _ => ' ',
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut key = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        match c {
+            '(' | '[' => key.push_str(" ( "),
+            ')' | ']' => key.push_str(" ) "),
+            _ if c.is_alphanumeric() => key.push(c),
+            _ => key.push(' '),
+        }
+    }
+    key.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Conservative recording matching. Keep all mix/clean/live qualifiers and leave
