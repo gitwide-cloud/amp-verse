@@ -2887,3 +2887,22 @@ fn section_cancel_and_replacement_do_not_depend_on_command_queue_capacity() {
     mixer.render(1, |_, _| {});
     assert_eq!(controls.section_ack[0].load(Relaxed), 3);
 }
+
+#[test]
+fn active_section_cancel_survives_a_full_command_queue() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    let mut pending = *section(source(0.1, 3000), 0);
+    pending.request = 4;
+    mixer.sections[0] = Some(pending);
+    controls.section_desired[0].store(4, Relaxed);
+    controls.section_state[0].store(1, Relaxed);
+    tx.try_send(Command::CancelSection(1)).unwrap();
+    controls.section_desired[0].store(0, std::sync::atomic::Ordering::Release);
+    assert!(tx.try_send(Command::CancelSection(0)).is_err());
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert_eq!(controls.section_state[0].load(Relaxed), 0);
+    assert_eq!(controls.source_origin[0].load(Relaxed), 0);
+}
