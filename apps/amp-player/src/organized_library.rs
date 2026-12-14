@@ -583,9 +583,10 @@ impl Player {
             }
             if ui
                 .add_sized([145., 38.], egui::Button::new("Import Playlist"))
+                .on_hover_text("Paste a song list, or open a CSV, TXT or M3U file")
                 .clicked()
             {
-                self.import_playlist_preview();
+                self.text_import = Some(TextImport::default());
             }
             if ui
                 .add_sized([145., 38.], egui::Button::new("Organize Library"))
@@ -623,6 +624,7 @@ impl Player {
                 });
             });
         }
+        self.text_import_ui(ui);
         ui.add_space(12.);
         let narrow = ui.available_width() < 760.;
         if narrow {
@@ -742,6 +744,179 @@ impl Player {
         }
         let (live, cached) = self.playlist_processing_state();
         self.stem_panel.playlist_preparation_ui(ui, live, cached);
+    }
+    fn text_import_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(mut state) = self.text_import.take() else {
+            return;
+        };
+        let mut keep = true;
+        cards::panel(ui, |ui| {
+            ui.strong("Import a playlist");
+            ui.weak("Paste songs, one per line (Artist - Title), or open a CSV, TXT or M3U file. A Spotify playlist can be exported to CSV with a free tool such as Exportify. Songs are matched to your Library by artist and title. Nothing is downloaded or changed.");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Name");
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.name)
+                        .hint_text("Playlist name")
+                        .desired_width(240.),
+                );
+                if ui.button("Open file…").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Song list", &["csv", "txt", "m3u", "m3u8"])
+                        .pick_file()
+                {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            state.text = String::from_utf8_lossy(&bytes).into_owned();
+                            if state.name.trim().is_empty() {
+                                state.name = path
+                                    .file_stem()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                            }
+                            state.results = None;
+                        }
+                        Err(error) => state.message = format!("Couldn't read that file: {error}"),
+                    }
+                }
+                if ui.button("Open AMP playlist (.json)…").clicked() {
+                    keep = false;
+                    self.import_playlist_preview();
+                }
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("text-import-input")
+                .max_height(160.)
+                .show(ui, |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::multiline(&mut state.text)
+                                .hint_text("Daft Punk - One More Time\nQueen - Bohemian Rhapsody")
+                                .desired_rows(6)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .changed()
+                    {
+                        state.results = None;
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                let wanted = amp_core::playlist_text_import::parse(&state.text);
+                if ui
+                    .add_enabled(
+                        !wanted.is_empty(),
+                        egui::Button::new(format!("Match {} songs", wanted.len())),
+                    )
+                    .clicked()
+                {
+                    match &self.library {
+                        Some(lib) => {
+                            state.results =
+                                Some(amp_core::playlist_text_import::match_library(lib, &wanted));
+                            state.message.clear();
+                        }
+                        None => state.message = "Open your music library first.".into(),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+            if !state.message.is_empty() {
+                ui.label(state.message.as_str());
+            }
+            let Some(results) = &state.results else {
+                return;
+            };
+            let found = results.iter().filter(|m| m.track.is_some()).count();
+            let missing: Vec<String> = results
+                .iter()
+                .filter(|m| m.track.is_none())
+                .map(|m| m.wanted.label())
+                .collect();
+            ui.strong(format!(
+                "Found {found} of {} songs in your Library.",
+                results.len()
+            ));
+            egui::ScrollArea::vertical()
+                .id_salt("text-import-results")
+                .max_height(260.)
+                .show(ui, |ui| {
+                    for m in results {
+                        match m.track.and_then(|i| self.library.as_ref()?.tracks.get(i)) {
+                            Some(track) => {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(61, 220, 132),
+                                    format!("✓ {}  →  {}", m.wanted.label(), track.title),
+                                );
+                            }
+                            None => {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(255, 82, 82),
+                                    format!("✗ {}  (not in Library)", m.wanted.label()),
+                                );
+                            }
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        found > 0 && !state.name.trim().is_empty(),
+                        cards::primary(&format!("Create playlist with {found} songs")),
+                    )
+                    .clicked()
+                {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let paths: Vec<_> = results
+                        .iter()
+                        .filter_map(|m| self.library.as_ref()?.tracks.get(m.track?))
+                        .map(|t| t.path.clone())
+                        .filter(|p| seen.insert(p.clone()))
+                        .take(1000)
+                        .collect();
+                    match amp_core::playlist_import::save(
+                        &self.root,
+                        amp_core::playlist_import::Destination::New(state.name.trim().into()),
+                        &paths,
+                    ) {
+                        Ok(saved) => match Playlist::load(&saved.path, &self.root) {
+                            Ok(list) => {
+                                let index = self.dj_browser.upsert_playlist(saved.path, list);
+                                self.select_playlist_card(index);
+                                self.status = format!(
+                                    "Created '{}' with {} songs.{}",
+                                    saved.name,
+                                    saved.total,
+                                    if missing.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" {} songs weren't in your Library.", missing.len())
+                                    }
+                                );
+                                keep = false;
+                            }
+                            Err(error) => state.message = error.to_string(),
+                        },
+                        Err(error) => state.message = error,
+                    }
+                }
+                if !missing.is_empty()
+                    && ui
+                        .button(format!("Copy {} missing songs", missing.len()))
+                        .on_hover_text(
+                            "Copies the missing songs, one per line, to look up in the Downloader",
+                        )
+                        .clicked()
+                {
+                    ui.ctx().copy_text(missing.join("\n"));
+                    state.message = "Missing songs copied.".into();
+                }
+            });
+        });
+        if keep && self.text_import.is_none() {
+            self.text_import = Some(state);
+        }
     }
     fn import_playlist_preview(&mut self) {
         let Some(path) = rfd::FileDialog::new()
@@ -2437,4 +2612,13 @@ mod tests {
         assert_eq!(player.playing, [true, false, false, false, false, false]);
         assert_eq!(player.queue, vec![3, 2, 3]);
     }
+}
+
+/// State of the "Import a playlist" panel on the Playlists page.
+#[derive(Default)]
+pub(crate) struct TextImport {
+    pub name: String,
+    pub text: String,
+    pub results: Option<Vec<amp_core::playlist_text_import::Matched>>,
+    pub message: String,
 }
