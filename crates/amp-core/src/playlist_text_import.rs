@@ -449,6 +449,22 @@ pub fn recording_title(title: &str, version: &str) -> String {
     format!("{title} ({version})")
 }
 
+fn recording_key(title: &str) -> String {
+    title
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            _ if c.is_alphanumeric() || matches!(c, '(' | ')') => c,
+            _ => ' ',
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Conservative recording matching. Keep all mix/clean/live qualifiers and leave
 /// ambiguous or artist-free service rows unresolved for review.
 pub fn match_recordings(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
@@ -465,17 +481,14 @@ pub fn match_recordings(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
             title = recording_title(&title, version);
         }
         names
-            .entry((words(&artist.to_lowercase()), words(&title.to_lowercase())))
+            .entry((words(&artist.to_lowercase()), recording_key(&title)))
             .or_default()
             .push(i);
     }
     wanted
         .iter()
         .map(|w| {
-            let key = (
-                words(&w.artist.to_lowercase()),
-                words(&w.title.to_lowercase()),
-            );
+            let key = (words(&w.artist.to_lowercase()), recording_key(&w.title));
             let track = (!key.0.is_empty())
                 .then(|| names.get(&key))
                 .flatten()
@@ -527,6 +540,31 @@ pub fn save_ordered(
 #[cfg(test)]
 mod recording_tests {
     use super::*;
+    #[test]
+    fn qualifier_boundaries_survive_normalization() {
+        assert_ne!(
+            recording_key("Forever (Live)"),
+            recording_key("Forever Live")
+        );
+        assert_eq!(
+            recording_key("Forever [Live]"),
+            recording_key("Forever (Live)")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Artist - Forever Live.mp3"), b"audio").unwrap();
+        let library = crate::scan(dir.path()).unwrap();
+        assert!(
+            match_recordings(
+                &library,
+                &[Wanted {
+                    artist: "Artist".into(),
+                    title: recording_title("Forever", "Live")
+                }]
+            )[0]
+            .track
+            .is_none()
+        );
+    }
     #[test]
     fn natural_title_words_are_not_version_qualifiers() {
         assert_eq!(
