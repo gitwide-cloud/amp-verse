@@ -419,6 +419,36 @@ mod tests {
     }
 }
 
+/// Retain explicit version metadata; a word in the song title is not a qualifier.
+pub fn recording_title(title: &str, version: &str) -> String {
+    let version = version.trim();
+    if version.is_empty() {
+        return title.into();
+    }
+    let expected = words(&version.to_lowercase());
+    let mut group = String::new();
+    let mut opening = None;
+    for c in title.chars() {
+        match c {
+            '(' | '[' => {
+                group.clear();
+                opening = Some(c);
+            }
+            ')' | ']' => {
+                if matches!((opening, c), (Some('('), ')') | (Some('['), ']'))
+                    && words(&group.to_lowercase()) == expected
+                {
+                    return title.into();
+                }
+                opening = None;
+            }
+            _ if opening.is_some() => group.push(c),
+            _ => {}
+        }
+    }
+    format!("{title} ({version})")
+}
+
 /// Conservative recording matching. Keep all mix/clean/live qualifiers and leave
 /// ambiguous or artist-free service rows unresolved for review.
 pub fn match_recordings(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
@@ -431,10 +461,8 @@ pub fn match_recordings(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
             .extensions
             .get("version")
             .and_then(|v| v.as_str())
-            && !version.trim().is_empty()
-            && !words(&title.to_lowercase()).contains(&words(&version.to_lowercase()))
         {
-            title.push_str(&format!(" ({version})"));
+            title = recording_title(&title, version);
         }
         names
             .entry((words(&artist.to_lowercase()), words(&title.to_lowercase())))
@@ -499,6 +527,45 @@ pub fn save_ordered(
 #[cfg(test)]
 mod recording_tests {
     use super::*;
+    #[test]
+    fn natural_title_words_are_not_version_qualifiers() {
+        assert_eq!(
+            recording_title("Live Forever", "Live"),
+            "Live Forever (Live)"
+        );
+        assert_eq!(
+            recording_title("Live Forever (Live)", "Live"),
+            "Live Forever (Live)"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Oasis - Live Forever.mp3"), b"audio").unwrap();
+        let mut lib = crate::scan(dir.path()).unwrap();
+        let live = Wanted {
+            artist: "Oasis".into(),
+            title: recording_title("Live Forever", "Live"),
+        };
+        assert!(
+            match_recordings(&lib, std::slice::from_ref(&live))[0]
+                .track
+                .is_none()
+        );
+        lib.tracks[0]
+            .preparation
+            .extensions
+            .insert("version".into(), serde_json::json!("Live"));
+        assert!(
+            match_recordings(
+                &lib,
+                &[Wanted {
+                    artist: "Oasis".into(),
+                    title: "Live Forever".into()
+                }]
+            )[0]
+            .track
+            .is_none()
+        );
+        assert!(match_recordings(&lib, &[live])[0].track.is_some());
+    }
     #[test]
     fn versions_are_not_silently_swapped_and_duplicate_candidates_need_review() {
         let dir = tempfile::tempdir().unwrap();

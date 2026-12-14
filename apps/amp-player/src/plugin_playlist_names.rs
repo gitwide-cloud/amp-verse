@@ -11,13 +11,7 @@ pub(crate) fn preview(
         .iter()
         .map(|r| amp_core::playlist_text_import::Wanted {
             artist: r.artist.clone(),
-            title: if r.version.trim().is_empty()
-                || r.title.to_lowercase().contains(&r.version.to_lowercase())
-            {
-                r.title.clone()
-            } else {
-                format!("{} ({})", r.title, r.version)
-            },
+            title: amp_core::playlist_text_import::recording_title(&r.title, &r.version),
         })
         .collect();
     TextImport {
