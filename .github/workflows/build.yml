@@ -414,7 +414,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gitwide-cloud/amp-downloader
-          ref: 1b6219f5fe23368db995dbc706ea826dfae7e3c2
+          ref: 517f7ba7b19846423aa42dc18b3d81aa80afcc96
           path: .ci/amp-downloader
           persist-credentials: false
       - name: Build unsigned Downloader for owner signing
