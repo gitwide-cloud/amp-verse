@@ -117,6 +117,7 @@ pub struct Controls {
     pub section_state: [AtomicU32; 6],
     source_origin: [AtomicU64; 6],
     section_epoch: [AtomicU64; 6],
+    section_ack: [AtomicU64; 6],
     pub eq: [[AtomicU32; 3]; 6],
     pub trim_db: [AtomicU32; 6],
     pub tempo_recovery: [AtomicBool; 6],
@@ -155,6 +156,11 @@ pub struct Controls {
     pub stem_warnings: Mutex<Vec<(usize, u64, String)>>,
 }
 impl Controls {
+    fn section_busy(&self, deck: usize, requested: Option<u64>) -> bool {
+        let acknowledged = self.section_ack[deck].load(std::sync::atomic::Ordering::Acquire);
+        requested.is_some_and(|request| request != acknowledged)
+            || matches!(self.section_state[deck].load(Relaxed), 1 | 2)
+    }
     /// Editing a loaded, armed deck must not require a first separation result.
     pub(crate) fn stem_controls_available(&self, deck: usize) -> bool {
         deck < DECKS
@@ -247,6 +253,7 @@ impl Default for Controls {
             section_state: std::array::from_fn(|_| AtomicU32::new(0)),
             source_origin: std::array::from_fn(|_| AtomicU64::new(0)),
             section_epoch: std::array::from_fn(|_| AtomicU64::new(0)),
+            section_ack: std::array::from_fn(|_| AtomicU64::new(0)),
             eq: std::array::from_fn(|_| std::array::from_fn(|_| atom(0.))),
             trim_db: std::array::from_fn(|_| atom(0.)),
             tempo_recovery: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -530,6 +537,7 @@ impl Command {
 }
 
 struct SectionChange {
+    request: u64,
     previous_step: Option<f64>,
     fixed: Option<amp_core::section_navigation::QueuedJump>,
     source: Option<Source>,
@@ -751,8 +759,11 @@ impl Mixer {
                     self.controls.section_state[d].store(0, Relaxed);
                 }
                 Command::Section(d, s) => {
+                    let request = s.request;
                     self.sections[d] = Some(*s);
                     self.controls.section_state[d].store(1, Relaxed);
+                    self.controls.section_ack[d]
+                        .store(request, std::sync::atomic::Ordering::Release);
                 }
                 Command::ScratchFade {
                     to,
@@ -1890,6 +1901,9 @@ pub struct Engine {
     pub device: String,
     cancel: [Option<Arc<AtomicBool>>; 6],
     section_cancel: [Option<Arc<AtomicBool>>; 6],
+    // Control-side accepted intent, retained until a terminal renderer acknowledgement/state.
+    section_requested: [Option<u64>; 6],
+    section_request_serial: [u64; 6],
     observed_epoch: [u64; 6],
     requested_generation: [u64; 6],
     loaded_on_demand: [bool; 6],
@@ -2011,6 +2025,8 @@ impl Engine {
             device: name,
             cancel: Default::default(),
             section_cancel: Default::default(),
+            section_requested: Default::default(),
+            section_request_serial: [0; 6],
             observed_epoch: [0; 6],
             requested_generation: [0; 6],
             loaded_on_demand: [false; 6],
@@ -2664,9 +2680,13 @@ impl Engine {
             fixed,
         }) = section
         {
+            let request_serial = self.section_request_serial[deck]
+                .checked_add(1)
+                .ok_or("Section request counter exhausted; restart audio")?;
             self.send(Command::Section(
                 deck,
                 Box::new(SectionChange {
+                    request: request_serial,
                     previous_step: None,
                     fixed,
                     source: Some(source),
@@ -2681,6 +2701,8 @@ impl Engine {
                 }),
             ))?;
             self.section_cancel[deck] = Some(cancel);
+            self.section_requested[deck] = Some(request_serial);
+            self.section_request_serial[deck] = request_serial;
             return Ok(());
         }
         self.cancel[deck] = Some(cancel);
@@ -3123,7 +3145,13 @@ impl Engine {
             },
         )
     }
+    /// Includes an accepted request not yet consumed by the render callback.
+    pub fn section_busy(&self, deck: usize) -> bool {
+        self.controls
+            .section_busy(deck, self.section_requested[deck])
+    }
     pub fn cancel_section(&mut self, deck: usize) {
+        self.section_requested[deck] = None;
         // A committed section's decoder is now the current voice; retain it until load/stop.
         let epoch = self.controls.section_epoch[deck].load(Relaxed);
         if epoch != self.observed_epoch[deck] {

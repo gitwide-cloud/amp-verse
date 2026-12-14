@@ -988,6 +988,7 @@ fn rendered_preroll_drop_lands_after_exact_three_second_phrase_blend() {
 }
 fn section(source: Source, expected: u64) -> Box<SectionChange> {
     Box::new(SectionChange {
+        request: 0,
         previous_step: None,
         fixed: None,
         source: Some(source),
@@ -2769,6 +2770,7 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     let position = controls.position[0].load(Relaxed);
     assert!(position > 0);
     mixer.sections[0] = Some(SectionChange {
+        request: 0,
         previous_step: None,
         fixed: None,
         source: None,
@@ -2814,4 +2816,28 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
         !Controls::default().output_gate.leased(),
         "Independent offline/test mixer is not globally muted"
     );
+}
+
+#[test]
+fn accepted_section_blocks_automation_before_callback_acknowledgement() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(8);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    // A previous failed request must not make the new, unacknowledged intent idle.
+    controls.section_state[0].store(3, Relaxed);
+    let mut queued = section(source(0.1, 3000), 1);
+    queued.request = 7;
+    tx.send(Command::Section(0, queued)).unwrap();
+    assert!(controls.section_busy(0, Some(7)));
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_ack[0].load(Relaxed), 7);
+    // Terminal failure/completion releases the accepted ticket, unlike a newer request.
+    controls.section_state[0].store(3, Relaxed);
+    assert!(!controls.section_busy(0, Some(7)));
+    assert!(controls.section_busy(0, Some(8)));
+    controls.section_state[0].store(2, Relaxed);
+    assert!(controls.section_busy(0, Some(7)));
+    tx.send(Command::CancelSection(0)).unwrap();
+    mixer.render(1, |_, _| {});
+    assert!(!controls.section_busy(0, None));
 }

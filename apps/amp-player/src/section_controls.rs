@@ -42,7 +42,7 @@ impl Player {
         let queued = self
             .audio
             .as_ref()
-            .is_some_and(|audio| audio.controls.section_state[deck].load(Relaxed) == 1);
+            .is_some_and(|audio| audio.section_busy(deck));
         let queued_target = ui
             .ctx()
             .data(|data| data.get_temp::<f64>(egui::Id::unique(("section-target", deck))));

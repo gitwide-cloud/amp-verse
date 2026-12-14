@@ -31,3 +31,5 @@ Native section strip wiring is now implemented but unqualified: Shift-click queu
 Queue preview metadata now commits only after successful scheduling, retaining the prior pending target when a replacement is rejected. Fixed-boundary status names its deadline rather than promising a readiness-triggered mix. A protected/missing-audio action regression verifies unchanged pending preview and preparation.
 
 Platform tests reached and passed the new render cases; the old waveform test expected an intent to appear as pending even with no audio engine. It now checks section-target selection independently and requires no phantom pending action when scheduling was rejected. No audio/grid threshold was relaxed. Full updated-source gates remain pending.
+
+Auto Mix now retains accepted section intent synchronously until the renderer acknowledges its request serial, including stale failure-state and replacement cases. Both new automatic selection and an already-ready handoff consult that busy state. The command-queue regression awaits updated-source CI.
