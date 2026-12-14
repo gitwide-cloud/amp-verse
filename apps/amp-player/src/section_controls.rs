@@ -240,7 +240,9 @@ impl Player {
             .clone()
             .unwrap_or_else(|| self.root.clone());
         let in_pair = self.pair().contains(&deck);
-        let Some(audio) = &mut self.audio else { return };
+        let Some(audio) = &mut self.audio else {
+            return false;
+        };
         if in_pair && audio.fading() {
             self.status = "Finish or cancel the current crossfade before choosing a section".into();
             return false;
