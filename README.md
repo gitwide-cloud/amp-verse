@@ -6,7 +6,7 @@ AMP Verse is a music player, a DJ app and a home music server in one project. It
 
 Put on an album while you work. Build a playlist for a road trip. Let Auto Mix run a party, or take the decks yourself. Keep one music collection on a home server and play it from every computer and phone in the house.
 
-**[Download](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51)** · **[User manual](docs/MANUAL.md)** · **[Website](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Report a problem](https://github.com/gitwide-cloud/amp-verse/issues)**
+**[Download](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52)** · **[User manual](docs/MANUAL.md)** · **[Website](https://gitwide-software.beadeddeer33.chatgpt.site)** · **[Report a problem](https://github.com/gitwide-cloud/amp-verse/issues)**
 
 ## What's inside
 
@@ -29,21 +29,20 @@ Put on an album while you work. Build a playlist for a road trip. Let Auto Mix r
 
 ## Download
 
-Current test release: **1.1.0-rc.51** (Android build 95).
+Current test release: **1.1.0-rc.52** (Android build 96).
 
 | Desktop | Server | Android |
 | --- | --- | --- |
-| [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-verse-windows-v1.1.0-rc.51.zip) | [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-server-windows-v1.1.0-rc.51.zip) | [Full](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-verse-full-1.1.0-rc.51-b95-arm64-v8a.apk) |
-| [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-verse-linux-v1.1.0-rc.51.zip) | [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-verse-server-linux-v1.1.0-rc.51.zip) | [Lite](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/amp-verse-lite-1.1.0-rc.51-b95-arm64-v8a.apk) |
+| [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-verse-windows-v1.1.0-rc.52.zip) | [Windows](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-server-windows-v1.1.0-rc.52.zip) | [Full](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-verse-full-1.1.0-rc.52-b96-arm64-v8a.apk) |
+| [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-verse-linux-v1.1.0-rc.52.zip) | [Linux](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-verse-server-linux-v1.1.0-rc.52.zip) | [Lite](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.52/amp-verse-lite-1.1.0-rc.52-b96-arm64-v8a.apk) |
 
-The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51) also has the add-ons, checksums and what was tested. Install over an existing version to keep your settings and playlists, and update the server, computers and phones together. Newer versions update themselves from **Add-ons & Updates**.
+The [release page](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) also has the add-ons, checksums and what was tested. Install over an existing version to keep your settings and playlists, and update the server, computers and phones together. Newer versions update themselves from **Add-ons & Updates**.
 
 GitHub's "Latest" badge can point to an older stable build. Use the links above for the newest test release.
 
-RC51 includes the optional desktop section preview, EDM hints and section colors. See the
-[five quick checks](docs/RC51_TEST_GUIDE.md) and the
-[section listening guide](docs/SECTION_MODEL_TEST_GUIDE.md) for setup and testing.
-It is still a preview; phrase-aware Auto Mix and musical-accuracy checks remain open.
+RC52 adds **Downloader → Playlist importer** and **To find**, with YouTube/Spotify track-list readers, Library matching and persistent missing-song delivery. Update Downloader to **0.1.5** too. See the [five quick checks](docs/RC52_TEST_GUIDE.md) and [playlist importer setup](docs/PLAYLIST_IMPORTER_TEST_GUIDE.md). Service API setup is required; reading a playlist does not download its audio.
+
+The optional desktop section preview, EDM hints and colors remain available. See the [section listening guide](docs/SECTION_MODEL_TEST_GUIDE.md). Musical accuracy, phrase-aware Auto Mix and cross-device unresolved placeholders remain open.
 
 ## Getting started
 
