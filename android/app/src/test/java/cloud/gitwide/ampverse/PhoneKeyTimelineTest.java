@@ -18,6 +18,13 @@ public class PhoneKeyTimelineTest {
         p.getJSONObject("key_timeline").put("reviewed",true);p.remove("analysis");assertEquals(15,PhoneKeyTimeline.at(p,24).code);
         p.put("key_source","manual");assertEquals(20,PhoneKeyTimeline.at(p,24).code);
     }
+    @Test public void validatedCursorKeepsItsSnapshotAndNewReadersSeeChanges()throws Exception{
+        JSONObject p=fixture();PhoneKeyTimeline.Cursor cursor=PhoneKeyTimeline.read(p);
+        p.getJSONObject("key_timeline").getJSONArray("segments").getJSONObject(1).put("harmonic_key","8B");
+        assertEquals(15,cursor.at(24).code);assertEquals(20,PhoneKeyTimeline.read(p).at(24).code);
+        p.put("key_source","manual");p.getJSONObject("key_timeline").put("version",999);
+        assertEquals(20,PhoneKeyTimeline.at(p,24).code);assertEquals(1,PhoneKeyTimeline.at(p,24).confidence,0);
+    }
     @Test public void staleVersionAndMalformedSectionEvidenceAreRejected()throws Exception{
         JSONObject p=fixture();p.put("source_sha256","b".repeat(64));invalid(p);
         p=fixture();p.getJSONObject("key_timeline").put("version","1");invalid(p);

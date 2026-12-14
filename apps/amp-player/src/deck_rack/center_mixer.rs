@@ -151,8 +151,9 @@ impl Player {
                         ui.set_min_height(height - 16.);
                         ui.spacing_mut().item_spacing.y = 4.;
                         let key = |d: usize| {
-                            self.loaded_track(d)
-                                .and_then(|t| t.preparation.harmonic_key.clone())
+                            self.deck_harmonic_key(d)
+                                .ok()
+                                .flatten()
                                 .unwrap_or_else(|| "--".into())
                         };
                         ui.horizontal(|ui| {

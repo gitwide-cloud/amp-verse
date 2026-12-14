@@ -245,6 +245,11 @@ fn result_with_activity(
     // Legacy hand-authored preparation is treated as manual rather than silently replaced.
     let locked = !existing.manual_cues.is_empty()
         || existing.manual_override
+        || existing
+            .extensions
+            .get("key_source")
+            .and_then(|v| v.as_str())
+            == Some("manual")
         || existing.analysis.as_ref().is_some_and(|a| a.reviewed)
         || (existing.analysis.is_none()
             && (existing.cue_in > 0.

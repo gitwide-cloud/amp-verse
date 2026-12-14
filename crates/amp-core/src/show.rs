@@ -568,6 +568,42 @@ pub fn ranked_with_snapshot(
     .map(|(_, index)| index)
     .collect()
 }
+/// The same planned section point used by candidate ranking and trick admission.
+pub fn candidate_entry(
+    p: &SmartPlaylist,
+    prepared: &Preparation,
+    wanted: Option<f64>,
+) -> (f64, Option<f64>) {
+    let selected = if p.style == Style::Hype {
+        let at = if p.use_manual_cues {
+            crate::hype_sections::marked_entry(prepared)
+        } else {
+            None
+        }
+        .or_else(|| crate::hype_sections::entry(prepared))
+        .unwrap_or(prepared.cue_in);
+        (
+            at,
+            crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at)),
+        )
+    } else {
+        let selected = crate::energy_profile::automatic_entry(
+            prepared,
+            wanted.map_or(0.5, |e| (e - 1.) / 9.),
+            8.,
+        );
+        (
+            selected.map_or(prepared.cue_in, |e| e.seconds),
+            selected.map(|e| e.energy),
+        )
+    };
+    let (entry_at, entry) = selected;
+    let entry = entry.or_else(|| {
+        crate::energy_profile::mixing_profile(prepared)
+            .and_then(|profile| profile.at(prepared.cue_in))
+    });
+    (entry_at, entry)
+}
 pub(crate) fn ranked_candidates(
     p: &SmartPlaylist,
     tracks: &[Track],
@@ -622,37 +658,27 @@ pub(crate) fn ranked_candidates(
             .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
             .map(|e| 1. + 9. * e))
         .or(playing.and_then(energy));
+    let outgoing = if let Some(out) = playing {
+        let at = context
+            .outgoing_position
+            .or(out.cue_out)
+            .or_else(|| out.analysis.as_ref().map(|a| a.duration))
+            .unwrap_or(out.cue_in);
+        match crate::key_timeline::harmonic_at(out, at) {
+            Ok(key) => Some((out, key)),
+            Err(error) => {
+                eprintln!("Auto Mix outgoing key analysis unavailable: {error}");
+                return Vec::new();
+            }
+        }
+    } else {
+        None
+    };
     let score = |t: &Track| -> Result<f64, String> {
         let prepared = &t.preparation;
-        let selected = if p.style == Style::Hype {
-            let at = if p.use_manual_cues {
-                crate::hype_sections::marked_entry(prepared)
-            } else {
-                None
-            }
-            .or_else(|| crate::hype_sections::entry(prepared))
-            .unwrap_or(prepared.cue_in);
-            (
-                at,
-                crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at)),
-            )
-        } else {
-            let selected = crate::energy_profile::automatic_entry(
-                prepared,
-                wanted.map_or(0.5, |e| (e - 1.) / 9.),
-                8.,
-            );
-            (
-                selected.map_or(prepared.cue_in, |e| e.seconds),
-                selected.map(|e| e.energy),
-            )
-        };
-        let (entry_at, entry) = selected;
-        let entry = entry.or_else(|| {
-            crate::energy_profile::mixing_profile(prepared)
-                .and_then(|profile| profile.at(prepared.cue_in))
-        });
-        let base = playing.map_or_else(
+        let (entry_at, entry) = candidate_entry(p, prepared, wanted);
+        let incoming_key = crate::key_timeline::harmonic_at(prepared, entry_at)?;
+        let base = outgoing.map_or_else(
             || {
                 Ok(
                     match (
@@ -664,20 +690,15 @@ pub(crate) fn ranked_candidates(
                     },
                 )
             },
-            |out| {
-                let exit_at = context
-                    .outgoing_position
-                    .or(out.cue_out)
-                    .or_else(|| out.analysis.as_ref().map(|a| a.duration))
-                    .unwrap_or(out.cue_in);
-                crate::smart::cost_with_points(
+            |(out, outgoing_key)| {
+                Ok::<f64, String>(crate::smart::cost_with_harmony(
                     out,
                     prepared,
                     wanted.map(|e| (e - 1.) / 9.),
                     context.outgoing_energy,
                     entry,
-                    [exit_at, entry_at],
-                )
+                    [outgoing_key, incoming_key],
+                ))
             },
         )?;
         Ok(base
@@ -694,6 +715,7 @@ pub(crate) fn ranked_candidates(
                     )
             }))
     };
+    let mut invalid_keys = 0usize;
     let mut scored: Vec<_> = candidates
         .iter()
         .filter_map(|(i, t)| match score(t) {
@@ -705,11 +727,20 @@ pub(crate) fn ranked_candidates(
             )),
             Ok(_) => None,
             Err(error) => {
-                eprintln!("Auto Mix skipped {:?}: {error}", t.title);
+                if invalid_keys < 3 {
+                    eprintln!("Auto Mix skipped {:?}: {error}", t.title);
+                }
+                invalid_keys += 1;
                 None
             }
         })
         .collect();
+    if invalid_keys > 3 {
+        eprintln!(
+            "Auto Mix skipped {} additional invalid key records",
+            invalid_keys - 3
+        );
+    }
     // Musical fit and explicit preferences remain authoritative. Among equal
     // matches, avoid an unnecessary on-load measurement before the next mix.
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));

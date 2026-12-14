@@ -329,7 +329,23 @@ final class DjEngine {
         PlaylistSync.listen(playlistChanged);context.getSharedPreferences("phone-playlists",0).registerOnSharedPreferenceChangeListener(playlistDraftChanged);
     }
     private static boolean readable(Context context,android.net.Uri uri){try(android.content.res.AssetFileDescriptor descriptor=context.getContentResolver().openAssetFileDescriptor(uri,"r")){return descriptor!=null;}catch(Exception e){return false;}}
-    static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","perceptual_energy","energy_profile_method","section_activity","auto_mix_sections","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
+    private final MediaItem[] keyItems=new MediaItem[4];
+    private final PhoneKeyTimeline.Cursor[] keyCursors=new PhoneKeyTimeline.Cursor[4];
+    private final String[] keyErrors=new String[4];
+    private final String[] keySources=new String[4];
+    String currentKey(int deck){
+        MediaItem item=decks[deck].getCurrentMediaItem();
+        if(item==null){keyItems[deck]=null;keyCursors[deck]=null;keyErrors[deck]=null;keySources[deck]=null;return "";}
+        String manual=context.getSharedPreferences("phone-track-details",0).getString(item.mediaId+":key","");
+        if(!manual.isEmpty())return manual;
+        String source=item.mediaMetadata.extras==null?"{}":item.mediaMetadata.extras.getString("amp-preparation","{}");
+        if(keyItems[deck]!=item||!java.util.Objects.equals(keySources[deck],source)){keyItems[deck]=item;keySources[deck]=source;keyCursors[deck]=null;keyErrors[deck]=null;
+            try{keyCursors[deck]=PhoneKeyTimeline.read(preparation(item));}catch(IllegalArgumentException error){keyErrors[deck]=error.getMessage();}}
+        if(keyErrors[deck]!=null)return "Key unavailable";
+        try{PhoneKeyTimeline.Key key=keyCursors[deck].at(scratchPosition(deck)/1000.);return key.code==0?"--":(key.code>12?key.code-12:key.code)+(key.code>12?"B":"A");}
+        catch(IllegalArgumentException error){return "Key unavailable";}
+    }
+    static JSONObject preparation(MediaItem item){try{JSONObject prep=new JSONObject(item!=null&&item.mediaMetadata.extras!=null?item.mediaMetadata.extras.getString("amp-preparation","{}"):"{}");if(prep.optBoolean("sync_source_changed")&&!prep.optBoolean("manual_override")){for(String key:new String[]{"bpm","beat_offset","key","harmonic_key","analysis","energy_profile","energy","perceptual_energy","energy_profile_method","section_activity","auto_mix_sections","key_timeline","stems","cues"})prep.remove(key);prep.put("cue_in",0).remove("cue_out");}return prep;}catch(Exception e){return new JSONObject();}}
     static Bundle preparedExtras(String json){Bundle extras=new Bundle();extras.putString("amp-preparation",json);return extras;}
     void usedPrivateTokens(java.util.Set<String> active){
         for(ExoPlayer deck:decks)if(deck!=null)for(int n=0;n<deck.getMediaItemCount();n++)active.add(PrivateLibraryPlayback.token(deck.getMediaItemAt(n)));

@@ -124,30 +124,43 @@ impl Timeline {
         self.segments
             .iter()
             .filter(|s| s.harmonic_key.is_some())
-            .max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
+            .max_by(|a, b| {
+                (a.end - a.start)
+                    .total_cmp(&(b.end - b.start))
+                    .then_with(|| b.start.total_cmp(&a.start))
+            })
     }
 }
-/// Missing timeline means legacy whole-track evidence. Present-but-invalid is
-/// an error. Unknown measured passages never borrow the whole-track key.
-pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
-    let scalar = || {
-        (
-            amp_dj_policy::key_code(p.harmonic_key.as_deref().unwrap_or("")),
-            if p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed) {
-                1.
-            } else {
-                p.analysis.as_ref().map_or(0., |a| a.key_confidence)
-            },
-        )
+fn scalar(p: &Preparation) -> (i32, f64) {
+    (
+        amp_dj_policy::key_code(p.harmonic_key.as_deref().unwrap_or("")),
+        if p.manual_override
+            || p.extensions.get("key_source").and_then(|v| v.as_str()) == Some("manual")
+            || p.analysis.as_ref().is_some_and(|a| a.reviewed)
+        {
+            1.
+        } else {
+            p.analysis.as_ref().map_or(0., |a| a.key_confidence)
+        },
+    )
+}
+fn manual(p: &Preparation) -> bool {
+    p.extensions.get("key_source").and_then(|v| v.as_str()) == Some("manual")
+}
+fn observation(
+    p: &Preparation,
+    timeline: Option<&Timeline>,
+    seconds: f64,
+) -> Result<(i32, f64), String> {
+    if manual(p) {
+        return Ok(scalar(p));
+    }
+    let Some(timeline) = timeline else {
+        return Ok(scalar(p));
     };
-    let Some(timeline) = Timeline::read(p)? else {
-        return Ok(scalar());
-    };
-    if p.extensions.get("key_source").and_then(|v| v.as_str()) == Some("manual")
-        || ((!timeline.reviewed)
-            && (p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed)))
+    if !timeline.reviewed && (p.manual_override || p.analysis.as_ref().is_some_and(|a| a.reviewed))
     {
-        return Ok(scalar());
+        return Ok(scalar(p));
     }
     let s = timeline
         .at(seconds)
@@ -156,6 +169,43 @@ pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> 
         amp_dj_policy::key_code(s.harmonic_key.as_deref().unwrap_or("")),
         s.confidence,
     ))
+}
+/// Missing timeline means legacy scalar evidence. An explicit manual key wins;
+/// invalid active generated records error; unknown measured passages stay unknown.
+pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
+    if manual(p) {
+        return Ok(scalar(p));
+    }
+    observation(p, Timeline::read(p)?.as_ref(), seconds)
+}
+/// One control/UI owner's parsed timeline. Never use this allocating refresh on
+/// an audio callback. Equality also detects edits without a revision stamp.
+#[derive(Clone, Default)]
+pub struct Cache {
+    record: Option<serde_json::Value>,
+    source: Option<String>,
+    duration: Option<f64>,
+    parsed: Option<Timeline>,
+}
+impl Cache {
+    pub fn at(&mut self, p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
+        if manual(p) || !p.extensions.contains_key(FIELD) {
+            return harmonic_at(p, seconds);
+        }
+        let record = p.extensions.get(FIELD);
+        let duration = p.analysis.as_ref().map(|a| a.duration);
+        if self.record.as_ref() != record
+            || self.source != p.source_sha256
+            || self.duration != duration
+        {
+            let parsed = Timeline::read(p)?;
+            self.record = record.cloned();
+            self.source = p.source_sha256.clone();
+            self.duration = duration;
+            self.parsed = parsed;
+        }
+        observation(p, self.parsed.as_ref(), seconds)
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +294,19 @@ mod tests {
             crate::smart::cost_with_points(&outgoing, &matching, None, None, None, [24., 0.])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn cached_lookup_detects_record_changes_even_without_revision() {
+        let mut p = prepared();
+        let mut cache = Cache::default();
+        assert_eq!(cache.at(&p, 24.).unwrap().0, 15);
+        p.extensions.get_mut(FIELD).unwrap()["segments"][1]["harmonic_key"] = "8B".into();
+        assert_eq!(cache.at(&p, 24.).unwrap().0, 20);
+        p.extensions.get_mut(FIELD).unwrap()["version"] = 2.into();
+        assert!(cache.at(&p, 24.).is_err());
+        p.extensions.insert("key_source".into(), "manual".into());
+        assert_eq!(cache.at(&p, 24.).unwrap(), (20, 1.));
     }
 
     #[test]

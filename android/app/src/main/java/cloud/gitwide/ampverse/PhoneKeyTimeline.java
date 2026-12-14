@@ -20,7 +20,7 @@ final class PhoneKeyTimeline {
     private static String text(Object value){if(!(value instanceof String))throw invalid();return (String)value;}
     private static Key scalar(JSONObject p,JSONObject analysis){
         int code=keyCode(p.optString("harmonic_key",""));
-        boolean manual=bool(p,"manual_override")||(analysis!=null&&bool(analysis,"reviewed"));
+        boolean manual="manual".equals(field(p,"key_source"))||bool(p,"manual_override")||(analysis!=null&&bool(analysis,"reviewed"));
         double confidence=manual?1:analysis==null?0:analysis.optDouble("key_confidence",0);
         if(!Double.isFinite(confidence)||confidence<0||confidence>1)throw invalid();
         return new Key(code,confidence);
@@ -40,9 +40,25 @@ final class PhoneKeyTimeline {
         for(int i=0;i<series.length();i++){JSONObject s=series.optJSONObject(i);validateSegment(s,previous,duration);previous=number(s,"end");}
         if(Math.abs(previous-duration)>1e-6)throw invalid();
     }
-    static Key at(JSONObject p,double seconds){
-        JSONObject analysis=object(field(p,"analysis"));Object raw=field(p,"key_timeline");
-        if(raw==null)return scalar(p,analysis);
+    static final class Cursor {
+        private final Key scalar;
+        private final double duration;
+        private final double[] starts;
+        private final Key[] keys;
+        Cursor(Key scalar){this.scalar=scalar;duration=0;starts=new double[0];keys=new Key[0];}
+        Cursor(JSONArray segments,double duration){this.scalar=null;this.duration=duration;starts=new double[segments.length()];keys=new Key[segments.length()];
+            for(int i=0;i<starts.length;i++){JSONObject segment=segments.optJSONObject(i);starts[i]=number(segment,"start");keys[i]=validateSegment(segment,starts[i],duration);}}
+        Key at(double seconds){if(scalar!=null)return scalar;if(!Double.isFinite(seconds)||seconds<0||seconds>duration)throw invalid();
+            int low=0,high=starts.length;while(low<high){int mid=(low+high)>>>1;if(starts[mid]<=seconds)low=mid+1;else high=mid;}return keys[Math.max(0,low-1)];}
+    }
+    static Key at(JSONObject p,double seconds){return read(p).at(seconds);}
+    /** Immutable validated primitives, parsed once by a deck/UI owner. */
+    static Cursor read(JSONObject p){
+
+        JSONObject analysis=object(field(p,"analysis"));
+        if("manual".equals(field(p,"key_source")))return new Cursor(scalar(p,analysis));
+        Object raw=field(p,"key_timeline");
+        if(raw==null)return new Cursor(scalar(p,analysis));
         JSONObject timeline=object(raw);if(timeline==null)throw invalid();
         Object version=timeline.opt("version");if(!(version instanceof Integer||version instanceof Long)||((Number)version).longValue()!=1||!"amp-chroma-viterbi-1".equals(timeline.opt("method")))throw invalid();
         String source=text(timeline.opt("source_sha256"));if(!source.matches("[0-9a-fA-F]{64}")||!source.equals(field(p,"source_sha256")))throw invalid();
@@ -51,10 +67,7 @@ final class PhoneKeyTimeline {
         JSONArray segments=timeline.optJSONArray("segments"),sections=timeline.optJSONArray("section_keys");
         if(segments==null||segments.length()==0||segments.length()>8192||(timeline.has("section_keys")&&sections==null)||segments.length()+(sections==null?0:sections.length())>8192)throw invalid();
         validateSeries(segments,duration);validateSeries(sections,duration);
-        if("manual".equals(field(p,"key_source"))||(!reviewed&&(bool(p,"manual_override")||(analysis!=null&&bool(analysis,"reviewed")))))return scalar(p,analysis);
-        if(!Double.isFinite(seconds)||seconds<0||seconds>duration)throw invalid();
-        int low=0,high=segments.length();while(low<high){int mid=(low+high)>>>1;if(number(segments.optJSONObject(mid),"start")<=seconds)low=mid+1;else high=mid;}
-        JSONObject selected=segments.optJSONObject(Math.max(0,low-1));
-        return validateSegment(selected,number(selected,"start"),duration);
+        if(!reviewed&&(bool(p,"manual_override")||(analysis!=null&&bool(analysis,"reviewed"))))return new Cursor(scalar(p,analysis));
+        return new Cursor(segments,duration);
     }
 }

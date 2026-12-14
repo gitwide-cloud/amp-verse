@@ -8,6 +8,8 @@ use super::*;
 pub struct Rack {
     pub live: [usize; 2],
     #[serde(skip)]
+    pub(super) harmonic_cache: [std::cell::RefCell<amp_core::key_timeline::Cache>; 6],
+    #[serde(skip)]
     pub held_loops: [Option<(egui::ViewportId, bool)>; 6],
     pub expanded: bool,
     pub six: bool,
@@ -22,6 +24,7 @@ impl Default for Rack {
     fn default() -> Self {
         Self {
             live: [0, 1],
+            harmonic_cache: Default::default(),
             held_loops: [None; 6],
             expanded: false,
             six: true,
@@ -62,6 +65,27 @@ pub(super) fn waveform_preference() -> Option<PathBuf> {
 }
 pub const NAMES: [&str; 6] = ["A1", "B1", "A2", "B2", "A3", "B3"];
 impl Player {
+    /// UI/control path only; cached validation and binary source-time lookup.
+    pub(super) fn deck_harmonic_key(&self, deck: usize) -> Result<Option<String>, String> {
+        let Some(track) = self.loaded_track(deck) else {
+            self.rack.harmonic_cache[deck].replace(Default::default());
+            return Ok(None);
+        };
+        let position = self
+            .audio
+            .as_ref()
+            .map_or(track.preparation.cue_in, |a| a.source_position(deck));
+        let (code, _) = self.rack.harmonic_cache[deck]
+            .borrow_mut()
+            .at(&track.preparation, position)?;
+        Ok((code > 0).then(|| {
+            format!(
+                "{}{}",
+                if code > 12 { code - 12 } else { code },
+                if code > 12 { "B" } else { "A" }
+            )
+        }))
+    }
     pub(super) fn deck_rate(&self, d: usize) -> f64 {
         self.audio
             .as_ref()
@@ -299,7 +323,11 @@ impl Player {
                                         "{:.1}",
                                         b * self.deck_rate(d)
                                     )),
-                                    track.preparation.harmonic_key.as_deref().unwrap_or("--")
+                                    self.deck_harmonic_key(d)
+                                        .ok()
+                                        .flatten()
+                                        .as_deref()
+                                        .unwrap_or("--")
                                 ),
                             );
                         }
@@ -1430,6 +1458,35 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn key_readout_uses_source_position_and_runtime_cache_is_not_saved() {
+        let prepared: amp_core::Preparation = serde_json::from_str(include_str!(
+            "../../../crates/amp-core/tests/fixtures/key-timeline-v1.json"
+        ))
+        .unwrap();
+        let mut player = Player::default();
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "fixture.wav".into(),
+            title: "Key fixture".into(),
+            preparation: prepared,
+        });
+        assert_eq!(player.deck_harmonic_key(0).unwrap().as_deref(), Some("8B"));
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .cue_in = 24.;
+        assert_eq!(player.deck_harmonic_key(0).unwrap().as_deref(), Some("3B"));
+        assert!(
+            serde_json::to_value(&player.rack)
+                .unwrap()
+                .get("harmonic_cache")
+                .is_none()
+        );
+        player.loaded_snapshot[0] = None;
+        assert!(player.deck_harmonic_key(0).unwrap().is_none());
+    }
+
     use super::*;
     #[test]
     fn unavailable_library_load_and_cue_preserve_running_automation() {

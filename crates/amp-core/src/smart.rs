@@ -63,6 +63,7 @@ pub(crate) fn cost_with_sections(
 }
 /// Uses source-time observations at the actual planned exit/entry. Invalid
 /// present timelines are refused, never replaced by a whole-track estimate.
+#[cfg(test)]
 pub(crate) fn cost_with_points(
     a: &Preparation,
     b: &Preparation,
@@ -78,7 +79,18 @@ pub(crate) fn cost_with_points(
         crate::key_timeline::harmonic_at(a, points[0])?,
         crate::key_timeline::harmonic_at(b, points[1])?,
     ];
-    Ok(cost_for_keys(a, b, target, exit, entry, Some(keys)))
+    Ok(cost_with_harmony(a, b, target, exit, entry, keys))
+}
+/// Callers validate observations once per ranking event, outside the audio path.
+pub(crate) fn cost_with_harmony(
+    a: &Preparation,
+    b: &Preparation,
+    target: Option<f64>,
+    exit: Option<f64>,
+    entry: Option<f64>,
+    keys: [(i32, f64); 2],
+) -> f64 {
+    cost_for_keys(a, b, target, exit, entry, Some(keys))
 }
 fn cost_for_keys(
     a: &Preparation,

@@ -532,13 +532,21 @@ impl Player {
             audio.controls.key_lock[deck].load(Relaxed)
                 && audio.controls.key_lock_available[deck].load(Relaxed)
         };
-        if !crate::mashup::compatible_with_keylock(
+        if !crate::mashup::compatible_with_keylock_at(
             out,
             next,
             rate_out,
             rate_in,
             [locked(outgoing), locked(incoming)],
-        ) {
+            [
+                audio.source_position(outgoing),
+                audio.source_position(incoming),
+            ],
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("Trick key evidence unavailable: {error}");
+            false
+        }) {
             return None;
         }
         let plan = amp_core::transition_plan::build_swap(
@@ -589,13 +597,21 @@ impl Player {
             audio.controls.key_lock[deck].load(Relaxed)
                 && audio.controls.key_lock_available[deck].load(Relaxed)
         };
-        if !crate::mashup::compatible_with_keylock(
+        if !crate::mashup::compatible_with_keylock_at(
             out,
             next,
             out_rate,
             in_rate,
             [locked(outgoing), locked(incoming)],
-        ) {
+            [
+                audio.source_position(outgoing),
+                audio.source_position(incoming),
+            ],
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("Trick key evidence unavailable: {error}");
+            false
+        }) {
             return None;
         }
         let timing = if self.run.transitions.timing.phrase_beats().is_some() {
@@ -1123,7 +1139,7 @@ impl Player {
                                 amp_core::transition_plan::tempo_match(a, rate, b, 0.16)
                                     .map_or(1., |m| m.rate)
                             });
-                    crate::mashup::compatible_with_keylock(
+                    crate::mashup::compatible_with_keylock_at(
                         &out.preparation,
                         &next.preparation,
                         rate,
@@ -1137,7 +1153,26 @@ impl Player {
                                     .load(Relaxed),
                             ]
                         }),
-                    ) && crate::stems::ready(&amp_core::music_sources::audio_path(
+                        [
+                            outgoing_position
+                                .or(out.preparation.cue_out)
+                                .or_else(|| out.preparation.analysis.as_ref().map(|a| a.duration))
+                                .unwrap_or(out.preparation.cue_in),
+                            amp_core::show::candidate_entry(
+                                &p,
+                                &next.preparation,
+                                target
+                                    .or(p.target_energy)
+                                    .or(outgoing_energy.map(|e| 1. + 9. * e))
+                                    .or_else(|| show::energy(&out.preparation)),
+                            )
+                            .0,
+                        ],
+                    )
+                    .unwrap_or_else(|error| {
+                        eprintln!("Mashup key evidence unavailable: {error}");
+                        false
+                    }) && crate::stems::ready(&amp_core::music_sources::audio_path(
                         &self.root, &next.path,
                     ))
                     .is_some()
@@ -2805,30 +2840,34 @@ impl Player {
                         .loaded_track(outgoing)
                         .zip(self.loaded_track(incoming))
                         .map_or(seconds, |(out, next)| {
-                            let confidence = |p: &amp_core::Preparation| {
-                                if p.manual_override
-                                    || p.analysis.as_ref().is_some_and(|a| a.reviewed)
-                                {
-                                    1.
-                                } else {
-                                    p.analysis.as_ref().map_or(0., |a| a.key_confidence)
+                            let observed = (
+                                amp_core::key_timeline::harmonic_at(
+                                    &out.preparation,
+                                    a.source_position(outgoing),
+                                ),
+                                amp_core::key_timeline::harmonic_at(
+                                    &next.preparation,
+                                    a.source_position(incoming),
+                                ),
+                            );
+                            let clash = match observed {
+                                (Ok((ak, ac)), Ok((bk, bc))) => {
+                                    amp_core::transition_plan::harmonic_cost(
+                                        ak,
+                                        bk,
+                                        ac,
+                                        bc,
+                                        self.deck_rate(outgoing),
+                                        self.deck_rate(incoming),
+                                        a.controls.key_lock[outgoing].load(Relaxed),
+                                        a.controls.key_lock[incoming].load(Relaxed),
+                                    ) >= 1.8
+                                }
+                                (Err(error), _) | (_, Err(error)) => {
+                                    eprintln!("Transition key evidence unavailable: {error}");
+                                    true
                                 }
                             };
-                            let key = |p: &amp_core::Preparation| {
-                                amp_core::transition_plan::key_code(
-                                    p.harmonic_key.as_deref().unwrap_or(""),
-                                )
-                            };
-                            let clash = amp_core::transition_plan::harmonic_cost(
-                                key(&out.preparation),
-                                key(&next.preparation),
-                                confidence(&out.preparation),
-                                confidence(&next.preparation),
-                                self.deck_rate(outgoing),
-                                self.deck_rate(incoming),
-                                a.controls.key_lock[outgoing].load(Relaxed),
-                                a.controls.key_lock[incoming].load(Relaxed),
-                            ) >= 1.8;
                             if clash { seconds.min(4.) } else { seconds }
                         });
                     let dual_vocals = self

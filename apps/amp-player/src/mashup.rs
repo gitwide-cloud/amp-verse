@@ -6,12 +6,52 @@ pub fn compatible(out: &Preparation, incoming: &Preparation, out_rate: f64, in_r
     compatible_with_keylock(out, incoming, out_rate, in_rate, [false, false])
 }
 /// Compare effective pitch after the real loaded Key Lock processors, not varispeed alone.
+#[cfg(test)]
 pub fn compatible_with_keylock(
     out: &Preparation,
     incoming: &Preparation,
     out_rate: f64,
     in_rate: f64,
     key_lock: [bool; 2],
+) -> bool {
+    compatible_keys(
+        out,
+        incoming,
+        out_rate,
+        in_rate,
+        key_lock,
+        [
+            amp_core::transition_plan::key_code(out.harmonic_key.as_deref().unwrap_or("")),
+            amp_core::transition_plan::key_code(incoming.harmonic_key.as_deref().unwrap_or("")),
+        ],
+    )
+}
+pub fn compatible_with_keylock_at(
+    out: &Preparation,
+    incoming: &Preparation,
+    out_rate: f64,
+    in_rate: f64,
+    key_lock: [bool; 2],
+    points: [f64; 2],
+) -> Result<bool, String> {
+    let a = amp_core::key_timeline::harmonic_at(out, points[0])?;
+    let b = amp_core::key_timeline::harmonic_at(incoming, points[1])?;
+    Ok(compatible_keys(
+        out,
+        incoming,
+        out_rate,
+        in_rate,
+        key_lock,
+        [a.0, b.0],
+    ))
+}
+fn compatible_keys(
+    out: &Preparation,
+    incoming: &Preparation,
+    out_rate: f64,
+    in_rate: f64,
+    key_lock: [bool; 2],
+    keys: [i32; 2],
 ) -> bool {
     let (Some(a), Some(b)) = (out.bpm, incoming.bpm) else {
         return false;
@@ -29,17 +69,7 @@ pub fn compatible_with_keylock(
     {
         return false;
     }
-    let key = |p: &Preparation| {
-        p.harmonic_key
-            .as_ref()
-            .map(|k| k.trim().to_ascii_uppercase())
-            .and_then(|k| {
-                let n = k.get(..k.len().checked_sub(1)?)?.parse::<u8>().ok()?;
-                let mode = k.chars().last()?;
-                (n > 0 && n <= 12 && matches!(mode, 'A' | 'B')).then_some(n)
-            })
-    };
-    key(out).zip(key(incoming)).is_some_and(|(a, b)| a == b)
+    keys.iter().all(|k| (1..=24).contains(k)) && (keys[0] - 1) % 12 == (keys[1] - 1) % 12
 }
 /// Incoming vocal over outgoing backing; reveal incoming backing at the landing.
 /// Session masks multiply user stem gains; no saved stem setting is changed.
