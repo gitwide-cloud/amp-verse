@@ -1285,7 +1285,11 @@ mod automatic_entry_tests {
         ))
         .unwrap();
         preparation.cue_in = 2.;
-        preparation.manual_override = true;
+        preparation.beat_offset = Some(0.);
+        preparation.extensions.insert(
+            "rhythm_quality".into(),
+            serde_json::json!({"stable":true,"windows":4,"confidence":1.}),
+        );
         // Decoded playback stops before the catalog end; its end must survive retries.
         let exit = PlaybackExit::new(&preparation, RATE * 11, 2.);
         assert_eq!(exit.position, 24.);
