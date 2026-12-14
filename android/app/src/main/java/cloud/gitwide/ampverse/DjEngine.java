@@ -224,7 +224,9 @@ final class DjEngine {
             if((!Double.isFinite(target)||target<0||target>1)&&rankingRules.optJSONObject("energy_progression")==null)
                 rankingRules.put("energy",SharedDjLogic.styleTarget(mixStyle(),(nextAuto+1)/(double)Math.max(1,autoQueue.size())));
         }catch(JSONException error){message="Upcoming mix settings could not be read.";return;}
-        reportSelection=DjLogic.rank(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other));
+        long keyExit=PhoneMixSections.exit(preparation(decks[current].getCurrentMediaItem()),autoRules,loadedEntry[current],cueOut(decks[current].getCurrentMediaItem(),decks[current].getDuration()),fadeSeconds*decks[current].getPlaybackParameters().speed);
+        reportSelection=DjLogic.rank(context,decks[current].getCurrentMediaItem(),pending,rankingRules,Collections.emptyList(),loadedAutoItems(other),keyExit>0?keyExit/1000.:Double.NaN,decks[current].getPlaybackParameters().speed);
+        if(!reportSelection.error.isEmpty()){auto=false;handler.removeCallbacks(autoTick);message=reportSelection.error;PlaybackService.phoneStateChanged();return;}
         reportSelectionOutgoing=decks[current].getCurrentMediaItem()==null?"":decks[current].getCurrentMediaItem().mediaId;reportSelectionRevision=styleRevision;
         MediaItem next=reportSelection.item;
         if(next!=null){int index=nextAuto+autoQueue.subList(nextAuto,autoQueue.size()).indexOf(next);autoQueue.remove(index);autoQueue.add(nextAuto,next);}
@@ -398,6 +400,7 @@ final class DjEngine {
         if(auto){
             if(nextAuto>=autoQueue.size()&&!refillAuto()){message="No next song available in this playlist.";return;}
             planAuto(mixOutgoing,next);
+            if(!auto)return;
             if(!prepareAutoDeck(next))return;
         }
         if(decks[next].getCurrentMediaItem()==null){message="Load the other deck before mixing.";return;}
@@ -515,6 +518,7 @@ final class DjEngine {
             if(sectionLoops[current]!=null){handler.postDelayed(autoTick,200);return;}
             if(nextAuto>=autoQueue.size()&&!refillAuto()){if(!active(current)){auto=false;message="Playlist finished.";}else handler.postDelayed(autoTick,200);return;}
             planAuto(current,other);
+            if(!auto)return;
             if(!prepareAutoDeck(other))return;
             long duration=PhoneMixSections.exit(preparation(decks[current].getCurrentMediaItem()),autoRules,loadedEntry[current],cueOut(decks[current].getCurrentMediaItem(),decks[current].getDuration()),fadeSeconds*decks[current].getPlaybackParameters().speed);if(duration>0&&duration-decks[current].getCurrentPosition()<=fadeSeconds*1000L*decks[current].getPlaybackParameters().speed){mixNext();}
             else if(decks[current].getPlaybackState()==Player.STATE_ENDED){mixNext();}

@@ -537,6 +537,8 @@ pub fn choose_with_snapshot(
 pub struct RankingContext<'a> {
     pub preparation: Option<&'a Preparation>,
     pub outgoing_energy: Option<f64>,
+    /// Planned source-time handoff end, supplied by the playback owner.
+    pub outgoing_position: Option<f64>,
     /// What this playlist has learned: rests often-skipped songs and avoids
     /// energy jumps the owner flagged. Never changes eligibility.
     pub learning: Option<&'a crate::playlist_learning::Learning>,
@@ -558,6 +560,7 @@ pub fn ranked_with_snapshot(
         RankingContext {
             preparation: snapshot,
             outgoing_energy: None,
+            outgoing_position: None,
             learning: None,
         },
     )
@@ -619,9 +622,9 @@ pub(crate) fn ranked_candidates(
             .filter(|e| e.is_finite() && (0. ..=1.).contains(e))
             .map(|e| 1. + 9. * e))
         .or(playing.and_then(energy));
-    let score = |t: &Track| {
+    let score = |t: &Track| -> Result<f64, String> {
         let prepared = &t.preparation;
-        let entry = if p.style == Style::Hype {
+        let selected = if p.style == Style::Hype {
             let at = if p.use_manual_cues {
                 crate::hype_sections::marked_entry(prepared)
             } else {
@@ -629,55 +632,82 @@ pub(crate) fn ranked_candidates(
             }
             .or_else(|| crate::hype_sections::entry(prepared))
             .unwrap_or(prepared.cue_in);
-            crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at))
+            (
+                at,
+                crate::energy_profile::mixing_profile(prepared).and_then(|profile| profile.at(at)),
+            )
         } else {
-            crate::energy_profile::automatic_entry(
+            let selected = crate::energy_profile::automatic_entry(
                 prepared,
                 wanted.map_or(0.5, |e| (e - 1.) / 9.),
                 8.,
+            );
+            (
+                selected.map_or(prepared.cue_in, |e| e.seconds),
+                selected.map(|e| e.energy),
             )
-            .map(|entry| entry.energy)
-        }
-        .or_else(|| {
+        };
+        let (entry_at, entry) = selected;
+        let entry = entry.or_else(|| {
             crate::energy_profile::mixing_profile(prepared)
                 .and_then(|profile| profile.at(prepared.cue_in))
         });
-        playing.map_or_else(
-            || match (
-                wanted,
-                entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
-            ) {
-                (Some(a), Some(b)) => (a - b).abs(),
-                _ => 3.,
+        let base = playing.map_or_else(
+            || {
+                Ok(
+                    match (
+                        wanted,
+                        entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
+                    ) {
+                        (Some(a), Some(b)) => (a - b).abs(),
+                        _ => 3.,
+                    },
+                )
             },
-            |p| {
-                crate::smart::cost_with_sections(
-                    p,
+            |out| {
+                let exit_at = context
+                    .outgoing_position
+                    .or(out.cue_out)
+                    .or_else(|| out.analysis.as_ref().map(|a| a.duration))
+                    .unwrap_or(out.cue_in);
+                crate::smart::cost_with_points(
+                    out,
                     prepared,
                     wanted.map(|e| (e - 1.) / 9.),
                     context.outgoing_energy,
                     entry,
+                    [exit_at, entry_at],
                 )
             },
-        ) - if p.preferred.contains(&song_id(t)) {
-            0.25
-        } else {
-            0.
-        } + context.learning.map_or(0., |learning| {
-            learning.rest_cost(&song_id(t))
-                + learning.jump_cost(
-                    playing.and_then(energy),
-                    entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
-                )
-        })
+        )?;
+        Ok(base
+            - if p.preferred.contains(&song_id(t)) {
+                0.25
+            } else {
+                0.
+            }
+            + context.learning.map_or(0., |learning| {
+                learning.rest_cost(&song_id(t))
+                    + learning.jump_cost(
+                        playing.and_then(energy),
+                        entry.map(|e| 1. + 9. * e).or_else(|| energy(prepared)),
+                    )
+            }))
     };
     let mut scored: Vec<_> = candidates
         .iter()
-        .map(|(i, t)| {
-            let measured =
+        .filter_map(|(i, t)| match score(t) {
+            Ok(score) if score.is_finite() => Some((
+                score,
                 crate::loudness::gain_db(&t.preparation, crate::loudness::DEFAULT_TARGET_LUFS)
-                    .is_ok_and(|gain| gain.is_some());
-            (score(t), measured, *i)
+                    .is_ok_and(|gain| gain.is_some()),
+                *i,
+            )),
+            Ok(_) => None,
+            Err(error) => {
+                eprintln!("Auto Mix skipped {:?}: {error}", t.title);
+                None
+            }
         })
         .collect();
     // Musical fit and explicit preferences remain authoritative. Among equal
@@ -961,6 +991,7 @@ mod tests {
             RankingContext {
                 preparation: Some(&tracks[0].preparation),
                 outgoing_energy: Some(0.8),
+                outgoing_position: None,
                 learning: None,
             },
         );

@@ -1090,6 +1090,7 @@ impl Player {
                     .insert("runtime_rank_next_key_lock".into(), json!(available));
             }
             let outgoing_energy = self.exit_energy();
+            let outgoing_position = self.automatic_exit(self.active_deck());
             let learning = self.run.learning.clone();
             let ranked = self.run.smart_cycle.ranked_with_context(
                 &self.root.to_string_lossy(),
@@ -1100,6 +1101,7 @@ impl Player {
                 show::RankingContext {
                     preparation: snapshot.as_ref(),
                     outgoing_energy,
+                    outgoing_position,
                     learning: learning.as_ref(),
                 },
             );

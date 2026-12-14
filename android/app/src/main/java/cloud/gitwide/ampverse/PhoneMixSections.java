@@ -5,7 +5,7 @@ import java.util.Locale;
 
 /** Consumes the offline engine's portable decisions. No phone-side analysis. */
 final class PhoneMixSections {
-    private static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
+    static Object field(JSONObject p,String key){JSONObject nested=p.optJSONObject("extensions");return p.has(key)?p.opt(key):nested==null?null:nested.opt(key);}
     private static JSONObject object(JSONObject p,String key){Object value=field(p,key);return value instanceof JSONObject?(JSONObject)value:null;}
     private static boolean version(JSONObject profile,long expected){Object value=profile==null?null:profile.opt("version");return (value instanceof Integer||value instanceof Long)&&((Number)value).longValue()==expected;}
     static boolean comparableProfile(JSONObject p){JSONObject profile=object(p,"energy_profile");return version(profile,2)||version(profile,3);}

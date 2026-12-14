@@ -44,6 +44,7 @@ impl Timeline {
             let mut previous = 0.;
             for s in series {
                 if !s.start.is_finite()
+                    || s.start < 0.
                     || !s.end.is_finite()
                     || (s.start - previous).abs() > 1e-6
                     || s.end <= s.start
@@ -161,46 +162,9 @@ pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> 
 mod tests {
     use super::*;
     fn prepared() -> Preparation {
-        let timeline = Timeline {
-            version: 1,
-            method: METHOD.into(),
-            source_sha256: "a".repeat(64),
-            duration: 32.,
-            reviewed: false,
-            section_keys: vec![],
-            segments: vec![
-                Segment {
-                    start: 0.,
-                    end: 16.,
-                    key: Some("C major".into()),
-                    harmonic_key: Some("8B".into()),
-                    confidence: 0.8,
-                },
-                Segment {
-                    start: 16.,
-                    end: 32.,
-                    key: Some("C# major".into()),
-                    harmonic_key: Some("3B".into()),
-                    confidence: 0.9,
-                },
-            ],
-        };
-        let mut p = Preparation {
-            source_sha256: Some("a".repeat(64)),
-            harmonic_key: Some("8B".into()),
-            analysis: Some(crate::preparation::AnalysisInfo {
-                engine: "fixture".into(),
-                duration: 32.,
-                tempo_confidence: 1.,
-                key_confidence: 0.8,
-                reviewed: false,
-            }),
-            ..Default::default()
-        };
-        p.extensions
-            .insert(FIELD.into(), serde_json::to_value(timeline).unwrap());
-        p
+        serde_json::from_str(include_str!("../tests/fixtures/key-timeline-v1.json")).unwrap()
     }
+
     #[test]
     fn review_of_timeline_is_explicit_and_keeps_cues() {
         let proposal = prepared();
@@ -254,6 +218,31 @@ mod tests {
         assert_eq!(
             timeline.dominant().unwrap().harmonic_key.as_deref(),
             Some("3B")
+        );
+    }
+
+    #[test]
+    fn transition_point_cost_changes_with_the_audible_keys() {
+        let outgoing = prepared();
+        let mut matching = prepared();
+        matching.source_sha256 = Some("b".repeat(64));
+        matching.extensions.get_mut(FIELD).unwrap()["source_sha256"] = "b".repeat(64).into();
+        matching.extensions.get_mut(FIELD).unwrap()["segments"][0]["key"] = "C# major".into();
+        matching.extensions.get_mut(FIELD).unwrap()["segments"][0]["harmonic_key"] = "3B".into();
+        let mut clashing = prepared();
+        clashing.source_sha256 = Some("c".repeat(64));
+        clashing.extensions.get_mut(FIELD).unwrap()["source_sha256"] = "c".repeat(64).into();
+        let matched =
+            crate::smart::cost_with_points(&outgoing, &matching, None, None, None, [24., 0.])
+                .unwrap();
+        let clash =
+            crate::smart::cost_with_points(&outgoing, &clashing, None, None, None, [24., 0.])
+                .unwrap();
+        assert!(matched < clash);
+        matching.extensions.get_mut(FIELD).unwrap()["version"] = 2.into();
+        assert!(
+            crate::smart::cost_with_points(&outgoing, &matching, None, None, None, [24., 0.])
+                .is_err()
         );
     }
 

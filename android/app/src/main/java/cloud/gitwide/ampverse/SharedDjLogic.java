@@ -15,6 +15,8 @@ final class SharedDjLogic {
         double incomingBpm,double incomingOffset,double incomingBar,double incomingPhrase,
         double entry,double desired,int timing,double outgoingRate,double incomingRate);
     static native double fade(double requested,double remaining);
+    static native double pairCostWithContext(double a,double b,double ae,double be,double target,int ak,int bk,double ac,double bc,double outgoingRate,double incomingRate);
     static native double pairCost(double a,double b,double ae,double be,double target,int ak,int bk);
-    static int keyCode(String key){if(key==null)return 0;key=key.trim().toUpperCase(java.util.Locale.ROOT);if(!key.matches("(1[0-2]|[1-9])[AB]"))return 0;return Integer.parseInt(key.substring(0,key.length()-1))+(key.endsWith("B")?12:0);}
+    static int keyCode(String key){return PhoneKeyTimeline.keyCode(key);}
+
 }

@@ -59,6 +59,35 @@ pub(crate) fn cost_with_sections(
     exit: Option<f64>,
     entry: Option<f64>,
 ) -> f64 {
+    cost_for_keys(a, b, target, exit, entry, None)
+}
+/// Uses source-time observations at the actual planned exit/entry. Invalid
+/// present timelines are refused, never replaced by a whole-track estimate.
+pub(crate) fn cost_with_points(
+    a: &Preparation,
+    b: &Preparation,
+    target: Option<f64>,
+    exit: Option<f64>,
+    entry: Option<f64>,
+    points: [f64; 2],
+) -> Result<f64, String> {
+    if points.iter().any(|s| !s.is_finite() || *s < 0.) {
+        return Err("Invalid harmonic transition position".into());
+    }
+    let keys = [
+        crate::key_timeline::harmonic_at(a, points[0])?,
+        crate::key_timeline::harmonic_at(b, points[1])?,
+    ];
+    Ok(cost_for_keys(a, b, target, exit, entry, Some(keys)))
+}
+fn cost_for_keys(
+    a: &Preparation,
+    b: &Preparation,
+    target: Option<f64>,
+    exit: Option<f64>,
+    entry: Option<f64>,
+    keys: Option<[(i32, f64); 2]>,
+) -> f64 {
     if crate::song_identity::same_preparation(a, b) {
         return 1_000_000.;
     }
@@ -87,6 +116,18 @@ pub(crate) fn cost_with_sections(
         .get("runtime_rank_next_key_lock")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let [outgoing, incoming] = keys.unwrap_or_else(|| {
+        [
+            (
+                amp_dj_policy::key_code(a.harmonic_key.as_deref().unwrap_or("")),
+                confidence(a),
+            ),
+            (
+                amp_dj_policy::key_code(b.harmonic_key.as_deref().unwrap_or("")),
+                confidence(b),
+            ),
+        ]
+    });
     amp_dj_policy::pair_cost_with_context(
         a.bpm.unwrap_or(f64::NAN),
         b.bpm.unwrap_or(f64::NAN),
@@ -98,10 +139,10 @@ pub(crate) fn cost_with_sections(
             .or_else(|| energy(b))
             .unwrap_or(f64::NAN),
         target.unwrap_or(f64::NAN),
-        amp_dj_policy::key_code(a.harmonic_key.as_deref().unwrap_or("")),
-        amp_dj_policy::key_code(b.harmonic_key.as_deref().unwrap_or("")),
-        confidence(a),
-        confidence(b),
+        outgoing.0,
+        incoming.0,
+        outgoing.1,
+        incoming.1,
         rate.unwrap_or(1.),
         in_rate,
         out_locked,

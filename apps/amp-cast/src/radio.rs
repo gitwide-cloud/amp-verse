@@ -392,6 +392,17 @@ impl SmartSession {
         current: Option<usize>,
         target: Option<f64>,
     ) -> Result<usize, String> {
+        self.pick_with_snapshot(cast, p, current, target, None, None)
+    }
+    fn pick_with_snapshot(
+        &self,
+        cast: &Cast,
+        p: &SmartPlaylist,
+        current: Option<usize>,
+        target: Option<f64>,
+        snapshot: Option<&Preparation>,
+        outgoing_position: Option<f64>,
+    ) -> Result<usize, String> {
         // Same learning file the desktop writes (shared library folder):
         // learned energy for this point in the session, rested songs and
         // flagged jumps. Never changes which songs are eligible.
@@ -408,8 +419,9 @@ impl SmartSession {
                 current,
                 target,
                 amp_core::show::RankingContext {
-                    preparation: None,
+                    preparation: snapshot,
                     outgoing_energy: None,
+                    outgoing_position,
                     learning: Some(&learning),
                 },
             )
@@ -926,7 +938,21 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         } else if let Some(p) = &profile {
             // Continuous stations shape a thirty-minute audible-time cycle;
             // explicit user targets/progression always take precedence.
-            cycle.pick(&cast, p, Some(current.index), selection_target)
+            let source_end =
+                current.preparation.cue_in + current.frames as f64 / RATE as f64 * current.rate;
+            let source_end = current
+                .preparation
+                .analysis
+                .as_ref()
+                .map_or(source_end, |a| source_end.min(a.duration));
+            cycle.pick_with_snapshot(
+                &cast,
+                p,
+                Some(current.index),
+                selection_target,
+                Some(&current.preparation),
+                Some(source_end),
+            )
         } else {
             pick(
                 &cast,
