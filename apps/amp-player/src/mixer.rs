@@ -605,6 +605,10 @@ impl Mixer {
                         || epoch != self.controls.output_gate.epoch())
                         && command.starts_audio()
                     {
+                        if let Command::Section(deck, section) = command.as_ref() {
+                            self.controls.section_ack[*deck]
+                                .store(section.request, std::sync::atomic::Ordering::Release);
+                        }
                         continue;
                     }
                     *command
