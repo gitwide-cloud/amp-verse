@@ -6,21 +6,19 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
-## RC52 — qualified, awaiting owner Android signing
+## Available update — RC52
 
-PR223 is merged as `bc714b1e`; tested source `379c7dff` has an identical file tree. Downloader PR8 and PR10 are merged; its native 0.1.5 package uses source `517f7ba7`, and the Android-only navigation update is `cb6fbefa` (native package inputs verified unchanged).
+[RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and [Downloader 0.1.5](https://github.com/gitwide-cloud/amp-downloader/releases/tag/v0.1.5) are published and publicly verified. Tested host source `379c7dff` merged through PR223 as `bc714b1e`, with the same file tree. Android96; 49 release assets, 15 updater packages and eight owner-signed APKs. The historical certificate is unchanged; no new signing keys or agent-entered passwords. Prior releases remain immutable. The Downloader catalog now offers 0.1.5.
 
-RC52/Android96 and Downloader0.1.5/build5 are **not published yet**. All seven final-source workflows passed: full49276776765, engines49276781901, phoneUI49276787909 (92 tests), native49276793092 (25), server49276798607, beta49276803921 and sections49276809019. Windows/Linux update, restart, rollback and settings-preservation passed. Three actual phone and six desktop captures were inspected. Compact/high-scale deck content needs scrolling; some waveform labels remain crowded.
+Included: separate Downloads / Playlist importer / To find panels, official metadata-only YouTube/Spotify readers with host-held service access, persistent ordered Library placeholders, explicit owned-recording selection, and durable exact-song delivery with retry or skip while retaining saved audio. Existing change notifications drive completion; reading/importing never starts playback.
 
-The dedicated Playlist importer and To find panels, official metadata-only YouTube/Spotify readers, persistent ordered missing positions, explicit owned-recording matching, and durable exact download delivery are ready. Existing change notifications drive completion; reading/importing never starts playback. The phone source-access credential stays in the host; it is not forwarded to Downloader.
+All seven final-source workflows passed: full49276776765, engines49276781901, phoneUI49276787909 (92 tests), native49276793092 (25), server49276798607, beta49276803921 and sections49276809019. Windows/Linux update, restart, rollback and settings-preservation passed. Three phone and six desktop captures were inspected. Compact/high-scale deck content needs scrolling; some waveform labels remain crowded. Live service-account testing and physical installation/listening are not claimed.
 
-The existing-identity signing window is open for the owner to enter the password locally. No new signing keys, agent password entry, household installation or owner media changes. After all eight APK signatures verify, publish RC52 through the ordinary updater, then Downloader0.1.5 and its catalog. RC51 stays immutable. Do not describe the update as live before public verification.
+Prior candidates: stale companion-version assertion corrected; one existing offline-checkbox operation timed out and its unchanged rerun was superseded/cancelled. Final source passed 92/92 without changing that checkbox implementation or timing thresholds. Packaged Downloader checks passed 5/5 unchanged on their second NAS attempt; first readiness timeout retained privately. Downloader native package source517f7ba7 and Android-only navigation sourcecb6fbefa have identical native package inputs.
 
-Prior attempts: stale Downloader-version assertion corrected; one existing offline-checkbox operation timed out on an earlier candidate; its unchanged rerun was superseded/cancelled. Final source passed92/92 without changing that checkbox implementation or timing thresholds. Packaged Downloader checks passed5/5 unchanged on their second NAS attempt; first provider-readiness timeout retained in private evidence.
+Owner tests: [five quick checks](RC52_TEST_GUIDE.md), [playlist importer setup](PLAYLIST_IMPORTER_TEST_GUIDE.md), and [section listening guide](SECTION_MODEL_TEST_GUIDE.md). Android unresolved placeholders remain local; cross-device placeholder sync, source-update review, ISRC/duration matching and private YouTube login remain open. Engine accuracy, fluid key, phrase-aware mixing, advanced tricks and real-music loudness 19/21 remain open. Keep the 2 GiB model memory margin; one fold reached about 2.13 GB. No owner media or household installation was changed for this delivery.
 
-Owner tests: `docs/RC52_TEST_GUIDE.md` and `docs/PLAYLIST_IMPORTER_TEST_GUIDE.md`. Live service-account and physical-phone acceptance remain open. Android unresolved placeholders stay local; cross-device placeholder sync, source-update review, ISRC/duration matching and private YouTube login remain open. Engine accuracy, fluid key, phrase-aware mixing, advanced tricks and real-music loudness19/21 remain open. Keep the 2GiB section-model memory margin; one fold reached about2.13GB.
-
-## Available update — RC51
+## Previous release — RC51
 
 [RC51](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51)
 is published and publicly verified. Tested source `aed2c327`, PR219 integration
@@ -43,7 +41,7 @@ inventoried. Existing Android status-bar overlap remains disclosed.
 Public hashes/catalogs and feed selection from RC49/50 were verified; that is a
 feed/catalog check, not execution of an installed household updater. No household
 installs or owner music/tags/cues/playlists changed. Physical/LAN listening,
-endurance, musical accuracy and real-song loudness19/21 remain open.
+endurance, musical accuracy and real-song loudness 19/21 remain open.
 Use the [five quick checks](https://github.com/gitwide-cloud/amp-verse/releases/download/v1.1.0-rc.51/RC51_TEST_GUIDE.md).
 
 ## Previous release — RC50

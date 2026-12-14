@@ -30,20 +30,13 @@ every surface.
   loss isn't "breaking software"), and don't take over the owner's computer
   or phone screen while he's using it.
 
-## Current delivery — RC51 (2026-12-13)
+## Current delivery — RC52 (2026-12-14)
 
-[RC51](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.51) is
-published and publicly verified: source `aed2c327`, PR219 integration `80580865`,
-Android95,49 assets,15 updater packages and eight owner-signed APKs. All seven
-final-source release workflows passed. No new signing keys; earlier releases
-remain immutable. Public catalogs/hashes and updater feed selection verified.
+[RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and Downloader 0.1.5 are published and publicly verified. Host source379c7dff / PR223 integrationbc714b1e have identical file trees. Android 96, 49 assets, 15 updater packages and eight owner-signed APKs; existing signing identity retained. All seven final-source workflows passed, including 92 phone UI cases and 25 native audio/JNI cases. Windows/Linux update, restart, rollback and preservation checks passed. Earlier releases are immutable.
 
-This deploys the ready EDM hints (PR213), section colors (PR215) and shared
-key-score extraction (PR216). It does not complete a key timeline, phrase-aware
-Auto Mix or advanced tricks. Next is Task8 timeline and transition-point key work.
-Real-song accuracy, physical/LAN listening, endurance and loudness19/21 remain
-open. See RC51_TEST_GUIDE.md and the current handoff. Keep other app/library work
-with its existing owner; Task0 still waits for the shared Library.
+This delivers the separate Playlist importer and To find workflow, official metadata-only service readers, ordered missing positions, explicit Library recording selection and persistent exact download delivery/recovery. See RC52_TEST_GUIDE.md and PLAYLIST_IMPORTER_TEST_GUIDE.md. API setup is required; live account and physical-phone acceptance remain owner testing.
+
+Task 41 remains partial: Android unresolved placeholders stay local; cross-device placeholders, source-update review, ISRC/duration-assisted matching and private YouTube login are open. Engine accuracy, Task 8 fluid-key timeline, Tasks 9–10 phrase controls/mixing, advanced tricks and loudness 19/21 remain open. Keep other app/library work with its existing owner; Task 0 still waits for the shared Library.
 
 ## Delivered phone test batch
 
@@ -171,7 +164,7 @@ failures are retained; the corrected1.22.0 library pin came from the verified
 official wheel, not a substituted runtime. These are developer qualification
 results, not musical-accuracy validation or model approval.
 
-PartB remains the Library lane; Task0 follows the owner's shared-Library
+PartB remains the Library lane; Task 0 follows the owner's shared-Library
 coordination rule. This engine lane made no owner-library activation, music,
 tag, cue, playlist or household-install changes. Task6 annotations and production
 Android event scheduling, Task7 optional-worker/model-pack integration and accuracy, physical LAN and
@@ -192,7 +185,7 @@ clipping. Continue compact-layout polishing without shrinking usable controls. P
 remains owned by Library Codex; coordinate shared surfaces through its handoff.
 
 
-**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in this file. These instructions override older Task0/release sequencing below.
+**Parallel ownership update (owner, 2026-12-07):** this lane keeps Part A and engines (Task 6 onward, then 7–10 and 27). Another Codex owns Part B Tasks 31–41 and43 on `library/...` branches. Postpone Task 0 until Task32's shared Library merges. Rebase engine work onto Task31 immediately after it merges. Engine Codex alone publishes RCs; Library Codex only merges ready PRs. The next RC includes everything on main, without an agreement/approval step. Record release number/cut/contents under `Library Codex status` in this file. These instructions override older Task 0/release sequencing below.
 
 Baseline status (RC35): released — Tasks 1–5, 15, 22, 23, 29, Task 28 items 11–14
 (grid review) and Task 24 part 1. In progress: Task 24 (on-load loudness,
@@ -1518,7 +1511,7 @@ the Genius button on a song builds a 25-song list that respects Clean only.
 
 ## Task 41 — Import a streaming playlist by link and match it to the library
 
-Implementation checkpoint: dedicated Downloader importer and To find completion are being qualified in host PR223 / Downloader PR8. See `PLAYLIST_IMPORTER_TEST_GUIDE.md` for setup and remaining scope. This is not a claim that every Task41 acceptance scenario has passed.
+Implementation checkpoint: dedicated Downloader importer and To find completion are being qualified in host PR223 / Downloader PR8. See `PLAYLIST_IMPORTER_TEST_GUIDE.md` for setup and remaining scope. This is not a claim that every Task 41 acceptance scenario has passed.
 
 
 Owner request (2026-12-06): paste a link to a Spotify / YouTube Music / other
