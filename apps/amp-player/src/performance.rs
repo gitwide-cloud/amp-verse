@@ -1186,10 +1186,15 @@ impl Player {
                             ]
                         }),
                         [
-                            outgoing_position
-                                .or(out.preparation.cue_out)
-                                .or_else(|| out.preparation.analysis.as_ref().map(|a| a.duration))
-                                .unwrap_or(out.preparation.cue_in),
+                            {
+                                let end = outgoing_position
+                                    .or(out.preparation.cue_out)
+                                    .or_else(|| {
+                                        out.preparation.analysis.as_ref().map(|a| a.duration)
+                                    })
+                                    .unwrap_or(out.preparation.cue_in);
+                                if end > 0. { end.next_down() } else { end }
+                            },
                             {
                                 let mut planned = next.clone();
                                 if self

@@ -23,3 +23,5 @@ Laptop tests used isolated profiles and copies. All four music fixtures kept the
 The optional eight-fold section model keeps its2GiB free-memory safety margin; one fold reached about2.13GB. Model packs remain optional and are retained across app updates. This release does not reduce that requirement.
 
 Update desktop, server and phone together before sharing newly generated heuristic7 preparation. RC52 and earlier releases remain unchanged. [Five quick checks](RC53_TEST_GUIDE.md).
+
+Outgoing cuts exactly on a key change use the last passage actually played; incoming entries use the passage beginning at the entry.

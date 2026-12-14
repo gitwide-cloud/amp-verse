@@ -76,7 +76,7 @@ pub(crate) fn cost_with_points(
         return Err("Invalid harmonic transition position".into());
     }
     let keys = [
-        crate::key_timeline::harmonic_at(a, points[0])?,
+        crate::key_timeline::harmonic_before(a, points[0])?,
         crate::key_timeline::harmonic_at(b, points[1])?,
     ];
     Ok(cost_with_harmony(a, b, target, exit, entry, keys))

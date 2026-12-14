@@ -26,6 +26,10 @@ struct PlaybackExit {
 impl PlaybackExit {
     fn new(preparation: &Preparation, frames: u64, rate: f64) -> Self {
         let position = preparation.cue_in + frames as f64 / RATE as f64 * rate;
+        let position = preparation
+            .cue_out
+            .filter(|end| end.is_finite())
+            .map_or(position, |end| position.min(end));
         Self {
             position: preparation
                 .analysis
@@ -1300,6 +1304,15 @@ mod automatic_entry_tests {
                 .unwrap()
                 .0,
             15
+        );
+        preparation.cue_out = Some(16.);
+        let cut = PlaybackExit::new(&preparation, RATE * 11, 2.);
+        assert_eq!(cut.position, 16., "decoder padding cannot extend the cut");
+        assert_eq!(
+            amp_core::key_timeline::harmonic_before(&cut.preparation, cut.position)
+                .unwrap()
+                .0,
+            20
         );
         preparation.cue_out = Some(12.);
         assert_eq!(

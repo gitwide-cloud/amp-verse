@@ -172,6 +172,17 @@ fn observation(
 }
 /// Missing timeline means legacy scalar evidence. An explicit manual key wins;
 /// invalid active generated records error; unknown measured passages stay unknown.
+/// Key immediately before an exclusive outgoing cut. Entry/current lookups use `harmonic_at`.
+pub fn harmonic_before(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
+    harmonic_at(
+        p,
+        if seconds > 0. {
+            seconds.next_down()
+        } else {
+            seconds
+        },
+    )
+}
 pub fn harmonic_at(p: &Preparation, seconds: f64) -> Result<(i32, f64), String> {
     if manual(p) {
         return Ok(scalar(p));
@@ -360,6 +371,16 @@ mod tests {
         assert!(cache.at(&p, 24.).is_err());
         p.extensions.insert("key_source".into(), "manual".into());
         assert_eq!(cache.at(&p, 24.).unwrap(), (20, 1.));
+    }
+
+    #[test]
+    fn exclusive_exit_uses_the_last_audible_passage() {
+        let mut p = prepared();
+        assert_eq!(harmonic_at(&p, 16.).unwrap().0, 15);
+        assert_eq!(harmonic_before(&p, 16.).unwrap().0, 20);
+        assert_eq!(harmonic_before(&p, 0.).unwrap().0, 20);
+        p.extensions.insert("key_source".into(), "manual".into());
+        assert_eq!(harmonic_before(&p, 16.).unwrap(), (20, 1.));
     }
 
     #[test]

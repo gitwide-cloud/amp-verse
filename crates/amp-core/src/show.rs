@@ -668,7 +668,7 @@ pub(crate) fn ranked_candidates(
             .or(out.cue_out)
             .or_else(|| out.analysis.as_ref().map(|a| a.duration))
             .unwrap_or(out.cue_in);
-        match crate::key_timeline::harmonic_at(out, at) {
+        match crate::key_timeline::harmonic_before(out, at) {
             Ok(key) => Some((out, key)),
             Err(error) => {
                 eprintln!("Auto Mix outgoing key analysis unavailable: {error}");
