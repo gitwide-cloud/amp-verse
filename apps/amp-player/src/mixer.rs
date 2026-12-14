@@ -530,6 +530,7 @@ impl Command {
 }
 
 struct SectionChange {
+    fixed: Option<amp_core::section_navigation::QueuedJump>,
     source: Option<Source>,
     origin: f64,
     previous_origin: f64,
@@ -1433,15 +1434,37 @@ impl Mixer {
                         c.section_state[d].store(3, Relaxed);
                         continue;
                     }
-                    if pending.at.is_none() && source.primed {
+                    let fixed_fire = if let Some(plan) = pending.fixed {
+                        use amp_core::section_navigation::JumpDecision;
+                        match plan.decision(
+                            pos,
+                            source.primed,
+                            c.deck_generation[d].load(Relaxed),
+                            f64::from(c.effective_rate(d)) / f64::from(self.rate),
+                        ) {
+                            JumpDecision::Wait => continue,
+                            JumpDecision::Fire => true,
+                            JumpDecision::Expired | JumpDecision::Cancelled => {
+                                self.sections[d] = None;
+                                c.section_state[d].store(3, Relaxed);
+                                continue;
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    if pending.fixed.is_none() && pending.at.is_none() && source.primed {
                         pending.at = Some(
                             pending
                                 .grid
                                 .map_or(pos, |g| g.next(pos + 32. / self.rate as f64)),
                         );
                     }
-                    if (c.play[d].load(Relaxed) && pending.at.is_some_and(|at| pos >= at))
-                        || (source.primed && c.finished[d].load(Relaxed))
+                    if fixed_fire
+                        || (pending.fixed.is_none()
+                            && ((c.play[d].load(Relaxed)
+                                && pending.at.is_some_and(|at| pos >= at))
+                                || (source.primed && c.finished[d].load(Relaxed))))
                     {
                         c.play[d].store(true, Relaxed);
                         c.finished[d].store(false, Relaxed);
@@ -1839,10 +1862,16 @@ impl Mixer {
 #[path = "mixer/vinyl_tests.rs"]
 mod vinyl_tests;
 
+#[derive(Clone, Copy)]
+struct SectionRequest {
+    grid: Option<crate::mix_schedule::Grid>,
+    seconds: f32,
+    fixed: Option<amp_core::section_navigation::QueuedJump>,
+}
 #[derive(Default)]
 struct DecodeOptions {
     hold_stem_filters: bool,
-    section: Option<(Option<crate::mix_schedule::Grid>, f32)>,
+    section: Option<SectionRequest>,
     original: bool,
 }
 pub struct Engine {
@@ -2622,10 +2651,16 @@ impl Engine {
             stem_degraded,
             stem_knobs,
         };
-        if let Some((grid, seconds)) = section {
+        if let Some(SectionRequest {
+            grid,
+            seconds,
+            fixed,
+        }) = section
+        {
             self.send(Command::Section(
                 deck,
                 Box::new(SectionChange {
+                    fixed,
                     source: Some(source),
                     origin: track.preparation.cue_in,
                     previous_origin: 0.,
@@ -3018,7 +3053,11 @@ impl Engine {
             false,
             stems,
             DecodeOptions {
-                section: Some((grid, seconds)),
+                section: Some(SectionRequest {
+                    grid,
+                    seconds,
+                    fixed: None,
+                }),
                 original: !live && !self.controls.stems_loaded[deck].load(Relaxed),
                 ..Default::default()
             },

@@ -988,6 +988,7 @@ fn rendered_preroll_drop_lands_after_exact_three_second_phrase_blend() {
 }
 fn section(source: Source, expected: u64) -> Box<SectionChange> {
     Box::new(SectionChange {
+        fixed: None,
         source: Some(source),
         origin: 10.,
         previous_origin: 0.,
@@ -1024,6 +1025,54 @@ fn section_change_is_buffered_sample_scheduled_and_does_not_touch_other_deck() {
     assert_eq!(f64::from_bits(c.source_origin[0].load(Relaxed)), 10.);
     assert_eq!(c.section_state[0].load(Relaxed), 0);
     assert!(output.windows(2).all(|w| (w[1][0] - w[0][0]).abs() < 0.01));
+}
+#[test]
+fn fixed_section_jump_fires_once_at_the_chosen_source_boundary() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    for bpm in [90., 128., 174.] {
+        let controls = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut mixer = Mixer::new(1000, rx, controls.clone());
+        tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+            .unwrap();
+        let boundary = 4. * 60. / bpm;
+        let mut change = section(source(0.4, 6000), 1);
+        change.fixed =
+            Some(QueuedJump::new(Passage::new(0., boundary).unwrap(), 0., 10., 1).unwrap());
+        tx.send(Command::Section(0, change)).unwrap();
+        let mut fired = None;
+        mixer.render((boundary * 1000.).ceil() as usize + 200, |i, _| {
+            if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 1 {
+                fired = Some(i);
+            }
+        });
+        assert_eq!(
+            fired,
+            Some((boundary * 1000.).ceil() as usize),
+            "fixed boundary at {bpm}BPM"
+        );
+        assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
+        assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 10.);
+    }
+}
+#[test]
+fn unready_fixed_jump_expires_without_moving_current_audio() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let waiting = source(0.4, 0);
+    waiting.done.store(false, Relaxed);
+    let mut change = section(waiting, 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    mixer.render(800, |_, _| {});
+    assert_eq!(controls.section_state[0].load(Relaxed), 3);
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 0);
+    assert_eq!(controls.position[0].load(Relaxed), 800);
+    assert!(controls.play[0].load(Relaxed));
 }
 #[test]
 fn canceled_replaced_stale_and_failed_section_requests_keep_current_audio() {
@@ -2642,6 +2691,7 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     let position = controls.position[0].load(Relaxed);
     assert!(position > 0);
     mixer.sections[0] = Some(SectionChange {
+        fixed: None,
         source: None,
         origin: 0.,
         previous_origin: 0.,
