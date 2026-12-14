@@ -19,9 +19,12 @@ impl Player {
                     .find(|section| at >= section.start && at < section.end)
             })
             .map_or(at.max(0.), |section| section.start.max(start));
-        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("section-target", deck)), target));
-        ctx.data_mut(|data| data.remove::<f64>(egui::Id::unique(("section-boundary", deck))));
-        self.select_deck_section(deck, target);
+        if self.select_deck_section_plan(deck, target, None) {
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::unique(("section-target", deck)), target);
+                data.remove::<f64>(egui::Id::unique(("section-boundary", deck)));
+            });
+        }
     }
     pub(super) fn deck_sections(&mut self, ui: &mut egui::Ui, deck: usize) {
         let Some(track) = self.loaded_track(deck).cloned() else {
@@ -186,50 +189,50 @@ impl Player {
             } else {
                 None
             };
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::unique(("section-target", deck)), at));
-            ui.ctx().data_mut(|data| {
-                let id = egui::Id::unique(("section-boundary", deck));
-                if let Some(boundary) = boundary {
-                    data.insert_temp(id, boundary);
-                } else {
-                    data.remove::<f64>(id);
-                }
-            });
-            self.select_deck_section_plan(deck, at, boundary);
+            if self.select_deck_section_plan(deck, at, boundary) {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("section-target", deck)), at);
+                    let id = egui::Id::unique(("section-boundary", deck));
+                    if let Some(boundary) = boundary {
+                        data.insert_temp(id, boundary);
+                    } else {
+                        data.remove::<f64>(id);
+                    }
+                });
+            }
         }
     }
     pub(super) fn select_deck_section(&mut self, deck: usize, at: f64) {
         self.select_deck_section_plan(deck, at, None);
     }
-    fn select_deck_section_plan(&mut self, deck: usize, at: f64, boundary: Option<f64>) {
+    fn select_deck_section_plan(&mut self, deck: usize, at: f64, boundary: Option<f64>) -> bool {
         if deck >= 6 || !at.is_finite() {
             self.status = "Choose a valid deck section".into();
-            return;
+            return false;
         }
         if boundary.is_some() {
             let Some(audio) = self.audio.as_ref().filter(|audio| audio.playing(deck)) else {
                 self.status = "Play this deck before queuing a section".into();
-                return;
+                return false;
             };
             if audio.controls.looping[deck].load(Relaxed)
                 || audio.controls.scratching[deck].load(Relaxed)
             {
                 self.status = "Stop the loop or scratch before queuing a section".into();
-                return;
+                return false;
             }
             if audio.controls.section_state[deck].load(Relaxed) == 2 {
                 self.status = "Let the current section jump finish before queuing another".into();
-                return;
+                return false;
             }
         }
         let Some(mut track) = self.loaded_track(deck).cloned() else {
-            return;
+            return false;
         };
         crate::manual_load::full_track(&mut track.preparation);
         if at < track.preparation.cue_in || track.preparation.cue_out.is_some_and(|out| at >= out) {
             self.status = "Section is outside this track's protected cue bounds".into();
-            return;
+            return false;
         }
         let original = track.preparation.clone();
         track.preparation.cue_in = at;
@@ -240,7 +243,7 @@ impl Player {
         let Some(audio) = &mut self.audio else { return };
         if in_pair && audio.fading() {
             self.status = "Finish or cancel the current crossfade before choosing a section".into();
-            return;
+            return false;
         }
         let playing = audio.playing(deck);
         let was_auto = self.run.auto;
@@ -283,25 +286,67 @@ impl Player {
         {
             self.run.preloaded = Some((deck, index));
         }
+        let accepted = result.is_ok();
         self.status = match result {
-            Ok(()) => if playing {
-                if grid.is_some() {
-                    "Section queued on the audio grid"
+            Ok(()) => {
+                if let Some(boundary) = boundary {
+                    format!("Section queued for {boundary:.1}s")
+                } else if playing {
+                    if grid.is_some() {
+                        "Section queued on the audio grid".to_owned()
+                    } else {
+                        "Section queued; no usable grid, mixing when ready".to_owned()
+                    }
                 } else {
-                    "Section queued; no usable grid, mixing when ready"
+                    "Section selected — press Play to start".to_string()
                 }
-            } else {
-                "Section selected — press Play to start"
             }
-            .into(),
             Err(e) => e,
         };
+        accepted
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejected_section_actions_keep_the_previous_pending_preview() {
+        let mut player = Player::default();
+        let preparation = amp_core::Preparation {
+            cue_in: 3.,
+            cue_out: Some(6.),
+            manual_override: true,
+            ..Default::default()
+        };
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "missing.mp3".into(),
+            title: "Protected fixture".into(),
+            preparation: preparation.clone(),
+        });
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique(("section-target", 0usize)), 3f64);
+            data.insert_temp(egui::Id::unique(("section-boundary", 0usize)), 6f64);
+        });
+        for at in [2., 4., 100.] {
+            player.mix_to_waveform_section(&ctx, 0, at);
+            assert_eq!(
+                ctx.data(|data| data.get_temp::<f64>(egui::Id::unique(("section-target", 0usize)))),
+                Some(3.)
+            );
+            assert_eq!(
+                ctx.data(
+                    |data| data.get_temp::<f64>(egui::Id::unique(("section-boundary", 0usize)))
+                ),
+                Some(6.)
+            );
+        }
+        assert_eq!(
+            player.loaded_snapshot[0].as_ref().unwrap().preparation,
+            preparation
+        );
+    }
     #[test]
     fn explicit_sections_ignore_generated_tail_bounds_but_preserve_manual_protection() {
         let mut player = Player::default();
