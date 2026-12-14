@@ -182,6 +182,21 @@ pub fn create(
     if name.is_empty() || name.chars().count() > 180 {
         return Err("Enter a playlist name of 1–180 characters.".into());
     }
+    for existing in crate::catalog_db::playlist_paths(root)?
+        .into_iter()
+        .filter(|p| managed(p))
+    {
+        if read(&existing)
+            .ok()
+            .flatten()
+            .is_some_and(|saved| saved.id == source.id)
+        {
+            return Err(
+                "This source import is already saved. Open its playlist or To find list instead."
+                    .into(),
+            );
+        }
+    }
     source.match_missing(library);
     let path = root
         .join("ampdj/playlists")
@@ -449,14 +464,22 @@ mod tests {
 }
 
 /// Small read-only completion receipts for Downloader; no local audio paths.
-pub fn receipts(root: &Path) -> Result<Value, String> {
+pub fn receipts(
+    root: &Path,
+    requested: &std::collections::BTreeSet<String>,
+) -> Result<Value, String> {
+    if requested.len() > 128 {
+        return Err("Too many pending playlist imports".into());
+    }
     let mut rows = Vec::new();
     for path in crate::catalog_db::playlist_paths(root)?
         .into_iter()
         .filter(|p| managed(p))
-        .take(50)
     {
         if let Ok(Some(source)) = read(&path) {
+            if !requested.contains(&source.id) {
+                continue;
+            }
             rows.push(json!({"id":source.id,"paused":!source.auto_fill,"filled":source.entries.iter().filter(|e|e.path.is_some()).map(|e|e.id.clone()).collect::<Vec<_>>()}));
         }
     }
@@ -511,5 +534,37 @@ mod recovery_tests {
         let f = std::fs::File::create(&p).unwrap();
         f.set_len(2 * 1024 * 1024).unwrap();
         assert!(read(&p).unwrap_err().contains("1 MiB"));
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    #[test]
+    fn receipts_select_requested_imports_beyond_fifty_older_lists() {
+        let root = tempfile::tempdir().unwrap();
+        let lib = crate::scan(root.path()).unwrap();
+        for i in 0..52 {
+            let source = Source {
+                version: 1,
+                id: format!("import-{i}"),
+                url: String::new(),
+                auto_fill: true,
+                entries: vec![Entry {
+                    id: "row".into(),
+                    artist: "Missing".into(),
+                    title: "Song".into(),
+                    version: String::new(),
+                    url: String::new(),
+                    path: None,
+                    reference: None,
+                }],
+            };
+            create(root.path(), "Imported", source, &lib).unwrap();
+        }
+        let requested = ["import-51".to_string()].into_iter().collect();
+        let receipts = receipts(root.path(), &requested).unwrap();
+        assert_eq!(receipts.as_array().unwrap().len(), 1);
+        assert_eq!(receipts[0]["id"], "import-51");
     }
 }

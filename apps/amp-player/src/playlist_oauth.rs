@@ -34,10 +34,10 @@ async fn callback(
             .cloned()
             .ok_or_else(|| "Spotify did not return an authorization code.".into())
     };
-    if let Ok(mut send) = state.send.lock() {
-        if let Some(send) = send.take() {
-            let _ = send.send(result);
-        }
+    if let Ok(mut send) = state.send.lock()
+        && let Some(send) = send.take()
+    {
+        let _ = send.send(result);
     }
     (
         axum::http::StatusCode::OK,

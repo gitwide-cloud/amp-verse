@@ -629,19 +629,24 @@ impl Player {
             .snapshot
             .as_ref()
             .or(self.playlist_snapshot.as_ref())
-        {
-            if ui
+            && ui
                 .button("Imported playlist positions / missing songs…")
                 .clicked()
-            {
-                self.addons
-                    .plugins
-                    .imports
-                    .source_view
-                    .open(path.clone(), ui.ctx().clone());
-            }
+        {
+            self.addons.plugins.imports.source_view.open(
+                &self.root,
+                path.clone(),
+                ui.ctx().clone(),
+            );
         }
-        self.addons.plugins.imports.source_view.show(ui.ctx());
+        self.addons
+            .plugins
+            .imports
+            .source_view
+            .show(ui.ctx(), self.library.as_ref());
+        if self.addons.plugins.imports.source_view.take_changed() {
+            self.scan();
+        }
         self.text_import_ui(ui);
         ui.add_space(12.);
         let narrow = ui.available_width() < 760.;

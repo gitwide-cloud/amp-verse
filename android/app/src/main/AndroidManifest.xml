@@ -19,6 +19,7 @@
         <activity android:name=".TvActivity" android:exported="true" android:label="AMP Verse" android:banner="@drawable/tv_banner">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter>
         </activity>
+        <activity android:name=".PlaylistServiceActivity" android:exported="true" android:permission="cloud.gitwide.ampverse.permission.MODULE"><intent-filter><action android:name="cloud.gitwide.ampverse.READ_PLAYLIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>
         <activity android:name=".PlaylistImportActivity" android:exported="true" android:permission="cloud.gitwide.ampverse.permission.MODULE"><intent-filter><action android:name="cloud.gitwide.ampverse.IMPORT_PLAYLIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>
         <provider android:name=".PlaylistImportsProvider" android:authorities="cloud.gitwide.ampverse.playlist.imports" android:exported="true" android:permission="cloud.gitwide.ampverse.permission.MODULE"/>
         <activity android:name=".LibraryImportActivity" android:exported="true"><intent-filter><action android:name="cloud.gitwide.ampverse.ADD_TO_LIBRARY"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="audio/*"/></intent-filter></activity>

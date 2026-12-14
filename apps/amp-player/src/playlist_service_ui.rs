@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::sync::mpsc;
 enum ResultEvent {
     Loaded(Result<Access, String>),
-    Read(Result<Value, String>),
+    Read(Result<Value, String>, Access),
     Saved(Result<(), String>),
 }
 #[derive(Default)]
@@ -53,29 +53,31 @@ impl Manager {
         self.ready.take()
     }
     pub fn show(&mut self, ctx: &egui::Context) {
-        if let Some(receive) = &self.pending {
-            if let Ok(event) = receive.try_recv() {
-                self.pending = None;
-                match event {
-                    ResultEvent::Loaded(Ok(access)) => {
-                        self.access = access;
-                        self.status =
-                            "Choose Read playlist. Service access stays on this device.".into();
+        if let Some(receive) = &self.pending
+            && let Ok(event) = receive.try_recv()
+        {
+            self.pending = None;
+            match event {
+                ResultEvent::Loaded(Ok(access)) => {
+                    self.access = access;
+                    self.status =
+                        "Choose Read playlist. Service access stays on this device.".into();
+                }
+                ResultEvent::Read(Ok(value), access) => {
+                    self.access = access;
+                    if !self.canceled {
+                        self.ready = Some(value);
                     }
-                    ResultEvent::Read(Ok(value)) => {
-                        if !self.canceled {
-                            self.ready = Some(value);
-                        }
-                        self.open = false;
-                        self.status =
-                            "Playlist read. Review its Library matches in Downloader.".into();
-                    }
-                    ResultEvent::Saved(Ok(())) => {
-                        self.status = "Service access saved on this device.".into()
-                    }
-                    ResultEvent::Loaded(Err(e))
-                    | ResultEvent::Read(Err(e))
-                    | ResultEvent::Saved(Err(e)) => self.status = e,
+                    self.open = false;
+                    self.status = "Playlist read. Review its Library matches in Downloader.".into();
+                }
+                ResultEvent::Saved(Ok(())) => {
+                    self.status = "Service access saved on this device.".into()
+                }
+                ResultEvent::Loaded(Err(e)) | ResultEvent::Saved(Err(e)) => self.status = e,
+                ResultEvent::Read(Err(e), access) => {
+                    self.access = access;
+                    self.status = e;
                 }
             }
         }
@@ -129,7 +131,7 @@ impl Manager {
                 }
                 ui.horizontal_wrapped(|ui|{
                     if ui.button("Save access").clicked(){let access=self.access.clone();let(send,receive)=mpsc::channel();self.pending=Some(receive);let ctx=ctx.clone();std::thread::spawn(move||{let _=send.send(ResultEvent::Saved(playlist_service::save_access(&access)));ctx.request_repaint();});}
-                    if ui.button("Read playlist").clicked(){let mut access=self.access.clone();let url=self.url.clone();let(send,receive)=mpsc::channel();self.pending=Some(receive);self.status="Reading playlist names…".into();let ctx=ctx.clone();std::thread::spawn(move||{let result=playlist_service::save_access(&access).and_then(|_|playlist_service::read(&url,&mut access));let _=send.send(ResultEvent::Read(result));ctx.request_repaint();});}
+                    if ui.button("Read playlist").clicked(){let mut access=self.access.clone();let url=self.url.clone();let(send,receive)=mpsc::channel();self.pending=Some(receive);self.status="Reading playlist names…".into();let ctx=ctx.clone();std::thread::spawn(move||{let result=playlist_service::save_access(&access).and_then(|_|playlist_service::read(&url,&mut access));let _=send.send(ResultEvent::Read(result,access));ctx.request_repaint();});}
                     if ui.button("Remove all saved service access").clicked(){self.access=Access::default();let access=self.access.clone();let(send,receive)=mpsc::channel();self.pending=Some(receive);let ctx=ctx.clone();std::thread::spawn(move||{let _=send.send(ResultEvent::Saved(playlist_service::save_access(&access)));ctx.request_repaint();});}
                 });
             });

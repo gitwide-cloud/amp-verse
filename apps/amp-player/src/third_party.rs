@@ -45,6 +45,7 @@ pub struct Manager {
     source_metadata: Value,
     context: Value,
     context_generation: Option<u64>,
+    receipt_ids: std::collections::BTreeSet<String>,
     names_job: Option<mpsc::Receiver<Result<Value, String>>>,
     drafts: std::collections::BTreeMap<String, Value>,
     queued: std::collections::VecDeque<Action>,
@@ -184,6 +185,14 @@ impl Process {
                     {
                         return Err("Rendering must not change playback".into());
                     }
+                    if matches!(&request.message,HostMessage::Action{action,..} if action.name=="_amp_background_refresh")
+                        && reply
+                            .calls
+                            .iter()
+                            .any(|c| !matches!(c, amp_plugin::Call::LibraryPlaylistFill { .. }))
+                    {
+                        return Err("Background refresh may only finish a previously requested playlist download".into());
+                    }
                     Ok(reply)
                 })();
                 let failed = result.is_err();
@@ -304,6 +313,7 @@ impl Manager {
             .map(str::to_owned);
         self.context = json!({});
         self.refresh_view = true;
+        let requested = self.receipt_ids.clone();
         let (send, receive) = mpsc::channel();
         let ctx = ctx.clone();
         self.names_job = Some(receive);
@@ -320,7 +330,8 @@ impl Manager {
                     .as_str()
                     .map(std::path::PathBuf::from)
                 {
-                    context["playlist_imports"] = amp_core::playlist_source::receipts(&root)?;
+                    context["playlist_imports"] =
+                        amp_core::playlist_source::receipts(&root, &requested)?;
                 }
                 if let Some(object) = context.as_object_mut() {
                     object.remove("_library_root");
@@ -631,7 +642,10 @@ impl Manager {
                 Ok(p) => {
                     self.process = Some(p);
                     match package::load_state(&id, installed.manifest.state_schema) {
-                        Ok(s) => self.state = s,
+                        Ok(s) => {
+                            self.state = s;
+                            self.track_receipts();
+                        }
                         Err(e) => {
                             self.status = e;
                             self.failed = true;
@@ -681,6 +695,7 @@ impl Manager {
                     }
                     self.tree = Some(reply.tree);
                     self.state = reply.state;
+                    self.track_receipts();
                     self.calls.extend(reply.calls);
                     self.busy = false;
                     if let Err(e) =
@@ -722,15 +737,26 @@ impl Manager {
         }
         if self.refresh_view && !self.busy && self.queued.is_empty() {
             self.refresh_view = false;
-            self.submit(HostMessage::Render {
-                state: self.state.clone(),
-                viewport: Viewport {
-                    w: ui.available_width(),
-                    h: ui.available_height(),
-                },
-                grants: installed.grants.clone(),
-                context: self.context_for(&installed),
-            });
+            if self.context_for(&installed)["playlist_source_slots"] == true {
+                self.submit(HostMessage::Action {
+                    action: Action {
+                        name: "_amp_background_refresh".into(),
+                        args: json!({}),
+                    },
+                    state: self.state.clone(),
+                    context: self.context_for(&installed),
+                });
+            } else {
+                self.submit(HostMessage::Render {
+                    state: self.state.clone(),
+                    viewport: Viewport {
+                        w: ui.available_width(),
+                        h: ui.available_height(),
+                    },
+                    grants: installed.grants.clone(),
+                    context: self.context_for(&installed),
+                });
+            }
         }
         self.send_next(&installed);
         if let Some(tree) = &self.tree {
@@ -773,6 +799,36 @@ impl Manager {
         }
     }
 
+    fn track_receipts(&mut self) {
+        let mut ids = std::collections::BTreeSet::new();
+        for list in self.state["wanted_playlists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = list["id"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 128)
+            {
+                ids.insert(id.to_owned());
+            }
+        }
+        for job in self.state["transfers"].as_array().into_iter().flatten() {
+            for completion in job["completions"].as_array().into_iter().flatten() {
+                if let Some(id) = completion["binding"]["import_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 128)
+                {
+                    ids.insert(id.to_owned());
+                }
+            }
+        }
+        ids = ids.into_iter().take(128).collect();
+        if ids != self.receipt_ids {
+            self.receipt_ids = ids;
+            self.context_generation = None;
+        }
+    }
     fn context_for(&self, p: &Installed) -> Value {
         let mut context = if p.grants.contains(&Capability::LibraryRead) {
             self.context.clone()
@@ -794,7 +850,8 @@ impl Manager {
         self.refresh_view = true;
     }
     fn submit(&mut self, message: HostMessage) {
-        self.render_pending = matches!(&message, HostMessage::Render { .. });
+        self.render_pending = matches!(&message, HostMessage::Render { .. })
+            || matches!(&message,HostMessage::Action{action,..} if action.name=="_amp_background_refresh");
         self.sequence += 1;
         if let Some(p) = &self.process {
             match p.send.try_send(Request {
