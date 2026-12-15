@@ -72,8 +72,42 @@ final class LibraryOffline {
     private static File root(Context c){return OfflineStorage.root(c);}
     private static AtomicFile index(Context c,String key){if(!key.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid offline key");return new AtomicFile(new File(c.getFilesDir(),"library-offline-index/"+key+".json"));}
     private static final Object INDEX=new Object();
-    private static JSONObject read(AtomicFile file)throws Exception{synchronized(INDEX){try(InputStream in=file.openRead()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){bytes.write(buffer,0,n);if(bytes.size()>8192)throw new IOException("Offline index is invalid");}return new JSONObject(bytes.toString("UTF-8"));}catch(FileNotFoundException absent){return null;}}}
-    private static void write(AtomicFile file,JSONObject value)throws Exception{synchronized(INDEX){File parent=file.getBaseFile().getParentFile();if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("Cannot save offline index");FileOutputStream out=file.startWrite();try{out.write(value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));out.getFD().sync();file.finishWrite(out);}catch(Exception error){file.failWrite(out);throw error;}}}
+    // A 20,000-entry playlist can store roughly 1.5 MiB of song keys.
+    private static final int MAX_INDEX_BYTES = 2 * 1024 * 1024;
+
+    private static JSONObject read(AtomicFile file)throws Exception {
+        synchronized(INDEX){
+            try(InputStream in=file.openRead()){
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                byte[] buffer=new byte[8192];
+                int count;
+                while((count=in.read(buffer))!=-1){
+                    if(count>MAX_INDEX_BYTES-bytes.size())throw new IOException("Offline index is too large");
+                    bytes.write(buffer,0,count);
+                }
+                return new JSONObject(bytes.toString("UTF-8"));
+            }catch(FileNotFoundException absent){
+                return null;
+            }
+        }
+    }
+    private static void write(AtomicFile file,JSONObject value)throws Exception {
+        byte[] bytes=value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if(bytes.length>MAX_INDEX_BYTES)throw new IOException("Offline index is too large");
+        synchronized(INDEX){
+            File parent=file.getBaseFile().getParentFile();
+            if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("Cannot save offline index");
+            FileOutputStream out=file.startWrite();
+            try{
+                out.write(bytes);
+                out.getFD().sync();
+                file.finishWrite(out);
+            }catch(Exception error){
+                file.failWrite(out);
+                throw error;
+            }
+        }
+    }
     private static void delete(AtomicFile file){synchronized(INDEX){file.delete();}}
     private static AtomicFile pending(Context c,String key){return new AtomicFile(new File(index(c,key).getBaseFile().getPath()+".pending"));}
     private static File resume(Context c,String key){if(!key.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid offline key");return new File(c.getFilesDir(),"library-offline-resume/"+key+".json");}
