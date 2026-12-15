@@ -417,6 +417,24 @@ mod tests {
         }
     }
     #[test]
+    fn creation_visibility_is_optional_and_changes_the_request_digest() {
+        let mut op = operation();
+        let legacy = serde_json::to_value(&op).unwrap();
+        assert!(legacy.get("creation_visibility").is_none());
+        let legacy_digest = op.request_digest().unwrap();
+
+        op.creation_visibility = Some(Visibility::Private);
+        assert!(op.validate("server", "library").is_ok());
+        assert_ne!(op.request_digest().unwrap(), legacy_digest);
+
+        op.action = Action::Update;
+        op.base_revision = Some(json!({"revision": 1}));
+        assert!(op.validate("server", "library").is_err());
+        op.creation_visibility = None;
+        assert!(op.validate("server", "library").is_ok());
+    }
+
+    #[test]
     fn older_saves_keep_visibility_by_stable_playlist_id() {
         let current = json!({"playlists":[
             {"id":"a", "_amp_visibility":"private"},
