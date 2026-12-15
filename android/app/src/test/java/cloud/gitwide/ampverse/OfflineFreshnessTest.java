@@ -36,4 +36,9 @@ public class OfflineFreshnessTest {
         assertEquals(-1, OfflineFreshness.newOnServer(list("r2", "a"), new JSONObject().put("revision", "r1")));
         assertEquals(0, OfflineFreshness.newOnServer(list("r2", "a"), null));
     }
+    @Test public void selectedDownloadsDoNotReportSkippedSongsAsNew() throws Exception {
+        JSONObject partial = saved("r1", "a").put("selected_songs_only",true);
+        assertEquals(0, OfflineFreshness.newOnServer(list("r1","a","b"), partial));
+        assertEquals(-1, OfflineFreshness.newOnServer(list("r2","a","b","c"), partial));
+    }
 }
