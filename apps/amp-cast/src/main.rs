@@ -1,5 +1,7 @@
 use amp_cast::startup_catalog;
 use std::{net::SocketAddr, path::PathBuf};
+#[cfg(target_os = "linux")]
+mod managed_password;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -29,6 +31,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config_dir = std::env::var_os("AMP_CAST_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or(amp_core::coordination::device_config_dir()?.join("cast"));
+    #[cfg(target_os = "linux")]
+    let password = if std::env::var("AMP_CAST_MANAGED_PASSWORD").as_deref() == Ok("1") {
+        managed_password::for_service(&config_dir, password)?
+    } else {
+        password
+    };
     let first_start = !config_dir.join("server.json").exists();
     let config = amp_cast::config::Config::load(&config_dir)?;
     let catalog_file = config_dir.join("startup-catalog.json");
