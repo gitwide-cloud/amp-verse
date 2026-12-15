@@ -12,6 +12,33 @@ import okio.Timeout;
 import org.junit.Test;
 
 public final class PhoneLiveHttpTransportTest {
+  @Test public void pairedReceiverUsesItsOwnRoutesWithoutManagementCredentials() throws Exception {
+    java.util.List<Request> requests = new java.util.ArrayList<>();
+    OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+      Request request = chain.request();
+      requests.add(request);
+      String path = request.url().encodedPath();
+      boolean first = path.endsWith("/start");
+      return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+          .code(first ? 200 : 204).message("Fixture").header("x-amp-live-next-sequence", "1")
+          .body(ResponseBody.create(null, first ? "{\"session\":\"paired-token\",\"next_sequence\":0,\"upload_sequence\":true,\"guarded_resume\":true}" : ""))
+          .build();
+    }).build();
+    PhoneLiveHttpTransport transport = new PhoneLiveHttpTransport("http://127.0.0.1:8787", "fixture-code",
+        new PhoneLiveSession.Identity("server", "station", "library"), client, true);
+    transport.start(null);
+    assertEquals(1L, transport.upload("paired-token", 0, new byte[]{4, 2}));
+    transport.stop("paired-token");
+    assertEquals(3, requests.size());
+    assertEquals("/api/receiver/start", requests.get(0).url().encodedPath());
+    assertEquals("/api/receiver/audio", requests.get(1).url().encodedPath());
+    assertEquals("/api/receiver/stop", requests.get(2).url().encodedPath());
+    for (Request request : requests) {
+      assertNull(request.header("x-amp-password"));
+      assertEquals("server", request.header("x-amp-server"));
+    }
+  }
+
   static final class PausedCall implements Call {
     final Call delegate;
     final CountDownLatch entered, release;

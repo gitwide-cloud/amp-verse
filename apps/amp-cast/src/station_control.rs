@@ -252,6 +252,7 @@ pub(super) async fn output_start_unlocked(cast: Arc<Cast>) -> Response {
     if !cast.station.lock().await.running {
         return (StatusCode::CONFLICT, "Start a station first").into_response();
     }
+    paired_receiver::release_speakers(&cast).await;
     if output_running(&cast) {
         return StatusCode::NO_CONTENT.into_response();
     }

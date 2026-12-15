@@ -502,8 +502,7 @@ impl Player {
             .unwrap_or(false)
         {
             self.follow_live_broadcast_owner();
-            let player_only = self.current_cast_player_only();
-            self.cast.request_live(player_only);
+            self.cast.live_player_only = self.current_cast_player_only();
             let _ = self.cast.google.remote(google_cast::Operation::Discover);
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::unique("quick-cast-open"), true));
@@ -3903,12 +3902,12 @@ impl Player {
                 let result = (|| {
                     self.ensure_audio()?;
                     self.ensure_right_samples()?;
-                    let (address, password) = self.cast.endpoint();
+                    let (address, destination) = self.cast.take_live_destination();
                     live_mix::Broadcast::start_source_normalized(
                         self.audio.as_ref().unwrap(),
                         self.right_sample_audio.as_ref().unwrap(),
                         address,
-                        password,
+                        destination,
                         self.cast.live_player_only,
                         self.cast.normalize,
                     )
