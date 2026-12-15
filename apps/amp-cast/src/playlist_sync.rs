@@ -438,12 +438,25 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
             }
         }
     }
+    let paired_devices: Vec<_> = if viewer
+        .and_then(|id| owners.get(id))
+        .is_some_and(|(_, status)| *status == devices::Status::Paired)
+    {
+        owners
+            .iter()
+            .filter(|(_, (_, status))| *status == devices::Status::Paired)
+            .map(|(id, (name, _))| json!({"id":id,"name":name}))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let playback = amp_core::loudness::settings::load(&c.root)?;
     let mut token_hash = Sha256::new();
     token_hash.update(budget.finish().as_bytes());
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
+    token_hash.update(serde_json::to_vec(&paired_devices).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
@@ -1185,6 +1198,23 @@ mod tests {
         send(c, who, false, "GET", "/api/sync/v1/playlists", None)
             .await
             .1
+    }
+    #[tokio::test]
+    async fn paired_playlist_view_includes_devices_without_playlists() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, tablet) = (device("phone"), device("tablet"));
+        pair(&c, &phone).await;
+        let before = snapshot_for(&c, Some(&phone)).await;
+        pair(&c, &tablet).await;
+        let after = snapshot_for(&c, Some(&phone)).await;
+        assert_eq!(
+            after["paired_devices"],
+            json!([{"id":"phone","name":"phone"},{"id":"tablet","name":"tablet"}])
+        );
+        assert_eq!(before["documents"], after["documents"]);
+        assert_ne!(before["snapshot_token"], after["snapshot_token"]);
+        assert_eq!(collect_for(&c, None).unwrap()["paired_devices"], json!([]));
     }
     #[tokio::test]
     async fn playlists_belong_to_the_device_that_made_them() {

@@ -388,13 +388,29 @@ public class LibrarySyncCardsDeviceTest {
         try(Fixture fixture=new Fixture()){
             PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
             try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(activity -> activity.setContentView(
+                        new PhoneLibraryPanel(activity,new Appearance(activity),items->{})));
                 await(()->PlaylistSync.connectionLabel(c).equals("Connected")&&!fixture.subscribers.isEmpty());
                 Thread.sleep(1000); // Allow the initial lifecycle snapshot to finish.
                 long before=fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count();
                 Thread.sleep(31500); // Exceeds the removed thirty-second polling interval.
                 assertEquals("Idle Library must not fetch another snapshot",before,fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count());
-                fixture.published.put("normal_push",fixture.envelope("normal_push",false,"Pushed playlist"));fixture.changed();
+                fixture.published.put("normal_push",fixture.envelope("normal_push",false,"Pushed playlist")
+                        .put("owner_device","fixture-tablet").put("owner_name","Tablet fixture"));fixture.changed();
                 await(()->{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(lists.getJSONObject(n).optString("name").equals("Pushed playlist"))return true;return false;});
+                await(()->{
+                    AtomicBoolean grouped=new AtomicBoolean();
+                    screen.onActivity(activity->{
+                        ViewGroup root=(ViewGroup)activity.getWindow().getDecorView();
+                        for (int n=0;n<root.getChildCount();n++) {
+                            if (deviceContainsPlaylist(root.getChildAt(n),"Tablet fixture","Pushed playlist")) {
+                                grouped.set(true);
+                                break;
+                            }
+                        }
+                    });
+                    return grouped.get();
+                });
                 assertEquals("A real definition push fetches one snapshot",before+1,fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count());
                 assertNull(fixture.failure.get());
             }finally{PlaylistSync.pause(c);}
@@ -412,6 +428,20 @@ public class LibrarySyncCardsDeviceTest {
                 }finally{screen.onActivity(a->{if(dialog[0]!=null)dialog[0].dismiss();if(original[0]!=null)a.getResources().updateConfiguration(original[0],a.getResources().getDisplayMetrics());});}
             }
         }finally{selected.edit().putString("active",previous).commit();}
+    }
+    private static boolean deviceContainsPlaylist(View view,String device,String playlist){
+        if(!(view instanceof ViewGroup))return false;
+        ViewGroup group=(ViewGroup)view;
+        if(group.getChildCount()>1 && group.getChildAt(0) instanceof TextView
+                && device.contentEquals(((TextView)group.getChildAt(0)).getText())){
+            for(int n=1;n<group.getChildCount();n++){
+                Object tag=group.getChildAt(n).getTag();
+                if(tag instanceof String && ((String)tag).startsWith("library-playlist-")
+                        && described(group.getChildAt(n),"Open playlist "+playlist)!=null)return true;
+            }
+        }
+        for(int n=0;n<group.getChildCount();n++)if(deviceContainsPlaylist(group.getChildAt(n),device,playlist))return true;
+        return false;
     }
     private static void touchTargets(View view,int minimum){if(view instanceof Button){assertTrue("Button touch width: "+((Button)view).getText(),view.getMeasuredWidth()>=minimum);assertTrue("Button touch height: "+((Button)view).getText(),view.getMeasuredHeight()>=minimum);}if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++)touchTargets(group.getChildAt(n),minimum);}}
 

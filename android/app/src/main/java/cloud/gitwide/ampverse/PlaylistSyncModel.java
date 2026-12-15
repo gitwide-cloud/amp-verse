@@ -22,6 +22,9 @@ final class PlaylistSyncModel {
     static void pull(JSONObject state,JSONObject snapshot)throws JSONException {
         authority(state,snapshot);if(snapshot.getInt("protocol")!=1)throw new JSONException("Unsupported playlist sync protocol");
         double playbackTarget=LoudnessTarget.envelope(snapshot);
+        JSONArray roster=snapshot.optJSONArray("paired_devices");
+        if(roster!=null&&roster.length()>500)throw new JSONException("Too many paired devices");
+        state.put("paired_devices",roster==null?new JSONArray():new JSONArray(roster.toString()));
         JSONArray docs=snapshot.getJSONArray("documents");if(docs.length()>1000)throw new JSONException("Too many server playlists");
         JSONObject entries=state.getJSONObject("documents");
         int containerVersion=snapshot.optInt("smart_document_version",1);
