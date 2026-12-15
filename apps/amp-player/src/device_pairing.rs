@@ -52,6 +52,12 @@ fn forget() {
     }
 }
 
+pub(crate) fn rename(name: &str) -> Result<String, String> {
+    let saved = device_auth::set_device_name(name)?;
+    forget();
+    Ok(saved)
+}
+
 /// Pairs with the server at `base` once per run (again after a few minutes
 /// if it didn't pair). Failures are not errors: the saved password still works.
 pub fn ensure(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
@@ -114,10 +120,10 @@ pub fn name_controls(ui: &mut egui::Ui) {
         ui.label("This computer's name");
         ui.add(egui::TextEdit::singleline(&mut name).char_limit(device_auth::MAX_NAME));
         if ui.button("Save").clicked() {
-            match device_auth::set_device_name(&name) {
+            match rename(&name) {
                 Ok(saved) => {
                     name = saved;
-                    forget();
+                    ui.data_mut(|d| d.remove::<String>(id.with("error")));
                 }
                 Err(error) => {
                     ui.data_mut(|d| d.insert_temp(id.with("error"), error));
