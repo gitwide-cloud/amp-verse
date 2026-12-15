@@ -1,5 +1,17 @@
 # AMP Verse — improvement task list
 
+## Active owner order — 2026-12-15
+
+[AMP-Verse-missing.md](AMP-Verse-missing.md) sets the next delivery order:
+publish frozen RC53 after owner signing, merge qualified233, then complete
+playlist sync → desktop Downloader/Lab → phone screens → devices → review
+follow-through for RC54/55. Bigger features follow those releases; Batches13–16
+start only afterward. This explicitly assigns the listed sync work to this lane;
+check current source/other open PRs before editing shared files. Real Android and
+Windows acceptance is required before calling an item done. Source qualification
+alone is recorded separately. The older engine/PartB sequence below is retained
+for scope and history, subject to this newer order.
+
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 with a built-in DJ and player. Casting, syncing and downloading are parts of
 it. Roles:

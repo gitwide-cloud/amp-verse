@@ -1,10 +1,29 @@
 # AMP Verse engine and delivery handoff
 
-Updated 2026-12-14. The owner queue remains
+Updated 2026-12-15. The owner queue remains
 `docs/AMP_VERSE_IMPROVEMENT_QUEUE.md`; this note records current delivery evidence.
 Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
+
+## New owner order and current work
+
+See [the current missing list](AMP-Verse-missing.md): RC53 signing/publication,
+then playlist sync, Downloader/Lab, phone screens, devices and remaining review
+work. This supersedes the earlier engine-first order and explicitly assigns the
+listed sync work to this lane. Bigger features and Batches13–16 wait as specified.
+No other open PR overlapped at the start of this increment.
+
+PR233 qualified source397135b1 passed full49441607661 and beta49441607675,
+then merged as80306bac. It is after the frozen RC53 cut and not deployed.
+The section counts/layout/drag cases passed; physical Android/Windows acceptance
+is not claimed. RC53 still has no owner signing receipt; the existing terminal
+remains waiting. RC52 is the published update.
+
+Current2.2 source increment connects explicit offline addition of known server
+songs to the existing editor, catalog and revision-safe drafts. See the
+[source survey and acceptance plan](PLAYLIST_SYNC_COMPLETION.md). No new parallel
+sync implementation; full Batch2 and physical acceptance remain open.
 
 ## RC53 qualified — owner signing pending
 

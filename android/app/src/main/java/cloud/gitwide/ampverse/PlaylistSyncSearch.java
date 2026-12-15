@@ -17,8 +17,29 @@ final class PlaylistSyncSearch {
         void check()throws IOException {if(cancelled())throw new IOException("Search cancelled");}
     }
     static final class Result {
-        final JSONObject entries;final int total;
-        Result(JSONObject entries,int total){this.entries=entries;this.total=total;}
+        final JSONObject entries;final int total;final boolean saved;
+        Result(JSONObject entries,int total){this(entries,total,false);}
+        Result(JSONObject entries,int total,boolean saved){this.entries=entries;this.total=total;this.saved=saved;}
+    }
+    /** Explicit offline search, never a fallback after a failed server check. */
+    static Result saved(JSONObject state,String query,Cancel cancel)throws Exception {
+        cancel.check();
+        if(query.length()>256)throw new IOException("Use at most 256 characters to search saved songs");
+        String library=state.getString("library_id"),needle=query.trim().toLowerCase(Locale.ROOT);
+        JSONObject catalog=state.getJSONObject("catalog"),entries=new JSONObject();
+        ArrayList<String> keys=new ArrayList<>();
+        Iterator<String> iterator=catalog.keys();while(iterator.hasNext())keys.add(iterator.next());
+        Collections.sort(keys);int total=0;
+        for(String key:keys){
+            cancel.check();JSONObject ref=catalog.getJSONObject(key);
+            String path=ref.getString("relative_path");
+            if(!library.equals(ref.getString("library_id"))||!key.equals(PlaylistSyncModel.trackKey(path)))
+                throw new IOException("Saved song belongs to a different library; reconnect before editing");
+            String text=ref.optString("title")+"\n"+ref.optString("artist")+"\n"+path;
+            if(!text.toLowerCase(Locale.ROOT).contains(needle))continue;
+            if(total++<200)entries.put(key,PlaylistSyncModel.copy(ref));
+        }
+        return new Result(entries,total,true);
     }
     private static void identity(PlaylistSyncHttp.Reply reply,String server,String library)throws Exception {
         if(reply.code!=200||!server.equals(reply.body.optString("server_id"))||!library.equals(reply.body.optString("library_id")))throw new IOException("Selected server identity changed; reconnect before searching");
@@ -40,7 +61,7 @@ final class PlaylistSyncSearch {
             List<String> parts=Arrays.asList(path.split("/",-1));
             if(path.isEmpty()||path.startsWith("/")||path.contains(":")||path.indexOf(0)>=0||parts.contains("..")||parts.contains(".")||parts.contains(""))throw new IOException("Invalid server search reference");
             String key=PlaylistSyncModel.trackKey(path);if(entries.has(key))throw new IOException("Duplicate server search reference");
-            entries.put(key,new JSONObject().put("library_id",library).put("track_key",key).put("relative_path",path).put("title",row.optString("title",path)));
+            entries.put(key,new JSONObject().put("library_id",library).put("track_key",key).put("relative_path",path).put("title",row.optString("title",path)).put("artist",row.optString("artist","")));
         }
         return new Result(entries,total);
     }
@@ -48,6 +69,11 @@ final class PlaylistSyncSearch {
         cancel.check();if(!current||!server.equals(state.getString("server_id"))||!library.equals(state.getString("library_id")))throw new IOException("Selected server changed; no search reference was saved");
         JSONObject ref=result.entries.getJSONObject(key);
         if(!library.equals(ref.getString("library_id"))||!key.equals(PlaylistSyncModel.trackKey(ref.getString("relative_path"))))throw new IOException("Search reference identity mismatch");
+        if(result.saved){
+            JSONObject known=state.getJSONObject("catalog").optJSONObject(key);
+            if(known==null||!library.equals(known.optString("library_id"))||!ref.getString("relative_path").equals(known.optString("relative_path")))
+                throw new IOException("Saved song changed; reopen the song list");
+        }
         state.getJSONObject("catalog").put(key,PlaylistSyncModel.copy(ref));
         return new JSONObject().put("library_id",library).put("track_key",key).put("relative_path",ref.getString("relative_path"));
     }

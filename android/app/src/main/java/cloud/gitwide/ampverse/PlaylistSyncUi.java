@@ -46,6 +46,7 @@ final class PlaylistSyncUi {
             if(envelope.getString("kind").equals("normal")){
                 Button order=new Button(a);order.setText("Reorder or remove songs");order.setOnClickListener(v->order(a,document));form.addView(order);
                 Button add=new Button(a);add.setText("Add songs from server");add.setOnClickListener(v->add(a,original,document));form.addView(add);
+                Button saved=new Button(a);saved.setText("Add saved server songs (offline)");saved.setAllCaps(false);saved.setOnClickListener(v->{try{PlaylistSyncSongPicker.showSaved(a,PlaylistSync.stateFor(a,original),reference->document.getJSONArray("tracks").put(reference));}catch(Exception e){error(a,e);}});form.addView(saved);
                 Button map=new Button(a);map.setText("Match server songs to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
             }else{
                 TextView rulesNote=new TextView(a);rulesNote.setText("Choose genres and filters, mixing style and energy. Your saved music sources stay unchanged. Save playlist applies your edits across synced devices.");form.addView(rulesNote);
