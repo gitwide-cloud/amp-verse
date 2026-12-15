@@ -778,7 +778,7 @@ mod section_strip_tests {
         });
         let ctx = egui::Context::default();
         let draw = |player: &mut Player| {
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -788,7 +788,7 @@ mod section_strip_tests {
                 },
                 |ui| player.deck_card_section_bar(ui, 0, false, false),
             );
-            output
+            let text = output
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
@@ -796,7 +796,9 @@ mod section_strip_tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>()
-                .join(" | ")
+                .join(" | ");
+            output.textures_delta.clear();
+            text
         };
         assert!(draw(&mut player).contains("≈10 bars"));
         let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
