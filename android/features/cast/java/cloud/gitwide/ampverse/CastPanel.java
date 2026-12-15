@@ -80,12 +80,6 @@ class CastPanel extends LinearLayout {
         addView(label("Finding devices won't change what's playing.",14));
         find=action("Find nearby stations",this::findServers);addView(find);
         serverList=new LinearLayout(activity);serverList.setOrientation(VERTICAL);addView(serverList);
-        int broadcastStart=getChildCount();
-        LinearLayout radioResults=new LinearLayout(activity);radioResults.setOrientation(VERTICAL);
-        EditText radioQuery=new EditText(activity);radioQuery.setSingleLine(true);radioQuery.setHint("Search broadcast stations by name");radioQuery.setTextColor(colors.text);radioQuery.setHintTextColor(colors.muted);addView(radioQuery);
-        addView(action("Search broadcast stations",()->{final String query=radioQuery.getText().toString().trim();if(query.isEmpty())return;work(()->{JSONArray stations=RadioDirectory.search(query);activity.runOnUiThread(()->{if(closed)return;radioResults.removeAllViews();for(int i=0;i<stations.length();i++){JSONObject station=stations.optJSONObject(i);if(station==null)continue;String stream=station.optString("url_resolved");if(!stream.startsWith("http://")&&!stream.startsWith("https://"))continue;radioResults.addView(action(station.optString("name")+" · Listen",()->listener.listen(stream,station.optString("name"))));}});return "Broadcast station results";});}));
-        addView(radioResults);
-        UiSections.fold(this,colors,"Internet radio · tap a result to listen",broadcastStart);
         connectionFields=new LinearLayout(activity);connectionFields.setOrientation(VERTICAL);
         Button manual=action("Advanced connection settings",()->connectionFields.setVisibility(connectionFields.getVisibility()==VISIBLE?GONE:VISIBLE));addView(manual);
         addView(connectionFields);connectionFields.setVisibility(GONE);
@@ -167,16 +161,24 @@ class CastPanel extends LinearLayout {
         LinearLayout info=new LinearLayout(activity);info.setOrientation(VERTICAL);addView(info);Button server=action("Server\nNot connected",()->{connectionFields.setVisibility(VISIBLE);reveal(connectionFields);});serverSummary=server;Button output=action("Output\nThis phone · system route",()->activity.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)));icon(server,new CardIcon(activity,"server",colors.accent));icon(output,new DevicesIcon(activity,"speaker",colors.accent));tiles(info,server,output);
         addView(section("Stations"));dashboardStations=new LinearLayout(activity);dashboardStations.setOrientation(VERTICAL);addView(dashboardStations);selectedStation=action("Selected host · listen",()->listen.performClick());dashboardStations.addView(selectedStation);castBadge=new CastBadgeView(activity);dashboardStations.addView(castBadge);dashboardStations.addView(action("Smart Radio · choose playlist  ▶",()->stationPlaylist.performClick()));
         addView(section("Discover"));LinearLayout discovery=new LinearLayout(activity);discovery.setOrientation(VERTICAL);addView(discovery);find.setText("Nearby AMP servers");
-        android.view.View radioToggle=null,radioBody=null;for(int i=0;i<original.size();i++)if(android.text.TextUtils.equals("Internet radio · tap a result to listen",original.get(i).getContentDescription())){radioToggle=original.get(i);radioBody=original.get(i+1);break;}
-        final android.view.View toggle=radioToggle,body=radioBody;Button internet=action("Internet radio",()->{if(toggle!=null)toggle.performClick();if(body!=null&&body.getVisibility()==VISIBLE)reveal(body);});icon(find,new DevicesIcon(activity,"radio",colors.accent));icon(internet,new DevicesIcon(activity,"globe",colors.accent));discovery.addView(label("Finding devices won't change what's playing.",14));tiles(discovery,find,internet);discovery.addView(serverList);if(radioBody!=null)discovery.addView(radioBody);
+        icon(find,new DevicesIcon(activity,"compass",colors.accent));
+        discovery.addView(label("Finding devices won't change what's playing.",14));
+        Button cast=phoneCastAction();
+        if(cast==null)discovery.addView(find);
+        else{
+            icon(cast,new DevicesIcon(activity,"speaker",colors.accent));
+            tiles(discovery,find,cast);
+        }
+        discovery.addView(serverList);
         addView(section("Quick Actions"));LinearLayout quick=new LinearLayout(activity);quick.setOrientation(VERTICAL);addView(quick);Button offline=action("Offline",()->openLibrary(activity,true)),saved=action("Saved Playlists",()->reveal(libraryView)),remote=action("Remote",listener::remote);offline.setTag("cast-offline-playlists");offline.setContentDescription("Open offline playlists");icon(offline,new CardIcon(activity,"download",colors.accent));icon(saved,new CardIcon(activity,"playlist",colors.accent));icon(remote,new DevicesIcon(activity,"remote",colors.accent));tiles(quick,offline,saved,remote);allowPhoneRemote=new Switch(activity);allowPhoneRemote.setText("Allow remote control");allowPhoneRemote.setTextColor(colors.text);allowPhoneRemote.setMinHeight(dp(48));allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());allowPhoneRemote.setOnCheckedChangeListener((button,enabled)->{
             if(updatingRemoteSwitch)return;
             Runnable apply=()->applyPhoneRemote(enabled,null);
             if(enabled&&!listener.phoneRemoteHasPassword())confirmOpenRemote(apply);else apply.run();
         });quick.addView(allowPhoneRemote);quick.addView(action("Live phone remote controls…",this::phoneRemoteSettings));
-        int advancedStart=getChildCount();LinearLayout advanced=new LinearLayout(activity);advanced.setOrientation(VERTICAL);addView(advanced);for(android.view.View view:original)if(view.getParent()==null&&view!=radioToggle)advanced.addView(view);UiSections.fold(this,colors,"More · library, station controls & diagnostics",advancedStart);
+        int advancedStart=getChildCount();LinearLayout advanced=new LinearLayout(activity);advanced.setOrientation(VERTICAL);addView(advanced);for(android.view.View view:original)if(view.getParent()==null)advanced.addView(view);UiSections.fold(this,colors,"More · library, station controls & diagnostics",advancedStart);
         enabled(client!=null);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
+    Button phoneCastAction(){return null;}
     private void controlSource(){
         final CastClient selected=client;if(!selected(selected)||casting==null)return;
         if(!casting.player){

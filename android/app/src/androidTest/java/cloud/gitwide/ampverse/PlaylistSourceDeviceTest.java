@@ -34,7 +34,18 @@ public class PlaylistSourceDeviceTest {
  @Test public void separateDownloaderEntryAndHostSourceSetupAreReachableWithoutPlayback()throws Exception{
   Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());String owner=PlaybackService.owner();
   Intent downloader=c.getPackageManager().getLaunchIntentForPackage("cloud.gitwide.ampverse.downloader");assertNotNull("Actual Downloader companion must be installed",downloader);c.startActivity(downloader.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("ϟ AMP VERSE · Downloader")),10000));
-  assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.desc("Open Playlist importer")),5000));device.findObject(androidx.test.uiautomator.By.desc("Open Playlist importer")).click();assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Import playlist")));assertTrue(device.hasObject(androidx.test.uiautomator.By.text("To find")));CardScreenshots.capture("playlist-importer-phone.png");device.findObject(androidx.test.uiautomator.By.desc("Open To find")).click();assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Copy all remaining songs")),3000));CardScreenshots.capture("playlist-to-find-phone.png");device.pressBack();
+  androidx.test.uiautomator.BySelector importer=androidx.test.uiautomator.By.desc("Open Playlist importer");
+  assertTrue("Downloader exposes Playlist importer",device.wait(androidx.test.uiautomator.Until.hasObject(importer),5000));
+  device.findObject(importer).click();
+  assertTrue("Playlist importer opened",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Import playlist")),5000));
+  assertTrue("Playlist importer shows To find",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("To find")),5000));
+  CardScreenshots.capture("playlist-importer-phone.png");
+  androidx.test.uiautomator.BySelector toFind=androidx.test.uiautomator.By.desc("Open To find");
+  assertTrue("To find action is available",device.wait(androidx.test.uiautomator.Until.hasObject(toFind),5000));
+  device.findObject(toFind).click();
+  assertTrue("To find opens the missing songs list",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Copy all remaining songs")),5000));
+  CardScreenshots.capture("playlist-to-find-phone.png");
+  device.pressBack();
   c.startActivity(new Intent(c,PlaylistServiceActivity.class).putExtra("url","https://www.youtube.com/playlist?list=PLfixture").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("YouTube Data API key")),5000));CardScreenshots.capture("playlist-source-access-phone.png");device.pressBack();assertEquals(owner,PlaybackService.owner());
  }
 
