@@ -535,6 +535,8 @@ impl Dashboard {
         }
     }
     pub fn quick_cast(&mut self, ui: &mut egui::Ui) {
+        *self.repaint.lock().unwrap() = Some(ui.ctx().clone());
+        self.refresh_saved_connection();
         ui.label("Cast current audio. Headphone cue stays private.");
         self.normalize_control(ui);
         ui.label(&self.live_status);
@@ -546,7 +548,7 @@ impl Dashboard {
         }
         if !self.live_active
             && self.pending_live.is_none()
-            && ui.button("Retry broadcast connection").clicked()
+            && ui.button("Prepare audio for Google Home or DLNA").clicked()
         {
             self.request_live(self.live_player_only);
         }
@@ -1018,8 +1020,7 @@ impl Dashboard {
             Err(error) => self.message = error,
         }
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
-        *self.repaint.lock().unwrap() = Some(ui.ctx().clone());
+    fn refresh_saved_connection(&mut self) {
         let network = crate::saved_servers::network_version();
         if self.network_version != network {
             self.network_version = network;
@@ -1027,7 +1028,7 @@ impl Dashboard {
             self.station_routes.clear();
             self.saved_reconnect_pending = true;
         }
-        if self.saved_reconnect_pending {
+        if self.saved_reconnect_pending && !self.sending() {
             self.saved_reconnect_pending = false;
             match crate::saved_servers::selected(amp_core::server_registry::Role::Listen) {
                 Ok(Some(server)) => {
@@ -1038,6 +1039,10 @@ impl Dashboard {
                 Err(error) => self.message = error,
             }
         }
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui, root: &std::path::Path, ready: bool) {
+        *self.repaint.lock().unwrap() = Some(ui.ctx().clone());
+        self.refresh_saved_connection();
         if let Ok(hosts) = saved_cast_hosts() {
             self.servers = hosts;
         }

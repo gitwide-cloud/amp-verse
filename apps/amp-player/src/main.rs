@@ -502,8 +502,7 @@ impl Player {
             .unwrap_or(false)
         {
             self.follow_live_broadcast_owner();
-            let player_only = self.current_cast_player_only();
-            self.cast.request_live(player_only);
+            self.cast.live_player_only = self.current_cast_player_only();
             let _ = self.cast.google.remote(google_cast::Operation::Discover);
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::unique("quick-cast-open"), true));
