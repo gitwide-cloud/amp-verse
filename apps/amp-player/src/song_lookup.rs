@@ -9,7 +9,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-const MAX: u64 = 1024 * 1024;
+const MAX: u64 = lrc::MAX_BYTES as u64;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Query {
     pub identity: String,
@@ -33,54 +33,9 @@ pub struct Lyrics {
     #[serde(default)]
     pub instrumental: bool,
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Line {
-    pub seconds: f64,
-    pub text: String,
-}
-pub fn lines(lrc: &str) -> Vec<Line> {
-    let offset = lrc
-        .lines()
-        .find_map(|l| {
-            l.trim()
-                .strip_prefix("[offset:")?
-                .strip_suffix(']')?
-                .parse::<f64>()
-                .ok()
-        })
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.)
-        / 1000.;
-    let mut lines = Vec::new();
-    for raw in lrc.lines() {
-        let mut rest = raw.trim();
-        let mut times = Vec::new();
-        while let Some(s) = rest.strip_prefix('[') {
-            let Some((stamp, tail)) = s.split_once(']') else {
-                break;
-            };
-            let Some((minute, second)) = stamp.split_once(':') else {
-                break;
-            };
-            let (Ok(m), Ok(s)) = (minute.parse::<u32>(), second.parse::<f64>()) else {
-                break;
-            };
-            if !s.is_finite() || !(0. ..60.).contains(&s) {
-                break;
-            }
-            times.push((m as f64 * 60. + s + offset).max(0.));
-            rest = tail;
-        }
-        for seconds in times {
-            lines.push(Line {
-                seconds,
-                text: rest.trim().into(),
-            });
-        }
-    }
-    lines.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
-    lines
-}
+#[path = "song_lookup/lrc.rs"]
+mod lrc;
+pub use lrc::{Line, checked_lines, lines};
 pub fn active_line(lines: &[Line], seconds: f64) -> Option<usize> {
     if !seconds.is_finite() {
         return None;
@@ -305,6 +260,7 @@ fn resolve_lyrics(
         return Ok(lyrics);
     }
     let result = fetch()?;
+    validate_lyrics(&result)?;
     store(&result)?;
     Ok(cache("lyrics-manual")?.unwrap_or(result))
 }
@@ -329,10 +285,24 @@ fn fetch_lyrics(query: &Query) -> Result<Lyrics, String> {
     }
     parse_lyrics(query, request(url.as_str(), None)?)
 }
+fn validate_lyrics(lyrics: &Lyrics) -> Result<(), String> {
+    if lyrics
+        .plain
+        .as_ref()
+        .is_some_and(|text| text.len() > lrc::MAX_BYTES)
+    {
+        return Err("Lyrics are too large. Keep them under 1 MiB.".into());
+    }
+    if let Some(synced) = &lyrics.synced {
+        checked_lines(synced)?;
+    }
+    Ok(())
+}
 pub fn save_lyrics(query: &Query, lyrics: &Lyrics) -> Result<(), String> {
     if query.identity.is_empty() {
         return Err("Analyze this recording before saving durable lyric edits".into());
     }
+    validate_lyrics(lyrics)?;
     let mut edited = lyrics.clone();
     edited.edited = true;
     save(query, "lyrics-manual", &edited)
@@ -459,6 +429,32 @@ mod tests {
             album: String::new(),
             duration: Some(10.),
         }
+    }
+    #[test]
+    fn rejected_timed_text_never_reaches_the_cache_writer() {
+        let oversized = Lyrics {
+            edited: false,
+            id: None,
+            artist: "Artist".into(),
+            title: "Song".into(),
+            duration: 10.,
+            plain: None,
+            synced: Some(format!("{}{}", "[00:01]".repeat(300), "x".repeat(5000))),
+            instrumental: false,
+        };
+        let stored = std::cell::Cell::new(false);
+        let result = resolve_lyrics(
+            true,
+            |_| Ok(None),
+            || Ok(oversized.clone()),
+            |_| {
+                stored.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("repeat too much"));
+        assert!(!stored.get());
+        assert!(validate_lyrics(&oversized).is_err());
     }
     #[test]
     fn unidentified_replacements_never_reuse_a_path_cache() {
