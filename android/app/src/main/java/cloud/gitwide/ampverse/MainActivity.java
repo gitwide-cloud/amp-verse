@@ -79,7 +79,8 @@ public final class MainActivity extends Activity {
         if(state==null)pendingExternalAudio=ExternalAudio.accepts(getIntent())?getIntent():null;
         else pendingExternalAudio=state.getParcelable("external-audio");
         draw();if(openLab)handler.post(()->selectModule("AMP Lab"));
-        if(getIntent().getBooleanExtra("music-setup",false))handler.post(()->showSetup(false));
+        if(getIntent().getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false))handler.post(()->PlaylistSharingUi.requests(this));
+        else if(getIntent().getBooleanExtra("music-setup",false))handler.post(()->showSetup(false));
         else if(state==null&&pendingExternalAudio==null&&FirstRunSetup.needed(this)&&!alreadySetUp())handler.post(()->showSetup(true));
     }
     /** Existing installs that already use a server skip the first-run questions. */
@@ -92,7 +93,7 @@ public final class MainActivity extends Activity {
             public void openOffline(){libraryTab="Offline";selectModule("AMP Library");}
         },firstRun);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false)){libraryTab="Playlists";selectModule("AMP Library");handler.post(()->PlaylistSharingUi.requests(this));return;}if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
     @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putString("libraryFolder",libraryFolder);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
     @Override public void onStart() {
         super.onStart();

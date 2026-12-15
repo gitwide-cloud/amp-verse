@@ -156,16 +156,28 @@ final class PlaylistSync {
                 synchronized(LOCK){state=read(c,key);String device=DeviceKey.id(c);if(!device.equals(state.optString("device_id"))){state.put("device_id",device);write(c,key,state);}}
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
+            JSONArray sharingRequests=null;
+            if(snapshot.optBoolean("playlist_access"))try{
+                PlaylistSyncHttp paired=new PlaylistSyncHttp(http.base,"",http.server,http.library);
+                PlaylistSyncHttp.Reply reply=paired.request("/api/requests",null);
+                if(reply.code==200)sharingRequests=reply.body.optJSONArray("requests");
+            }catch(Exception ignored){/* Keep the last request status while syncing playlists. */}
             JSONArray phoneLists=PhonePlaylists.local(c);
             PlaylistSyncSmart.Inventory phoneSources=phoneSources(c,phoneLists);
+            JSONArray previousRequests=null;
             synchronized(LOCK){
                 state=read(c,key);if(!deliveryCurrent(c,key,state))return;PlaylistSyncModel.pull(state,snapshot);
+                if(sharingRequests!=null){
+                    previousRequests=state.optJSONArray("playlist_share_requests");
+                    state.put("playlist_share_requests",sharingRequests);
+                }
                 android.content.SharedPreferences phone=c.getSharedPreferences("phone-music-sync",0);String owner=phone.getString("owner","");
                 if(owner.isEmpty()){owner=UUID.randomUUID().toString();if(!phone.edit().putString("owner",owner).commit())throw new IOException("Cannot save phone sync identity");}
                 PlaylistSyncAuto.Result copies=PlaylistSyncAuto.queue(state,phoneLists,owner,phoneSources);
                 state.put("phone_backup_pending",copies.pending).put("phone_backup_smart_review",copies.smart);
                 write(c,key,state);
             }
+            if(sharingRequests!=null)PlaylistSharingUi.notifyIncoming(c,state.optString("device_id"),previousRequests,sharingRequests);
             // Pause/selection are checked again before assigning a durable pending operation.
             JSONObject operation;
             synchronized(LOCK){state=read(c,key);if(!deliveryCurrent(c,key,state))return;operation=PlaylistSyncModel.next(state);if(operation!=null)write(c,key,state);}
@@ -250,11 +262,20 @@ final class PlaylistSync {
         synchronized(LOCK){
             String key=active(c);
             if(key.isEmpty())return;
-            JSONArray names=read(c,key).optJSONArray("locked_playlists");
+            JSONObject state=read(c,key);
+            JSONArray names=state.optJSONArray("locked_playlists"),requests=state.optJSONArray("playlist_share_requests");
             if(names==null)return;
+            Set<String> pending=new HashSet<>();
+            if(requests!=null)for(int i=0;i<requests.length();i++){
+                JSONObject row=requests.optJSONObject(i);
+                if(row!=null&&row.isNull("accepted")&&state.optString("device_id").equals(row.optString("from")))
+                    pending.add(row.optString("document_id"));
+            }
             for(int i=0;i<names.length();i++){
                 JSONObject row=names.getJSONObject(i);
                 cards.put(new JSONObject().put("name",row.getString("name")).put("_unlisted",true)
+                    .put("_request_pending",pending.contains(row.getString("document_id")))
+                    .put("_sync_binding",key)
                     .put("_sync_envelope",PlaylistSyncModel.copy(row)));
             }
         }
@@ -361,6 +382,32 @@ final class PlaylistSync {
         PlaylistSyncHttp.Reply reply=http.put("/api/sync/v1/playlists/"+id+"/visibility",change);
         if(reply.code!=204)throw new IOException(reply.code==409?"This playlist changed. Open it again to set visibility.":"Could not change who sees this playlist. Try again when the server is online.");
         wake(c);
+    }
+
+    static boolean supportsSharing(Context c) {
+        synchronized(LOCK){
+            try{
+                String key=active(c);
+                return !key.isEmpty()&&read(c,key).optBoolean("playlist_access");
+            }catch(Exception ignored){return false;}
+        }
+    }
+
+    static JSONObject shareRequest(Context c, JSONObject list, String path, JSONObject body) throws Exception {
+        JSONObject captured;
+        synchronized(LOCK){
+            String key=active(c);
+            if(key.isEmpty()||list!=null&&!key.equals(list.optString("_sync_binding")))
+                throw new IOException("Choose the server for this playlist first");
+            captured=read(c,key).put("_asset_generation",bindingGeneration);
+            if(!captured.optBoolean("playlist_access"))throw new IOException("Update this server to share playlists");
+        }
+        JSONObject access=assetAccess(c,captured,()->true);
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),"",captured.getString("server_id"),captured.getString("library_id"));
+        PlaylistSyncHttp.Reply reply=http.request(path,body);
+        if(reply.code!=200)throw new IOException(reply.body.optString("error","Could not reach this playlist. Check that the server is online."));
+        if(body!=null)wake(c);
+        return reply.body;
     }
     static void review(Context c,JSONObject list,boolean useServer,JSONObject reviewed)throws Exception {String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");synchronized(LOCK){JSONObject s=read(c,key);if(useServer)PlaylistSyncModel.useServer(s,id,reviewed);else PlaylistSyncModel.reviewKeepDraft(s,id,reviewed);write(c,key,s);}wake(c);changed();}
     static JSONObject rememberedAccess(Context c,String base,String server,String library)throws Exception {synchronized(LOCK){String key=hash(server+"\n"+library);JSONObject saved=credential(c,key);if(!base.equals(saved.getString("base"))||!server.equals(saved.getString("server_id"))||!library.equals(saved.getString("library_id")))throw new IOException("No remembered access for this selected authority");return new JSONObject().put("password",saved.getString("password"));}}

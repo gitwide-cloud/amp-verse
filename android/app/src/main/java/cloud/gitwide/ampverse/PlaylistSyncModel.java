@@ -87,6 +87,7 @@ final class PlaylistSyncModel {
         state.put("playback",new JSONObject().put("version",1).put("target_lufs",playbackTarget));
         state.put("smart_revision",snapshot.opt("smart_revision")).put("snapshot_token",snapshot.optString("snapshot_token"));
         state.put("playlist_visibility",snapshot.optBoolean("playlist_visibility"));
+        state.put("playlist_access",snapshot.optBoolean("playlist_access"));
     }
     static JSONArray removed(JSONObject state)throws JSONException{JSONArray out=state.optJSONArray("removed_documents");if(out==null){out=new JSONArray();state.put("removed_documents",out);}return out;}
     /** Asks the server to delete a synced playlist everywhere. Songs stay in the library. */

@@ -12,7 +12,8 @@ final class PhoneLibraryPanel extends LinearLayout {
     private final Activity activity;private final Appearance colors;private final Host host;
     PhoneLibraryPanel(Activity a,Appearance c,Host h){super(a);activity=a;colors=c;host=h;syncRefresh=()->{if(!activity.isFinishing())draw();};setOrientation(VERTICAL);draw();PlaylistSyncUi.libraryOpened(activity);}
     private TextView label(String text){TextView v=new TextView(activity);v.setText(text);v.setTextColor(colors.text);v.setTextSize(16);v.setPadding(8,12,8,12);return v;}
-    private Button action(String text,Runnable run){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
+    private Button action(String text){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setTextSize(14);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));return b;}
+    private Button action(String text,Runnable run){Button b=action(text);b.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return b;}
     private void error(Exception error){Toast.makeText(activity,PlainError.message(error),Toast.LENGTH_LONG).show();}
     private final Runnable syncRefresh;
     private int playlistCount;private boolean syncEnabled;private long offlineRevision=-1;
@@ -35,6 +36,9 @@ final class PhoneLibraryPanel extends LinearLayout {
             TextView syncHeading=label(PlaylistSync.hasBinding(activity)?"Library sync · "+PlaylistSync.selectedName(activity):"Library sync");syncHeading.setTypeface(null,android.graphics.Typeface.BOLD);syncHeading.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"server",colors.accent),null,null,null);syncHeading.setCompoundDrawablePadding(dp(10));sync.addView(syncHeading);
             TextView state=label(PlaylistSync.summary(activity));state.setTextSize(13);state.setTextColor(colors.muted);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);sync.addView(state);
             actionRow(sync,action("Sync now",()->{try{if(!PlaylistSync.enabled(activity)){PlaylistSyncUi.settings(activity);return;}PlaylistSync.checkNow(activity);Toast.makeText(activity,"Checking playlists…",Toast.LENGTH_SHORT).show();}catch(Exception error){error(error);}}),action("Sync settings",()->PlaylistSyncUi.settings(activity)));
+            boolean sharing=PlaylistSync.supportsSharing(activity);
+            if(sharing)actionRow(sync,action("Playlist requests",()->PlaylistSharingUi.requests(activity)),
+                action("Open playlist link",()->PlaylistSharingUi.openLink(activity)));
             LinearLayout create=card();
             Button server=action("+ Server playlist",()->PlaylistSyncUi.create(activity,false)),smartServer=action("+ Server Smart",()->PlaylistSyncUi.create(activity,true));server.setEnabled(enabled);smartServer.setEnabled(enabled);actionRow(create,server,smartServer);
             if(!enabled){TextView hint=label("Resume in Sync settings, or choose a server there.");hint.setTextSize(12);hint.setTextColor(colors.muted);create.addView(hint);}
@@ -48,8 +52,19 @@ final class PhoneLibraryPanel extends LinearLayout {
                 deviceCard.addView(title);
                 if (group.playlists.isEmpty()) deviceCard.addView(label("No playlists to show"));
                 for (JSONObject playlist : group.playlists) {
-                    if(playlist.optBoolean("_unlisted"))deviceCard.addView(label(playlist.getString("name")+" · Unlisted"));
-                    else playlistCard(deviceCard, playlist, artworkSongs);
+                    if(playlist.optBoolean("_unlisted")){
+                        deviceCard.addView(label(playlist.getString("name")+" · Unlisted"));
+                        if(sharing){
+                            boolean asked=playlist.optBoolean("_request_pending");
+                            Button request=action(asked?"Asked":"Request access");
+                            request.setEnabled(!asked);
+                            request.setContentDescription("Request access to "+playlist.getString("name"));
+                            request.setOnClickListener(v->PlaylistSharingUi.ask(activity,playlist,()->{
+                                request.setText("Asked");request.setEnabled(false);
+                            }));
+                            deviceCard.addView(request);
+                        }
+                    }else playlistCard(deviceCard, playlist, artworkSongs);
                 }
             }
 
@@ -113,8 +128,11 @@ final class PhoneLibraryPanel extends LinearLayout {
         if(server)try{canChangeVisibility=PlaylistSync.canChangeVisibility(activity,list);}catch(Exception ignored){/* Saved cards remain playable offline. */}
         final int visibilityChoice=canChangeVisibility?labels.size():-1;
         if(visibilityChoice>=0)labels.add("Visibility…");
+        final int linkChoice=canChangeVisibility&&envelope!=null&&"private".equals(envelope.optString("visibility"))&&PlaylistSync.supportsSharing(activity)?labels.size():-1;
+        if(linkChoice>=0)labels.add("Copy private link…");
         new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(labels.toArray(new String[0]),(d,n)->{
             if(n==visibilityChoice){PlaylistSyncUi.changeVisibility(activity,list);return;}
+            if(n==linkChoice){PlaylistSharingUi.copyLink(activity,list);return;}
             if(n==copyChoice){try{Toast.makeText(activity,"Copied as \u201c"+PlaylistSync.copyToMine(activity,list)+"\u201d",Toast.LENGTH_SHORT).show();draw();}catch(Exception error){error(error);}return;}if(n==deleteChoice){new AlertDialog.Builder(activity).setTitle("Delete from server?").setMessage("Delete \u201c"+list.optString("name")+"\u201d from the server? It will be removed from every device. Songs stay in the library.").setPositiveButton("Delete",(a,b)->{try{PlaylistSync.deleteFromServer(activity,list);draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();return;}if(n==offlineChoice){play(list,0,true);return;}if(n==offlineDjChoice){play(list,1,true);return;}if(n==phoneChoice){try{play(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}return;}
             if(n==0)play(list,2);else if(n==1)play(list,0,false,server);else if(n==2)play(list,1,false,server);else if(n==3)edit(list);
             else if(n==4){if(draft)try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}else PlaylistSyncUi.publishLocal(activity,list);}
