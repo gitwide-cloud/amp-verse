@@ -10,7 +10,7 @@ pub struct Rack {
     #[serde(skip)]
     pub(super) harmonic_cache: [std::cell::RefCell<amp_core::key_timeline::Cache>; 6],
     #[serde(skip)]
-    timing_cache: [std::cell::RefCell<amp_core::beat_timeline::Cache>; 6],
+    pub(super) timing_cache: [std::cell::RefCell<amp_core::beat_timeline::Cache>; 6],
     #[serde(skip)]
     pub held_loops: [Option<(egui::ViewportId, bool)>; 6],
     pub expanded: bool,
