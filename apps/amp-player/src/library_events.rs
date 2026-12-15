@@ -97,8 +97,14 @@ impl Notice {
         })
     }
 }
+pub struct PlaylistView {
+    pub documents: Vec<Value>,
+    pub paired_devices: Vec<Value>,
+    pub sharing: bool,
+}
+
 pub enum Update {
-    Documents(Vec<Value>, bool),
+    Documents(PlaylistView),
     Preparation,
 }
 pub fn subscribe(
@@ -177,10 +183,14 @@ pub fn subscribe(
                     if let Some(locked) = snapshot["locked_playlists"].as_array() {
                         documents.extend(locked.iter().filter(|d| d["locked"] == true).cloned());
                     }
-                    receive(Update::Documents(
+                    receive(Update::Documents(PlaylistView {
                         documents,
-                        snapshot["playlist_access"] == true,
-                    ));
+                        paired_devices: snapshot["paired_devices"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                        sharing: snapshot["playlist_access"] == true,
+                    }));
                 } else if previous.as_ref().is_some_and(|p| {
                     p.changes.preparation != notice.changes.preparation
                         || p.changes.analysis != notice.changes.analysis

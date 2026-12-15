@@ -57,9 +57,43 @@ impl Http {
         path: &str,
         request: &Value,
     ) -> Result<Value, String> {
+        self.sharing_write(a, "POST", path, request)
+    }
+
+    pub(crate) fn set_playlist_visibility(
+        &self,
+        a: &Authority,
+        id: &str,
+        visibility: &str,
+        revision: &Value,
+    ) -> Result<Value, String> {
+        let id = url::form_urlencoded::byte_serialize(id.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        let path = format!("/api/sync/v1/playlists/{id}/visibility");
+        self.sharing_write(
+            a,
+            "PUT",
+            &path,
+            &serde_json::json!({"visibility":visibility,"expected_revision":revision}),
+        )
+    }
+
+    fn sharing_write(
+        &self,
+        a: &Authority,
+        method: &str,
+        path: &str,
+        request: &Value,
+    ) -> Result<Value, String> {
         verify(self, a)?;
         let url = format!("{}{}", a.base.trim_end_matches('/'), path);
-        let mut response = crate::device_pairing::sign(self.agent.post(&url), "POST", &url)
+        let builder = if method == "PUT" {
+            self.agent.put(&url)
+        } else {
+            self.agent.post(&url)
+        };
+        let mut response = crate::device_pairing::sign(builder, method, &url)
             .header("x-amp-server", &a.server)
             .header("x-amp-library", &a.library)
             .config()
@@ -68,6 +102,9 @@ impl Http {
             .send_json(request)
             .map_err(error)?;
         let status = response.status();
+        if status == ureq::http::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
         let value = read_json_response(&mut response)?;
         if !status.is_success() {
             return Err(value["error"]

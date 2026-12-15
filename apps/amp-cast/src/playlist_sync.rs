@@ -251,7 +251,9 @@ fn change_visibility(
                 "Could not save playlist visibility",
             )
         }
-    })
+    })?;
+    cast.library_events.publish("playlists");
+    Ok(())
 }
 
 fn normal_path(c: &Cast, id: &str) -> Result<PathBuf, String> {
