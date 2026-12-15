@@ -351,15 +351,16 @@ impl Remote {
                     }
                     match update {
                         crate::library_events::Update::Documents(view) => {
-                            if !credential_saved && !verified.password.is_empty() {
-                                if let Err(error) = crate::playlist_sync_secret::remember_server(
+                            if !credential_saved
+                                && !verified.password.is_empty()
+                                && let Err(error) = crate::playlist_sync_secret::remember_server(
                                     &verified.server,
                                     &verified.password,
-                                ) {
-                                    let _ = tx.send(Event::Connected(epoch, Err(error)));
-                                    cancel.cancel();
-                                    return;
-                                }
+                                )
+                            {
+                                let _ = tx.send(Event::Connected(epoch, Err(error)));
+                                cancel.cancel();
+                                return;
                             }
                             credential_saved = true;
                             online.store(true, Ordering::Release);
