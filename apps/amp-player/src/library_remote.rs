@@ -1114,6 +1114,7 @@ impl Remote {
         self.tx
             .send(Event::Preview(
                 self.epoch,
+                "normal_fixture".into(),
                 "Fixture playlist".into(),
                 Ok(items),
             ))
