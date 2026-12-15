@@ -41,11 +41,12 @@ final class PhoneLibraryPanel extends LinearLayout {
             actionRow(create,action("+ Playlist",()->create(false)),action("+ Smart Playlist",()->create(true)));
             if(lists.length()==0){LinearLayout empty=card();empty.addView(label("Your playlists will appear here"));TextView note=label("Create a phone playlist or enable sync with your server. Original songs stay in place.");note.setTextColor(colors.muted);note.setTextSize(14);empty.addView(note);}
             for (LibraryPlaylistGroups.Group group : LibraryPlaylistGroups.group(
-                    lists, DeviceKey.id(activity), DeviceKey.name(activity), PlaylistSync.selectedName(activity))) {
+                    lists, PlaylistSync.pairedDevices(activity), DeviceKey.id(activity), DeviceKey.name(activity), PlaylistSync.selectedName(activity))) {
                 LinearLayout deviceCard = card();
                 TextView title = label(group.name);
                 title.setTypeface(null, android.graphics.Typeface.BOLD);
                 deviceCard.addView(title);
+                if (group.playlists.isEmpty()) deviceCard.addView(label("No playlists to show"));
                 for (JSONObject playlist : group.playlists) playlistCard(deviceCard, playlist, artworkSongs);
             }
 

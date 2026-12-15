@@ -388,6 +388,8 @@ public class LibrarySyncCardsDeviceTest {
         try(Fixture fixture=new Fixture()){
             PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
             try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(c,MainActivity.class).putExtra("module","AMP Library"))){
+                screen.onActivity(activity -> activity.setContentView(
+                        new PhoneLibraryPanel(activity,new Appearance(activity),items->{})));
                 await(()->PlaylistSync.connectionLabel(c).equals("Connected")&&!fixture.subscribers.isEmpty());
                 Thread.sleep(1000); // Allow the initial lifecycle snapshot to finish.
                 long before=fixture.requests.stream().filter(x->x.startsWith("GET /api/sync/v1/playlists ")).count();

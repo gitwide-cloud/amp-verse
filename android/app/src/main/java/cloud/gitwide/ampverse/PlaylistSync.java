@@ -234,6 +234,18 @@ final class PlaylistSync {
         changed();
     }
     static JSONArray lists(Context c){return lists(c,active(c));}
+    static JSONArray pairedDevices(Context c) {
+        synchronized (LOCK) {
+            String key = active(c);
+            if (!key.isEmpty()) try {
+                JSONArray devices = read(c,key).optJSONArray("paired_devices");
+                if (devices != null) return devices;
+            } catch (Exception error) {
+                android.util.Log.w("AMPPlaylists","Could not read saved device names",error);
+            }
+            return new JSONArray();
+        }
+    }
     static JSONArray lists(Context c,String key){JSONArray out=new JSONArray();if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired")||e.optBoolean("delete"))continue;out.put(projectRow(state,key,id,e));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}
     private static JSONObject projectRow(JSONObject state,String key,String id,JSONObject e)throws JSONException {
         JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}return row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_pending",e.has("desired")||e.has("pending"));
