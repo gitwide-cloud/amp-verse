@@ -30,6 +30,20 @@ $manifest.files[0].path='../escaped.exe';Json (Join-Path $package 'install-manif
 Rejected {& $installer -FixtureRoot (Join-Path $root 'traversal') -MusicDirectory $music -NoStart} 'Traversal accepted'
 $manifest.files=$files;$manifest.files[0].path='amp-player.exe';$manifest.files[0].sha256=('0'*64);Json (Join-Path $package 'install-manifest.json') $manifest
 Rejected {& $installer -FixtureRoot (Join-Path $root 'hash') -MusicDirectory $music -NoStart} 'Changed payload accepted'
+# Fresh Server must save a management password even with no setup flags.
+Copy-Item -LiteralPath (Join-Path $payload 'amp-player.exe') -Destination (Join-Path $payload 'amp-cast.exe')
+$manifest.role='Server'
+$manifest.files=@(Get-ChildItem -LiteralPath $payload -File|ForEach-Object{@{path=$_.Name;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()}})
+Json (Join-Path $package 'install-manifest.json') $manifest
+$freshServer=Join-Path $root 'fresh-server'
+& $installer -FixtureRoot $freshServer -MusicDirectory $music -NoStart|Out-Null
+$serverState=Join-Path $freshServer 'State\Server'
+$mode=Get-Content -LiteralPath (Join-Path $serverState 'server-auth-mode.json') -Raw|ConvertFrom-Json
+Assert ($mode.protected -eq $true) 'A fresh Server was configured without password protection'
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+$savedCode=(Get-Content -LiteralPath (Join-Path $serverState 'lan-control.dpapi') -Raw).Trim()|ConvertTo-SecureString
+try { Assert ($savedCode.Length -ge 24) 'The saved management password is missing or too short' } finally { $savedCode.Dispose() }
+Assert (!(Test-Path -LiteralPath (Join-Path $destination 'State\Desktop\lan-control.dpapi'))) 'Desktop unexpectedly got a Server password'
 # Cross-edition regression: PS7's module path must not break the PS5 launcher.
 $script=Join-Path $PSScriptRoot 'launch-windows-installed.ps1'
 $text=[IO.File]::ReadAllText($script)
@@ -48,4 +62,4 @@ $secure.Dispose();$decoded.Dispose()
 '@|Set-Content -LiteralPath $probe -Encoding UTF8
 & (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -File $probe
 Assert ($LASTEXITCODE -eq 0) 'PS5 DPAPI child failed'
-Write-Output "PASS 10 installer guards/launch regressions; retained synthetic evidence: $root"
+Write-Output "PASS installer guards, launch regressions and fresh Server password; retained synthetic evidence: $root"

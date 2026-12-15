@@ -141,7 +141,7 @@ def package(role, application, engine, archive, crt, output, run_id):
         "Verify the downloaded archive against the published checksum, extract it locally, then open Install AMP Verse.cmd.\n"
         "Choose an existing music folder. No Python, Rust, automatic service, firewall change or Windows startup task is used.\n"
         "The installer creates a single canonical role installation. Existing installs use their preserving updater.\n"
-        "Fresh server controls are code-free by default. -ProtectedMode explicitly enables a private access code.\n"
+        "New servers get a management password during setup. Open Show Server Access Code.cmd on the server PC to view it.\n"
         "The server GUI needs Microsoft Edge WebView2; Run Server Console.cmd remains headless and independent.\n"
         "Nothing starts during installation unless -StartAfterInstall is explicitly supplied.\n"
         "PowerShell: .\\install-windows-package.ps1 -MusicDirectory \"$env:USERPROFILE\\Music\" -NoStart\n",
