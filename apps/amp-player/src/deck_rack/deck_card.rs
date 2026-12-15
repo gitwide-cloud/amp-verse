@@ -778,10 +778,16 @@ mod section_strip_tests {
         });
         let ctx = egui::Context::default();
         let draw = |player: &mut Player| {
-            let output = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default()
-                    .show(ctx, |ui| player.deck_card_section_bar(ui, 0, false, false));
-            });
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| player.deck_card_section_bar(ui, 0, false, false),
+            );
             output
                 .shapes
                 .iter()
