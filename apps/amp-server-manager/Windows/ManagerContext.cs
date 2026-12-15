@@ -110,23 +110,27 @@ internal sealed class SettingsForm : Form
 {
     private readonly TextBox[] fields;
     private readonly CheckBox useInstalledLauncher = new() { Text = "Use the existing Windows server launcher", AutoSize = true };
-    public ServerProfile Profile => new(fields[0].Text, fields[1].Text, fields[2].Text, fields[3].Text, fields[4].Text, fields[5].Text, useInstalledLauncher.Checked);
+    public ServerProfile Profile => new(fields[0].Text, fields[1].Text, fields[2].Text, fields[3].Text,
+        fields[4].Text, fields[5].Text, useInstalledLauncher.Checked, fields[6].Text.Trim());
     public SettingsForm(ServerProfile profile)
     {
         Text = "Manager settings — existing server configuration is preserved";
         Width = 760; Height = 440;
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 9, Padding = new Padding(12) };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 10, Padding = new Padding(12), AutoScroll = true };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        fields = new[] { profile.Executable, profile.MusicDirectory, profile.ConfigDirectory, profile.DeviceDirectory, profile.Bind, profile.WebUrl }.Select(v => new TextBox { Text = v, Dock = DockStyle.Fill }).ToArray();
-        var names = new[] { "Installed executable", "Existing music folder", "Server config directory", "Device identity directory", "Listen IP:port", "Local server web URL" };
+        fields = new[] { profile.Executable, profile.MusicDirectory, profile.ConfigDirectory, profile.DeviceDirectory,
+            profile.Bind, profile.WebUrl, profile.ServerName ?? Environment.MachineName }
+            .Select(v => new TextBox { Text = v, Dock = DockStyle.Fill }).ToArray();
+        var names = new[] { "Installed executable", "Existing music folder", "Server config directory",
+            "Device identity directory", "Listen IP:port", "Local server web URL", "Server name" };
         for (var i = 0; i < fields.Length; i++) { panel.Controls.Add(new Label { Text = names[i], AutoSize = true }, 0, i); panel.Controls.Add(fields[i], 1, i); }
         var note = new Label { Text = "These preferences affect only a future explicit Start. Saving never restarts the server, edits server.json, changes the firewall or stops playback.", AutoSize = true, MaximumSize = new Size(690, 0) };
         useInstalledLauncher.Checked = profile.UseInstalledLauncher;
-        panel.Controls.Add(useInstalledLauncher, 1, 6);
-        panel.Controls.Add(note, 0, 7); panel.SetColumnSpan(note, 2);
+        panel.Controls.Add(useInstalledLauncher, 1, fields.Length);
+        panel.Controls.Add(note, 0, fields.Length + 1); panel.SetColumnSpan(note, 2);
         var save = new Button { Text = "Save preferences", AutoSize = true, DialogResult = DialogResult.OK };
-        panel.Controls.Add(save, 1, 8);
+        panel.Controls.Add(save, 1, fields.Length + 2);
         Controls.Add(panel); AcceptButton = save;
     }
 }

@@ -31,7 +31,15 @@ public final class SettingsActivity extends Activity {
         label("This phone",20,colors.text);
         EditText deviceName=new EditText(this);deviceName.setSingleLine(true);deviceName.setText(DeviceKey.name(this));deviceName.setTextColor(colors.text);deviceName.setTag("device-name");deviceName.setContentDescription("This phone's name");
         deviceName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(DeviceSigning.MAX_NAME)});page.addView(deviceName);
-        button("Save name",()->{try{deviceName.setText(DeviceKey.rename(this,deviceName.getText().toString()));Toast.makeText(this,"Saved. Servers see the new name next time this phone connects.",Toast.LENGTH_LONG).show();}catch(java.io.IOException error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}});
+        button("Save name",()->{
+            try{
+                deviceName.setText(DeviceKey.rename(this,deviceName.getText().toString()));
+                PlaylistSync.wake(this);
+                Toast.makeText(this,"Phone name saved.",Toast.LENGTH_SHORT).show();
+            }catch(java.io.IOException error){
+                Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();
+            }
+        });
         TextView nameHint=new TextView(this);nameHint.setText("Other devices and the server see your playlists under this name.");nameHint.setTextSize(14);nameHint.setTextColor(colors.muted);page.addView(nameHint);
         label("Appearance",20,colors.text);
         RadioGroup themes=new RadioGroup(this);String[] names={"Classic","Modern Light","Modern Dark"},ids={"classic","modern-light","modern-dark"};

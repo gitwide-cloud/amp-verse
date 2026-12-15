@@ -144,12 +144,23 @@ impl crate::Player {
             return;
         }
         let mut setup = self.library_setup.clone();
+        let name_id = egui::Id::unique("first-run-computer-name");
+        let mut name = ctx
+            .data(|data| data.get_temp::<String>(name_id))
+            .unwrap_or_else(amp_core::device_auth::device_name);
         let mut done = false;
         egui::Window::new("Set up your library")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0., 0.])
             .show(ctx, |ui| {
+                ui.strong("Name this computer");
+                ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .char_limit(amp_core::device_auth::MAX_NAME),
+                );
+                ui.weak("Your playlists appear under this name on other devices.");
+                ui.separator();
                 ui.label("Choose how AMP Verse treats your music. You can change these later in Library > Sources.");
                 ui.separator();
                 controls(ui, &mut setup);
@@ -159,8 +170,13 @@ impl crate::Player {
                 }
                 done = ui.button("Save and continue").clicked();
             });
+        ctx.data_mut(|data| data.insert_temp(name_id, name.clone()));
         self.library_setup = setup;
         if done {
+            if let Err(error) = crate::device_pairing::rename(&name) {
+                self.library_setup_note = error;
+                return;
+            }
             self.library_setup.completed = true;
             self.library_setup_note = match save(&self.library_setup) {
                 Ok(()) => String::new(),

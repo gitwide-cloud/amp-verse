@@ -7,6 +7,34 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 /** Library chooser remains a Library task; discovery never requests playback or Cast navigation. */
 public class LibraryChooserDeviceTest {
+ @Test public void setupSavesThePhoneNameBeforeChoosingMusic() {
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  android.content.SharedPreferences identity=context.getSharedPreferences("device-identity",0);
+  String prior=identity.getString("name",null),expected=DeviceKey.name(context),id=DeviceKey.id(context);
+  UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+   screen.onActivity(a->FirstRunSetup.show(a,new FirstRunSetup.Actions(){
+    public void chooseServer(){fail("Naming does not connect to a server");}
+    public void pickPhoneFolder(){fail("Naming does not open music storage");}
+    public void openOffline(){fail("Naming does not download a playlist");}
+   },true));
+   assertTrue(device.wait(Until.hasObject(By.text("Name this phone")),5000));
+   UiObject2 input=device.wait(Until.findObject(By.clazz(android.widget.EditText.class.getName())),5000);
+   assertNotNull(input);
+   assertEquals(expected,input.getText());
+   input.setText("Fixture phone");
+   UiObject2 next=device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)^next$"))),5000);
+   assertNotNull(next);
+   next.click();
+   assertTrue(device.wait(Until.hasObject(By.text("Where is your music?")),5000));
+   assertEquals("Fixture phone",DeviceKey.name(context));
+   assertEquals(id,DeviceKey.id(context));
+  }finally{
+   android.content.SharedPreferences.Editor restore=identity.edit();
+   if(prior==null)restore.remove("name");else restore.putString("name",prior);
+   assertTrue(restore.commit());
+  }
+ }
  @Test public void songOptionsCannotRemoveOnOpenAndPlayHasAnExplicitTarget()throws Exception{
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();String old=CatalogStore.get(context,"library");java.io.File input=OwnedMixerSettingsDeviceTest.input(context),audio=new java.io.File(context.getFilesDir(),"audio");audio.mkdirs();java.io.File song=java.io.File.createTempFile("qa-library-play-",".wav",audio);java.nio.file.Files.copy(input.toPath(),song.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
   androidx.media3.common.MediaItem item=LibraryStore.item(song,"QA playable song");LibraryStore.write(context,LibraryStore.snapshot(context),java.util.Collections.singletonList(item));UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
