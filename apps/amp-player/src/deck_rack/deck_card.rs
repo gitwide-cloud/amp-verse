@@ -753,3 +753,79 @@ mod key_readout_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod section_strip_tests {
+    use super::*;
+    #[test]
+    fn actual_strip_never_falls_back_to_bpm_for_invalid_or_uncovered_events() {
+        let mut preparation = amp_core::Preparation {
+            bpm: Some(120.),
+            source_sha256: Some("a".repeat(64)),
+            ..Default::default()
+        };
+        preparation.extensions.insert(
+            "energy_profile".into(),
+            serde_json::json!({
+                "sections":[{"name":"Verse","start":0.,"end":20.}]
+            }),
+        );
+        let mut player = Player::default();
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "generated.wav".into(),
+            title: "Generated".into(),
+            preparation,
+        });
+        let ctx = egui::Context::default();
+        let draw = |player: &mut Player| {
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| player.deck_card_section_bar(ui, 0, false, false));
+            });
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        assert!(draw(&mut player).contains("≈10 bars"));
+        let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
+        p.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({
+                "version":99,"reviewed":true,"source_sha256":"a".repeat(64),
+                "grid":{"duration":20.,"beats":[0.,1.,2.,3.,4.],"downbeats":[0.,2.,4.]}
+            }),
+        );
+        for version in [99, 1] {
+            player.loaded_snapshot[0]
+                .as_mut()
+                .unwrap()
+                .preparation
+                .extensions
+                .get_mut(amp_core::beat_timeline::FIELD)
+                .unwrap()["version"] = version.into();
+            let text = draw(&mut player);
+            assert!(text.contains("0:20 left"), "{text}");
+            assert!(!text.contains("≈"), "{text}");
+        }
+        let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
+        p.extensions
+            .get_mut(amp_core::beat_timeline::FIELD)
+            .unwrap()["grid"] = serde_json::json!({
+            "duration":20.,"beats":(0..=40).map(|i|i as f64*.5).collect::<Vec<_>>(),
+            "downbeats":(0..=10).map(|i|i as f64*2.).collect::<Vec<_>>()
+        });
+        assert!(draw(&mut player).contains("10.0 bars · 10.0 left"));
+        assert!(
+            serde_json::to_value(&player.rack)
+                .unwrap()
+                .get("timing_cache")
+                .is_none()
+        );
+    }
+}
