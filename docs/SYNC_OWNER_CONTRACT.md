@@ -19,7 +19,7 @@ below, replacing his earlier statement that Private never syncs.
 
 | Setting | Other people see | How access is granted |
 |---|---|---|
-| Private | Nothing in browsing/search | A direct link grants immediate access |
+| Private | Nothing in browsing/search | A direct link grants immediate access to a paired device |
 | Unlisted | Playlist name only | Request access; owner accepts |
 | Public | Full playlist | Available to paired devices |
 
@@ -34,12 +34,14 @@ recipient can deselect particular songs for offline download. Those songs remain
 in the full playlist and remain streamable; this is not Dislike, a smart-rule
 exclusion or removal from anyone's playlist. Choices are local to that client.
 Missing client audio is downloaded when selected for offline use, or streamed.
+Freeing space by removing a phone copy keeps the backed-up server audio.
+Deleting server audio is a separate action on the server.
 
 ## Ownership, following and editing
 
 - Each device pairs with a server. The server distributes the pairing trust
-  information to other clients/servers on the network. Share public trust data,
-  never another device's private key or password.
+  information to paired clients and servers on the network. Distribute public
+  trust data only. Cross-server pairing does not mirror music or playlists.
 - Client playlists and music are backed up to the server; server playlists are
   also retained there in full.
 - Receiving a playlist follows the owner's later updates. To modify someone
@@ -49,6 +51,25 @@ Missing client audio is downloaded when selected for offline use, or streamed.
   Merely being paired or receiving a sharing link does not grant editing rights.
 - Owner playlist edits may change the followed list, but the recipient's download
   exclusions remain client-local and must not remove the server's audio.
+
+## Playback without Stations
+
+Remove Stations as a product feature, including station discovery, named station
+hosting and independent Smart Radio station controls. The supported ways to
+listen are casting to an output, streaming a playlist, downloading a playlist
+for offline playback, and joining a paired device's live playback. Keep ordinary
+server discovery and pairing for the Library and casting.
+
+Join plays the sender's live audio in sync, including DJ transitions, with
+minimal latency. Measure startup delay, end-to-end audio delay and drift on
+actual devices. Opening a shared playlist starts independent playback.
+
+Android Cast and desktop Cast currently mix station controls with server
+discovery, playlist access and output controls. Move those retained actions to
+their own flows before removing the station UI. Keep any underlying audio
+transport still needed by casting or Join, and preserve older-client compatibility
+during the transition. Acceptance covers playlist streaming, optional offline
+downloads, casting and live Join without a station setup step.
 
 ## Smart playlists
 
