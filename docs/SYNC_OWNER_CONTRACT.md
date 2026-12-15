@@ -1,0 +1,74 @@
+# Sync and sharing — Pedro's corrected contract
+
+Confirmed directly by Pedro on 2026-12-15 after questions and corrections.
+This contract supersedes conflicting opt-in sync/upload and visibility rules
+in the earlier missing list and sync/devices/sharing builder's spec. Their
+unaffected acceptance, compatibility, data protection and release rules remain.
+
+## Three separate choices
+
+**Backup:** all client music and playlists are backed up to the server. Music
+already present is matched rather than uploaded again. The server retains the
+full playlist and everything needed to play it. Do not ship a default-off
+per-playlist backup flag or limit backup to selected playlists. Do not change
+the legacy deterministic playlist-ID inputs or create duplicate server copies.
+
+**Visibility/access:** controls who can discover or receive a backed-up playlist,
+not whether it is backed up. Pedro explicitly confirmed the final Private rule
+below, replacing his earlier statement that Private never syncs.
+
+| Setting | Other people see | How access is granted |
+|---|---|---|
+| Private | Nothing in browsing/search | A direct link grants immediate access |
+| Unlisted | Playlist name only | Request access; owner accepts |
+| Public | Full playlist | Available to paired devices |
+
+A Private link grants reading/streaming and optional offline downloads, never
+editing rights or the owner's passwords. Private playlist metadata must not leak
+through ordinary listings. Unlisted listings must not reveal song contents.
+Accepting one request grants that recipient access; it does not make the list
+public for everybody.
+
+**Client storage:** playlist download defaults to every song, as today. The
+recipient can deselect particular songs for offline download. Those songs remain
+in the full playlist and remain streamable; this is not Dislike, a smart-rule
+exclusion or removal from anyone's playlist. Choices are local to that client.
+Missing client audio is downloaded when selected for offline use, or streamed.
+
+## Ownership, following and editing
+
+- Each device pairs with a server. The server distributes the pairing trust
+  information to other clients/servers on the network. Share public trust data,
+  never another device's private key or password.
+- Client playlists and music are backed up to the server; server playlists are
+  also retained there in full.
+- Receiving a playlist follows the owner's later updates. To modify someone
+  else's playlist, use **Copy to my playlists** to create an independent copy.
+- A server-owned playlist can be edited only through the server's authorized
+  editing path. If the server has a password, edit/add/delete requires it.
+  Merely being paired or receiving a sharing link does not grant editing rights.
+- Owner playlist edits may change the followed list, but the recipient's download
+  exclusions remain client-local and must not remove the server's audio.
+
+## Smart playlists
+
+Create a curated saved list once. New library songs or changed metadata do not
+automatically rebuild it. An explicit Update proposes additions/removals for
+review; Apply changes the saved list, Cancel changes nothing. Pins, exclusions
+and other explicit decisions remain protected.
+
+## Engineering and delivery
+
+- Extend the existing sync and ownership mechanisms; preserve unknown JSON fields,
+  older-client compatibility and stable IDs.
+- Use events, network callbacks and push notifications; no new polling loops.
+- One PR per coherent task. Passing source checks are not physical acceptance.
+- Test with temporary profiles on real Android and Windows before calling a
+  feature done. Never alter Pedro's actual music/tags/cues/playlists for tests.
+- Release phase-sized RCs, notes starting **Not in this build yet**, at most six
+  owner test steps, and exact existing-key signing commands. Never create keys
+  or enter passwords. Record unsigned/signing-ready/published states separately.
+
+The earlier default-off sync-flag prototype is paused and must not be merged or
+released as the desired behavior. Existing unmerged offline-picker work must be
+reviewed against this contract before it is integrated.

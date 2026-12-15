@@ -1,5 +1,15 @@
 # AMP Verse — improvement task list
 
+## Corrected owner contract — 2026-12-15
+
+[SYNC_OWNER_CONTRACT.md](SYNC_OWNER_CONTRACT.md) supersedes conflicting earlier
+sync/visibility requirements: back up ALL music/playlists; Private is hidden and
+accessible by direct link, Unlisted exposes only its name and requires approval,
+Public is accessible to paired devices. Per-song checkboxes affect only that
+client's offline downloads. Shared lists follow their owner; editing requires
+an independent copy. Smart lists update only through explicit review. Do not
+ship the earlier default-off backup/upload restriction prototype.
+
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 with a built-in DJ and player. Casting, syncing and downloading are parts of
 it. Roles:
