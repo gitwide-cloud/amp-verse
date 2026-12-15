@@ -214,7 +214,7 @@ async fn playlist(
         shuffle: false,
         server_speakers: false,
     };
-    let selected = match selection(&cast, &request).await {
+    let selected = match selection(&cast, &request, devices::verified(&headers)).await {
         Ok(value) => value,
         Err(error) => return error.into_response(),
     };
@@ -413,7 +413,11 @@ fn shuffle(indices: &mut [usize]) {
         indices.swap(i, n % (i + 1));
     }
 }
-async fn selection(cast: &Arc<Cast>, request: &Play) -> Result<Value, (StatusCode, &'static str)> {
+async fn selection(
+    cast: &Arc<Cast>,
+    request: &Play,
+    device: Option<&str>,
+) -> Result<Value, (StatusCode, &'static str)> {
     if cast.library_id.as_deref() != Some(request.library_id.as_str()) {
         return Err(problem(
             StatusCode::CONFLICT,
@@ -429,8 +433,10 @@ async fn selection(cast: &Arc<Cast>, request: &Play) -> Result<Value, (StatusCod
         }
         let source = cast.clone();
         let id = id.clone();
+        let device = device.map(str::to_owned);
         match tokio::task::spawn_blocking(move || {
-            sharing::lists(&source).map(|list| list.into_iter().find(|p| p["id"] == id))
+            sharing::lists_for(&source, device.as_deref())
+                .map(|list| list.into_iter().find(|p| p["id"] == id))
         })
         .await
         {
@@ -490,12 +496,13 @@ async fn play(
         Ok(intent) => intent,
         Err(()) => return deadline_error(),
     };
+    let device = devices::verified(&headers).map(str::to_owned);
     play_selected(
         cast.clone(),
         headers,
         request.server_speakers,
         intent,
-        selection(&cast, &request),
+        selection(&cast, &request, device.as_deref()),
     )
     .await
 }

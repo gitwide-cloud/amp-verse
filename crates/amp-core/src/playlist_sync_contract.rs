@@ -294,6 +294,30 @@ pub enum Receipt {
 /// The device that made a playlist. Only it may change or delete the
 /// playlist. Playlists without an owner are server playlists.
 pub const OWNER: &str = "_amp_owner";
+pub const VISIBILITY: &str = "_amp_visibility";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistRead {
+    Hidden,
+    NameOnly,
+    Full,
+}
+
+/// Access before applying a direct-link or owner-approved grant. The caller
+/// supplies the verified device ID and current pairing status.
+pub fn playlist_read(document: &Value, viewer: Option<&str>, paired: bool) -> PlaylistRead {
+    if viewer.is_some() && viewer == owner(document) {
+        return PlaylistRead::Full;
+    }
+    match document.get(VISIBILITY) {
+        None => PlaylistRead::Full, // Preserve the existing read policy for legacy playlists.
+        Some(value) => match (value.as_str(), paired) {
+            (Some("public"), true) => PlaylistRead::Full,
+            (Some("unlisted"), true) => PlaylistRead::NameOnly,
+            _ => PlaylistRead::Hidden,
+        },
+    }
+}
 /// Marks a deleted playlist. The record stays so every device learns of the
 /// delete and removes its own copy instead of putting it back.
 pub const DELETED: &str = "_amp_deleted";
@@ -350,6 +374,27 @@ mod tests {
             ),
         }
     }
+    #[test]
+    fn sharing_checks_explicit_visibility_and_keeps_legacy_reads() {
+        let mut document = json!({"_amp_owner": "owner", "name": "Road trip"});
+        assert_eq!(playlist_read(&document, None, false), PlaylistRead::Full);
+        for (visibility, paired_access) in [
+            (json!("public"), PlaylistRead::Full),
+            (json!("unlisted"), PlaylistRead::NameOnly),
+            (json!("private"), PlaylistRead::Hidden),
+            (json!("future"), PlaylistRead::Hidden),
+            (Value::Null, PlaylistRead::Hidden),
+        ] {
+            document[VISIBILITY] = visibility;
+            assert_eq!(
+                playlist_read(&document, Some("owner"), true),
+                PlaylistRead::Full
+            );
+            assert_eq!(playlist_read(&document, Some("other"), true), paired_access);
+            assert_eq!(playlist_read(&document, None, false), PlaylistRead::Hidden);
+        }
+    }
+
     #[test]
     fn only_typed_source_helpers_are_hidden_from_user_menus() {
         let mut value = serde_json::json!({"name":"[Phone source] User playlist"});

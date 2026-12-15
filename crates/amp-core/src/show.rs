@@ -309,13 +309,32 @@ impl Settings {
         Ok(())
     }
     pub fn load(root: &Path) -> Result<Self, String> {
+        Self::load_playlist_view(root, |_| true)
+    }
+
+    /// Select visible playlists from the same saved JSON used to load their rules.
+    pub fn load_playlist_view(
+        root: &Path,
+        can_read: impl Fn(&serde_json::Value) -> bool,
+    ) -> Result<Self, String> {
+        let mut value = Self::read_settings(root)?;
+        if let Some(playlists) = value
+            .get_mut("playlists")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            playlists.retain(can_read);
+        }
+        let mut settings: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        settings.normalize();
+        settings.validate()?;
+        settings.resolve_sources(root);
+        settings.resolve_permanent_ids(root)?;
+        Ok(settings)
+    }
+
+    fn read_settings(root: &Path) -> Result<serde_json::Value, String> {
         if let Some(bytes) = crate::catalog_db::read(&root.join("ampdj/smart-playlists.json"))? {
-            let mut s: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            s.normalize();
-            s.validate()?;
-            s.resolve_sources(root);
-            s.resolve_permanent_ids(root)?;
-            return Ok(s);
+            return serde_json::from_slice(&bytes).map_err(|e| e.to_string());
         }
         match std::fs::read(root.join("ampdj/smart-playlists.json")).or_else(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -328,14 +347,11 @@ impl Settings {
                 let mut value: serde_json::Value =
                     serde_json::from_slice(&b).map_err(|e| e.to_string())?;
                 crate::coordination::adopt_legacy(&mut value)?;
-                let mut s: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
-                s.normalize();
-                s.validate()?;
-                s.resolve_sources(root);
-                s.resolve_permanent_ids(root)?;
-                Ok(s)
+                Ok(value)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                serde_json::to_value(Self::default()).map_err(|e| e.to_string())
+            }
             Err(e) => Err(e.to_string()),
         }
     }

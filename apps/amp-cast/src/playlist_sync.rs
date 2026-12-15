@@ -342,30 +342,58 @@ impl SnapshotBudget {
 fn collect(c: &Cast) -> Result<Value, String> {
     collect_for(c, None)
 }
+pub(super) struct PlaylistViewer<'a> {
+    id: Option<&'a str>,
+    paired: bool,
+    devices: std::collections::BTreeMap<String, (String, devices::Status)>,
+}
+impl<'a> PlaylistViewer<'a> {
+    pub(super) fn new(cast: &Cast, id: Option<&'a str>) -> Self {
+        let devices = cast
+            .config_dir
+            .lock()
+            .ok()
+            .and_then(|d| d.clone())
+            .map(|dir| cast.devices.summary(&dir))
+            .unwrap_or_default();
+        let paired = id
+            .and_then(|id| devices.get(id))
+            .is_some_and(|(_, status)| *status == devices::Status::Paired);
+        Self {
+            id,
+            paired,
+            devices,
+        }
+    }
+
+    pub(super) fn read(&self, document: &Value) -> contract::PlaylistRead {
+        if contract::owner(document).is_some_and(|owner| {
+            self.id != Some(owner)
+                && self.devices.get(owner).is_some_and(|(_, status)| {
+                    matches!(status, devices::Status::Banned | devices::Status::Blocked)
+                })
+        }) {
+            contract::PlaylistRead::Hidden
+        } else {
+            contract::playlist_read(document, self.id, self.paired)
+        }
+    }
+
+    pub(super) fn can_read(&self, document: &Value) -> bool {
+        self.read(document) == contract::PlaylistRead::Full
+    }
+}
+
 /// The playlists `viewer` may see: a banned or blocked device's playlists are
 /// hidden from everyone but that device. Deleted playlists are listed under
 /// `deleted` so each device removes its copy.
 fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     verify_library(c)?;
-    let owners = c
-        .config_dir
-        .lock()
-        .ok()
-        .and_then(|d| d.clone())
-        .map(|dir| c.devices.summary(&dir))
-        .unwrap_or_default();
-    let hidden = |owner: &Value| {
-        owner.as_str().is_some_and(|o| {
-            viewer != Some(o)
-                && owners.get(o).is_some_and(|(_, status)| {
-                    matches!(status, devices::Status::Banned | devices::Status::Blocked)
-                })
-        })
-    };
+    let viewer = PlaylistViewer::new(c, viewer);
     let label = |mut envelope: Value| {
         if let Some((name, _)) = envelope["owner_device"]
             .as_str()
-            .and_then(|o| owners.get(o))
+            .and_then(|o| viewer.devices.get(o))
         {
             envelope["owner_name"] = json!(name);
         }
@@ -408,9 +436,14 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
                 }
                 continue;
             }
-            let envelope = wire_normal(c, &id, &v)?;
-            if !hidden(&envelope["owner_device"]) {
-                budget.push(&mut documents, label(envelope))?;
+            match viewer.read(&v) {
+                contract::PlaylistRead::Hidden => {}
+                contract::PlaylistRead::NameOnly => {
+                    budget.push(&mut documents, label(locked_playlist(&id, "normal", &v)))?;
+                }
+                contract::PlaylistRead::Full => {
+                    budget.push(&mut documents, label(wire_normal(c, &id, &v)?))?;
+                }
             }
         }
     }
@@ -426,10 +459,16 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
             .as_array()
             .ok_or("Invalid smart settings")?
         {
-            rules["id"].as_str().ok_or("Invalid smart ID")?;
-            let envelope = wire_smart(&settings, rules);
-            if !hidden(&envelope["owner_device"]) {
-                budget.push(&mut documents, label(envelope))?;
+            let id = rules["id"].as_str().ok_or("Invalid smart ID")?;
+            match viewer.read(rules) {
+                contract::PlaylistRead::Hidden => {}
+                contract::PlaylistRead::NameOnly => budget.push(
+                    &mut documents,
+                    label(locked_playlist(&format!("smart_{id}"), "smart", rules)),
+                )?,
+                contract::PlaylistRead::Full => {
+                    budget.push(&mut documents, label(wire_smart(&settings, rules)))?;
+                }
             }
         }
         if let Some(gone) = settings[contract::DELETED_RULES].as_object() {
@@ -438,11 +477,9 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
             }
         }
     }
-    let paired_devices: Vec<_> = if viewer
-        .and_then(|id| owners.get(id))
-        .is_some_and(|(_, status)| *status == devices::Status::Paired)
-    {
-        owners
+    let paired_devices: Vec<_> = if viewer.paired {
+        viewer
+            .devices
             .iter()
             .filter(|(_, (_, status))| *status == devices::Status::Paired)
             .map(|(id, (name, _))| json!({"id":id,"name":name}))
@@ -466,6 +503,17 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     serde_json::to_writer(&mut writer, &response).map_err(|e| e.to_string())?;
     Ok(response)
 }
+
+fn locked_playlist(id: &str, kind: &str, document: &Value) -> Value {
+    json!({
+        "document_id": id,
+        "kind": kind,
+        "owner_device": contract::owner(document),
+        "locked": true,
+        "name": document["name"],
+    })
+}
+
 async fn snapshot(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
     if let Some(response) = read_failure(&c, &h) {
         return response;
@@ -1216,6 +1264,109 @@ mod tests {
         assert_ne!(before["snapshot_token"], after["snapshot_token"]);
         assert_eq!(collect_for(&c, None).unwrap()["paired_devices"], json!([]));
     }
+    #[tokio::test]
+    async fn playlist_snapshot_limits_visibility_before_encoding_tracks() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        assert_eq!(
+            post(&c, Some(&phone), false, &f.op("mine")).await.0,
+            StatusCode::OK
+        );
+        let path = normal_path(&c, "normal_saved").unwrap();
+        let mut stored = raw(&path).unwrap().unwrap();
+        let public = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(
+            public["documents"][0]["document"]["tracks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        stored[contract::VISIBILITY] = json!("unlisted");
+        amp_core::coordination::atomic_write(&path, &stored).unwrap();
+        let unlisted = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(
+            unlisted["documents"],
+            json!([{
+                "document_id": "normal_saved", "kind": "normal", "owner_device": "phone",
+                "owner_name": "phone", "locked": true, "name": "Keep"
+            }])
+        );
+        assert_ne!(public["snapshot_token"], unlisted["snapshot_token"]);
+        assert_eq!(collect_for(&c, None).unwrap()["documents"], json!([]));
+
+        stored[contract::VISIBILITY] = json!("private");
+        amp_core::coordination::atomic_write(&path, &stored).unwrap();
+        let private = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(private["documents"], json!([]));
+        assert_ne!(unlisted["snapshot_token"], private["snapshot_token"]);
+        let own = snapshot_for(&c, Some(&phone)).await;
+        assert_eq!(
+            own["documents"][0]["document"]["tracks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn locked_playlist_is_unavailable_on_library_read_surfaces() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        assert_eq!(
+            post(&c, Some(&phone), false, &f.op("mine")).await.0,
+            StatusCode::OK
+        );
+        let path = normal_path(&c, "normal_saved").unwrap();
+        let mut stored = raw(&path).unwrap().unwrap();
+        stored[contract::VISIBILITY] = json!("unlisted");
+        amp_core::coordination::atomic_write(&path, &stored).unwrap();
+
+        let mut settings = serde_json::to_value(amp_core::show::Settings::default()).unwrap();
+        let smart = &mut settings["playlists"][0];
+        let smart_id = format!("smart_{}", smart["id"].as_str().unwrap());
+        smart["name"] = json!("Hidden mix");
+        smart[contract::OWNER] = json!("phone");
+        smart[contract::VISIBILITY] = json!("private");
+        amp_core::coordination::atomic_write(&smart_path(&c), &settings).unwrap();
+
+        for id in ["normal_saved", &smart_id] {
+            let library = c.library_id.as_deref().unwrap();
+            let query = format!("library_id={library}&playlist_id={id}");
+            let contents = format!("/api/player/playlist/contents?{query}");
+            let stream = format!("/api/player/playlist?{query}");
+            assert_eq!(
+                send(&c, Some(&laptop), false, "GET", &contents, None)
+                    .await
+                    .0,
+                StatusCode::NOT_FOUND
+            );
+            assert_eq!(
+                send(&c, Some(&laptop), false, "GET", &stream, None).await.0,
+                StatusCode::NOT_FOUND
+            );
+            assert_eq!(
+                send(&c, Some(&phone), false, "GET", &contents, None)
+                    .await
+                    .0,
+                StatusCode::OK
+            );
+        }
+
+        let (status, studio) = send(&c, None, true, "GET", "/api/studio/playlists", None).await;
+        assert_eq!(status, StatusCode::OK, "{studio}");
+        assert!(!studio.to_string().contains("Hidden mix"));
+        assert!(!studio.to_string().contains("normal_saved"));
+    }
+
     #[tokio::test]
     async fn playlists_belong_to_the_device_that_made_them() {
         let f = Fixture::new();
