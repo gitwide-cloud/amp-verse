@@ -290,7 +290,15 @@ impl Player {
             }
         });
         ui.separator();
+        let mut requested_wave_height = wave_height;
         if show_waveforms {
+            // Spend the existing waveform budget on captions rather than
+            // stealing height from the mixer/faders in small scaled windows.
+            let caption_height = self.waveform_section_countdowns(
+                ui,
+                wave_height * 2. - ui.spacing().item_spacing.y * 2. - 2.,
+            );
+            wave_height = (wave_height - caption_height * 0.5).max(1.);
             for side in 0..2 {
                 let d = self.rack.live[side];
                 if ui.available_width() < 950. && !compact_wave_captions {
@@ -463,19 +471,19 @@ impl Player {
         }
         self.manual_mix_phase_strip(ui);
         if show_waveforms && !self.rack.six {
-            let previous = wave_height;
+            let previous = requested_wave_height;
             window_layout::splitter(
                 ui,
                 "dj-wave-divider",
-                &mut wave_height,
+                &mut requested_wave_height,
                 28. ..=maximum_wave_height,
                 false,
                 0.5,
                 8.,
             );
-            if wave_height != previous {
+            if requested_wave_height != previous {
                 ui.ctx()
-                    .data_mut(|data| data.insert_persisted(wave_id, wave_height));
+                    .data_mut(|data| data.insert_persisted(wave_id, requested_wave_height));
             }
         }
         ui.add_space(6.);
@@ -1054,6 +1062,24 @@ impl Player {
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique(("rack-wheel", d)), wheel.rect));
         self.jog_wheel(ui, d, &wheel);
+        let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
+        if let Some((name, text)) = self.section_countdown_readout(d, position) {
+            let text = text.split(" · ").last().unwrap_or(&text);
+            let badge = egui::Rect::from_center_size(
+                wheel.rect.center() + egui::vec2(0., size * 0.31),
+                egui::vec2(size * 0.72, size * 0.12),
+            );
+            let painter = ui.painter_at(wheel.rect);
+            painter.rect_filled(badge, size * 0.03, egui::Color32::BLACK);
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(size * 0.065),
+                accent(d),
+            );
+            wheel.clone().on_hover_text(format!("{name} · {text}. ≈ means estimated bars; seconds mean the saved bar grid is unavailable."));
+        }
     }
     fn rack_pitch(&mut self, ui: &mut egui::Ui, d: usize, size: f32) {
         ui.allocate_ui_with_layout(

@@ -1917,6 +1917,15 @@ mod tests {
                     },
                 })
             });
+            // Real section captions must not steal the initial fader viewport.
+            for track in player.loaded_snapshot.iter_mut().flatten() {
+                track.preparation.extensions.insert(
+                    "energy_profile".into(),
+                    serde_json::json!({
+                        "sections": [{"name":"Very long section name ".repeat(6), "start":0., "end":18.}]
+                    }),
+                );
+            }
             ctx.data_mut(|data| {
                 for deck in 0usize..6 {
                     data.insert_temp(
@@ -2021,6 +2030,99 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn waveform_divider_keeps_the_requested_budget_with_section_captions() {
+        let ctx = egui::Context::default();
+        crate::skin::configure(&ctx);
+        let root = tempfile::tempdir().unwrap();
+        let mut player = Player {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        player.rack.six = false;
+        for snapshot in player.loaded_snapshot.iter_mut().take(2) {
+            let mut preparation = amp_core::Preparation {
+                bpm: Some(120.),
+                ..Default::default()
+            };
+            preparation.extensions.insert(
+                "energy_profile".into(),
+                serde_json::json!({
+                    "sections": [{"name":"Long section name ".repeat(8),"start":0.,"end":18.}]
+                }),
+            );
+            *snapshot = Some(amp_core::Track {
+                path: "missing-waveform-budget.wav".into(),
+                title: "Fixture".into(),
+                preparation,
+            });
+        }
+        let id = egui::Id::unique("dj-wave-height");
+        ctx.data_mut(|data| {
+            data.insert_persisted(id, 56f32);
+            data.insert_persisted(egui::Id::unique("dj-waveforms-visible"), true);
+        });
+        let mut point = egui::Pos2::ZERO;
+        for frame in 0..8 {
+            let events = match frame {
+                2 => vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                ],
+                3 | 4 => {
+                    point.y += 20.;
+                    vec![egui::Event::PointerMoved(point)]
+                }
+                5 => vec![egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }],
+                _ => vec![],
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1440., 1100.),
+                    )),
+                    events,
+                    time: Some(frame as f64 / 30.),
+                    ..Default::default()
+                },
+                |ui| player.deck_workspace_ui(ui),
+            );
+            output.textures_delta.clear();
+            if frame == 1 {
+                let (rect, layer) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::LayerId)>(
+                            egui::Id::unique("dj-wave-divider").with("bounds"),
+                        )
+                    })
+                    .unwrap();
+                point = (ctx.layer_transform_to_global(layer).unwrap_or_default() * rect).center();
+            }
+            let budget = ctx.data_mut(|data| data.get_persisted::<f32>(id)).unwrap();
+            if frame <= 2 {
+                assert_eq!(budget, 56.);
+            }
+            if frame >= 4 {
+                assert!(
+                    (budget - 76.).abs() < 1.,
+                    "Repeated frames must preserve the requested height: {budget}"
+                );
+            }
+        }
+        assert!(player.audio.is_none());
+    }
+
     #[test]
     fn library_divider_drag_gives_the_decks_more_height() {
         for (six, size) in [

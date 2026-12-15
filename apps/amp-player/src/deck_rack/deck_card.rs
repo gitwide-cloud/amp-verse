@@ -75,6 +75,66 @@ fn section_at(
     Some((read(&sections[index])?, next))
 }
 impl Player {
+    /// Same source-clock countdown on the section strip, platter and waveforms.
+    /// Observed timing that is invalid or does not cover the section stays unknown.
+    pub(super) fn section_countdown_readout(
+        &self,
+        d: usize,
+        position: f64,
+    ) -> Option<(String, String)> {
+        let track = self.loaded_track(d)?;
+        let (current, _) = section_at(&track.preparation, position)?;
+        let (name, start, end) = current;
+        let section = amp_core::section_navigation::Passage::new(start, end)?;
+        let p = &track.preparation;
+        let measured = self.rack.timing_cache[d]
+            .borrow_mut()
+            .read(p)
+            .ok()
+            .flatten()
+            .and_then(|timeline| {
+                amp_core::section_navigation::countdown(timeline.as_ref(), section, position)
+            });
+        let text = if let Some(bars) = measured {
+            format!("{:.1} bars · {:.1} left", bars.total, bars.remaining)
+        } else if !amp_core::beat_timeline::present(p)
+            && let Some(bpm) = p.bpm.filter(|bpm| bpm.is_finite() && *bpm > 0.)
+        {
+            format!(
+                "≈{:.0} bars · ≈{:.0} left",
+                (end - start) * bpm / 240.,
+                ((end - position) * bpm / 240.).ceil()
+            )
+        } else {
+            format!("{} left", clock(end - position))
+        };
+        Some((name, text))
+    }
+    pub(super) fn waveform_section_countdowns(&self, ui: &mut egui::Ui, maximum: f32) -> f32 {
+        let readouts = self.rack.live.map(|d| {
+            let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
+            self.section_countdown_readout(d, position)
+                .map(|readout| (d, readout))
+        });
+        if readouts.iter().all(Option::is_none) {
+            return 0.;
+        }
+        let top = ui.cursor().top();
+        egui::ScrollArea::horizontal()
+            .id_salt("waveform-section-countdowns")
+            .min_scrolled_height(0.)
+            .max_height(maximum.max(1.))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (d, (name, text)) in readouts.into_iter().flatten() {
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {name} · {text}", NAMES[d])).color(accent(d)))
+                            .wrap_mode(egui::TextWrapMode::Extend))
+                            .on_hover_text(format!("{name} · {text}. Scroll sideways for both decks. ≈ means a BPM estimate; seconds mean the saved bar grid is unavailable."));
+                    }
+                });
+            });
+        (ui.cursor().top() - top).max(0.)
+    }
     fn deck_readout(
         ui: &mut egui::Ui,
         width: f32,
@@ -206,23 +266,11 @@ impl Player {
             .as_ref()
             .filter(|_| track.is_some())
             .map_or(0., |a| a.source_position(d));
-        let bpm = track.as_ref().and_then(|t| t.preparation.bpm);
         let (current, next) = track
             .as_ref()
             .and_then(|t| section_at(&t.preparation, position))
             .map_or((None, None), |(c, n)| (Some(c), n));
-        let measured_bars = current.as_ref().and_then(|(_, start, end)| {
-            let preparation = &track.as_ref()?.preparation;
-            let timeline = self.rack.timing_cache[d]
-                .borrow_mut()
-                .read(preparation)
-                .ok()??;
-            let section = amp_core::section_navigation::Passage::new(*start, *end)?;
-            amp_core::section_navigation::countdown(timeline.as_ref(), section, position)
-        });
-        let variable_grid = track
-            .as_ref()
-            .is_some_and(|t| amp_core::beat_timeline::present(&t.preparation));
+        let countdown = self.section_countdown_readout(d, position);
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
             egui::vec2(width, if compact { 24. } else { 28. }),
@@ -240,7 +288,7 @@ impl Player {
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 8.;
                                 match &current {
-                                    Some((name, start, end)) => {
+                                    Some((name, _, _)) => {
                                         let color = skin::section_color(name);
                                         let section_menu = ui.add(egui::Label::new(
                                             egui::RichText::new(format!(" {} ", name))
@@ -251,22 +299,9 @@ impl Player {
                                         ).sense(egui::Sense::click()))
                                             .on_hover_text("Choose a section. Shift-click a section in the list to queue it for the current section's end; click it again to cancel.");
                                         egui::Popup::menu(&section_menu).show(|ui| self.deck_sections(ui, d));
-                                        let left = end - position;
-                                        let bars =
-                                            bpm.filter(|_| !variable_grid).map(|b| ((end - start) * b / 240.).round() as u32);
-                                        let left_bars =
-                                            bpm.filter(|_| !variable_grid).map(|b| (left * b / 240.).ceil() as u32);
-                                        ui.label(
-                                            egui::RichText::new(if let Some(bars) = measured_bars {
-                                                format!("{:.1} bars · {:.1} left", bars.total, bars.remaining)
-                                            } else {
-                                                match (bars, left_bars) {
-                                                    (Some(b), Some(l)) => format!("≈{b} bars · ≈{l} left"),
-                                                    _ => format!("{} left", clock(left)),
-                                                }
-                                            })
-                                            .size(12.),
-                                        );
+                                        if let Some((_, text)) = &countdown {
+                                            ui.label(egui::RichText::new(text).size(12.));
+                                        }
                                         if let Some(next) = &next {
                                             ui.label(
                                                 egui::RichText::new(format!("Next: {next}"))
@@ -786,7 +821,15 @@ mod section_strip_tests {
                     )),
                     ..Default::default()
                 },
-                |ui| player.deck_card_section_bar(ui, 0, false, false),
+                |ui| {
+                    player.deck_card_section_bar(ui, 0, false, false);
+                    player.waveform_section_countdowns(ui, 30.);
+                    ui.horizontal(|ui| {
+                        for size in [110., 170., 240.] {
+                            player.rack_platter(ui, 0, size);
+                        }
+                    });
+                },
             );
             let text = output
                 .shapes
@@ -800,7 +843,9 @@ mod section_strip_tests {
             output.textures_delta.clear();
             text
         };
-        assert!(draw(&mut player).contains("≈10 bars"));
+        let text = draw(&mut player);
+        assert!(text.contains("≈10 bars"), "{text}");
+        assert_eq!(text.matches("≈10 left").count(), 5, "{text}");
         let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
         p.extensions.insert(
             amp_core::beat_timeline::FIELD.into(),
@@ -820,6 +865,7 @@ mod section_strip_tests {
             let text = draw(&mut player);
             assert!(text.contains("0:20 left"), "{text}");
             assert!(!text.contains("≈"), "{text}");
+            assert_eq!(text.matches("0:20 left").count(), 5, "{text}");
         }
         let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
         p.extensions
@@ -828,7 +874,31 @@ mod section_strip_tests {
             "duration":20.,"beats":(0..=40).map(|i|i as f64 * 0.5).collect::<Vec<_>>(),
             "downbeats":(0..=10).map(|i|i as f64 * 2.).collect::<Vec<_>>()
         });
-        assert!(draw(&mut player).contains("10.0 bars · 10.0 left"));
+        let text = draw(&mut player);
+        assert!(text.contains("10.0 bars · 10.0 left"), "{text}");
+        assert_eq!(text.matches("10.0 left").count(), 5, "{text}");
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .extensions
+            .get_mut("energy_profile")
+            .unwrap()["sections"][0]["end"] = 19.0.into();
+        let fractional = draw(&mut player);
+        assert_eq!(fractional.matches("9.5 left").count(), 5, "{fractional}");
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .extensions
+            .get_mut("energy_profile")
+            .unwrap()["sections"][0]["end"] = 18.0.into();
+        assert_eq!(
+            player.section_countdown_readout(0, 17.),
+            Some(("Verse".into(), "9.0 bars · 0.5 left".into()))
+        );
+        assert!(player.section_countdown_readout(0, 18.).is_none());
+        assert!(player.section_countdown_readout(0, f64::NAN).is_none());
         assert!(
             serde_json::to_value(&player.rack)
                 .unwrap()
