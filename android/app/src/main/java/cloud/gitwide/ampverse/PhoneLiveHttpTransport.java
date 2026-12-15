@@ -58,7 +58,7 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
     this(address, password, selected, calls, false);
   }
 
-  private PhoneLiveHttpTransport(
+  PhoneLiveHttpTransport(
       String address, String password, PhoneLiveSession.Identity selected, Call.Factory calls,
       boolean pairedReceiver) throws IOException {
     try {
@@ -149,7 +149,7 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
             .header("x-amp-server", selected.server)
             .header("x-amp-station", selected.station)
             .header("x-amp-library", selected.library);
-    if (!password.isEmpty()) builder.header("x-amp-password", password);
+    if (!pairedReceiver && !password.isEmpty()) builder.header("x-amp-password", password);
     if (pairedReceiver && post) {
       for (java.util.Map.Entry<String,String> header : DeviceKey.headers("POST", route).entrySet()) {
         builder.header(header.getKey(), header.getValue());
