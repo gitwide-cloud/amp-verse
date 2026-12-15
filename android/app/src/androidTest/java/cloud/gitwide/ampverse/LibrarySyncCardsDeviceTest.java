@@ -32,6 +32,7 @@ public class LibrarySyncCardsDeviceTest {
         final List<String> pairedNames=new CopyOnWriteArrayList<>();
         final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
+        volatile boolean showForeignPlaylist;
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{this(1);}
         Fixture(int seconds)throws Exception{
@@ -48,7 +49,13 @@ public class LibrarySyncCardsDeviceTest {
         JSONObject ref(String path)throws Exception{return new JSONObject().put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path).put("library_id",library);}
         JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav")).put(ref("a.wav"))));}
         JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1").put("playlist_contents",1));}
-        JSONArray documents()throws Exception{JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));for(JSONObject entry:published.values())docs.put(entry);return docs;}
+        JSONArray documents()throws Exception{
+            JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));
+            if(showForeignPlaylist)docs.put(envelope("smart_guest",true,"Guest set")
+                .put("owner_device","guest-device").put("owner_name","Guest phone"));
+            for(JSONObject entry:published.values())docs.put(entry);
+            return docs;
+        }
         void serve(Socket socket){try(socket){socket.setSoTimeout(4000);BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));String first=input.readLine();if(first==null)return;String line;Map<String,String> headers=new HashMap<>();while((line=input.readLine())!=null&&!line.isEmpty()){int split=line.indexOf(':');if(split>0)headers.put(line.substring(0,split).toLowerCase(Locale.ROOT),line.substring(split+1).trim());}requests.add(first);String path=first.split(" ")[1];JSONObject body=null;byte[] audio=null;int code=200;
             if(path.equals("/api/library/events")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
@@ -112,6 +119,41 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void aGuestsPlaylistCanBePlayedDownloadedOrCopiedButNotEdited() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        SharedPreferences selection=context.getSharedPreferences("playlist-sync-selection",0);
+        String previous=selection.getString("active","");
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(Fixture fixture=new Fixture()){
+            fixture.showForeignPlaylist=true;
+            PlaylistSync.enable(context,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            JSONObject guest=list(context,"Guest set");
+            JSONObject document=guest.getJSONObject("_sync_envelope").getJSONObject("document");
+            assertThrows(IOException.class,()->PlaylistSync.saved(context,guest,
+                new JSONObject(document.toString()).put("name","Changed by someone else")));
+            assertThrows(IOException.class,()->PlaylistSync.deleteFromServer(context,guest));
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+                screen.onActivity(activity->PlaylistContentsUi.show(activity,new Appearance(activity),guest,new PlaylistContentsUi.Actions(){
+                    public void play(JSONObject playlist,boolean dj){fail("Browsing does not start playback");}
+                    public void edit(JSONObject playlist){fail("A guest playlist is read-only");}
+                    public void manage(JSONObject playlist){}
+                }));
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
+                    androidx.test.uiautomator.By.textStartsWith("Generated A\n")),5000));
+                assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Play")));
+                assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Choose offline songs")));
+                assertFalse(device.hasObject(androidx.test.uiautomator.By.text("Edit")));
+                assertFalse(device.hasObject(androidx.test.uiautomator.By.desc("Include Generated A in this playlist")));
+                device.findObject(androidx.test.uiautomator.By.text("Copy to my playlists")).click();
+                await(()->fixture.published.values().stream().anyMatch(copy->
+                    "Guest set (copied from Guest phone)".equals(copy.optJSONObject("document").optString("name"))));
+            }
+            assertEquals(document.toString(),PlaylistSync.current(context,guest).getJSONObject("_sync_envelope").getJSONObject("document").toString());
+        }finally{
+            PlaylistSync.pause(context);
+            selection.edit().putString("active",previous).commit();
+        }
+    }
     @Test public void anInFlightPairingDoesNotHideALaterPhoneName() throws Exception {
         Context context=ApplicationProvider.getApplicationContext();
         SharedPreferences settings=context.getSharedPreferences("device-identity",0);
