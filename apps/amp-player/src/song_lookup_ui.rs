@@ -26,14 +26,27 @@ enum Request {
     Details(u64),
 }
 impl Panel {
-    fn adopt_lyrics(&mut self, lyrics: Lyrics) {
-        self.lines = lyrics
+    fn adopt_lyrics(&mut self, lyrics: Lyrics) -> Result<(), String> {
+        let parsed = lyrics
             .synced
             .as_deref()
-            .map(song_lookup::lines)
-            .unwrap_or_default();
-        self.evidence = song_lookup::evidence(&lyrics);
-        self.lyrics = Some(lyrics);
+            .map(song_lookup::checked_lines)
+            .transpose();
+        match parsed {
+            Ok(lines) => {
+                self.lines = lines.unwrap_or_default();
+                self.evidence = song_lookup::evidence(&lyrics);
+                self.lyrics = Some(lyrics);
+                Ok(())
+            }
+            Err(error) => {
+                self.lines.clear();
+                self.evidence = song_lookup::evidence(&lyrics);
+                // Retain existing edits so the owner can repair them or choose provider lyrics.
+                self.lyrics = Some(lyrics);
+                Err(error)
+            }
+        }
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label("Optional Genius API token · protected by this computer account");
@@ -96,8 +109,7 @@ impl Panel {
                     if owner == query {
                         match result {
                             Ok(Event::Lyrics(l)) => {
-                                self.adopt_lyrics(l);
-                                self.status = if query.identity.is_empty(){"Lyrics loaded for this session. Analyze this recording before caching."}else{"Lyrics loaded; cached for offline use."}.into();
+                                self.status = self.adopt_lyrics(l).map_or_else(|error|error, |_| if query.identity.is_empty(){"Lyrics loaded for this session. Analyze this recording before caching."}else{"Lyrics loaded; cached for offline use."}.into());
                             }
                             Ok(Event::Hits(h)) => {
                                 self.hits = h;
@@ -294,9 +306,15 @@ impl Panel {
                 .clicked()
                 && let Some(existing) = &self.lyrics
             {
+                let lines = match song_lookup::checked_lines(&self.editor) {
+                    Ok(lines) => lines,
+                    Err(error) => {
+                        self.status = error;
+                        return;
+                    }
+                };
                 let mut edited = existing.clone();
                 edited.edited = true;
-                let lines = song_lookup::lines(&self.editor);
                 if lines.is_empty() {
                     edited.synced = None;
                     edited.plain = Some(self.editor.clone());
@@ -312,9 +330,11 @@ impl Panel {
                 }
                 match song_lookup::save_lyrics(query, &edited) {
                     Ok(()) => {
-                        self.adopt_lyrics(edited);
+                        self.status = self.adopt_lyrics(edited).map_or_else(
+                            |error| error,
+                            |_| "Edited lyrics saved in AMP only.".into(),
+                        );
                         self.editing = false;
-                        self.status = "Edited lyrics saved in AMP only.".into();
                     }
                     Err(error) => self.status = error,
                 }
@@ -334,5 +354,66 @@ fn display(value: &serde_json::Value) -> String {
         items.iter().map(display).collect::<Vec<_>>().join(", ")
     } else {
         value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn rejected_timed_rows_keep_plain_text_hints_without_invented_timestamps() {
+        let mut panel = Panel::default();
+        let lyrics = Lyrics {
+            edited: true,
+            id: None,
+            artist: "Artist".into(),
+            title: "Song".into(),
+            duration: 10.,
+            plain: Some("A shit line".into()),
+            synced: Some(format!("{}{}", "[00:01]".repeat(300), "x".repeat(5000))),
+            instrumental: false,
+        };
+        assert!(panel.adopt_lyrics(lyrics).is_err());
+        assert!(panel.lines.is_empty());
+        assert_eq!(panel.evidence.len(), 1);
+        assert_eq!(panel.evidence[0].word, "shit");
+        assert_eq!(panel.evidence[0].line_seconds, None);
+    }
+    #[test]
+    fn rejected_cached_edits_remain_available_to_repair_without_partial_lines() {
+        let original = format!("{}{}", "[00:01]".repeat(300), "x".repeat(5000));
+        let mut panel = Panel::default();
+        panel.lines.push(song_lookup::Line {
+            seconds: 0.,
+            text: "stale".into(),
+        });
+        let lyrics = Lyrics {
+            edited: true,
+            id: None,
+            artist: "Artist".into(),
+            title: "Song".into(),
+            duration: 10.,
+            plain: None,
+            synced: Some(original.clone()),
+            instrumental: false,
+        };
+        assert!(
+            panel
+                .adopt_lyrics(lyrics)
+                .unwrap_err()
+                .contains("repeat too much")
+        );
+        assert!(panel.lines.is_empty());
+        assert!(panel.evidence.is_empty());
+        assert!(panel.lyrics.as_ref().unwrap().edited);
+        assert_eq!(
+            panel.lyrics.as_ref().unwrap().synced.as_deref(),
+            Some(original.as_str())
+        );
+        let mut repaired = panel.lyrics.as_ref().unwrap().clone();
+        repaired.synced = Some("[00:01]fixed line".into());
+        panel.adopt_lyrics(repaired).unwrap();
+        assert_eq!(panel.lines.len(), 1);
+        assert_eq!(panel.lines[0].text, "fixed line");
     }
 }
