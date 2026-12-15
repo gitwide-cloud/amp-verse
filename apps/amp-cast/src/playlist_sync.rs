@@ -207,6 +207,7 @@ fn wire_normal(c: &Cast, id: &str, stored: &Value) -> Result<Value, String> {
     let fields = document.as_object_mut().ok_or("Invalid playlist")?;
     fields.remove("_amp_sync");
     let owner = fields.remove(contract::OWNER).unwrap_or(Value::Null);
+    let visibility = fields.remove(contract::VISIBILITY);
     let entries = stored["tracks"]
         .as_array()
         .ok_or("Invalid ordered tracks")?;
@@ -227,9 +228,11 @@ fn wire_normal(c: &Cast, id: &str, stored: &Value) -> Result<Value, String> {
         })
         .collect::<Result<Vec<_>, String>>()?;
     document["tracks"] = json!(tracks);
-    Ok(
-        json!({"document_id":id,"kind":"normal","document_version":1,"revision":rev(stored),"owner_device":owner,"document":document}),
-    )
+    let mut envelope = json!({"document_id":id,"kind":"normal","document_version":1,"revision":rev(stored),"owner_device":owner,"document":document});
+    if let Some(visibility) = visibility {
+        envelope["visibility"] = visibility;
+    }
+    Ok(envelope)
 }
 fn canonical(c: &Cast, op: &Operation) -> Result<Value, String> {
     match op.kind {
@@ -270,7 +273,14 @@ fn wire_smart(settings: &Value, rules: &Value) -> Value {
         .as_object_mut()
         .and_then(|o| o.remove(contract::OWNER))
         .unwrap_or(Value::Null);
-    json!({"document_id":format!("smart_{}",rules["id"].as_str().unwrap_or_default()),"kind":"smart","document_version":settings["version"],"revision":rev(settings),"owner_device":owner,"document":document})
+    let visibility = document
+        .as_object_mut()
+        .and_then(|fields| fields.remove(contract::VISIBILITY));
+    let mut envelope = json!({"document_id":format!("smart_{}",rules["id"].as_str().unwrap_or_default()),"kind":"smart","document_version":settings["version"],"revision":rev(settings),"owner_device":owner,"document":document});
+    if let Some(visibility) = visibility {
+        envelope["visibility"] = visibility;
+    }
+    envelope
 }
 pub(super) fn verify_library(c: &Cast) -> Result<(), String> {
     let path = c.root.join("ampdj/library.json");
@@ -401,6 +411,8 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     };
     let mut deleted = Vec::new();
     let mut documents = Vec::new();
+    // Older clients require a full playlist in every `documents` entry.
+    let mut locked_playlists = Vec::new();
     let mut budget = SnapshotBudget::new();
     let mut paths = amp_core::catalog_db::playlist_paths(&c.root)?;
     paths.sort();
@@ -439,7 +451,10 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
             match viewer.read(&v) {
                 contract::PlaylistRead::Hidden => {}
                 contract::PlaylistRead::NameOnly => {
-                    budget.push(&mut documents, label(locked_playlist(&id, "normal", &v)))?;
+                    budget.push(
+                        &mut locked_playlists,
+                        label(locked_playlist(&id, "normal", &v)),
+                    )?;
                 }
                 contract::PlaylistRead::Full => {
                     budget.push(&mut documents, label(wire_normal(c, &id, &v)?))?;
@@ -463,7 +478,7 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
             match viewer.read(rules) {
                 contract::PlaylistRead::Hidden => {}
                 contract::PlaylistRead::NameOnly => budget.push(
-                    &mut documents,
+                    &mut locked_playlists,
                     label(locked_playlist(&format!("smart_{id}"), "smart", rules)),
                 )?,
                 contract::PlaylistRead::Full => {
@@ -493,7 +508,7 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
     token_hash.update(serde_json::to_vec(&paired_devices).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"locked_playlists":locked_playlists,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
@@ -1289,22 +1304,32 @@ mod tests {
         stored[contract::VISIBILITY] = json!("unlisted");
         amp_core::coordination::atomic_write(&path, &stored).unwrap();
         let unlisted = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(unlisted["documents"], json!([]));
         assert_eq!(
-            unlisted["documents"],
+            unlisted["locked_playlists"],
             json!([{
                 "document_id": "normal_saved", "kind": "normal", "owner_device": "phone",
                 "owner_name": "phone", "locked": true, "name": "Keep"
             }])
         );
         assert_ne!(public["snapshot_token"], unlisted["snapshot_token"]);
-        assert_eq!(collect_for(&c, None).unwrap()["documents"], json!([]));
+        let unpaired = collect_for(&c, None).unwrap();
+        assert_eq!(unpaired["documents"], json!([]));
+        assert_eq!(unpaired["locked_playlists"], json!([]));
 
         stored[contract::VISIBILITY] = json!("private");
         amp_core::coordination::atomic_write(&path, &stored).unwrap();
         let private = snapshot_for(&c, Some(&laptop)).await;
         assert_eq!(private["documents"], json!([]));
+        assert_eq!(private["locked_playlists"], json!([]));
         assert_ne!(unlisted["snapshot_token"], private["snapshot_token"]);
         let own = snapshot_for(&c, Some(&phone)).await;
+        assert_eq!(own["documents"][0]["visibility"], "private");
+        assert!(
+            own["documents"][0]["document"]
+                .get(contract::VISIBILITY)
+                .is_none()
+        );
         assert_eq!(
             own["documents"][0]["document"]["tracks"]
                 .as_array()
@@ -1312,6 +1337,13 @@ mod tests {
                 .len(),
             2
         );
+        let mut update = f.op("rename-mine");
+        update.action = Action::Update;
+        update.base_revision = Some(own["documents"][0]["revision"].clone());
+        update.document.as_mut().unwrap()["name"] = json!("Still private");
+        let (status, response) = post(&c, Some(&phone), false, &update).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["canonical"]["visibility"], "private");
     }
 
     #[tokio::test]

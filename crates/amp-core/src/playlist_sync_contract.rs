@@ -318,6 +318,34 @@ pub fn playlist_read(document: &Value, viewer: Option<&str>, paired: bool) -> Pl
         },
     }
 }
+
+/// A legacy writer can omit the sharing setting while updating other fields.
+pub(crate) fn retain_visibility(current: &Value, next: &mut Value) {
+    use std::collections::HashMap;
+
+    let retain = |old: &Value, next: &mut Value| {
+        if let (Some(visibility), Some(fields)) = (old.get(VISIBILITY), next.as_object_mut()) {
+            fields
+                .entry(VISIBILITY)
+                .or_insert_with(|| visibility.clone());
+        }
+    };
+    retain(current, next);
+    if let (Some(old), Some(updated)) = (
+        current.get("playlists").and_then(Value::as_array),
+        next.get_mut("playlists").and_then(Value::as_array_mut),
+    ) {
+        let old_by_id: HashMap<_, _> = old
+            .iter()
+            .filter_map(|playlist| Some((playlist.get("id")?.as_str()?, playlist)))
+            .collect();
+        for playlist in updated {
+            if let Some(previous) = playlist["id"].as_str().and_then(|id| old_by_id.get(id)) {
+                retain(previous, playlist);
+            }
+        }
+    }
+}
 /// Marks a deleted playlist. The record stays so every device learns of the
 /// delete and removes its own copy instead of putting it back.
 pub const DELETED: &str = "_amp_deleted";
@@ -374,6 +402,24 @@ mod tests {
             ),
         }
     }
+    #[test]
+    fn older_saves_keep_visibility_by_stable_playlist_id() {
+        let current = json!({"playlists":[
+            {"id":"a", "_amp_visibility":"private"},
+            {"id":"b", "_amp_visibility":"public"}
+        ]});
+        let mut next = json!({"playlists":[
+            {"id":"b", "_amp_visibility":"unlisted"},
+            {"id":"new"},
+            {"id":"a", "name":"Edited"}
+        ]});
+        retain_visibility(&current, &mut next);
+        assert_eq!(next["playlists"][0][VISIBILITY], "unlisted");
+        assert!(next["playlists"][1].get(VISIBILITY).is_none());
+        assert_eq!(next["playlists"][2][VISIBILITY], "private");
+        assert_eq!(next["playlists"][2]["name"], "Edited");
+    }
+
     #[test]
     fn sharing_checks_explicit_visibility_and_keeps_legacy_reads() {
         let mut document = json!({"_amp_owner": "owner", "name": "Road trip"});
