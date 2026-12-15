@@ -242,13 +242,15 @@ impl Player {
                                 match &current {
                                     Some((name, start, end)) => {
                                         let color = skin::section_color(name);
-                                        ui.label(
+                                        let section_menu = ui.add(egui::Label::new(
                                             egui::RichText::new(format!(" {} ", name))
                                                 .size(11.)
                                                 .strong()
                                                 .color(egui::Color32::from_rgb(11, 13, 16))
                                                 .background_color(color),
-                                        );
+                                        ).sense(egui::Sense::click()))
+                                            .on_hover_text("Choose a section. Shift-click a section in the list to queue it for the current section's end; click it again to cancel.");
+                                        egui::Popup::menu(&section_menu).show(|ui| self.deck_sections(ui, d));
                                         let left = end - position;
                                         let bars =
                                             bpm.filter(|_| !variable_grid).map(|b| ((end - start) * b / 240.).round() as u32);
