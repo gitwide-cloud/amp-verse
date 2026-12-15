@@ -312,7 +312,7 @@ async fn pair(
                 "This device couldn't prove who it is. Check that its clock is right.",
             ));
         };
-        let status = registry
+        let (status, roster_changed) = registry
             .with(&dir, |s| {
                 let now = now();
                 if known.is_none() && s.devices.len() >= MAX_DEVICES {
@@ -331,13 +331,18 @@ async fn pair(
                     first_seen: now,
                     last_seen: now,
                 });
+                let was_paired = known.is_some() && device.status == Status::Paired;
+                let renamed = device.name != name;
                 device.last_seen = now;
                 // The device proved it holds the key, so it may update its name.
                 device.name = name.clone();
                 if device.status == Status::Pending && auto {
                     device.status = Status::Paired;
                 }
-                Some(device.status)
+                Some((
+                    device.status,
+                    device.status == Status::Paired && (!was_paired || renamed),
+                ))
             })
             .map_err(|_| {
                 (
@@ -360,15 +365,20 @@ async fn pair(
         } else {
             Vec::new()
         };
-        Ok((status, keys))
+        Ok((status, keys, roster_changed))
     })
     .await;
     match result {
-        Ok(Ok((Status::Blocked, _))) => reply(
+        Ok(Ok((Status::Blocked, _, _))) => reply(
             StatusCode::FORBIDDEN,
             "This server has blocked this device.",
         ),
-        Ok(Ok((status, keys))) => Json(json!({"status":status,"devices":keys})).into_response(),
+        Ok(Ok((status, keys, roster_changed))) => {
+            if roster_changed {
+                cast.library_events.publish("playlists");
+            }
+            Json(json!({"status":status,"devices":keys})).into_response()
+        }
         Ok(Err((code, message))) => reply(code, message),
         Err(_) => reply(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -435,7 +445,10 @@ async fn rename(
     })
     .await;
     match saved {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(())) => {
+            cast.library_events.publish("playlists");
+            StatusCode::NO_CONTENT.into_response()
+        }
         _ => reply(
             StatusCode::SERVICE_UNAVAILABLE,
             "The new name couldn't be saved.",
@@ -567,7 +580,10 @@ async fn manage(
     })
     .await;
     match done {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(())) => {
+            cast.library_events.publish("playlists");
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(Err((code, message))) => reply(code, message),
         Err(_) => reply(
             StatusCode::SERVICE_UNAVAILABLE,
