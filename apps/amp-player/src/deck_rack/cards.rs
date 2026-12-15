@@ -2040,7 +2040,7 @@ mod tests {
             ..Default::default()
         };
         player.rack.six = false;
-        for deck in 0..2 {
+        for snapshot in player.loaded_snapshot.iter_mut().take(2) {
             let mut preparation = amp_core::Preparation {
                 bpm: Some(120.),
                 ..Default::default()
@@ -2051,7 +2051,7 @@ mod tests {
                     "sections": [{"name":"Long section name ".repeat(8),"start":0.,"end":18.}]
                 }),
             );
-            player.loaded_snapshot[deck] = Some(amp_core::Track {
+            *snapshot = Some(amp_core::Track {
                 path: "missing-waveform-budget.wav".into(),
                 title: "Fixture".into(),
                 preparation,
