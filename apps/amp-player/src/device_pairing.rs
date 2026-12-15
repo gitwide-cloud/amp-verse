@@ -4,7 +4,11 @@ use amp_core::device_auth::{self, DeviceKey};
 use eframe::egui;
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -40,6 +44,7 @@ pub enum Pairing {
 }
 
 type Seen = Mutex<HashMap<String, (Pairing, Instant)>>;
+static NAME_GENERATION: AtomicU64 = AtomicU64::new(0);
 fn seen() -> &'static Seen {
     static SEEN: OnceLock<Seen> = OnceLock::new();
     SEEN.get_or_init(Default::default)
@@ -48,6 +53,7 @@ fn seen() -> &'static Seen {
 /// Pairs again on the next request, so servers learn a changed name.
 fn forget() {
     if let Ok(mut seen) = seen().lock() {
+        NAME_GENERATION.fetch_add(1, Ordering::Relaxed);
         seen.clear();
     }
 }
@@ -55,7 +61,47 @@ fn forget() {
 pub(crate) fn rename(name: &str) -> Result<String, String> {
     let saved = device_auth::set_device_name(name)?;
     forget();
+    static RENAMES: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+    let queue = RENAMES.get_or_init(|| {
+        let (send, receive) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            while receive.recv().is_ok() {
+                update_saved_servers();
+            }
+        });
+        send
+    });
+    let _ = queue.try_send(());
     Ok(saved)
+}
+
+fn update_saved_servers() {
+    let Ok(servers) = crate::saved_servers::all() else {
+        return;
+    };
+    let name = device_auth::device_name();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(3)))
+        .max_redirects(0)
+        .proxy(None)
+        .build()
+        .into();
+    for server in servers
+        .into_iter()
+        .filter(|server| server.kind == "library")
+    {
+        let Ok(server) =
+            crate::saved_servers::verify_address(&server.id, &server.kind, &server.base)
+        else {
+            continue;
+        };
+        let url = format!("{}/api/devices/self", server.base.trim_end_matches('/'));
+        // Only an already paired device can send a name update. Older or
+        // offline servers still learn it on the next normal pairing request.
+        let _ = sign(agent.put(&url), "PUT", &url)
+            .header("x-amp-server", &server.id)
+            .send_json(serde_json::json!({"name": &name}));
+    }
 }
 
 /// Pairs with the server at `base` once per run (again after a few minutes
@@ -63,13 +109,16 @@ pub(crate) fn rename(name: &str) -> Result<String, String> {
 pub fn ensure(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
     let seen = seen();
     let base = base.trim_end_matches('/').to_owned();
+    let generation = NAME_GENERATION.load(Ordering::Relaxed);
     if let Some((pairing, at)) = seen.lock().ok().and_then(|s| s.get(&base).copied())
         && (pairing == Pairing::Paired || at.elapsed() < Duration::from_secs(300))
     {
         return pairing;
     }
     let pairing = pair(agent, &base, server_id);
-    if let Ok(mut seen) = seen.lock() {
+    if let Ok(mut seen) = seen.lock()
+        && generation == NAME_GENERATION.load(Ordering::Relaxed)
+    {
         seen.insert(base, (pairing, Instant::now()));
     }
     pairing
@@ -109,8 +158,7 @@ fn pair(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
     }
 }
 
-/// Shows and changes this computer's name. Servers learn the new name the
-/// next time this computer connects.
+/// Shows and changes this computer's name.
 pub fn name_controls(ui: &mut egui::Ui) {
     let id = egui::Id::unique("device-name-edit");
     let mut name = ui
