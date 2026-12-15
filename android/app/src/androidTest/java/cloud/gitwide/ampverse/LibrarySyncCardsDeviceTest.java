@@ -223,6 +223,37 @@ public class LibrarySyncCardsDeviceTest {
             }
         }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
+    @Test public void selectedDownloadSkipsAudioAndKeepsTheCompleteServerPlaylist() throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();
+        SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);
+        String previous=selection.getString("active","");
+        JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            downloaded=list(c,"Office mix");
+            String before=downloaded.getJSONObject("_sync_envelope").getJSONObject("document").toString();
+            String skippedKey=PlaylistSyncModel.trackKey("b.wav");
+            LibraryOffline.startSelected(c,downloaded,Collections.singleton(skippedKey));
+            finish(c,downloaded);
+            assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());
+            assertTrue(LibraryOffline.saved(c,downloaded).getBoolean("selected_songs_only"));
+            assertFalse(LibraryOffline.items(c,downloaded).isEmpty());
+            assertTrue(LibraryOffline.items(c,downloaded).stream().noneMatch(
+                    song->skippedKey.equals(PhonePlaylistDislike.serverKey(song))));
+            assertTrue(fixture.requests.stream().noneMatch(request->request.startsWith("GET /api/player/audio?")
+                    &&"b.wav".equals(android.net.Uri.parse(fixture.base()+request.split(" ")[1]).getQueryParameter("path"))));
+            assertEquals(before,PlaylistSync.current(c,downloaded).getJSONObject("_sync_envelope")
+                    .getJSONObject("document").toString());
+            assertEquals(3,PlaylistSync.downloadPlan(c,downloaded,()->true).snapshot.paths.length());
+        }finally{
+            if(downloaded!=null){
+                LibraryOffline.remove(c,downloaded);
+                c.getSharedPreferences("library-offline-selection",0).edit().remove(LibraryOffline.key(downloaded)).commit();
+            }
+            PlaylistSync.pause(c);
+            selection.edit().putString("active",previous).commit();
+        }
+    }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
         try(Fixture fixture=new Fixture()){
