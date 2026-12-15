@@ -294,16 +294,14 @@ pub(crate) struct Uploader {
 }
 impl Drop for Uploader {
     fn drop(&mut self) {
-        self.stop();
+        self.cancel();
     }
 }
 impl Uploader {
-    fn stop(&mut self) {
+    fn cancel(&self) {
         if let Some((cancel, _)) = &self.worker {
             cancel.store(true, Ordering::Relaxed);
         }
-        self.worker = None;
-        self.started = None;
     }
     pub(crate) fn tick(
         &mut self,
@@ -313,10 +311,22 @@ impl Uploader {
         library: Option<&amp_core::Library>,
         generation: u64,
     ) {
+        if self.worker.as_ref().is_some_and(|(_, h)| h.is_finished())
+            && let Some((cancel, _)) = self.worker.take()
+        {
+            let started = self.started.take();
+            if !cancel.load(Ordering::Relaxed) {
+                self.finished = started;
+            }
+        }
         let (true, Some(authority), Some(library)) = (enabled, authority, library) else {
-            if self.worker.is_some() {
-                self.stop();
-                *self.status.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+            self.cancel();
+            let attempted = self.finished.take().is_some();
+            if self.worker.is_some() || attempted {
+                self.status
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
             }
             return;
         };
@@ -325,14 +335,15 @@ impl Uploader {
             authority.library.clone(),
             generation,
         );
-        if self.worker.as_ref().is_some_and(|(_, h)| h.is_finished()) {
-            self.worker = None;
-            self.finished = self.started.take();
+        if self.worker.is_some() {
+            if self.started.as_ref() != Some(&key) {
+                // A cancelled pass may still be writing its receipts. Keep ownership
+                // of the worker until it exits before starting a replacement pass.
+                self.cancel();
+            }
+            return;
         }
-        if self.worker.is_some() && self.started.as_ref() != Some(&key) {
-            self.stop();
-        }
-        if self.worker.is_some() || self.finished.as_ref() == Some(&key) {
+        if self.finished.as_ref() == Some(&key) {
             return;
         }
         if amp_core::coordination::existing_library_id(root).as_deref() == Some(&authority.library)
@@ -356,7 +367,12 @@ impl Uploader {
         let status = self.status.clone();
         let stop = cancel.clone();
         let handle = std::thread::spawn(move || {
-            let set = |text: String| *status.lock().unwrap_or_else(|e| e.into_inner()) = text;
+            let set = |text: String| {
+                let mut current = status.lock().unwrap_or_else(|e| e.into_inner());
+                if !stop.load(Ordering::Relaxed) {
+                    *current = text;
+                }
+            };
             let http = Http::new(authority);
             let result = pass(&root, &tracks, &http, &cache_path, &stop, |s, total| {
                 set(format!(
@@ -405,6 +421,35 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn reconnect_clears_a_finished_backup_attempt() {
+        let mut uploader = Uploader::default();
+        uploader.finished = Some(("server".into(), "library".into(), 1));
+        *uploader.status.lock().unwrap() = "Copying songs paused: connection lost".into();
+        uploader.tick(true, None, Path::new("."), None, 1);
+        assert!(uploader.finished.is_none());
+        assert!(uploader.status.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn disconnect_retains_the_worker_until_its_receipts_are_finished() {
+        let mut uploader = Uploader::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (release, waiting) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || waiting.recv().unwrap());
+        uploader.worker = Some((cancel.clone(), worker));
+        uploader.started = Some(("server".into(), "library".into(), 1));
+
+        uploader.tick(true, None, Path::new("."), None, 1);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(uploader.worker.is_some());
+        assert!(uploader.started.is_some());
+
+        release.send(()).unwrap();
+        let (_, worker) = uploader.worker.take().unwrap();
+        worker.join().unwrap();
+    }
+
     #[test]
     fn sends_only_missing_songs_and_remembers_them() {
         let root = tempfile::tempdir().unwrap();
