@@ -110,7 +110,7 @@ impl Player {
         };
         Some((name, text))
     }
-    pub(super) fn waveform_section_countdowns(&self, ui: &mut egui::Ui) -> f32 {
+    pub(super) fn waveform_section_countdowns(&self, ui: &mut egui::Ui, maximum: f32) -> f32 {
         let readouts = self.rack.live.map(|d| {
             let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
             self.section_countdown_readout(d, position)
@@ -120,12 +120,19 @@ impl Player {
             return 0.;
         }
         let top = ui.cursor().top();
-        ui.horizontal_wrapped(|ui| {
-            for (d, (name, text)) in readouts.into_iter().flatten() {
-                ui.colored_label(accent(d), format!("{} · {name} · {text}", NAMES[d]))
-                    .on_hover_text("Bars remaining in the current section, from saved beat events. ≈ means a BPM estimate; seconds mean the bar grid is unavailable.");
-            }
-        });
+        egui::ScrollArea::horizontal()
+            .id_salt("waveform-section-countdowns")
+            .min_scrolled_height(0.)
+            .max_height(maximum.max(1.))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (d, (name, text)) in readouts.into_iter().flatten() {
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {name} · {text}", NAMES[d])).color(accent(d)))
+                            .wrap_mode(egui::TextWrapMode::Extend))
+                            .on_hover_text(format!("{name} · {text}. Scroll sideways for both decks. ≈ means a BPM estimate; seconds mean the saved bar grid is unavailable."));
+                    }
+                });
+            });
         (ui.cursor().top() - top).max(0.)
     }
     fn deck_readout(
@@ -816,7 +823,7 @@ mod section_strip_tests {
                 },
                 |ui| {
                     player.deck_card_section_bar(ui, 0, false, false);
-                    player.waveform_section_countdowns(ui);
+                    player.waveform_section_countdowns(ui, 30.);
                     ui.horizontal(|ui| {
                         for size in [110., 170., 240.] {
                             player.rack_platter(ui, 0, size);

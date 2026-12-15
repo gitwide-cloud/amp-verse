@@ -290,10 +290,14 @@ impl Player {
             }
         });
         ui.separator();
+        let mut requested_wave_height = wave_height;
         if show_waveforms {
             // Spend the existing waveform budget on captions rather than
             // stealing height from the mixer/faders in small scaled windows.
-            let caption_height = self.waveform_section_countdowns(ui);
+            let caption_height = self.waveform_section_countdowns(
+                ui,
+                wave_height * 2. - ui.spacing().item_spacing.y * 2. - 2.,
+            );
             wave_height = (wave_height - caption_height * 0.5).max(1.);
             for side in 0..2 {
                 let d = self.rack.live[side];
@@ -467,19 +471,19 @@ impl Player {
         }
         self.manual_mix_phase_strip(ui);
         if show_waveforms && !self.rack.six {
-            let previous = wave_height;
+            let previous = requested_wave_height;
             window_layout::splitter(
                 ui,
                 "dj-wave-divider",
-                &mut wave_height,
+                &mut requested_wave_height,
                 28. ..=maximum_wave_height,
                 false,
                 0.5,
                 8.,
             );
-            if wave_height != previous {
+            if requested_wave_height != previous {
                 ui.ctx()
-                    .data_mut(|data| data.insert_persisted(wave_id, wave_height));
+                    .data_mut(|data| data.insert_persisted(wave_id, requested_wave_height));
             }
         }
         ui.add_space(6.);
