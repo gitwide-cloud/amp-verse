@@ -64,6 +64,7 @@ final class PlaylistSyncModel {
         }
         state.put("playback",new JSONObject().put("version",1).put("target_lufs",playbackTarget));
         state.put("smart_revision",snapshot.opt("smart_revision")).put("snapshot_token",snapshot.optString("snapshot_token"));
+        state.put("playlist_visibility",snapshot.optBoolean("playlist_visibility"));
     }
     static JSONArray removed(JSONObject state)throws JSONException{JSONArray out=state.optJSONArray("removed_documents");if(out==null){out=new JSONArray();state.put("removed_documents",out);}return out;}
     /** Asks the server to delete a synced playlist everywhere. Songs stay in the library. */
@@ -90,7 +91,10 @@ final class PlaylistSyncModel {
         for(String key:keys){if(equal(base.opt(key),proposed.opt(key)))continue;if(!equal(current.opt(key),base.opt(key))&&!equal(current.opt(key),proposed.opt(key)))throw new JSONException("Both drafts changed "+key);if(proposed.has(key))merged.put(key,proposed.get(key));else merged.remove(key);}return merged;
     }
     private static JSONObject operation(JSONObject state,JSONObject desired,String operationId)throws JSONException {
-        Object baseline=desired.opt("revision");return new JSONObject().put("protocol",1).put("operation_id",operationId).put("device_id",state.getString("device_id")).put("server_id",state.getString("server_id")).put("library_id",state.getString("library_id")).put("document_id",desired.getString("document_id")).put("kind",desired.getString("kind")).put("document_version",desired.getInt("document_version")).put("action",desired.optBoolean("new_document")?"create":"update").put("base_revision",baseline==null?JSONObject.NULL:baseline).put("document",copy(desired.getJSONObject("document")));
+        Object baseline=desired.opt("revision");boolean creating=desired.optBoolean("new_document");
+        JSONObject operation=new JSONObject().put("protocol",1).put("operation_id",operationId).put("device_id",state.getString("device_id")).put("server_id",state.getString("server_id")).put("library_id",state.getString("library_id")).put("document_id",desired.getString("document_id")).put("kind",desired.getString("kind")).put("document_version",desired.getInt("document_version")).put("action",creating?"create":"update").put("base_revision",baseline==null?JSONObject.NULL:baseline).put("document",copy(desired.getJSONObject("document")));
+        if(creating&&desired.has("creation_visibility"))operation.put("creation_visibility",desired.getString("creation_visibility"));
+        return operation;
     }
     private static void wireBound(JSONObject operation)throws JSONException {if(operation.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>1024*1024)throw new JSONException("This edit exceeds the server operation limit; reduce it before saving");}
     private static int draftVersion(JSONObject state,JSONObject entry,JSONObject document) {
@@ -122,10 +126,15 @@ final class PlaylistSyncModel {
     static JSONObject next(JSONObject state)throws JSONException {
         JSONObject entries=state.getJSONObject("documents");List<String> ids=new ArrayList<>();Iterator<String> it=entries.keys();while(it.hasNext())ids.add(it.next());Collections.sort(ids);
         for(String id:ids){JSONObject entry=entries.getJSONObject(id);if(entry.has("blocked"))continue;
-            if(entry.has("pending"))return copy(entry.getJSONObject("pending"));
+            if(entry.has("pending")){
+                JSONObject pending=entry.getJSONObject("pending");
+                if(pending.has("creation_visibility")&&!state.optBoolean("playlist_visibility"))continue;
+                return copy(pending);
+            }
             if(entry.optBoolean("delete")){JSONObject op=deleteOperation(state,entry.getJSONObject("current"),UUID.randomUUID().toString());entry.put("pending",op);return copy(op);}
             if(!entry.has("desired"))continue;
             JSONObject desired=entry.getJSONObject("desired");
+            if(desired.optBoolean("new_document")&&desired.has("creation_visibility")&&!state.optBoolean("playlist_visibility"))continue;
             if(desired.getString("kind").equals("smart"))desired.put("document_version",draftVersion(state,entry,desired.getJSONObject("document")));
             if(desired.getString("kind").equals("smart")&&desired.optInt("document_version",1)>state.optInt("max_smart_document_version",2)) {
                 entry.put("blocked",new JSONObject().put("status","server_update_required"));
@@ -160,6 +169,8 @@ final class PlaylistSyncModel {
                 ||!state.getString("library_id").equals(revision.optString("library_id")))
                 throw new JSONException("Canonical acknowledgment shape or library revision is invalid");
             if(!canonical.getString("document_id").equals(operation.getString("document_id"))||!equal(canonical.getJSONObject("document"),operation.getJSONObject("document")))throw new JSONException("Acknowledgment document differs from saved proposal");
+            if(operation.has("creation_visibility")&&!operation.getString("creation_visibility").equals(canonical.optString("visibility")))
+                throw new JSONException("The server did not confirm this playlist's visibility");
             entry.put("baseline",canonical).put("current",canonical);entry.remove("pending");
             JSONObject desired=entry.optJSONObject("desired");
             if(desired!=null&&!entry.has("blocked")){if(equal(desired.getJSONObject("document"),operation.getJSONObject("document"))){entry.remove("desired");entry.remove("desired_base_document");}else {

@@ -6,6 +6,19 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void backupRequiresAcknowledgedVisibility()throws Exception {
+        JSONObject state=state().put("playlist_visibility",true);
+        JSONObject playlist=normal("Private",0).put("document_id","normal_private")
+            .put("revision",JSONObject.NULL).put("new_document",true).put("creation_visibility","private");
+        PlaylistSyncModel.save(state,playlist,playlist.getJSONObject("document"));
+        JSONObject operation=PlaylistSyncModel.next(state),receipt=ack(operation,1);
+        assertThrows(JSONException.class,()->PlaylistSyncModel.reply(state,operation,200,receipt));
+        assertTrue(PlaylistSyncModel.equal(operation,PlaylistSyncModel.next(state)));
+        receipt.getJSONObject("canonical").put("visibility","private");
+        PlaylistSyncModel.reply(state,operation,200,receipt);
+        assertNull(PlaylistSyncModel.next(state));
+    }
+
     @Test public void publishedAvoidExplicitSchemaFivePullsAndFutureSchemaIsStillRejected()throws Exception{
         JSONObject remote=normal("Content policy",1).put("kind","smart").put("document_id","smart_policy").put("document_version",5);remote.getJSONObject("document").put("id","policy");ContentPolicy.apply(remote.getJSONObject("document"),ContentPolicy.AVOID_EXPLICIT);
         JSONObject current=state();PlaylistSyncModel.pull(current,snapshot(remote).put("smart_document_version",5).put("max_smart_document_version",5));

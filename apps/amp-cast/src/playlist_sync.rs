@@ -154,27 +154,9 @@ fn rev(v: &Value) -> Value {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Visibility {
-    Private,
-    Unlisted,
-    Public,
-}
-
-impl Visibility {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Private => "private",
-            Self::Unlisted => "unlisted",
-            Self::Public => "public",
-        }
-    }
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VisibilityChange {
-    visibility: Visibility,
+    visibility: contract::Visibility,
     expected_revision: Value,
 }
 
@@ -242,13 +224,14 @@ fn change_visibility(
     if contract::owner(playlist) != Some(device) || contract::is_phone_source_document(playlist) {
         return Err(missing);
     }
-    if playlist[contract::VISIBILITY].as_str() == Some(change.visibility.as_str()) {
+    let visibility = json!(change.visibility);
+    if playlist[contract::VISIBILITY] == visibility {
         return Ok(());
     }
     if change.expected_revision != revision {
         return Err(changed);
     }
-    playlist[contract::VISIBILITY] = json!(change.visibility.as_str());
+    playlist[contract::VISIBILITY] = visibility;
     let library = cast.library_id.as_deref().ok_or(unavailable)?;
     if serde_json::to_vec(&stored).map_err(|_| unavailable)?.len() > MAX_RECORD {
         return Err((
@@ -628,7 +611,7 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
     token_hash.update(serde_json::to_vec(&paired_devices).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"locked_playlists":locked_playlists,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"locked_playlists":locked_playlists,"playlist_visibility":true,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
@@ -718,6 +701,9 @@ fn publish(c: &Cast, op: &Operation, actor: &Actor) -> Result<(), String> {
             if let Some(owner) = owner {
                 p[contract::OWNER] = owner;
             }
+            if let Some(visibility) = op.creation_visibility {
+                p[contract::VISIBILITY] = json!(visibility);
+            }
             (path, current, p)
         }
         Kind::Smart => {
@@ -801,6 +787,9 @@ fn publish(c: &Cast, op: &Operation, actor: &Actor) -> Result<(), String> {
                 let mut document = op.document.clone().ok_or("Missing document")?;
                 if let Some(owner) = owner {
                     document[contract::OWNER] = owner;
+                }
+                if let Some(visibility) = op.creation_visibility {
+                    document[contract::VISIBILITY] = json!(visibility);
                 }
                 if let Some(i) = index {
                     rules[i] = document;
@@ -979,6 +968,12 @@ async fn apply(State(c): State<Arc<Cast>>, h: HeaderMap, Json(op): Json<Operatio
         );
     }
     let actor = Actor::of(&c, &h);
+    if op.creation_visibility.is_some() && actor.device.is_none() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Pair this device to share its playlists",
+        );
+    }
     match tokio::task::spawn_blocking(move || {
         // Refuse cleanly before recording an intent; publication checks again.
         if let Err(reason) = stored(&c, &op)
@@ -1051,6 +1046,7 @@ mod tests {
                 kind: Kind::Normal,
                 document_version: 1,
                 action: Action::Create,
+                creation_visibility: None,
                 base_revision: None,
                 document: Some(
                     json!({"version":1,"name":"Keep","companion_available":true,"tracks":[track.clone(),track],"future":{"preserved":true}}),
@@ -1464,6 +1460,28 @@ mod tests {
         let (status, response) = post(&c, Some(&phone), false, &update).await;
         assert_eq!(status, StatusCode::OK, "{response}");
         assert_eq!(response["canonical"]["visibility"], "private");
+    }
+
+    #[tokio::test]
+    async fn new_private_playlist_is_hidden_from_its_first_snapshot() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        let mut create = f.op("private-on-create");
+        create.creation_visibility = Some(contract::Visibility::Private);
+        assert_eq!(post(&c, None, true, &create).await.0, StatusCode::FORBIDDEN);
+        let (status, result) = post(&c, Some(&phone), false, &create).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["canonical"]["visibility"], "private");
+        assert_eq!(
+            result["canonical"]["document"],
+            *create.document.as_ref().unwrap()
+        );
+        let other = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(other["documents"], json!([]));
+        assert_eq!(other["locked_playlists"], json!([]));
     }
 
     #[tokio::test]

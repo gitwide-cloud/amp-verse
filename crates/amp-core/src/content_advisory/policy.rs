@@ -161,6 +161,7 @@ mod tests {
             kind: crate::playlist_sync_contract::Kind::Smart,
             document_version: 5,
             action: crate::playlist_sync_contract::Action::Create,
+            creation_visibility: None,
             base_revision: None,
             document: Some(serde_json::to_value(rules).unwrap()),
         };
