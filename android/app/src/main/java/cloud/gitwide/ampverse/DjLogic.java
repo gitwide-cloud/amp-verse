@@ -30,7 +30,7 @@ final class DjLogic {
         try{
             if(!Double.isFinite(exitSeconds)){JSONObject a=outgoingPreparation.optJSONObject("analysis");exitSeconds=outgoingPreparation.optDouble("cue_out",a==null?outgoingPreparation.optDouble("cue_in",0):a.optDouble("duration",0));}
             String manual=outgoing==null?"":details.getString(outgoing.mediaId+":key","");
-            fromKey=manual.isEmpty()?PhoneKeyTimeline.at(outgoingPreparation,exitSeconds):new PhoneKeyTimeline.Key(PhoneKeyTimeline.keyCode(manual),1);
+            fromKey=manual.isEmpty()?PhoneKeyTimeline.before(outgoingPreparation,exitSeconds):new PhoneKeyTimeline.Key(PhoneKeyTimeline.keyCode(manual),1);
         }catch(IllegalArgumentException error){return new Selection(null,scored,Double.NaN,error.getMessage());}
         int invalidKeys=0;
         double target=rules.optDouble("energy",-1);if(!Double.isFinite(target)||target<0||target>1)target=fromEnergy;

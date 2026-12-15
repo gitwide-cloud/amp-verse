@@ -137,8 +137,10 @@ impl crate::Player {
             return 0;
         }
         let key = self
-            .loaded_track(deck)
-            .and_then(|track| track.preparation.harmonic_key.as_deref())
+            .deck_harmonic_key(deck)
+            .ok()
+            .flatten()
+            .as_deref()
             .map_or(0, amp_core::transition_plan::key_code);
         let locked = self.audio.as_ref().is_some_and(|audio| {
             audio.controls.key_lock[deck].load(std::sync::atomic::Ordering::Relaxed)
@@ -342,6 +344,33 @@ impl crate::Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_key_readout_follows_the_source_timeline_and_manual_authority() {
+        let mut player = crate::Player::default();
+        let preparation: amp_core::Preparation = serde_json::from_str(include_str!(
+            "../../../crates/amp-core/tests/fixtures/key-timeline-v1.json"
+        ))
+        .unwrap();
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "fixture.wav".into(),
+            title: "Timeline fixture".into(),
+            preparation,
+        });
+        assert_eq!(player.displayed_key(0), 20);
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .cue_in = 24.;
+        assert_eq!(player.displayed_key(0), 15);
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .extensions
+            .insert("key_source".into(), serde_json::json!("manual"));
+        assert_eq!(player.displayed_key(0), 20);
+    }
     #[test]
     fn key_hints_are_directional_and_wrap_at_twelve() {
         assert_eq!(key_fit(12, 1), KeyFit::Compatible);

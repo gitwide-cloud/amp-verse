@@ -52,6 +52,8 @@ final class PhoneKeyTimeline {
             int low=0,high=starts.length;while(low<high){int mid=(low+high)>>>1;if(starts[mid]<=seconds)low=mid+1;else high=mid;}return keys[Math.max(0,low-1)];}
     }
     static Key at(JSONObject p,double seconds){return read(p).at(seconds);}
+    /** Outgoing cuts are exclusive; current and incoming positions remain right-hand. */
+    static Key before(JSONObject p,double seconds){return at(p,seconds>0?Math.nextDown(seconds):seconds);}
     /** Immutable validated primitives, parsed once by a deck/UI owner. */
     static Cursor read(JSONObject p){
 

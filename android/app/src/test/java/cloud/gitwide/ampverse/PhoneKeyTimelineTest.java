@@ -9,6 +9,10 @@ public class PhoneKeyTimelineTest {
     @Test public void sharedSourceFixtureUsesActualPointsWithoutMutation()throws Exception{
         JSONObject p=fixture();String before=p.toString();assertEquals(20,PhoneKeyTimeline.at(p,8).code);assertEquals(15,PhoneKeyTimeline.at(p,16).code);assertEquals(.9,PhoneKeyTimeline.at(p,32).confidence,1e-9);assertEquals(before,p.toString());
     }
+    @Test public void exclusiveExitUsesLastAudiblePassage()throws Exception{
+        JSONObject p=fixture();assertEquals(15,PhoneKeyTimeline.at(p,16).code);assertEquals(20,PhoneKeyTimeline.before(p,16).code);assertEquals(20,PhoneKeyTimeline.before(p,0).code);
+        p.put("key_source","manual");assertEquals(20,PhoneKeyTimeline.before(p,16).code);
+    }
     @Test public void unknownPassageNeverBorrowsWholeTrackKey()throws Exception{
         JSONObject p=fixture(),s=p.getJSONObject("key_timeline").getJSONArray("segments").getJSONObject(1);
         s.put("key",JSONObject.NULL).put("harmonic_key",JSONObject.NULL).put("confidence",0);assertEquals(0,PhoneKeyTimeline.at(p,24).code);
