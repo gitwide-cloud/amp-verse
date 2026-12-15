@@ -6,13 +6,31 @@ Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
+## RC53 qualified — owner signing pending
+
+PR230 merged as `e9d104e3`; tested source `889a02dc` has the identical file tree.
+All seven release workflows passed: full49422997941, engines49422980434,
+beta49422985173, cardUI49422989655 (92 tests), native49422976867 (25),
+server49422994072 and sections49422972378. Native Windows/Linux update,
+restart, rollback and settings/identity preservation passed. Six actual desktop
+and three emulator captures were inspected; compact/high-scale controls need scrolling.
+
+RC53/Android97 includes fluid keys, the older manual key panel correction, and
+exclusive outgoing-cut key lookup on native/Android. Server decoded exit evidence
+respects the protected cue-out. Eight unsigned APKs and native/server/engine
+packages are staged on the NAS; the existing-key signing window awaits owner input.
+**RC53 is not signed or published yet. RC52 remains the available update.**
+No signing key was created and the agent entered no password. The release helper
+requires the owner-produced eight-package signing receipt before publication.
+See [RC53 notes](RC53_RELEASE_NOTES.md) and [five quick checks](RC53_TEST_GUIDE.md).
+
 ## Engine development after RC52
 
 Task8 fluid keys merged in PR227: qualified source669ecfb, main integration bd1303d4 with matching tree. All five final-source workflows passed: full49406549632, engines49406549730, beta49406549578, cardUI49406550263 and native49406550250 (25 tests). Windows/Linux workspace tests, strict lint, packaging/update/restart/rollback and generated-audio checks passed. Three desktop and two Android captures were inspected; compact/high-scale controls still need scrolling. No physical-phone install/listening claim.
 
 The laptop's final Windows artifact processed four existing music test copies without altering audio. Timelines are structurally valid but43.5–71.5% remained unknown; accuracy is not established. Synthetic decoding found a64s semitone change at63.855s. [Acceptance and limitations](FLUID_KEY.md); [optional owner guide](FLUID_KEY_TEST_GUIDE.md). Loudness remains19/21. RC52 assets are unchanged: this merged engine work is not yet deployed.
 
-Task9 is separate draft PR228 on feature/section-aware-controls, now based on main. Shared planners and native fixed-boundary/Shift-click wiring are implemented in progress; six isolated planner tests pass, expanded render/UI qualification is pending. Phrase-sync/countdown UI, cue proposals, playlist learning and Android Remote parity remain open. Task0 continues to wait for Task32 shared Library. Existing app/library ownership is unchanged.
+Task9 is separate draft PR228 on feature/section-aware-controls, rebased onto RC53 as `af5f646b`. It adds fixed-boundary/Shift-click section jumps, acknowledged intent and queue-independent cancellation, an accessible full-deck section popup, and observed odd/fractional bar countdowns. Waveforms and section controls share bounded validated timing snapshots. Final-source CI is running; source reviews are clear, but this prefix is neither merged nor released. Earlier UI-test API/constructor visibility compile failures were corrected; local offline Cargo was blocked by a missing cached dependency. Phrase sync, remaining countdown surfaces, cue proposals, playlist learning and Android Remote parity remain open. Task0 continues to wait for Task32 shared Library; app/library ownership is unchanged.
 
 ## Available update — RC52
 

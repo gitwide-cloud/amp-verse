@@ -34,6 +34,17 @@ every surface.
 
 [The supplemental fix backlog](AMP_VERSE_FIX_BACKLOG.md) adds Batches1–15 and the owner's release-acceptance rules. It supplements this queue. Reported completed items require code/release verification; private audit details stay outside the public repository. Engine Task8 continues; app/library edits must respect current ownership. Future release notes start with **Not in this build yet**.
 
+## Qualified candidate — RC53 (2026-12-14)
+
+PR230 merged (`e9d104e3`), identical to qualified source `889a02dc`.
+All seven final-source release workflows passed, including Windows/Linux
+update/restart/rollback, Android92 UI/25 native tests and optional section packs.
+RC53/Android97 is staged and awaiting owner-only existing-key signing; it is
+**not published**. RC52 remains the available updater release. Task8 fluid-key
+implementation is included, while real-song accuracy stays open. Task9's native
+queued-section/countdown prefix remains in separate draft PR228 with fresh CI
+pending after rebase; phrase sync, cue rules, learning and Remote parity remain open.
+
 ## Current delivery — RC52 (2026-12-14)
 
 [RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and Downloader 0.1.5 are published and publicly verified. Host source379c7dff / PR223 integrationbc714b1e have identical file trees. Android 96, 49 assets, 15 updater packages and eight owner-signed APKs; existing signing identity retained. All seven final-source workflows passed, including 92 phone UI cases and 25 native audio/JNI cases. Windows/Linux update, restart, rollback and preservation checks passed. Earlier releases are immutable.
