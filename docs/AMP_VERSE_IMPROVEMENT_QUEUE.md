@@ -42,8 +42,10 @@ update/restart/rollback, Android92 UI/25 native tests and optional section packs
 RC53/Android97 is staged and awaiting owner-only existing-key signing; it is
 **not published**. RC52 remains the available updater release. Task8 fluid-key
 implementation is included, while real-song accuracy stays open. Task9's native
-queued-section/countdown prefix remains in separate draft PR228 with fresh CI
-pending after rebase; phrase sync, cue rules, learning and Remote parity remain open.
+queued-section/countdown prefix merged after the RC53 cut via PR228 (`6d32deac`)
+with all four final-source workflows passed. Platter/waveform countdown PR233 and
+bounded-lyrics PR232 are qualifying for a later release. Phrase sync, shared phrase
+strip, cue rules, learning and Remote parity remain open.
 
 ## Current delivery — RC52 (2026-12-14)
 
