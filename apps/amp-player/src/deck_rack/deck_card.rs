@@ -817,8 +817,8 @@ mod section_strip_tests {
         p.extensions
             .get_mut(amp_core::beat_timeline::FIELD)
             .unwrap()["grid"] = serde_json::json!({
-            "duration":20.,"beats":(0..=40).map(|i|i as f64*.5).collect::<Vec<_>>(),
-            "downbeats":(0..=10).map(|i|i as f64*2.).collect::<Vec<_>>()
+            "duration":20.,"beats":(0..=40).map(|i|i as f64 * 0.5).collect::<Vec<_>>(),
+            "downbeats":(0..=10).map(|i|i as f64 * 2.).collect::<Vec<_>>()
         });
         assert!(draw(&mut player).contains("10.0 bars · 10.0 left"));
         assert!(
