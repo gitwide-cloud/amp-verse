@@ -56,7 +56,6 @@ final class FirstRunSetup {
             .setTitle("Name this phone")
             .setView(page)
             .setPositiveButton("Next", null)
-            .setNegativeButton("Use suggested name", (d, n) -> next.run())
             .setCancelable(false)
             .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
