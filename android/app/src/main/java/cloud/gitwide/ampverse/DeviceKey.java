@@ -25,6 +25,7 @@ final class DeviceKey {
     private static volatile Context app;
     private static final Map<String,Long> tried=new HashMap<>();
     private static final Set<String> paired=new HashSet<>();
+    private static long nameGeneration;
     private DeviceKey(){}
 
     static void init(Context c){if(app==null&&c!=null)app=c.getApplicationContext();}
@@ -51,7 +52,7 @@ final class DeviceKey {
     static String rename(Context c,String name)throws IOException{
         String clean=DeviceSigning.clean(name);if(clean.isEmpty())throw new IOException("Give this phone a name.");
         if(!c.getSharedPreferences(PREFS,0).edit().putString("name",clean).commit())throw new IOException("The name couldn't be saved.");
-        synchronized(DeviceKey.class){tried.clear();paired.clear();}
+        synchronized(DeviceKey.class){nameGeneration++;tried.clear();paired.clear();}
         return clean;
     }
 
@@ -96,7 +97,15 @@ final class DeviceKey {
      */
     static boolean ensurePaired(Context c,String base,String server){
         init(c);String key=base+"\n"+server;
-        synchronized(DeviceKey.class){if(paired.contains(key))return true;Long last=tried.get(key);if(last!=null&&System.currentTimeMillis()-last<300000)return false;tried.put(key,System.currentTimeMillis());}
+        long generation;
+        synchronized(DeviceKey.class){
+            if(paired.contains(key))return true;
+            long now=System.currentTimeMillis();
+            Long last=tried.get(key);
+            if(last!=null&&now-last<300000)return false;
+            tried.put(key,now);
+            generation=nameGeneration;
+        }
         HttpURLConnection connection=null;
         try{
             byte[] body=new JSONObject().put("name",name(c)).put("public_key",publicKey()).put("platform","android").toString().getBytes(StandardCharsets.UTF_8);
@@ -110,7 +119,7 @@ final class DeviceKey {
             ByteArrayOutputStream read=new ByteArrayOutputStream();
             try(InputStream in=connection.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1&&read.size()<1024*1024)read.write(b,0,n);}
             boolean ok="paired".equals(new JSONObject(read.toString(StandardCharsets.UTF_8.name())).optString("status"));
-            if(ok)synchronized(DeviceKey.class){paired.add(key);}
+            if(ok)synchronized(DeviceKey.class){if(generation==nameGeneration)paired.add(key);}
             return ok;
         }catch(Exception error){return false;}
         finally{if(connection!=null)connection.disconnect();}

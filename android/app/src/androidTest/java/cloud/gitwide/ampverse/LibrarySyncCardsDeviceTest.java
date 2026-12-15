@@ -27,6 +27,9 @@ public class LibrarySyncCardsDeviceTest {
         final List<String> requests=Collections.synchronizedList(new ArrayList<>());
         final Map<String,JSONObject> published=new ConcurrentHashMap<>();
         final CountDownLatch eventsClosed=new CountDownLatch(1);
+        final CountDownLatch pairStarted=new CountDownLatch(1), releasePair=new CountDownLatch(1);
+        final AtomicBoolean holdPair=new AtomicBoolean();
+        final List<String> pairedNames=new CopyOnWriteArrayList<>();
         final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
@@ -57,7 +60,14 @@ public class LibrarySyncCardsDeviceTest {
             else if(path.equals("/api/devices/pair")){
                 // The phone pairs itself with a signed request; the fixture accepts it.
                 assertTrue(first.startsWith("POST "));assertNotNull("Pairing is signed",headers.get("x-amp-device-signature"));
-                int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture pairing size");for(int n=0;n<length;n++)input.read();
+                int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture pairing size");
+                StringBuilder encoded=new StringBuilder();
+                for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}
+                pairedNames.add(new JSONObject(encoded.toString()).getString("name"));
+                if(holdPair.getAndSet(false)){
+                    pairStarted.countDown();
+                    assertTrue(releasePair.await(6,TimeUnit.SECONDS));
+                }
                 body=new JSONObject().put("status","paired").put("devices",new JSONArray());
             }
             else if(path.equals("/api/sync/v1/playlist-operations")){
@@ -92,7 +102,7 @@ public class LibrarySyncCardsDeviceTest {
         void changed()throws Exception{long next=revision.incrementAndGet();JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",next).put("changes",new JSONObject().put("playlists",next-1).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));for(BlockingQueue<JSONObject> queue:subscribers)queue.add(event);}
         void slow(){failSecond=false;slowSecond=true;blocked=new CountDownLatch(1);release=new CountDownLatch(1);}
         void normal(){slowSecond=false;failSecond=false;release.countDown();}
-        public void close()throws Exception{for(BlockingQueue<JSONObject> queue:subscribers)queue.add(new JSONObject());eventsClosed.countDown();release.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
+        public void close()throws Exception{for(BlockingQueue<JSONObject> queue:subscribers)queue.add(new JSONObject());eventsClosed.countDown();release.countDown();releasePair.countDown();server.close();accept.join(3000);clients.shutdownNow();clients.awaitTermination(3,TimeUnit.SECONDS);}
     }
     private interface Check {boolean ready()throws Exception;}
     private static void await(Check check)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(System.nanoTime()<end){InstrumentationRegistry.getInstrumentation().waitForIdleSync();if(check.ready())return;Thread.sleep(25);}fail("Library operation did not finish");}
@@ -102,6 +112,28 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void anInFlightPairingDoesNotHideALaterPhoneName() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        SharedPreferences settings=context.getSharedPreferences("device-identity",0);
+        String previous=settings.getString("name",null);
+        ExecutorService pairing=Executors.newSingleThreadExecutor();
+        try(Fixture fixture=new Fixture()){
+            DeviceKey.rename(context,"Before rename");
+            fixture.holdPair.set(true);
+            Future<Boolean> first=pairing.submit(()->DeviceKey.ensurePaired(context,fixture.base(),fixture.identity));
+            assertTrue("The first connection must be in progress",fixture.pairStarted.await(5,TimeUnit.SECONDS));
+            DeviceKey.rename(context,"After rename");
+            fixture.releasePair.countDown();
+            assertTrue(first.get(5,TimeUnit.SECONDS));
+            assertTrue(DeviceKey.ensurePaired(context,fixture.base(),fixture.identity));
+            assertEquals(Arrays.asList("Before rename","After rename"),fixture.pairedNames);
+        }finally{
+            pairing.shutdownNow();
+            SharedPreferences.Editor restore=settings.edit();
+            if(previous==null)restore.remove("name");else restore.putString("name",previous);
+            assertTrue(restore.commit());
+        }
+    }
     @Test public void sharedPlaylistLinkOpensInLibraryForConfirmation() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         String link = "ampverse://playlist/" + UUID.randomUUID();

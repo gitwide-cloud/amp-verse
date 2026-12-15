@@ -298,9 +298,12 @@ mod tests {
         );
         assert_eq!(clean_name(" \t"), None);
         assert_eq!(clean_name(&"x".repeat(100)).unwrap().len(), MAX_NAME);
+        let id = crate::coordination::device_id().unwrap();
         assert_eq!(set_device_name("Studio PC").unwrap(), "Studio PC");
         assert_eq!(device_name(), "Studio PC");
         assert!(set_device_name("  ").is_err());
+        assert_eq!(device_name(), "Studio PC");
+        assert_eq!(crate::coordination::device_id().unwrap(), id);
     }
 
     #[test]

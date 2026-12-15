@@ -11,7 +11,7 @@ namespace Amp.ServerManager;
 // authentication, analysis settings, station state or the shared music catalogue.
 public sealed record ServerProfile(string Executable, string MusicDirectory,
     string ConfigDirectory, string DeviceDirectory, string Bind, string WebUrl,
-    bool UseInstalledLauncher = false)
+    bool UseInstalledLauncher = false, string? ServerName = null)
 {
     public static ServerProfile Load(string path) =>
         JsonSerializer.Deserialize<ServerProfile>(File.ReadAllText(path))
@@ -19,6 +19,9 @@ public sealed record ServerProfile(string Executable, string MusicDirectory,
 
     public void Validate(bool forStart)
     {
+        if (ServerName is { } name && (string.IsNullOrWhiteSpace(name) ||
+            name.Trim().EnumerateRunes().Count() > 64 || name.Any(char.IsControl)))
+            throw new InvalidDataException("Enter a server name up to 64 characters.");
         if (!Path.IsPathFullyQualified(Executable) || !File.Exists(Executable) ||
             !string.Equals(Path.GetFileName(Executable), OperatingSystem.IsWindows() ? "amp-cast.exe" : "amp-cast", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Select the existing installed amp-cast executable.");
@@ -71,7 +74,7 @@ public sealed record ServerProfile(string Executable, string MusicDirectory,
             };
             foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", launcher })
                 launch.ArgumentList.Add(arg);
-            return launch;
+            return WithServerName(launch);
         }
         var info = new ProcessStartInfo(Executable) {
             UseShellExecute = false, CreateNoWindow = true,
@@ -82,6 +85,13 @@ public sealed record ServerProfile(string Executable, string MusicDirectory,
         info.Environment["AMP_DEVICE_CONFIG_DIR"] = DeviceDirectory;
         info.Environment["AMP_CAST_BIND"] = Bind;
         // Preserve optional configured credentials/environment; never copy them to a receipt.
+        return WithServerName(info);
+    }
+
+    private ProcessStartInfo WithServerName(ProcessStartInfo info)
+    {
+        if (ServerName is { } name)
+            info.Environment["AMP_CAST_SERVER_NAME"] = name.Trim();
         return info;
     }
 

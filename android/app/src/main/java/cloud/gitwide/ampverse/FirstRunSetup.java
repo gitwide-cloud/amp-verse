@@ -3,16 +3,18 @@ package cloud.gitwide.ampverse;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.text.InputType;
 import android.widget.*;
 import java.util.*;
 import java.util.concurrent.*;
 
 /**
  * First-run setup (wish list 4), also under Settings › Music and downloads:
- * 1. Where is your music? (AMP Verse server on the network, music on this phone, or both)
- * 2. Where should offline playlist downloads go? (phone or SD card / USB,
+ * 1. Name this phone on the first run.
+ * 2. Where is your music? (AMP Verse server on the network, music on this phone, or both)
+ * 3. Where should offline playlist downloads go? (phone or SD card / USB,
  *    optional space limit, pick playlists to keep offline now or later)
- * Both answers can be changed later. Nothing is downloaded or deleted here.
+ * These answers can be changed later. Nothing is downloaded or deleted here.
  */
 final class FirstRunSetup {
     interface Actions {
@@ -30,6 +32,45 @@ final class FirstRunSetup {
     private static int dp(Context c,int n){return (int)(n*c.getResources().getDisplayMetrics().density);}
 
     static void show(Activity a,Actions actions,boolean firstRun){
+        if (firstRun) {
+            namePhone(a, () -> showSources(a, actions, true));
+        } else {
+            showSources(a, actions, false);
+        }
+    }
+
+    private static void namePhone(Activity activity, Runnable next) {
+        LinearLayout page = new LinearLayout(activity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), 0);
+
+        EditText name = new EditText(activity);
+        name.setSingleLine(true);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        name.setHint("Device name");
+        name.setSelectAllOnFocus(true);
+        name.setText(DeviceKey.name(activity));
+        page.addView(name);
+
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+            .setTitle("Name this phone")
+            .setView(page)
+            .setPositiveButton("Next", null)
+            .setCancelable(false)
+            .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                DeviceKey.rename(activity, name.getText().toString());
+                dialog.dismiss();
+                next.run();
+            } catch (java.io.IOException error) {
+                name.setError(error.getMessage());
+            }
+        }));
+        dialog.show();
+    }
+
+    private static void showSources(Activity a,Actions actions,boolean firstRun){
         Appearance colors=new Appearance(a);
         LinearLayout page=new LinearLayout(a);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(a,20),dp(a,8),dp(a,20),0);
         TextView intro=new TextView(a);intro.setTextColor(colors.text);intro.setText("Choose one or both. You can change this later in Settings › Music and downloads.");page.addView(intro);
@@ -82,7 +123,7 @@ final class FirstRunSetup {
                     .setPositiveButton("Move them",(x,y)->change(a,volume,true,next))
                     .setNegativeButton("Leave them",(x,y)->change(a,volume,false,next)).show();
             })
-            .setNegativeButton("Back",(d,n)->show(a,actions,firstRun)).setCancelable(false).show();
+            .setNegativeButton("Back",(d,n)->showSources(a,actions,firstRun)).setCancelable(false).show();
     }
 
     private static void change(Activity a,String volume,boolean move,Runnable next){
