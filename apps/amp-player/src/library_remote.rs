@@ -1406,14 +1406,12 @@ mod tests {
 
     #[test]
     fn a_playlist_locked_during_preview_does_not_admit_stale_tracks() {
-        let mut remote = Remote {
-            lists: vec![serde_json::json!({
-                "document_id": "normal_fixture",
-                "locked": true,
-            })],
-            busy: true,
-            ..Remote::default()
-        };
+        let mut remote = Remote::default();
+        remote.lists.push(serde_json::json!({
+            "document_id": "normal_fixture",
+            "locked": true,
+        }));
+        remote.busy = true;
         remote
             .tx
             .send(Event::Preview(
