@@ -308,6 +308,7 @@ pub enum Receipt {
 /// playlist. Playlists without an owner are server playlists.
 pub const OWNER: &str = "_amp_owner";
 pub const VISIBILITY: &str = "_amp_visibility";
+pub const SHARE_GENERATION: &str = "_amp_share_generation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaylistRead {
@@ -337,10 +338,12 @@ pub(crate) fn retain_visibility(current: &Value, next: &mut Value) {
     use std::collections::HashMap;
 
     let retain = |old: &Value, next: &mut Value| {
-        if let (Some(visibility), Some(fields)) = (old.get(VISIBILITY), next.as_object_mut()) {
-            fields
-                .entry(VISIBILITY)
-                .or_insert_with(|| visibility.clone());
+        if let Some(fields) = next.as_object_mut() {
+            for key in [VISIBILITY, SHARE_GENERATION] {
+                if let Some(value) = old.get(key) {
+                    fields.entry(key).or_insert_with(|| value.clone());
+                }
+            }
         }
     };
     retain(current, next);

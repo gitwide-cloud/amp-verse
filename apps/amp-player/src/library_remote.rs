@@ -28,13 +28,22 @@ struct ReadyAsset {
 enum Event {
     Offline(Result<PathBuf, String>),
     Hosts(Result<Vec<Host>, String>),
-    Connected(u64, Result<(Authority, Vec<Value>), String>),
+    Connected(
+        u64,
+        Result<(Authority, crate::library_events::PlaylistView), String>,
+    ),
+    Sharing(u64, Result<Sharing, String>),
     Invalidated(u64),
-    Preview(u64, String, Result<Vec<Item>, String>),
+    Preview(u64, String, String, Result<Vec<Item>, String>),
     Ready(
         PathBuf,
         Box<Result<(Prepared, Candidate, Authority), String>>,
     ),
+}
+enum Sharing {
+    Status(&'static str),
+    Link(String),
+    Requests(Vec<Value>),
 }
 #[derive(Clone, Copy)]
 pub enum Destination {
@@ -51,8 +60,15 @@ pub struct Remote {
     hosts: Vec<Host>,
     authority: Option<Authority>,
     lists: Vec<Value>,
+    paired_devices: Vec<Value>,
+    sharing_available: bool,
+    sharing_requests: Option<Vec<Value>>,
+    sharing_device: Option<String>,
+    link_input: String,
+    link_to_copy: Option<String>,
     query: String,
     preview: Option<Preview>,
+    preview_playlist: Option<String>,
     pub status: String,
     busy: bool,
     epoch: u64,
@@ -88,8 +104,15 @@ impl Default for Remote {
             hosts: saved_hosts().unwrap_or_default(),
             authority: None,
             lists: Vec::new(),
+            paired_devices: Vec::new(),
+            sharing_available: false,
+            sharing_requests: None,
+            sharing_device: None,
+            link_input: String::new(),
+            link_to_copy: None,
             query: String::new(),
             preview: None,
+            preview_playlist: None,
             status: String::new(),
             busy: false,
             epoch: 0,
@@ -120,6 +143,47 @@ impl Default for Remote {
 }
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+fn playlist_title(playlist: &Value) -> &str {
+    let name = if playlist["locked"] == true {
+        &playlist["name"]
+    } else {
+        &playlist["document"]["name"]
+    };
+    name.as_str().unwrap_or("Saved playlist")
+}
+
+fn playlist_groups(devices: &[Value], lists: &[Value], query: &str) -> Vec<(String, Vec<Value>)> {
+    let mut groups = BTreeMap::new();
+    for device in devices {
+        if let Some(id) = device["id"].as_str().filter(|id| !id.is_empty()) {
+            let name = device["name"].as_str().unwrap_or("Paired device");
+            groups
+                .entry(id)
+                .or_insert_with(|| (name.to_owned(), Vec::new()));
+        }
+    }
+    for playlist in lists {
+        if !playlist_title(playlist).to_lowercase().contains(query) {
+            continue;
+        }
+        let owner = playlist["owner_device"].as_str().unwrap_or_default();
+        let name = if owner.is_empty() {
+            "Server playlists"
+        } else {
+            playlist["owner_name"].as_str().unwrap_or("Paired device")
+        };
+        groups
+            .entry(owner)
+            .or_insert_with(|| (name.to_owned(), Vec::new()))
+            .1
+            .push(playlist.clone());
+    }
+    groups
+        .into_values()
+        .filter(|(_, rows)| query.is_empty() || !rows.is_empty())
+        .collect()
 }
 fn host(base: String, status: Value) -> Result<Host, String> {
     let server = status["server_id"]
@@ -245,31 +309,17 @@ impl Remote {
         if self.busy {
             return;
         }
-        if selected.password_required
-            && (self.password.is_empty()
-                || self.password_for.as_ref()
-                    != Some(&(
-                        selected.authority.server.clone(),
-                        selected.authority.library.clone(),
-                    )))
+        if self.password_for.as_ref()
+            != Some(&(
+                selected.authority.server.clone(),
+                selected.authority.library.clone(),
+            ))
         {
-            if self.password_for.as_ref()
-                != Some(&(
-                    selected.authority.server.clone(),
-                    selected.authority.library.clone(),
-                ))
-            {
-                self.password.clear();
-            }
+            self.password.clear();
             self.password_for = Some((
                 selected.authority.server.clone(),
                 selected.authority.library.clone(),
             ));
-            self.settings_open = true;
-            self.address = selected.authority.base;
-            self.status =
-                "This Library server requires its configured password; enter it below.".into();
-            return;
         }
         self.stream_cancel.cancel();
         self.stream_cancel = Default::default();
@@ -277,6 +327,9 @@ impl Remote {
         self.online = Arc::new(AtomicBool::new(false));
         self.connection_epoch = self.connection_epoch.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
+        self.preview = None;
+        self.preview_playlist = None;
+        self.sharing_requests = None;
         let epoch = self.connection_epoch;
         self.busy = true;
         selected.authority.password = if selected.password_required {
@@ -290,26 +343,28 @@ impl Remote {
         std::thread::spawn(move || {
             let result = (|| {
                 let verified = reconnect(&selected.authority)?;
+                crate::device_pairing::ensure(&cancel.agent(), &verified.base, &verified.server);
                 let mut credential_saved = false;
                 crate::library_events::subscribe(&verified, cancel.clone(), |update| {
                     if cancel.is_cancelled() {
                         return;
                     }
                     match update {
-                        crate::library_events::Update::Documents(lists) => {
-                            if !credential_saved {
-                                if let Err(error) = crate::playlist_sync_secret::remember_server(
+                        crate::library_events::Update::Documents(view) => {
+                            if !credential_saved
+                                && !verified.password.is_empty()
+                                && let Err(error) = crate::playlist_sync_secret::remember_server(
                                     &verified.server,
                                     &verified.password,
-                                ) {
-                                    let _ = tx.send(Event::Connected(epoch, Err(error)));
-                                    cancel.cancel();
-                                    return;
-                                }
-                                credential_saved = true;
+                                )
+                            {
+                                let _ = tx.send(Event::Connected(epoch, Err(error)));
+                                cancel.cancel();
+                                return;
                             }
+                            credential_saved = true;
                             online.store(true, Ordering::Release);
-                            let _ = tx.send(Event::Connected(epoch, Ok((verified.clone(), lists))));
+                            let _ = tx.send(Event::Connected(epoch, Ok((verified.clone(), view))));
                         }
                         crate::library_events::Update::Preparation => {
                             let _ = tx.send(Event::Invalidated(epoch));
@@ -331,6 +386,117 @@ impl Remote {
             }
         });
     }
+    fn share(&mut self, path: &str, body: Value, result: fn(Value) -> Result<Sharing, String>) {
+        let Some(authority) = self.authority.clone() else {
+            return;
+        };
+        self.busy = true;
+        let tx = self.tx.clone();
+        let epoch = self.connection_epoch;
+        let path = path.to_owned();
+        std::thread::spawn(move || {
+            let value = Http::default()
+                .share(&authority, &path, &body)
+                .and_then(result);
+            let _ = tx.send(Event::Sharing(epoch, value));
+        });
+    }
+
+    fn set_visibility(&mut self, playlist: &Value, visibility: &'static str) {
+        let (Some(authority), Some(id), Some(revision)) = (
+            self.authority.clone(),
+            playlist["document_id"].as_str(),
+            playlist.get("revision"),
+        ) else {
+            return;
+        };
+        let (id, revision) = (id.to_owned(), revision.clone());
+        self.busy = true;
+        let epoch = self.connection_epoch;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = Http::default()
+                .set_playlist_visibility(&authority, &id, visibility, &revision)
+                .map(|_| Sharing::Status("Playlist visibility saved"));
+            let _ = tx.send(Event::Sharing(epoch, result));
+        });
+    }
+
+    fn sharing_controls(&mut self, ui: &mut egui::Ui) {
+        if self.sharing_device.is_none() {
+            self.sharing_device = amp_core::coordination::device_id().ok();
+        }
+        if ui
+            .add_enabled(!self.busy, egui::Button::new("Playlist requests"))
+            .clicked()
+            && let Some(authority) = self.authority.clone()
+        {
+            let tx = self.tx.clone();
+            let epoch = self.connection_epoch;
+            self.busy = true;
+            std::thread::spawn(move || {
+                let result = Http::default()
+                    .sharing_requests(&authority)
+                    .map(Sharing::Requests);
+                let _ = tx.send(Event::Sharing(epoch, result));
+            });
+        }
+        egui::CollapsingHeader::new("Open playlist link").show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.link_input).hint_text("Paste a playlist link"),
+            );
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("Open"))
+                .clicked()
+            {
+                let code = self.link_input.trim().strip_prefix("ampverse://playlist/");
+                if let Some(code) = code.filter(|code| {
+                    code.len() == 36 && code.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
+                }) {
+                    self.share(
+                        "/api/playlist-links/open",
+                        serde_json::json!({"code":code}),
+                        |_| Ok(Sharing::Status("Playlist shared with this computer")),
+                    );
+                } else {
+                    self.status = "Paste an AMP Verse playlist link".into();
+                }
+            }
+        });
+        if let Some(requests) = self.sharing_requests.clone() {
+            if requests.is_empty() {
+                ui.weak("No playlist requests");
+            }
+            for request in requests {
+                let incoming = request["to"].as_str() == self.sharing_device.as_deref();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(request["playlist_name"].as_str().unwrap_or("Playlist"));
+                    ui.weak(request["other_name"].as_str().unwrap_or("Paired device"));
+                    if incoming && request["accepted"].is_null() {
+                        for (label, share) in [("Share", true), ("Decline", false)] {
+                            if ui
+                                .add_enabled(!self.busy, egui::Button::new(label))
+                                .clicked()
+                                && let Some(id) = request["id"].as_str()
+                            {
+                                let path = format!("/api/requests/{id}/answer");
+                                self.share(&path, serde_json::json!({"share":share}), |_| {
+                                    Ok(Sharing::Status("Playlist request answered"))
+                                });
+                                self.sharing_requests = None;
+                            }
+                        }
+                    } else {
+                        ui.weak(match request["accepted"].as_bool() {
+                            Some(true) => "Shared",
+                            Some(false) => "Declined",
+                            None => "Waiting",
+                        });
+                    }
+                });
+            }
+        }
+    }
     fn request_preview(&mut self, id: String, name: String) {
         if !self.online.load(Ordering::Acquire) {
             self.status = "Library disconnected. Reconnect to browse online playlists.".into();
@@ -348,7 +514,7 @@ impl Remote {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = Cache::playlist(&Http::default(), &a, &id);
-            let _ = tx.send(Event::Preview(epoch, name, result));
+            let _ = tx.send(Event::Preview(epoch, id, name, result));
         });
     }
     pub fn online_authority(&self) -> Option<Authority> {
@@ -388,6 +554,9 @@ impl Remote {
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
+        if let Some(link) = self.link_to_copy.take() {
+            ui.ctx().copy_text(link);
+        }
         ui.heading("Your servers");
         if self.authority.is_some()
             && !self.online.load(Ordering::Acquire)
@@ -427,7 +596,7 @@ impl Remote {
                     }
                 }
                 ui.weak(if h.password_required {
-                    "Password required"
+                    "Management password set"
                 } else {
                     "Open Library"
                 });
@@ -463,13 +632,16 @@ impl Remote {
         ui.add_space(12.);
         ui.separator();
         ui.heading("Server playlists");
+        if self.sharing_available {
+            self.sharing_controls(ui);
+        }
         ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text("Search server playlists…")
                 .desired_width(ui.available_width().min(420.)),
         );
         let query = self.query.trim().to_lowercase();
-        if self.lists.is_empty() {
+        if self.lists.is_empty() && self.paired_devices.is_empty() {
             ui.weak(if self.busy {
                 "Loading playlists…"
             } else if self.authority.is_none() {
@@ -478,57 +650,123 @@ impl Remote {
                 "No shared playlists yet. Save a playlist on your server to see it here."
             });
         }
-        let mut visible = 0;
-        for list in self.lists.clone() {
-            let name = list["document"]["name"]
-                .as_str()
-                .unwrap_or("Saved playlist");
-            if !name.to_lowercase().contains(&query) {
-                continue;
-            }
-            visible += 1;
-            let id = list["document_id"].as_str().unwrap_or("");
+        let groups = playlist_groups(&self.paired_devices, &self.lists, &query);
+        if groups.is_empty() && !self.lists.is_empty() {
+            ui.weak("No playlists match your search.");
+        }
+        for (device, lists) in groups {
             crate::organized_library::cards::panel(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(egui::RichText::new(name).size(19.).strong());
-                ui.weak("SERVER · stream to Player or DJ, or keep an offline copy");
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.busy,
-                            egui::Button::new("Open playlist").min_size(egui::vec2(120., 36.)),
-                        )
-                        .clicked()
-                    {
-                        self.request_preview(id.into(), name.into());
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.busy,
-                            egui::Button::new("Download offline…").min_size(egui::vec2(140., 36.)),
-                        )
-                        .clicked()
-                        && let Some(destination) = rfd::FileDialog::new()
-                            .set_title("Save an independent offline Library playlist")
-                            .pick_folder()
-                        && let Some(a) = self.authority.clone()
-                    {
-                        self.busy = true;
-                        let tx = self.tx.clone();
-                        let id = id.to_owned();
-                        let name = name.to_owned();
-                        std::thread::spawn(move || {
-                            let result =
-                                Cache::save_offline(&Http::default(), &a, &id, &name, &destination);
-                            let _ = tx.send(Event::Offline(result));
+                ui.strong(device);
+                if lists.is_empty() {
+                    ui.weak("No playlists to show");
+                }
+                for list in lists {
+                    let locked = list["locked"] == true;
+                    let name = playlist_title(&list);
+                    let id = list["document_id"].as_str().unwrap_or("");
+                    crate::organized_library::cards::panel(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(egui::RichText::new(name).size(19.).strong());
+                        if locked {
+                            ui.weak("Unlisted playlist");
+                            if ui
+                                .add_enabled(!self.busy, egui::Button::new("Request access"))
+                                .clicked()
+                            {
+                                self.share(
+                                    "/api/requests",
+                                    serde_json::json!({"document_id":id}),
+                                    |_| Ok(Sharing::Status("Playlist request sent")),
+                                );
+                            }
+                            return;
+                        }
+                        ui.weak("SERVER · stream to Player or DJ, or keep an offline copy");
+                        ui.horizontal_wrapped(|ui| {
+                            let owns = self.sharing_available
+                                && self.sharing_device.is_some()
+                                && list["owner_device"].as_str() == self.sharing_device.as_deref();
+                            if owns {
+                                let current = list["visibility"].as_str().unwrap_or("public");
+                                ui.add_enabled_ui(!self.busy, |ui| {
+                                    ui.menu_button("Visibility…", |ui| {
+                                        for (choice, label) in [
+                                            ("private", "Private"),
+                                            ("unlisted", "Unlisted"),
+                                            ("public", "Public"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(current == choice, label)
+                                                .clicked()
+                                                && current != choice
+                                            {
+                                                self.set_visibility(&list, choice);
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            if owns
+                                && list["visibility"] == "private"
+                                && ui
+                                    .add_enabled(!self.busy, egui::Button::new("Copy private link"))
+                                    .clicked()
+                            {
+                                self.share(
+                                    "/api/playlist-links",
+                                    serde_json::json!({"document_id":id}),
+                                    |reply| {
+                                        let code = reply["code"]
+                                            .as_str()
+                                            .ok_or("The server did not return a playlist link")?;
+                                        Ok(Sharing::Link(format!("ampverse://playlist/{code}")))
+                                    },
+                                );
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.busy,
+                                    egui::Button::new("Open playlist")
+                                        .min_size(egui::vec2(120., 36.)),
+                                )
+                                .clicked()
+                            {
+                                self.request_preview(id.into(), name.into());
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.busy,
+                                    egui::Button::new("Download offline…")
+                                        .min_size(egui::vec2(140., 36.)),
+                                )
+                                .clicked()
+                                && let Some(destination) = rfd::FileDialog::new()
+                                    .set_title("Save an independent offline Library playlist")
+                                    .pick_folder()
+                                && let Some(a) = self.authority.clone()
+                            {
+                                self.busy = true;
+                                let tx = self.tx.clone();
+                                let id = id.to_owned();
+                                let name = name.to_owned();
+                                std::thread::spawn(move || {
+                                    let result = Cache::save_offline(
+                                        &Http::default(),
+                                        &a,
+                                        &id,
+                                        &name,
+                                        &destination,
+                                    );
+                                    let _ = tx.send(Event::Offline(result));
+                                });
+                            }
                         });
-                    }
-                });
+                    });
+                }
             });
             ui.add_space(8.);
-        }
-        if visible == 0 && !self.lists.is_empty() {
-            ui.weak("No playlists match your search.");
         }
         let mut action = None;
         if let Some(preview) = &self.preview {
@@ -679,7 +917,7 @@ impl Remote {
                     }
                     self.busy = false;
                     match result {
-                        Ok((a, lists)) => {
+                        Ok((a, view)) => {
                             self.failures.clear();
                             self.definitions_changed = true;
                             if let Err(error) = crate::saved_servers::select(
@@ -690,7 +928,19 @@ impl Remote {
                                 continue;
                             }
                             self.authority = Some(a);
-                            self.lists = lists;
+                            self.lists = view.documents;
+                            if self.preview_playlist.as_deref().is_some_and(|id| {
+                                !self
+                                    .lists
+                                    .iter()
+                                    .any(|list| list["document_id"] == id && list["locked"] != true)
+                            }) {
+                                self.preview = None;
+                                self.preview_playlist = None;
+                                self.epoch = self.epoch.wrapping_add(1);
+                            }
+                            self.paired_devices = view.paired_devices;
+                            self.sharing_available = view.sharing;
                             self.settings_open = false;
                             self.status = "Library connected · saved playlists available".into();
                         }
@@ -699,11 +949,34 @@ impl Remote {
                         }
                     }
                 }
-                Event::Preview(epoch, name, result) => {
+                Event::Sharing(epoch, result) => {
+                    if epoch != self.connection_epoch {
+                        continue;
+                    }
+                    self.busy = false;
+                    match result {
+                        Ok(Sharing::Requests(requests)) => self.sharing_requests = Some(requests),
+                        Ok(Sharing::Status(status)) => self.status = status.into(),
+                        Ok(Sharing::Link(link)) => {
+                            self.link_to_copy = Some(link);
+                            self.status = "Playlist link copied".into();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+                Event::Preview(epoch, id, name, result) => {
                     if epoch != self.epoch {
                         continue;
                     }
                     self.busy = false;
+                    if !self
+                        .lists
+                        .iter()
+                        .any(|list| list["document_id"] == id && list["locked"] != true)
+                    {
+                        self.status = "This playlist is no longer available".into();
+                        continue;
+                    }
                     match result {
                         Ok(items) => {
                             let Some(a) = self.authority.clone() else {
@@ -742,6 +1015,7 @@ impl Remote {
                                 paths.push(path);
                             }
                             self.preview = Some(Preview { name, paths });
+                            self.preview_playlist = Some(id);
                             self.new_preview = true;
                             self.prefetch_preview = true;
                         }
@@ -838,9 +1112,14 @@ impl Remote {
             library: "fixture-library".into(),
             password: String::new(),
         });
+        self.lists = vec![serde_json::json!({
+            "document_id": "normal_fixture",
+            "document": {"name": "Fixture playlist"}
+        })];
         self.tx
             .send(Event::Preview(
                 self.epoch,
+                "normal_fixture".into(),
                 "Fixture playlist".into(),
                 Ok(items),
             ))
@@ -1021,6 +1300,36 @@ impl Drop for Remote {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paired_device_groups_include_empty_devices_and_distinct_owners_with_the_same_name() {
+        let devices = vec![
+            serde_json::json!({"id":"one","name":"Living room"}),
+            serde_json::json!({"id":"two","name":"Living room"}),
+            serde_json::json!({"id":"three","name":"Tablet"}),
+        ];
+        let playlists = vec![
+            serde_json::json!({"locked":true,"name":"Shared mix","owner_device":"one","owner_name":"old name"}),
+            serde_json::json!({"document":{"name":"Weekend"},"owner_device":"two"}),
+        ];
+        let groups = super::playlist_groups(&devices, &playlists, "");
+        assert_eq!(groups.len(), 3);
+        assert_eq!(
+            groups
+                .iter()
+                .filter(|(name, rows)| name == "Living room" && rows.len() == 1)
+                .count(),
+            2
+        );
+        assert!(
+            groups
+                .iter()
+                .any(|(name, rows)| name == "Tablet" && rows.is_empty())
+        );
+        assert_eq!(
+            super::playlist_groups(&devices, &playlists, "shared"),
+            vec![("Living room".into(), vec![playlists[0].clone()])]
+        );
+    }
     use super::*;
     #[test]
     fn server_cards_search_and_empty_states_fit_without_starting_playback() {
@@ -1094,5 +1403,27 @@ mod tests {
             listener.accept().is_err(),
             "Do not probe an old per-screen address or send its password"
         );
+    }
+
+    #[test]
+    fn a_playlist_locked_during_preview_does_not_admit_stale_tracks() {
+        let mut remote = Remote::default();
+        remote.lists.push(serde_json::json!({
+            "document_id": "normal_fixture",
+            "locked": true,
+        }));
+        remote.busy = true;
+        remote
+            .tx
+            .send(Event::Preview(
+                remote.epoch,
+                "normal_fixture".into(),
+                "Fixture playlist".into(),
+                Ok(Vec::new()),
+            ))
+            .unwrap();
+        assert!(remote.poll().is_none());
+        assert!(!remote.busy);
+        assert_eq!(remote.status, "This playlist is no longer available");
     }
 }
