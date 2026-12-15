@@ -1,5 +1,25 @@
 # AMP Verse engine and delivery handoff
 
+## Owner correction — 2026-12-15
+
+Read [SYNC_OWNER_CONTRACT.md](SYNC_OWNER_CONTRACT.md) before more sync work.
+The owner clarified backup, visibility/access and client download selection as
+separate concerns. All music/playlists are backed up, including Private lists;
+Private is hidden and direct links grant access immediately. Unlisted names
+are discoverable with owner-approved access; Public is accessible to paired
+devices. Download deselection never edits the owner's playlist or excludes a
+song from streaming. Recipients follow changes and copy a list before editing.
+Smart-list Update requires review. These confirmed answers override conflicting
+earlier T1.1/T1.2/T1.3/visibility assumptions. The default-off flag prototype is
+paused and unmerged; retain it as historical work, not shipping behavior. PR237
+offline-picker work remains unmerged pending qualification and alignment.
+
+Follow-up confirmed that Private links require pairing and phone storage cleanup
+keeps server backups. Servers share pairing trust. Remove Stations as a product
+feature while retaining server discovery, casting, playlist streaming, and
+optional offline downloads. Join carries the actual live mix with minimal
+latency. The contract records the Cast UI dependencies to preserve during removal.
+
 Updated 2026-12-14. The owner queue remains
 `docs/AMP_VERSE_IMPROVEMENT_QUEUE.md`; this note records current delivery evidence.
 Codex owns RC publishing and engine work. Other app/library work stays with its
