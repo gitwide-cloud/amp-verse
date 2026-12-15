@@ -3903,12 +3903,12 @@ impl Player {
                 let result = (|| {
                     self.ensure_audio()?;
                     self.ensure_right_samples()?;
-                    let (address, password) = self.cast.endpoint();
+                    let (address, destination) = self.cast.take_live_destination();
                     live_mix::Broadcast::start_source_normalized(
                         self.audio.as_ref().unwrap(),
                         self.right_sample_audio.as_ref().unwrap(),
                         address,
-                        password,
+                        destination,
                         self.cast.live_player_only,
                         self.cast.normalize,
                     )

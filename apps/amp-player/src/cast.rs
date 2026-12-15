@@ -291,6 +291,7 @@ pub struct Dashboard {
     pub(super) google: crate::google_cast::Output,
     pub open_library: bool,
     pub live_action: Option<bool>,
+    receiver_server: Option<String>,
     pub live_active: bool,
     pub live_player_only: bool,
     pub live_status: String,
@@ -404,6 +405,7 @@ impl Default for Dashboard {
             google: Default::default(),
             open_library: false,
             live_action: None,
+            receiver_server: None,
             live_active: false,
             live_player_only: false,
             live_status: String::new(),
@@ -536,6 +538,7 @@ impl Dashboard {
         ui.label("Cast current audio. Headphone cue stays private.");
         self.normalize_control(ui);
         ui.label(&self.live_status);
+        self.receiver_button(ui);
         if self.pending_live.is_some() && ui.button("Cancel connection").clicked() {
             self.pending_live = None;
             self.pending_binding = None;
@@ -579,6 +582,37 @@ impl Dashboard {
                 )
             })
     }
+    pub fn take_live_destination(&mut self) -> (String, crate::live_mix::Destination) {
+        use crate::live_mix::Destination;
+        let (address, password) = self.endpoint();
+        let destination = match self.receiver_server.take() {
+            Some(server_id) => Destination::Receiver { server_id },
+            None => Destination::Broadcast { password },
+        };
+        (address, destination)
+    }
+    fn receiver_button(&mut self, ui: &mut egui::Ui) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if snapshot.status.capabilities["paired_receiver"] == true
+            && !snapshot.status.server_id.is_empty()
+            && ui
+                .add_enabled(
+                    !self.live_active && self.pending_live.is_none() && !self.sending(),
+                    egui::Button::new("Cast to server speakers"),
+                )
+                .clicked()
+        {
+            self.arm_receiver_start(snapshot.status.server_id.clone());
+        }
+    }
+    fn arm_receiver_start(&mut self, server_id: String) {
+        self.arm_live_start();
+        if self.live_action == Some(true) {
+            self.receiver_server = Some(server_id);
+        }
+    }
     fn sending(&self) -> bool {
         self.live_binding.is_some() || self.pending_binding.is_some()
     }
@@ -602,6 +636,7 @@ impl Dashboard {
         self.pending_binding = None;
         self.pending_live = None;
         self.live_active = false;
+        self.receiver_server = None;
     }
     pub fn finish_live_if_stopped(&mut self, running: bool, final_status: String) -> bool {
         if running {
@@ -1252,6 +1287,7 @@ impl Dashboard {
             } else if self.section == 1 {
                 ui.heading("Broadcast live audio");
                 self.normalize_control(ui);
+                self.receiver_button(ui);
                 ui.label(if self.live_player_only {
                     "Current source: Music Player"
                 } else {
@@ -1546,6 +1582,30 @@ mod tests {
             queue: Arc::new(Queue::default()),
             manifest: None,
         }
+    }
+    #[test]
+    fn speaker_cast_uses_the_selected_server_without_the_management_password() {
+        let (mut dashboard, commands, _) = mock_dashboard();
+        dashboard.send(Command::Connect(
+            "server-a:8787".into(),
+            "password".into(),
+            0,
+        ));
+        commands.recv().unwrap();
+        dashboard.arm_receiver_start("server-a-id".into());
+        assert_eq!(dashboard.live_action.take(), Some(true));
+        let (address, destination) = dashboard.take_live_destination();
+        assert_eq!(address, "server-a:8787");
+        assert!(matches!(
+            destination,
+            crate::live_mix::Destination::Receiver { server_id } if server_id == "server-a-id"
+        ));
+        dashboard.live_ended();
+        dashboard.arm_live_start();
+        assert!(matches!(
+            dashboard.take_live_destination().1,
+            crate::live_mix::Destination::Broadcast { password } if password == "password"
+        ));
     }
     #[test]
     fn finished_source_releases_role_and_allows_new_endpoint_and_restart() {
