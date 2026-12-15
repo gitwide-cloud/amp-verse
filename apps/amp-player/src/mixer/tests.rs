@@ -988,6 +988,9 @@ fn rendered_preroll_drop_lands_after_exact_three_second_phrase_blend() {
 }
 fn section(source: Source, expected: u64) -> Box<SectionChange> {
     Box::new(SectionChange {
+        request: 0,
+        previous_step: None,
+        fixed: None,
         source: Some(source),
         origin: 10.,
         previous_origin: 0.,
@@ -1024,6 +1027,131 @@ fn section_change_is_buffered_sample_scheduled_and_does_not_touch_other_deck() {
     assert_eq!(f64::from_bits(c.source_origin[0].load(Relaxed)), 10.);
     assert_eq!(c.section_state[0].load(Relaxed), 0);
     assert!(output.windows(2).all(|w| (w[1][0] - w[0][0]).abs() < 0.01));
+}
+#[test]
+fn fixed_section_jump_fires_once_at_the_chosen_source_boundary() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    for bpm in [90., 128., 174.] {
+        let controls = Arc::new(Controls::default());
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut mixer = Mixer::new(1000, rx, controls.clone());
+        tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+            .unwrap();
+        let boundary = 4. * 60. / bpm;
+        let mut change = section(source(0.4, 6000), 1);
+        change.fixed =
+            Some(QueuedJump::new(Passage::new(0., boundary).unwrap(), 0., 10., 1).unwrap());
+        tx.send(Command::Section(0, change)).unwrap();
+        let mut fired = None;
+        mixer.render((boundary * 1000.).ceil() as usize + 200, |i, _| {
+            if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 1 {
+                fired = Some(i);
+            }
+        });
+        assert_eq!(
+            fired,
+            Some((boundary * 1000.).ceil() as usize),
+            "fixed boundary at {bpm}BPM"
+        );
+        assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
+        assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 10.);
+    }
+}
+#[test]
+fn fixed_jump_tracks_nonzero_origins_and_subsequent_section_changes() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    controls.source_origin[0].store(20f64.to_bits(), Relaxed);
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut first = section(source(0.4, 6000), 1);
+    first.fixed = Some(QueuedJump::new(Passage::new(20., 20.5).unwrap(), 20., 10., 1).unwrap());
+    tx.send(Command::Section(0, first)).unwrap();
+    mixer.render(700, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
+    assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 10.);
+    let position = controls.position[0].load(Relaxed);
+    let mut next = section(source(0.5, 6000), 1);
+    next.origin = 30.;
+    next.fixed = Some(
+        QueuedJump::new(
+            Passage::new(10., 10.8).unwrap(),
+            10. + position as f64 / 1000.,
+            30.,
+            1,
+        )
+        .unwrap(),
+    );
+    tx.send(Command::Section(0, next)).unwrap();
+    let mut fired = None;
+    mixer.render(1000, |i, _| {
+        if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 2 {
+            fired = Some(i);
+        }
+    });
+    let absolute = 10. + (position + fired.unwrap() as u64) as f64 / 1000.;
+    assert!((absolute - 10.8).abs() < 0.001 + 1e-10);
+    assert_eq!(f64::from_bits(controls.source_origin[0].load(Relaxed)), 30.);
+}
+#[test]
+fn fixed_jump_uses_the_same_rate_snapshot_as_source_advancement() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut change = section(source(0.4, 6000), 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5001).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    let mut fired = None;
+    mixer.render(700, |i, _| {
+        if i == 200 {
+            set(&controls.rate[0], 0.84);
+        }
+        if fired.is_none() && controls.section_epoch[0].load(Relaxed) == 1 {
+            fired = Some(i);
+        }
+    });
+    assert_eq!(fired, Some(501));
+}
+#[test]
+fn fixed_jump_uses_the_preceding_advancement_across_callback_rate_changes() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let mut change = section(source(0.4, 6000), 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5001).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    mixer.render(501, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 0);
+    set(&controls.rate[0], 0.84);
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 1);
+}
+#[test]
+fn unready_fixed_jump_expires_without_moving_current_audio() {
+    use amp_core::section_navigation::{Passage, QueuedJump};
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    tx.send(Command::Load(0, source(0.2, 6000), true, 1))
+        .unwrap();
+    let waiting = source(0.4, 0);
+    waiting.done.store(false, Relaxed);
+    let mut change = section(waiting, 1);
+    change.fixed = Some(QueuedJump::new(Passage::new(0., 0.5).unwrap(), 0., 10., 1).unwrap());
+    tx.send(Command::Section(0, change)).unwrap();
+    mixer.render(800, |_, _| {});
+    assert_eq!(controls.section_state[0].load(Relaxed), 3);
+    assert_eq!(controls.section_epoch[0].load(Relaxed), 0);
+    assert_eq!(controls.position[0].load(Relaxed), 800);
+    assert!(controls.play[0].load(Relaxed));
 }
 #[test]
 fn canceled_replaced_stale_and_failed_section_requests_keep_current_audio() {
@@ -2642,6 +2770,9 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     let position = controls.position[0].load(Relaxed);
     assert!(position > 0);
     mixer.sections[0] = Some(SectionChange {
+        request: 0,
+        previous_step: None,
+        fixed: None,
         source: None,
         origin: 0.,
         previous_origin: 0.,
@@ -2657,6 +2788,15 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     controls.scratching[0].store(true, Relaxed);
     controls.section_state[0].store(1, Relaxed);
     let old = gate.epoch();
+    let mut queued = section(source(0.1, 48000), 1);
+    queued.request = 9;
+    controls.section_desired[0].store(9, Relaxed);
+    tx.send(Command::Admitted(
+        old,
+        Box::new(Command::Section(0, queued)),
+    ))
+    .unwrap();
+    assert!(controls.section_busy(0, Some(9)));
     let lease = gate.acquire(&AtomicBool::new(false)).unwrap();
     assert!(gate.local_allowed().unwrap_err().contains("Stop listening"));
     tx.send(Command::Admitted(old, Box::new(Command::Play(0))))
@@ -2664,6 +2804,10 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
     controls.play[0].store(true, Relaxed); // Legacy direct-admission paths.
     mixer.render(512, |_, frame| assert_eq!(frame, [0., 0.]));
     assert_eq!(controls.position[0].load(Relaxed), position);
+    assert!(
+        !controls.section_busy(0, Some(9)),
+        "rejected intent must retire its ticket"
+    );
     assert!(!controls.play[0].load(Relaxed));
     assert!(!controls.mashup_active.load(Relaxed));
     assert!(!controls.scratching[0].load(Relaxed));
@@ -2685,4 +2829,80 @@ fn receiver_lease_freezes_pcm_positions_and_rejects_stale_resume() {
         !Controls::default().output_gate.leased(),
         "Independent offline/test mixer is not globally muted"
     );
+}
+
+#[test]
+fn accepted_section_blocks_automation_before_callback_acknowledgement() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(8);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    // A previous failed request must not make the new, unacknowledged intent idle.
+    controls.section_state[0].store(3, Relaxed);
+    let mut queued = section(source(0.1, 3000), 1);
+    queued.request = 7;
+    controls.section_desired[0].store(7, Relaxed);
+    tx.send(Command::Section(0, queued)).unwrap();
+    assert!(controls.section_busy(0, Some(7)));
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_ack[0].load(Relaxed), 7);
+    // Terminal failure/completion releases the accepted ticket, unlike a newer request.
+    controls.section_state[0].store(3, Relaxed);
+    assert!(!controls.section_busy(0, Some(7)));
+    assert!(controls.section_busy(0, Some(8)));
+    controls.section_state[0].store(2, Relaxed);
+    assert!(controls.section_busy(0, Some(7)));
+    tx.send(Command::CancelSection(0)).unwrap();
+    mixer.render(1, |_, _| {});
+    assert!(!controls.section_busy(0, None));
+}
+
+#[test]
+fn section_cancel_and_replacement_do_not_depend_on_command_queue_capacity() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    let mut queued = section(source(0.1, 3000), 0);
+    queued.request = 1;
+    controls.section_desired[0].store(1, Relaxed);
+    tx.try_send(Command::Section(0, queued)).unwrap();
+    // Same synchronous invalidation used by Engine::cancel_section, before try_send.
+    controls.section_desired[0].store(0, std::sync::atomic::Ordering::Release);
+    assert!(tx.try_send(Command::CancelSection(0)).is_err());
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert_eq!(controls.section_ack[0].load(Relaxed), 1);
+    assert!(!controls.section_busy(0, None));
+    // A stale buffered request cannot stand in for its newer accepted replacement.
+    let mut old = section(source(0.1, 3000), 0);
+    old.request = 2;
+    controls.section_desired[0].store(3, std::sync::atomic::Ordering::Release);
+    tx.send(Command::Section(0, old)).unwrap();
+    assert!(controls.section_busy(0, Some(3)));
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert!(controls.section_busy(0, Some(3)));
+    let mut new = section(source(0.1, 3000), 0);
+    new.request = 3;
+    tx.send(Command::Section(0, new)).unwrap();
+    mixer.render(1, |_, _| {});
+    assert_eq!(controls.section_ack[0].load(Relaxed), 3);
+}
+
+#[test]
+fn active_section_cancel_survives_a_full_command_queue() {
+    let controls = Arc::new(Controls::default());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut mixer = Mixer::new(1000, rx, controls.clone());
+    let mut pending = *section(source(0.1, 3000), 0);
+    pending.request = 4;
+    mixer.sections[0] = Some(pending);
+    controls.section_desired[0].store(4, Relaxed);
+    controls.section_state[0].store(1, Relaxed);
+    tx.try_send(Command::CancelSection(1)).unwrap();
+    controls.section_desired[0].store(0, std::sync::atomic::Ordering::Release);
+    assert!(tx.try_send(Command::CancelSection(0)).is_err());
+    mixer.render(1, |_, _| {});
+    assert!(mixer.sections[0].is_none());
+    assert_eq!(controls.section_state[0].load(Relaxed), 0);
+    assert_eq!(controls.source_origin[0].load(Relaxed), 0);
 }

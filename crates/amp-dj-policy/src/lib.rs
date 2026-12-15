@@ -2,6 +2,7 @@
 #[cfg(target_os = "android")]
 mod android_timing;
 mod energy;
+pub mod section_navigation;
 pub mod source_timing;
 mod transition;
 pub use energy::{EnergyStyle, energy_jump_cost, style_energy_target};

@@ -244,6 +244,9 @@ fn manual_vinyl_drops_active_section_old_voice_without_muting_other_deck() {
         .unwrap();
     m.render(16000, |_, _| {});
     m.sections[0] = Some(SectionChange {
+        request: 0,
+        previous_step: None,
+        fixed: None,
         source: None,
         origin: 0.,
         previous_origin: 0.,

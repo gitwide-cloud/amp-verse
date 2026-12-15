@@ -117,6 +117,8 @@ pub struct Controls {
     pub section_state: [AtomicU32; 6],
     source_origin: [AtomicU64; 6],
     section_epoch: [AtomicU64; 6],
+    section_ack: [AtomicU64; 6],
+    section_desired: [AtomicU64; 6],
     pub eq: [[AtomicU32; 3]; 6],
     pub trim_db: [AtomicU32; 6],
     pub tempo_recovery: [AtomicBool; 6],
@@ -155,6 +157,11 @@ pub struct Controls {
     pub stem_warnings: Mutex<Vec<(usize, u64, String)>>,
 }
 impl Controls {
+    fn section_busy(&self, deck: usize, requested: Option<u64>) -> bool {
+        let acknowledged = self.section_ack[deck].load(std::sync::atomic::Ordering::Acquire);
+        requested.is_some_and(|request| request != acknowledged)
+            || matches!(self.section_state[deck].load(Relaxed), 1 | 2)
+    }
     /// Editing a loaded, armed deck must not require a first separation result.
     pub(crate) fn stem_controls_available(&self, deck: usize) -> bool {
         deck < DECKS
@@ -247,6 +254,8 @@ impl Default for Controls {
             section_state: std::array::from_fn(|_| AtomicU32::new(0)),
             source_origin: std::array::from_fn(|_| AtomicU64::new(0)),
             section_epoch: std::array::from_fn(|_| AtomicU64::new(0)),
+            section_ack: std::array::from_fn(|_| AtomicU64::new(0)),
+            section_desired: std::array::from_fn(|_| AtomicU64::new(0)),
             eq: std::array::from_fn(|_| std::array::from_fn(|_| atom(0.))),
             trim_db: std::array::from_fn(|_| atom(0.)),
             tempo_recovery: std::array::from_fn(|_| AtomicBool::new(false)),
@@ -530,6 +539,9 @@ impl Command {
 }
 
 struct SectionChange {
+    request: u64,
+    previous_step: Option<f64>,
+    fixed: Option<amp_core::section_navigation::QueuedJump>,
     source: Option<Source>,
     origin: f64,
     previous_origin: f64,
@@ -595,6 +607,10 @@ impl Mixer {
                         || epoch != self.controls.output_gate.epoch())
                         && command.starts_audio()
                     {
+                        if let Command::Section(deck, section) = command.as_ref() {
+                            self.controls.section_ack[*deck]
+                                .store(section.request, std::sync::atomic::Ordering::Release);
+                        }
                         continue;
                     }
                     *command
@@ -749,8 +765,20 @@ impl Mixer {
                     self.controls.section_state[d].store(0, Relaxed);
                 }
                 Command::Section(d, s) => {
+                    let request = s.request;
+                    if request != 0
+                        && self.controls.section_desired[d]
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            != request
+                    {
+                        self.controls.section_ack[d]
+                            .store(request, std::sync::atomic::Ordering::Release);
+                        continue;
+                    }
                     self.sections[d] = Some(*s);
                     self.controls.section_state[d].store(1, Relaxed);
+                    self.controls.section_ack[d]
+                        .store(request, std::sync::atomic::Ordering::Release);
                 }
                 Command::ScratchFade {
                     to,
@@ -1404,6 +1432,9 @@ impl Mixer {
                     continue;
                 };
                 if pending.expected != c.deck_generation[d].load(Relaxed)
+                    || (pending.request != 0
+                        && c.section_desired[d].load(std::sync::atomic::Ordering::Acquire)
+                            != pending.request)
                     || *scratch
                     || c.scratching[d].load(Relaxed)
                     || c.looping[d].load(Relaxed)
@@ -1433,15 +1464,43 @@ impl Mixer {
                         c.section_state[d].store(3, Relaxed);
                         continue;
                     }
-                    if pending.at.is_none() && source.primed {
+                    let fixed_fire = if let Some(plan) = pending.fixed {
+                        use amp_core::section_navigation::JumpDecision;
+                        match plan.decision(
+                            pos + f64::from_bits(c.source_origin[d].load(Relaxed)),
+                            source.primed,
+                            c.deck_generation[d].load(Relaxed),
+                            pending
+                                .previous_step
+                                .unwrap_or(f64::from(rates[d]) / f64::from(self.rate)),
+                        ) {
+                            JumpDecision::Wait => {
+                                pending.previous_step =
+                                    Some(f64::from(rates[d]) / f64::from(self.rate));
+                                continue;
+                            }
+                            JumpDecision::Fire => true,
+                            JumpDecision::Expired | JumpDecision::Cancelled => {
+                                self.sections[d] = None;
+                                c.section_state[d].store(3, Relaxed);
+                                continue;
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    if pending.fixed.is_none() && pending.at.is_none() && source.primed {
                         pending.at = Some(
                             pending
                                 .grid
                                 .map_or(pos, |g| g.next(pos + 32. / self.rate as f64)),
                         );
                     }
-                    if (c.play[d].load(Relaxed) && pending.at.is_some_and(|at| pos >= at))
-                        || (source.primed && c.finished[d].load(Relaxed))
+                    if fixed_fire
+                        || (pending.fixed.is_none()
+                            && ((c.play[d].load(Relaxed)
+                                && pending.at.is_some_and(|at| pos >= at))
+                                || (source.primed && c.finished[d].load(Relaxed))))
                     {
                         c.play[d].store(true, Relaxed);
                         c.finished[d].store(false, Relaxed);
@@ -1839,10 +1898,16 @@ impl Mixer {
 #[path = "mixer/vinyl_tests.rs"]
 mod vinyl_tests;
 
+#[derive(Clone, Copy)]
+struct SectionRequest {
+    grid: Option<crate::mix_schedule::Grid>,
+    seconds: f32,
+    fixed: Option<amp_core::section_navigation::QueuedJump>,
+}
 #[derive(Default)]
 struct DecodeOptions {
     hold_stem_filters: bool,
-    section: Option<(Option<crate::mix_schedule::Grid>, f32)>,
+    section: Option<SectionRequest>,
     original: bool,
 }
 pub struct Engine {
@@ -1854,6 +1919,9 @@ pub struct Engine {
     pub device: String,
     cancel: [Option<Arc<AtomicBool>>; 6],
     section_cancel: [Option<Arc<AtomicBool>>; 6],
+    // Control-side accepted intent, retained until a terminal renderer acknowledgement/state.
+    section_requested: [Option<u64>; 6],
+    section_request_serial: [u64; 6],
     observed_epoch: [u64; 6],
     requested_generation: [u64; 6],
     loaded_on_demand: [bool; 6],
@@ -1975,6 +2043,8 @@ impl Engine {
             device: name,
             cancel: Default::default(),
             section_cancel: Default::default(),
+            section_requested: Default::default(),
+            section_request_serial: [0; 6],
             observed_epoch: [0; 6],
             requested_generation: [0; 6],
             loaded_on_demand: [false; 6],
@@ -2622,10 +2692,23 @@ impl Engine {
             stem_degraded,
             stem_knobs,
         };
-        if let Some((grid, seconds)) = section {
-            self.send(Command::Section(
+        if let Some(SectionRequest {
+            grid,
+            seconds,
+            fixed,
+        }) = section
+        {
+            let request_serial = self.section_request_serial[deck]
+                .checked_add(1)
+                .ok_or("Section request counter exhausted; restart audio")?;
+            self.controls.section_desired[deck]
+                .store(request_serial, std::sync::atomic::Ordering::Release);
+            let submitted = self.send(Command::Section(
                 deck,
                 Box::new(SectionChange {
+                    request: request_serial,
+                    previous_step: None,
+                    fixed,
                     source: Some(source),
                     origin: track.preparation.cue_in,
                     previous_origin: 0.,
@@ -2636,8 +2719,14 @@ impl Engine {
                     elapsed: 0,
                     old: None,
                 }),
-            ))?;
+            ));
+            if submitted.is_err() {
+                self.controls.section_desired[deck].store(0, std::sync::atomic::Ordering::Release);
+            }
+            submitted?;
             self.section_cancel[deck] = Some(cancel);
+            self.section_requested[deck] = Some(request_serial);
+            self.section_request_serial[deck] = request_serial;
             return Ok(());
         }
         self.cancel[deck] = Some(cancel);
@@ -2996,7 +3085,63 @@ impl Engine {
         grid: Option<crate::mix_schedule::Grid>,
         seconds: f32,
     ) -> Result<(), String> {
-        if !self.loaded(deck) || !seconds.is_finite() || !(0.05..=30.).contains(&seconds) {
+        self.schedule_section_request(
+            deck,
+            root,
+            track,
+            SectionRequest {
+                grid,
+                seconds,
+                fixed: None,
+            },
+        )
+    }
+    /// Queue against the current source clock before decoding. A late decoder
+    /// expires at this boundary instead of selecting a later phrase.
+    pub fn schedule_section_at(
+        &mut self,
+        deck: usize,
+        root: &Path,
+        track: &amp_core::Track,
+        boundary: f64,
+    ) -> Result<(), String> {
+        use amp_core::section_navigation::{Passage, QueuedJump};
+        if deck >= DECKS || !self.playing(deck) {
+            return Err("Play this deck before queuing a section".into());
+        }
+        let position = self.source_position(deck);
+        let section =
+            Passage::new(position, boundary).ok_or("The current section has already ended")?;
+        let plan = QueuedJump::new(
+            section,
+            position,
+            track.preparation.cue_in,
+            self.requested_generation[deck],
+        )
+        .ok_or("Choose a valid section start")?;
+        self.schedule_section_request(
+            deck,
+            root,
+            track,
+            SectionRequest {
+                grid: None,
+                seconds: 0.05,
+                fixed: Some(plan),
+            },
+        )
+    }
+    fn schedule_section_request(
+        &mut self,
+        deck: usize,
+        root: &Path,
+        track: &amp_core::Track,
+        request: SectionRequest,
+    ) -> Result<(), String> {
+        if deck >= DECKS
+            || !self.loaded(deck)
+            || !request.seconds.is_finite()
+            || !(0.05..=30.).contains(&request.seconds)
+        {
             return Err("Load a deck and choose a fade between 0.05 and 30 seconds".into());
         }
         let path = amp_core::resolve(root, &track.path).map_err(|e| e.to_string())?;
@@ -3018,13 +3163,21 @@ impl Engine {
             false,
             stems,
             DecodeOptions {
-                section: Some((grid, seconds)),
+                section: Some(request),
                 original: !live && !self.controls.stems_loaded[deck].load(Relaxed),
                 ..Default::default()
             },
         )
     }
+    /// Includes an accepted request not yet consumed by the render callback.
+    pub fn section_busy(&self, deck: usize) -> bool {
+        self.controls
+            .section_busy(deck, self.section_requested[deck])
+    }
     pub fn cancel_section(&mut self, deck: usize) {
+        // Cancellation must reach even a buffered source when the command queue is full.
+        self.controls.section_desired[deck].store(0, std::sync::atomic::Ordering::Release);
+        self.section_requested[deck] = None;
         // A committed section's decoder is now the current voice; retain it until load/stop.
         let epoch = self.controls.section_epoch[deck].load(Relaxed);
         if epoch != self.observed_epoch[deck] {

@@ -198,6 +198,9 @@ impl Player {
     }
     fn deck_card_section_bar(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let track = self.loaded_track(d).cloned();
+        if track.is_none() {
+            self.rack.timing_cache[d].replace(Default::default());
+        }
         let position = self
             .audio
             .as_ref()
@@ -208,6 +211,18 @@ impl Player {
             .as_ref()
             .and_then(|t| section_at(&t.preparation, position))
             .map_or((None, None), |(c, n)| (Some(c), n));
+        let measured_bars = current.as_ref().and_then(|(_, start, end)| {
+            let preparation = &track.as_ref()?.preparation;
+            let timeline = self.rack.timing_cache[d]
+                .borrow_mut()
+                .read(preparation)
+                .ok()??;
+            let section = amp_core::section_navigation::Passage::new(*start, *end)?;
+            amp_core::section_navigation::countdown(timeline.as_ref(), section, position)
+        });
+        let variable_grid = track
+            .as_ref()
+            .is_some_and(|t| amp_core::beat_timeline::present(&t.preparation));
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
             egui::vec2(width, if compact { 24. } else { 28. }),
@@ -227,24 +242,28 @@ impl Player {
                                 match &current {
                                     Some((name, start, end)) => {
                                         let color = skin::section_color(name);
-                                        ui.label(
+                                        let section_menu = ui.add(egui::Label::new(
                                             egui::RichText::new(format!(" {} ", name))
                                                 .size(11.)
                                                 .strong()
                                                 .color(egui::Color32::from_rgb(11, 13, 16))
                                                 .background_color(color),
-                                        );
+                                        ).sense(egui::Sense::click()))
+                                            .on_hover_text("Choose a section. Shift-click a section in the list to queue it for the current section's end; click it again to cancel.");
+                                        egui::Popup::menu(&section_menu).show(|ui| self.deck_sections(ui, d));
                                         let left = end - position;
                                         let bars =
-                                            bpm.map(|b| ((end - start) * b / 240.).round() as u32);
+                                            bpm.filter(|_| !variable_grid).map(|b| ((end - start) * b / 240.).round() as u32);
                                         let left_bars =
-                                            bpm.map(|b| (left * b / 240.).ceil() as u32);
+                                            bpm.filter(|_| !variable_grid).map(|b| (left * b / 240.).ceil() as u32);
                                         ui.label(
-                                            egui::RichText::new(match (bars, left_bars) {
-                                                (Some(b), Some(l)) => {
-                                                    format!("{b} bars · {l} left")
+                                            egui::RichText::new(if let Some(bars) = measured_bars {
+                                                format!("{:.1} bars · {:.1} left", bars.total, bars.remaining)
+                                            } else {
+                                                match (bars, left_bars) {
+                                                    (Some(b), Some(l)) => format!("≈{b} bars · ≈{l} left"),
+                                                    _ => format!("{} left", clock(left)),
                                                 }
-                                                _ => format!("{} left", clock(left)),
                                             })
                                             .size(12.),
                                         );
@@ -732,5 +751,89 @@ mod key_readout_tests {
             assert_eq!(keys_compatible(key, "8A"), None);
             assert_eq!(keys_compatible("8A", key), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod section_strip_tests {
+    use super::*;
+    #[test]
+    fn actual_strip_never_falls_back_to_bpm_for_invalid_or_uncovered_events() {
+        let mut preparation = amp_core::Preparation {
+            bpm: Some(120.),
+            source_sha256: Some("a".repeat(64)),
+            ..Default::default()
+        };
+        preparation.extensions.insert(
+            "energy_profile".into(),
+            serde_json::json!({
+                "sections":[{"name":"Verse","start":0.,"end":20.}]
+            }),
+        );
+        let mut player = Player::default();
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "generated.wav".into(),
+            title: "Generated".into(),
+            preparation,
+        });
+        let ctx = egui::Context::default();
+        let draw = |player: &mut Player| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| player.deck_card_section_bar(ui, 0, false, false),
+            );
+            let text = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            output.textures_delta.clear();
+            text
+        };
+        assert!(draw(&mut player).contains("≈10 bars"));
+        let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
+        p.extensions.insert(
+            amp_core::beat_timeline::FIELD.into(),
+            serde_json::json!({
+                "version":99,"reviewed":true,"source_sha256":"a".repeat(64),
+                "grid":{"duration":20.,"beats":[0.,1.,2.,3.,4.],"downbeats":[0.,2.,4.]}
+            }),
+        );
+        for version in [99, 1] {
+            player.loaded_snapshot[0]
+                .as_mut()
+                .unwrap()
+                .preparation
+                .extensions
+                .get_mut(amp_core::beat_timeline::FIELD)
+                .unwrap()["version"] = version.into();
+            let text = draw(&mut player);
+            assert!(text.contains("0:20 left"), "{text}");
+            assert!(!text.contains("≈"), "{text}");
+        }
+        let p = &mut player.loaded_snapshot[0].as_mut().unwrap().preparation;
+        p.extensions
+            .get_mut(amp_core::beat_timeline::FIELD)
+            .unwrap()["grid"] = serde_json::json!({
+            "duration":20.,"beats":(0..=40).map(|i|i as f64 * 0.5).collect::<Vec<_>>(),
+            "downbeats":(0..=10).map(|i|i as f64 * 2.).collect::<Vec<_>>()
+        });
+        assert!(draw(&mut player).contains("10.0 bars · 10.0 left"));
+        assert!(
+            serde_json::to_value(&player.rack)
+                .unwrap()
+                .get("timing_cache")
+                .is_none()
+        );
     }
 }

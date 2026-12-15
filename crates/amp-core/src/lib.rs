@@ -1,4 +1,5 @@
 //! Offline-first library, preparation data and process audio adapter. No GUI or network dependency.
+pub use amp_dj_policy::section_navigation;
 pub mod device_auth;
 pub mod dj_engine;
 pub mod dj_logic;

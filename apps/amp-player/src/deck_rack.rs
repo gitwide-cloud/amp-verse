@@ -10,6 +10,8 @@ pub struct Rack {
     #[serde(skip)]
     pub(super) harmonic_cache: [std::cell::RefCell<amp_core::key_timeline::Cache>; 6],
     #[serde(skip)]
+    pub(super) timing_cache: [std::cell::RefCell<amp_core::beat_timeline::Cache>; 6],
+    #[serde(skip)]
     pub held_loops: [Option<(egui::ViewportId, bool)>; 6],
     pub expanded: bool,
     pub six: bool,
@@ -25,6 +27,7 @@ impl Default for Rack {
         Self {
             live: [0, 1],
             harmonic_cache: Default::default(),
+            timing_cache: Default::default(),
             held_loops: [None; 6],
             expanded: false,
             six: true,

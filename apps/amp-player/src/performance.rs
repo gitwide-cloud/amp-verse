@@ -2633,7 +2633,16 @@ impl Player {
                     incoming,
                     "Incoming deck did not become ready; trying another song",
                 );
-            } else if ready && due {
+            } else if ready
+                && due
+                && !self.audio.as_ref().is_some_and(|audio| {
+                    audio
+                        .controls
+                        .pair_indices()
+                        .iter()
+                        .any(|deck| audio.section_busy(*deck))
+                })
+            {
                 let outgoing = self.other_deck(incoming);
                 if self.run.auto {
                     self.match_auto_pair(outgoing, incoming);
@@ -3200,12 +3209,10 @@ impl Player {
         }
 
         if self.run.auto
-            && !self.audio.as_ref().is_some_and(|a| {
-                a.controls
-                    .pair_indices()
-                    .iter()
-                    .any(|d| matches!(a.controls.section_state[*d].load(Relaxed), 1 | 2))
-            })
+            && !self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.controls.pair_indices().iter().any(|d| a.section_busy(*d)))
             && self.run.pending.is_none()
             && self.run.transition.is_none()
         {
