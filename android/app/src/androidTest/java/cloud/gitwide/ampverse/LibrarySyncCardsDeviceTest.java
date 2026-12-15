@@ -32,6 +32,8 @@ public class LibrarySyncCardsDeviceTest {
         final List<String> pairedNames=new CopyOnWriteArrayList<>();
         final List<BlockingQueue<JSONObject>> subscribers=new CopyOnWriteArrayList<>();final AtomicLong revision=new AtomicLong(1);
         final AtomicReference<Throwable> failure=new AtomicReference<>();
+        final AtomicBoolean conflictNextEdit=new AtomicBoolean();
+        volatile JSONObject newerOffice;
         volatile boolean showForeignPlaylist;
         final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{this(1);}
@@ -50,7 +52,10 @@ public class LibrarySyncCardsDeviceTest {
         JSONObject envelope(String id,boolean smart,String name)throws Exception{return new JSONObject().put("document_id",id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("revision","revision-1").put("document",smart?new JSONObject().put("name",name).put("id",id).put("style","steady"):new JSONObject().put("name",name).put("version",1).put("tracks",new JSONArray().put(ref("a.wav")).put(ref("b.wav")).put(ref("a.wav"))));}
         JSONObject status()throws Exception{return new JSONObject().put("server_id",identity).put("library_id",library).put("station_id","fixture-station").put("station_name","Office computer").put("password_required",true).put("running",false).put("capabilities",new JSONObject().put("player_queue",1).put("player_track_refs","library_path_v1").put("private_audio","library_path_v1").put("playlist_snapshot","library_path_v1").put("playlist_contents",1));}
         JSONArray documents()throws Exception{
-            JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B")).put(envelope("normal_office",false,"Office mix")).put(envelope("smart_edm",true,"edm"));
+            JSONObject office=newerOffice;
+            JSONArray docs=new JSONArray().put(envelope("smart_rb",true,"R&B"))
+                .put(office==null?envelope("normal_office",false,"Office mix"):office)
+                .put(envelope("smart_edm",true,"edm"));
             if(showForeignPlaylist)docs.put(envelope("smart_guest",true,"Guest set")
                 .put("owner_device","guest-device").put("owner_name","Guest phone"));
             for(JSONObject entry:published.values())docs.put(entry);
@@ -80,8 +85,17 @@ public class LibrarySyncCardsDeviceTest {
             else if(path.equals("/api/sync/v1/playlist-operations")){
                 assertTrue(first.startsWith("POST "));assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));
                 int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<1||length>65536)throw new AssertionError("Invalid fixture operation size");StringBuilder encoded=new StringBuilder();for(int n=0;n<length;n++){int ch=input.read();if(ch<0)throw new EOFException();encoded.append((char)ch);}
-                JSONObject operation=new JSONObject(encoded.toString()),canonical=new JSONObject().put("document_id",operation.getString("document_id")).put("kind",operation.getString("kind")).put("document_version",operation.getInt("document_version")).put("revision",new JSONObject().put("library_id",library).put("revision",revision.incrementAndGet())).put("document",operation.getJSONObject("document"));published.put(canonical.getString("document_id"),canonical);
-                body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
+                JSONObject operation=new JSONObject(encoded.toString());
+                if("normal_office".equals(operation.optString("document_id"))&&conflictNextEdit.getAndSet(false)){
+                    newerOffice=envelope("normal_office",false,"Computer edit").put("revision","fixture-revision-2");
+                    code=409;
+                    body=new JSONObject().put("status","fixture_conflict");
+                    changed();
+                }else{
+                    JSONObject canonical=new JSONObject().put("document_id",operation.getString("document_id")).put("kind",operation.getString("kind")).put("document_version",operation.getInt("document_version")).put("revision",new JSONObject().put("library_id",library).put("revision",revision.incrementAndGet())).put("document",operation.getJSONObject("document"));
+                    published.put(canonical.getString("document_id"),canonical);
+                    body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("status","applied").put("operation_id",operation.getString("operation_id")).put("canonical",canonical);
+                }
             }
             else if(path.startsWith("/api/studio/tracks?"))body=new JSONObject().put("total",2).put("offset",0).put("tracks",new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B")));
             else if(path.startsWith("/api/player/playlist/contents?")){
@@ -192,6 +206,36 @@ public class LibrarySyncCardsDeviceTest {
             assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
                 androidx.test.uiautomator.By.text(link)), 5000));
             device.pressBack();
+        }
+    }
+    @Test public void aServerConflictShowsBothVersionsAndKeepsTheChosenOne()throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        SharedPreferences selection=context.getSharedPreferences("playlist-sync-selection",0);
+        String previous=selection.getString("active","");
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try(Fixture fixture=new Fixture()){
+            PlaylistSync.enable(context,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            JSONObject original=list(context,"Office mix");
+            fixture.conflictNextEdit.set(true);
+            JSONObject edit=PlaylistSyncModel.copy(original.getJSONObject("_sync_envelope").getJSONObject("document")).put("name","Phone edit");
+            PlaylistSync.saved(context,original,edit);
+            await(()->{
+                JSONObject entry=PlaylistSync.stateFor(context,original).getJSONObject("documents").getJSONObject("normal_office");
+                return entry.has("blocked")&&"Computer edit".equals(entry.getJSONObject("current").getJSONObject("document").getString("name"));
+            });
+            try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+                screen.onActivity(activity->PlaylistSyncUi.review(activity,original));
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
+                    androidx.test.uiautomator.By.textContains("Your version\nPhone edit")),5000));
+                assertTrue(device.hasObject(androidx.test.uiautomator.By.textContains("Computer edit")));
+                assertTrue(device.hasObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("(?i)^Keep both$"))));
+                device.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("(?i)^Use theirs$"))).click();
+                await(()->"Computer edit".equals(PlaylistSync.current(context,original).getString("name")));
+            }
+            assertFalse(PlaylistSync.current(context,original).optBoolean("_sync_blocked"));
+        }finally{
+            PlaylistSync.pause(context);
+            selection.edit().putString("active",previous).commit();
         }
     }
     @Test public void newPlaylistRemembersVisibilityOnlyAfterSaving()throws Exception {

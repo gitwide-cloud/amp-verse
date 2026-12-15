@@ -6,6 +6,75 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    private JSONObject conflictedPlaylist()throws Exception {
+        JSONObject state=state(),original=normal("Original",1);
+        PlaylistSyncModel.pull(state,snapshot(original).put("playlist_visibility",true));
+        JSONObject mine=PlaylistSyncModel.copy(original.getJSONObject("document")).put("name","Phone edit");
+        PlaylistSyncModel.save(state,original,mine);
+        PlaylistSyncModel.reply(state,PlaylistSyncModel.next(state),409,new JSONObject());
+        JSONObject theirs=normal("Other edit",2);
+        theirs.getJSONObject("document").put("companion_available",false);
+        PlaylistSyncModel.pull(state,snapshot(theirs).put("playlist_visibility",true));
+        return state;
+    }
+    private static JSONObject conflictEntry(JSONObject state)throws Exception {
+        return state.getJSONObject("documents").getJSONObject("normal_stable");
+    }
+    @Test public void choosingMineAppliesThePhoneEditAndKeepsUnrelatedChanges()throws Exception {
+        JSONObject state=conflictedPlaylist();
+        PlaylistSyncModel.resolveReviewedConflict(state,"normal_stable",
+            PlaylistSyncModel.copy(conflictEntry(state)),"mine");
+        JSONObject operation=PlaylistSyncModel.next(state);
+        assertEquals(2,operation.getJSONObject("base_revision").getInt("revision"));
+        JSONObject document=operation.getJSONObject("document");
+        assertEquals("Phone edit",document.getString("name"));
+        assertFalse(document.getBoolean("companion_available"));
+    }
+    @Test public void choosingTheirsLeavesTheLatestPlaylistAndNoQueuedEdit()throws Exception {
+        JSONObject state=conflictedPlaylist();
+        PlaylistSyncModel.resolveReviewedConflict(state,"normal_stable",
+            PlaylistSyncModel.copy(conflictEntry(state)),"theirs");
+        assertEquals("Other edit",PlaylistSyncModel.visible(conflictEntry(state)).getJSONObject("document").getString("name"));
+        assertNull(PlaylistSyncModel.next(state));
+    }
+    @Test public void keepingBothQueuesAnIndependentPrivateCopyWithAllTrackPositions()throws Exception {
+        JSONObject state=conflictedPlaylist();
+        PlaylistSyncModel.resolveReviewedConflict(state,"normal_stable",
+            PlaylistSyncModel.copy(conflictEntry(state)),"both");
+        assertEquals("Other edit",PlaylistSyncModel.visible(conflictEntry(state)).getJSONObject("document").getString("name"));
+        JSONObject copy=PlaylistSyncModel.next(state),document=copy.getJSONObject("document");
+        assertEquals("create",copy.getString("action"));
+        assertNotEquals("normal_stable",copy.getString("document_id"));
+        assertEquals("private",copy.getString("creation_visibility"));
+        assertEquals("Phone edit (my copy)",document.getString("name"));
+        JSONArray tracks=document.getJSONArray("tracks");
+        assertEquals(3,tracks.length());
+        assertEquals(tracks.getJSONObject(0).getString("track_key"),tracks.getJSONObject(2).getString("track_key"));
+    }
+    @Test public void reviewingAStaleVersionDoesNotDiscardThePhoneEdit()throws Exception {
+        JSONObject state=conflictedPlaylist(),reviewed=PlaylistSyncModel.copy(conflictEntry(state));
+        PlaylistSyncModel.pull(state,snapshot(normal("A newer edit",3)).put("playlist_visibility",true));
+        assertThrows(JSONException.class,()->PlaylistSyncModel.resolveReviewedConflict(state,"normal_stable",reviewed,"both"));
+        assertEquals(1,state.getJSONObject("documents").length());
+        assertEquals("Phone edit",conflictEntry(state).getJSONObject("desired").getJSONObject("document").getString("name"));
+    }
+    @Test public void independentSongAppendsMergeWithoutStoppingForReview()throws Exception {
+        JSONObject state=state(),original=normal("Original",1);
+        PlaylistSyncModel.pull(state,snapshot(original));
+        JSONObject mine=PlaylistSyncModel.copy(original.getJSONObject("document"));
+        mine.getJSONArray("tracks").put(ref("phone"));
+        PlaylistSyncModel.save(state,original,mine);
+        JSONObject theirs=normal("Original",2);
+        theirs.getJSONObject("document").getJSONArray("tracks").put(ref("computer"));
+        PlaylistSyncModel.pull(state,snapshot(theirs));
+        assertFalse(conflictEntry(state).has("blocked"));
+        JSONObject operation=PlaylistSyncModel.next(state);
+        assertEquals(2,operation.getJSONObject("base_revision").getInt("revision"));
+        JSONArray merged=operation.getJSONObject("document").getJSONArray("tracks");
+        assertEquals(5,merged.length());
+        assertEquals(ref("computer").getString("track_key"),merged.getJSONObject(3).getString("track_key"));
+        assertEquals(ref("phone").getString("track_key"),merged.getJSONObject(4).getString("track_key"));
+    }
     @Test public void unlistedCardsContainNamesWithoutEnteringThePlayableCollection()throws Exception {
         JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
         JSONObject locked=new JSONObject().put("locked",true).put("document_id","normal_unlisted")
