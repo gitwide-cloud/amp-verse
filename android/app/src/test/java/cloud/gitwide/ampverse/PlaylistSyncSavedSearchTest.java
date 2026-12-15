@@ -47,4 +47,31 @@ public class PlaylistSyncSavedSearchTest {
         state.getJSONObject("catalog").getJSONObject(key).put("library_id","other");
         try{PlaylistSyncSearch.saved(state,"Song 204",new PlaylistSyncSearch.Cancel());fail();}catch(IOException expected){}
     }
+
+    @Test public void serverSwitchAfterWorkerVerificationCannotApplyTheDraft() throws Exception {
+        JSONObject state=state(),draft=new JSONObject().put("tracks",new JSONArray());
+        PlaylistSyncSearch.Cancel cancel=new PlaylistSyncSearch.Cancel();
+        PlaylistSyncSearch.Result result=PlaylistSyncSearch.saved(state,"Song 204",cancel);
+        String key=result.entries.keys().next();
+        JSONObject verified=PlaylistSyncSearch.mergeChoice(state,result,key,"server","library",true,cancel);
+        try{PlaylistSyncSearch.deliver(false,cancel,()->{draft.getJSONArray("tracks").put(verified);return null;});fail();}catch(IOException expected){}
+        assertEquals(0,draft.getJSONArray("tracks").length());
+        PlaylistSyncSearch.deliver(true,cancel,()->{draft.getJSONArray("tracks").put(verified);return null;});
+        assertEquals(1,draft.getJSONArray("tracks").length());
+    }
+
+    @Test public void identicalMetadataKeepsBothExactRecordingChoices() throws Exception {
+        JSONObject state=PlaylistSyncModel.state("server","library","phone");
+        for(String path:new String[]{"Album/Song.mp3","Remixes/Song.mp3"}){
+            String key=PlaylistSyncModel.trackKey(path);
+            state.getJSONObject("catalog").put(key,new JSONObject().put("library_id","library")
+                .put("track_key",key).put("relative_path",path).put("title","Song").put("artist","Artist"));
+        }
+        PlaylistSyncSearch.Result result=PlaylistSyncSearch.saved(state,"Song",new PlaylistSyncSearch.Cancel());
+        assertEquals(2,result.entries.length());
+        for(String path:new String[]{"Album/Song.mp3","Remixes/Song.mp3"}){
+            String key=PlaylistSyncModel.trackKey(path);
+            assertEquals(path,result.entries.getJSONObject(key).getString("relative_path"));
+        }
+    }
 }

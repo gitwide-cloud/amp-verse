@@ -355,6 +355,13 @@ final class PlaylistSync {
             write(c,binding,state);return reference;
         }
     }
+    static void deliverSearchChoice(Context c,JSONObject captured,PlaylistSyncSearch.Cancel cancel,java.util.concurrent.Callable<Void> apply)throws Exception {
+        synchronized(LOCK){
+            boolean current=captured.optLong("_publication_generation",-1)==selectionGeneration
+                && hash(captured.getString("server_id")+"\n"+captured.getString("library_id")).equals(active(c));
+            PlaylistSyncSearch.deliver(current,cancel,apply);
+        }
+    }
     static void publishLocal(Context c,String server,String library,long expectedGeneration,JSONObject local,JSONObject selected,boolean allLibrary)throws Exception {
         synchronized(LOCK){requireBinding(c,server,library);if(expectedGeneration!=selectionGeneration)throw new IOException("Selected server changed; reopen publication review");String key=active(c);JSONObject state=read(c,key);if(!selected(c,key,state))throw new IOException("Selected server changed; reopen publication review");
             JSONObject envelope=PlaylistSyncDraft.prepare(local,state,selected,allLibrary,UUID.randomUUID().toString());

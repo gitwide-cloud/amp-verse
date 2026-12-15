@@ -23,7 +23,7 @@ not claim its audio is downloaded. Missing audio is handled by later sync work.
 
 Tests cover bounded saved search, artist matching, no publication/cache mutation
 on search, exact selected identity, removed cached choices, cancellation and
-changed binding. Platform and real-device acceptance are pending.
+changed binding. Nine actual-source local JUnit tests passed (saved search and existing server-search regressions). Binding is checked again under the selection lock at main-thread delivery, and an exact-copy confirmation disambiguates identical titles. Full Android compilation/UI/lint and real-device acceptance are pending.
 
 This is a partial2.2 increment, not completion of Batch2. Remaining work includes
 all phone/local editing paths, dislikes/learning, two-way download summaries and

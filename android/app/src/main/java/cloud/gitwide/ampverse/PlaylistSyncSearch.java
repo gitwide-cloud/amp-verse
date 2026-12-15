@@ -21,6 +21,10 @@ final class PlaylistSyncSearch {
         Result(JSONObject entries,int total){this(entries,total,false);}
         Result(JSONObject entries,int total,boolean saved){this.entries=entries;this.total=total;this.saved=saved;}
     }
+    static void deliver(boolean current,Cancel cancel,java.util.concurrent.Callable<Void> apply)throws Exception {
+        cancel.check();if(!current)throw new IOException("Selected server changed; reopen this playlist before adding songs");
+        apply.call();
+    }
     /** Explicit offline search, never a fallback after a failed server check. */
     static Result saved(JSONObject state,String query,Cancel cancel)throws Exception {
         cancel.check();

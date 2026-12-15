@@ -28,7 +28,7 @@ final class PlaylistSyncSongPicker {
             adapter=new ArrayAdapter<>(activity,android.R.layout.simple_list_item_1,labels);list.setAdapter(adapter);
             dialog=new AlertDialog.Builder(activity).setTitle(title).setMessage(saved?"Works offline. Only songs this phone already knows about are listed. Audio may still need downloading when you reconnect.":"Choose the exact song and version. Search does not publish a playlist.").setView(body).setNegativeButton("Cancel",null).create();
             dialog.setOnDismissListener(d->close());
-            list.setOnItemClickListener((parent,view,index,id)->choose(index));
+            list.setOnItemClickListener((parent,view,index,id)->confirm(index));
             search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query();}public void afterTextChanged(Editable e){}});
         }
         void show(){dialog.show();query();}
@@ -44,12 +44,22 @@ final class PlaylistSyncSongPicker {
             }catch(Exception error){main.post(()->{if(current(token,request))unavailable();});}},300,TimeUnit.MILLISECONDS);
         }
         void unavailable(){note.setText(saved?"Saved songs unavailable. Reopen this playlist or reconnect to refresh its song list. Your edits are kept.":"Search unavailable. Check the connection or reconnect the selected server, then try again. No playlist was published.");}
+        void confirm(int index){
+            if(result==null||index<0||index>=ids.size()||closed)return;
+            final long token=generation;final PlaylistSyncSearch.Result preview=result;final String key=ids.get(index);
+            try{JSONObject ref=preview.entries.getJSONObject(key);
+                new AlertDialog.Builder(activity).setTitle("Add this song copy?")
+                    .setMessage(PlaylistContentsData.title(ref.optString("title"),ref.getString("relative_path"))+"\n"+ref.optString("artist","")+"\n\nLibrary location:\n"+ref.getString("relative_path"))
+                    .setPositiveButton("Add song",(d,n)->{if(current(token,cancel)&&result==preview&&index<ids.size()&&key.equals(ids.get(index)))choose(index);})
+                    .setNegativeButton("Cancel",null).show();
+            }catch(Exception error){unavailable();}
+        }
         void choose(int index){
             if(result==null||index<0||index>=ids.size()||closed)return;
             final long token=generation;final PlaylistSyncSearch.Cancel request=cancel;final PlaylistSyncSearch.Result selected=result;final String key=ids.get(index);
             list.setEnabled(false);search.setEnabled(false);note.setText("Verifying the selected reference…");
             worker.execute(()->{try{JSONObject reference=PlaylistSync.rememberSearchChoice(activity.getApplicationContext(),captured,selected,key,request);
-                main.post(()->{if(!current(token,request))return;dialog.dismiss();try{choice.selected(reference);}catch(Exception error){Toast.makeText(activity,"Selection could not be applied. Reopen the saved playlist and retry.",Toast.LENGTH_LONG).show();}});
+                main.post(()->{if(!current(token,request))return;try{PlaylistSync.deliverSearchChoice(activity.getApplicationContext(),captured,request,()->{choice.selected(reference);return null;});dialog.dismiss();}catch(Exception error){list.setEnabled(true);search.setEnabled(true);note.setText("The song could not be added. If you changed servers, reopen the playlist. Your saved edits are kept.");}});
             }catch(Exception error){main.post(()->{if(current(token,request)){list.setEnabled(true);search.setEnabled(true);unavailable();}});}});
         }
     }
