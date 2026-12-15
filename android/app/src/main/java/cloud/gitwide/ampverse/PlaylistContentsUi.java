@@ -29,7 +29,7 @@ final class PlaylistContentsUi {
         final Rows adapter=new Rows(); final Runnable changed=this::changed;
         final SharedPreferences localPreferences;
         final SharedPreferences.OnSharedPreferenceChangeListener localChanged=(preferences,key)->{if("lists".equals(key)&&!this.list.has("_sync_envelope")&&!this.closed)load();};
-        JSONObject list, metadata; JSONArray rows=new JSONArray();String rowsDocument="";
+        JSONObject list, metadata; JSONArray rows=new JSONArray();String rowsDocument="", renderedRows="";
         volatile boolean closed; boolean savedOnly; volatile long generation; long projectionGeneration; Set<String> downloadedKeys=Collections.emptySet();
         View(Activity activity, Appearance colors, JSONObject list, Actions actions) {
             this.activity=activity; this.colors=colors; this.list=list; this.actions=actions;this.localPreferences=activity.getSharedPreferences("phone-playlists",0);
@@ -155,9 +155,27 @@ final class PlaylistContentsUi {
                     projected=new JSONArray();JSONArray ids=capturedDocument.getJSONArray("songs");for(int index=0;index<ids.length();index++){String id=ids.getString(index);JSONObject found=known.get(id);JSONObject row=found==null?new JSONObject().put("title","Unavailable song").put("artist","").put("duration",JSONObject.NULL).put("downloaded",false):new JSONObject(found.toString());row.put("reference",new JSONObject().put("track_key",id)).put("included",true).put("entry_index",index);projected.put(row);}
                 }
                 int included=0;for(int index=0;index<projected.length();index++){JSONObject row=projected.getJSONObject(index);if(server)row.put("downloaded",downloaded.contains(row.getJSONObject("reference").getString("track_key")));if(row.getBoolean("included"))included++;}
-                final JSONArray ready=projected;final int selected=included;
-                main.post(()->{if(!current(loadGeneration)||token!=projectionGeneration)return;int first=songs.getFirstVisiblePosition();android.view.View child=songs.getChildAt(0);int top=child==null?0:child.getTop();rows=ready;rowsDocument=capturedDocument.toString();adapter.notifyDataSetChanged();songs.setSelectionFromTop(first,top);
-                    note.setText(rows.length()+" songs · "+selected+" included"+(cached?" · saved song list":"")+(capturedList.optBoolean("_sync_pending")?" · edits waiting to sync":"")+(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove."));});
+                final JSONArray ready=projected;
+                final String rowContent=ready.toString(), documentContent=capturedDocument.toString();
+                final String status=ready.length()+" songs · "+included+" included"+(cached?" · saved song list":"")
+                    +(capturedList.optBoolean("_sync_pending")?" · edits waiting to sync":"")
+                    +(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove.");
+                main.post(()->{
+                    if(!current(loadGeneration)||token!=projectionGeneration)return;
+                    rowsDocument=documentContent;
+                    // A sync status update can arrive during a tap. Keep the
+                    // same checkbox attached when the visible songs agree.
+                    if(!renderedRows.equals(rowContent)){
+                        int first=songs.getFirstVisiblePosition();
+                        android.view.View child=songs.getChildAt(0);
+                        int top=child==null?0:child.getTop();
+                        rows=ready;
+                        renderedRows=rowContent;
+                        adapter.notifyDataSetChanged();
+                        songs.setSelectionFromTop(first,top);
+                    }
+                    if(!status.contentEquals(note.getText()))note.setText(status);
+                });
             }catch(Exception error){main.post(()->{if(current(loadGeneration)&&token==projectionGeneration)error(error);});}});
         }
         void save(JSONObject expected,JSONObject next)throws Exception {
