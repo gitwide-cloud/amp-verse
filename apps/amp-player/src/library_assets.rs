@@ -50,6 +50,42 @@ impl Http {
     pub(crate) fn with_agent(agent: ureq::Agent) -> Self {
         Self { agent }
     }
+
+    pub(crate) fn share(
+        &self,
+        a: &Authority,
+        path: &str,
+        request: &Value,
+    ) -> Result<Value, String> {
+        verify(self, a)?;
+        let url = format!("{}{}", a.base.trim_end_matches('/'), path);
+        let mut response = crate::device_pairing::sign(self.agent.post(&url), "POST", &url)
+            .header("x-amp-server", &a.server)
+            .header("x-amp-library", &a.library)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(request)
+            .map_err(error)?;
+        let status = response.status();
+        let value = read_json_response(&mut response)?;
+        if !status.is_success() {
+            return Err(value["error"]
+                .as_str()
+                .unwrap_or("Could not share this playlist")
+                .into());
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn sharing_requests(&self, a: &Authority) -> Result<Vec<Value>, String> {
+        verify(self, a)?;
+        let response = self.json(a, "/api/requests", true)?;
+        response["requests"]
+            .as_array()
+            .cloned()
+            .ok_or("Playlist requests are unavailable".into())
+    }
 }
 impl Default for Http {
     fn default() -> Self {
@@ -98,9 +134,10 @@ impl Source for Http {
         } else {
             self.agent.clone()
         };
-        let request = agent.get(format!("{}{}", a.base.trim_end_matches('/'), path));
+        let url = format!("{}{}", a.base.trim_end_matches('/'), path);
+        let request = agent.get(&url);
         let mut response = if private {
-            request
+            crate::device_pairing::sign(request, "GET", &url)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)
                 .call()
@@ -108,17 +145,7 @@ impl Source for Http {
             request.call()
         }
         .map_err(error)?;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(error)?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err("Library response exceeds limit".into());
-        }
-        serde_json::from_slice(&bytes).map_err(error)
+        read_json_response(&mut response)
     }
     fn audio(
         &self,
@@ -141,6 +168,20 @@ impl Source for Http {
         }
         Ok(())
     }
+}
+
+fn read_json_response(response: &mut ureq::http::Response<ureq::Body>) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("Library response exceeds limit".into());
+    }
+    serde_json::from_slice(&bytes).map_err(error)
 }
 fn valid_path(path: &str) -> bool {
     !path.is_empty()

@@ -98,7 +98,7 @@ impl Notice {
     }
 }
 pub enum Update {
-    Documents(Vec<Value>),
+    Documents(Vec<Value>, bool),
     Preparation,
 }
 pub fn subscribe(
@@ -167,14 +167,20 @@ pub fn subscribe(
                     if snapshot["server_id"] != a.server || snapshot["library_id"] != a.library {
                         return Err("Library playlist identity changed".into());
                     }
-                    let documents = snapshot["documents"]
+                    let mut documents: Vec<_> = snapshot["documents"]
                         .as_array()
                         .ok_or("Library playlists missing")?
                         .iter()
                         .filter(|d| d["document"]["phone_sync"]["kind"] != "source")
                         .cloned()
                         .collect();
-                    receive(Update::Documents(documents));
+                    if let Some(locked) = snapshot["locked_playlists"].as_array() {
+                        documents.extend(locked.iter().filter(|d| d["locked"] == true).cloned());
+                    }
+                    receive(Update::Documents(
+                        documents,
+                        snapshot["playlist_access"] == true,
+                    ));
                 } else if previous.as_ref().is_some_and(|p| {
                     p.changes.preparation != notice.changes.preparation
                         || p.changes.analysis != notice.changes.analysis

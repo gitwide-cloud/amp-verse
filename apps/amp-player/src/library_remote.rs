@@ -28,13 +28,19 @@ struct ReadyAsset {
 enum Event {
     Offline(Result<PathBuf, String>),
     Hosts(Result<Vec<Host>, String>),
-    Connected(u64, Result<(Authority, Vec<Value>), String>),
+    Connected(u64, Result<(Authority, Vec<Value>, bool), String>),
+    Sharing(u64, Result<Sharing, String>),
     Invalidated(u64),
     Preview(u64, String, Result<Vec<Item>, String>),
     Ready(
         PathBuf,
         Box<Result<(Prepared, Candidate, Authority), String>>,
     ),
+}
+enum Sharing {
+    Status(&'static str),
+    Link(String),
+    Requests(Vec<Value>),
 }
 #[derive(Clone, Copy)]
 pub enum Destination {
@@ -51,6 +57,11 @@ pub struct Remote {
     hosts: Vec<Host>,
     authority: Option<Authority>,
     lists: Vec<Value>,
+    sharing_available: bool,
+    sharing_requests: Option<Vec<Value>>,
+    sharing_device: Option<String>,
+    link_input: String,
+    link_to_copy: Option<String>,
     query: String,
     preview: Option<Preview>,
     pub status: String,
@@ -88,6 +99,11 @@ impl Default for Remote {
             hosts: saved_hosts().unwrap_or_default(),
             authority: None,
             lists: Vec::new(),
+            sharing_available: false,
+            sharing_requests: None,
+            sharing_device: None,
+            link_input: String::new(),
+            link_to_copy: None,
             query: String::new(),
             preview: None,
             status: String::new(),
@@ -245,31 +261,17 @@ impl Remote {
         if self.busy {
             return;
         }
-        if selected.password_required
-            && (self.password.is_empty()
-                || self.password_for.as_ref()
-                    != Some(&(
-                        selected.authority.server.clone(),
-                        selected.authority.library.clone(),
-                    )))
+        if self.password_for.as_ref()
+            != Some(&(
+                selected.authority.server.clone(),
+                selected.authority.library.clone(),
+            ))
         {
-            if self.password_for.as_ref()
-                != Some(&(
-                    selected.authority.server.clone(),
-                    selected.authority.library.clone(),
-                ))
-            {
-                self.password.clear();
-            }
+            self.password.clear();
             self.password_for = Some((
                 selected.authority.server.clone(),
                 selected.authority.library.clone(),
             ));
-            self.settings_open = true;
-            self.address = selected.authority.base;
-            self.status =
-                "This Library server requires its configured password; enter it below.".into();
-            return;
         }
         self.stream_cancel.cancel();
         self.stream_cancel = Default::default();
@@ -277,6 +279,7 @@ impl Remote {
         self.online = Arc::new(AtomicBool::new(false));
         self.connection_epoch = self.connection_epoch.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
+        self.sharing_requests = None;
         let epoch = self.connection_epoch;
         self.busy = true;
         selected.authority.password = if selected.password_required {
@@ -290,13 +293,14 @@ impl Remote {
         std::thread::spawn(move || {
             let result = (|| {
                 let verified = reconnect(&selected.authority)?;
+                crate::device_pairing::ensure(&cancel.agent(), &verified.base, &verified.server);
                 let mut credential_saved = false;
                 crate::library_events::subscribe(&verified, cancel.clone(), |update| {
                     if cancel.is_cancelled() {
                         return;
                     }
                     match update {
-                        crate::library_events::Update::Documents(lists) => {
+                        crate::library_events::Update::Documents(lists, sharing) => {
                             if !credential_saved {
                                 if let Err(error) = crate::playlist_sync_secret::remember_server(
                                     &verified.server,
@@ -309,7 +313,10 @@ impl Remote {
                                 credential_saved = true;
                             }
                             online.store(true, Ordering::Release);
-                            let _ = tx.send(Event::Connected(epoch, Ok((verified.clone(), lists))));
+                            let _ = tx.send(Event::Connected(
+                                epoch,
+                                Ok((verified.clone(), lists, sharing)),
+                            ));
                         }
                         crate::library_events::Update::Preparation => {
                             let _ = tx.send(Event::Invalidated(epoch));
@@ -330,6 +337,97 @@ impl Remote {
                 let _ = tx.send(Event::Connected(epoch, Err(message)));
             }
         });
+    }
+    fn share(&mut self, path: &str, body: Value, result: fn(Value) -> Result<Sharing, String>) {
+        let Some(authority) = self.authority.clone() else {
+            return;
+        };
+        self.busy = true;
+        let tx = self.tx.clone();
+        let epoch = self.connection_epoch;
+        let path = path.to_owned();
+        std::thread::spawn(move || {
+            let value = Http::default()
+                .share(&authority, &path, &body)
+                .and_then(result);
+            let _ = tx.send(Event::Sharing(epoch, value));
+        });
+    }
+
+    fn sharing_controls(&mut self, ui: &mut egui::Ui) {
+        if self.sharing_device.is_none() {
+            self.sharing_device = amp_core::coordination::device_id().ok();
+        }
+        if ui
+            .add_enabled(!self.busy, egui::Button::new("Playlist requests"))
+            .clicked()
+            && let Some(authority) = self.authority.clone()
+        {
+            let tx = self.tx.clone();
+            let epoch = self.connection_epoch;
+            self.busy = true;
+            std::thread::spawn(move || {
+                let result = Http::default()
+                    .sharing_requests(&authority)
+                    .map(Sharing::Requests);
+                let _ = tx.send(Event::Sharing(epoch, result));
+            });
+        }
+        egui::CollapsingHeader::new("Open playlist link").show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.link_input).hint_text("Paste a playlist link"),
+            );
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("Open"))
+                .clicked()
+            {
+                let code = self.link_input.trim().strip_prefix("ampverse://playlist/");
+                if let Some(code) = code.filter(|code| {
+                    code.len() == 36 && code.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
+                }) {
+                    self.share(
+                        "/api/playlist-links/open",
+                        serde_json::json!({"code":code}),
+                        |_| Ok(Sharing::Status("Playlist shared with this computer")),
+                    );
+                } else {
+                    self.status = "Paste an AMP Verse playlist link".into();
+                }
+            }
+        });
+        if let Some(requests) = self.sharing_requests.clone() {
+            if requests.is_empty() {
+                ui.weak("No playlist requests");
+            }
+            for request in requests {
+                let incoming = request["to"].as_str() == self.sharing_device.as_deref();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(request["playlist_name"].as_str().unwrap_or("Playlist"));
+                    ui.weak(request["other_name"].as_str().unwrap_or("Paired device"));
+                    if incoming && request["accepted"].is_null() {
+                        for (label, share) in [("Share", true), ("Decline", false)] {
+                            if ui
+                                .add_enabled(!self.busy, egui::Button::new(label))
+                                .clicked()
+                                && let Some(id) = request["id"].as_str()
+                            {
+                                let path = format!("/api/requests/{id}/answer");
+                                self.share(&path, serde_json::json!({"share":share}), |_| {
+                                    Ok(Sharing::Status("Playlist request answered"))
+                                });
+                                self.sharing_requests = None;
+                            }
+                        }
+                    } else {
+                        ui.weak(match request["accepted"].as_bool() {
+                            Some(true) => "Shared",
+                            Some(false) => "Declined",
+                            None => "Waiting",
+                        });
+                    }
+                });
+            }
+        }
     }
     fn request_preview(&mut self, id: String, name: String) {
         if !self.online.load(Ordering::Acquire) {
@@ -388,6 +486,9 @@ impl Remote {
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Destination> {
+        if let Some(link) = self.link_to_copy.take() {
+            ui.ctx().copy_text(link);
+        }
         ui.heading("Your servers");
         if self.authority.is_some()
             && !self.online.load(Ordering::Acquire)
@@ -427,7 +528,7 @@ impl Remote {
                     }
                 }
                 ui.weak(if h.password_required {
-                    "Password required"
+                    "Management password set"
                 } else {
                     "Open Library"
                 });
@@ -463,6 +564,9 @@ impl Remote {
         ui.add_space(12.);
         ui.separator();
         ui.heading("Server playlists");
+        if self.sharing_available {
+            self.sharing_controls(ui);
+        }
         ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text("Search server playlists…")
@@ -480,9 +584,14 @@ impl Remote {
         }
         let mut visible = 0;
         for list in self.lists.clone() {
-            let name = list["document"]["name"]
-                .as_str()
-                .unwrap_or("Saved playlist");
+            let locked = list["locked"] == true;
+            let name = if locked {
+                &list["name"]
+            } else {
+                &list["document"]["name"]
+            }
+            .as_str()
+            .unwrap_or("Saved playlist");
             if !name.to_lowercase().contains(&query) {
                 continue;
             }
@@ -491,8 +600,44 @@ impl Remote {
             crate::organized_library::cards::panel(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(egui::RichText::new(name).size(19.).strong());
+                if let Some(owner) = list["owner_name"].as_str() {
+                    ui.weak(owner);
+                }
+                if locked {
+                    ui.weak("Unlisted playlist");
+                    if ui
+                        .add_enabled(!self.busy, egui::Button::new("Request access"))
+                        .clicked()
+                    {
+                        self.share(
+                            "/api/requests",
+                            serde_json::json!({"document_id":id}),
+                            |_| Ok(Sharing::Status("Playlist request sent")),
+                        );
+                    }
+                    return;
+                }
                 ui.weak("SERVER · stream to Player or DJ, or keep an offline copy");
                 ui.horizontal_wrapped(|ui| {
+                    if self.sharing_available
+                        && list["visibility"] == "private"
+                        && self.sharing_device.is_some()
+                        && list["owner_device"].as_str() == self.sharing_device.as_deref()
+                        && ui
+                            .add_enabled(!self.busy, egui::Button::new("Copy private link"))
+                            .clicked()
+                    {
+                        self.share(
+                            "/api/playlist-links",
+                            serde_json::json!({"document_id":id}),
+                            |reply| {
+                                let code = reply["code"]
+                                    .as_str()
+                                    .ok_or("The server did not return a playlist link")?;
+                                Ok(Sharing::Link(format!("ampverse://playlist/{code}")))
+                            },
+                        );
+                    }
                     if ui
                         .add_enabled(
                             !self.busy,
@@ -679,7 +824,7 @@ impl Remote {
                     }
                     self.busy = false;
                     match result {
-                        Ok((a, lists)) => {
+                        Ok((a, lists, sharing)) => {
                             self.failures.clear();
                             self.definitions_changed = true;
                             if let Err(error) = crate::saved_servers::select(
@@ -691,12 +836,28 @@ impl Remote {
                             }
                             self.authority = Some(a);
                             self.lists = lists;
+                            self.sharing_available = sharing;
                             self.settings_open = false;
                             self.status = "Library connected · saved playlists available".into();
                         }
                         Err(e) => {
                             self.status = e;
                         }
+                    }
+                }
+                Event::Sharing(epoch, result) => {
+                    if epoch != self.connection_epoch {
+                        continue;
+                    }
+                    self.busy = false;
+                    match result {
+                        Ok(Sharing::Requests(requests)) => self.sharing_requests = Some(requests),
+                        Ok(Sharing::Status(status)) => self.status = status.into(),
+                        Ok(Sharing::Link(link)) => {
+                            self.link_to_copy = Some(link);
+                            self.status = "Playlist link copied".into();
+                        }
+                        Err(error) => self.status = error,
                     }
                 }
                 Event::Preview(epoch, name, result) => {
