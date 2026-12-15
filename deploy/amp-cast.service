@@ -12,6 +12,7 @@ StateDirectory=amp-verse
 WorkingDirectory=/var/lib/amp-verse
 Environment=AMP_DEVICE_CONFIG_DIR=/var/lib/amp-verse/device
 Environment=AMP_CAST_CONFIG_DIR=/var/lib/amp-verse/cast
+Environment=AMP_CAST_MANAGED_PASSWORD=1
 EnvironmentFile=-/etc/amp-verse/cast.env
 ExecStart=/usr/local/bin/amp-cast /srv/amp-music
 Restart=on-failure

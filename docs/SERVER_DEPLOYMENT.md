@@ -42,6 +42,8 @@ Build candidate: `docker buildx build --platform linux/amd64 -f deploy/Dockerfil
 
 The systemd example runs as a dedicated `ampverse` user and requires the music mount before startup. Install verified binaries into `/usr/local/bin`, create/configure the service account/data/music mount, review `deploy/amp-cast.service`, and enable it only on the designated server. It does not require a graphical login.
 
+On a fresh systemd installation, set `AMP_CAST_PASSWORD` in the private `/etc/amp-verse/cast.env` file or let the service create a password on its first start. To read that generated password locally, run `sudo cat /var/lib/amp-verse/cast/management-password`. Existing installations keep their current access settings. The password protects server management. Pairing and casts from paired devices use the device's pairing key.
+
 ## ARM32 compatibility gate
 
 QNAP documents the TS-431P and TS-x31P3 family as ARM32. This does not establish their installed kernel, firmware, Container Station version, free RAM or compatible floating-point ABI. Read those from LAG before selecting a runtime. Do not install Docker/Container Station or alter existing NAS services automatically.
