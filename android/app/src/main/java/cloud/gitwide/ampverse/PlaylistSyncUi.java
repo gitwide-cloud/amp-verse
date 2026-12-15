@@ -90,8 +90,16 @@ final class PlaylistSyncUi {
                 });
             }).setNegativeButton("Cancel",null).show();
     }
+    static void copyToMyPlaylists(Activity a,JSONObject list,Runnable done){
+        try{
+            String name=PlaylistSync.copyToMine(a,list);
+            Toast.makeText(a,"Copied as “"+name+"”",Toast.LENGTH_SHORT).show();
+            done.run();
+        }catch(Exception error){error(a,error);}
+    }
     static void edit(Activity a,JSONObject list,Runnable play){
-        try{JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
+        try{PlaylistSync.requireEditable(a,list);
+            JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
             LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,10,20,10);ScrollView scroll=new ScrollView(a);scroll.addView(form);EditText name=new EditText(a);name.setText(document.getString("name"));form.addView(name);
             TextView note=new TextView(a);note.setText("Saved server playlist · changes use its captured revision. Missing references remain saved. Current audio is unchanged.");form.addView(note);Button listen=new Button(a);listen.setText("Play saved playlist");listen.setOnClickListener(v->play.run());form.addView(listen);
             if(envelope.getString("kind").equals("normal")){
