@@ -25,6 +25,9 @@ final class PlaylistSyncSmart {
   final Map<String,JSONObject> lists;final Set<String> all;final Map<String,String> folders;final BiPredicate<String,JSONObject> matches;final Map<String,List<String>> resolved=new HashMap<>();
   Resolver(Map<String,JSONObject> l,Set<String>a,Map<String,String>f,BiPredicate<String,JSONObject>m){lists=l;all=a;folders=f;matches=m;}
   List<String> selected(JSONArray values){List<String> out=new ArrayList<>();if(values!=null)for(int n=0;n<values.length();n++)if(all.contains(values.optString(n)))out.add(values.optString(n));return out;}
+  String sourceLabel(JSONObject list,String fallback){
+   return "public".equals(list.optString("visibility","public"))?list.optString("name",fallback):fallback;
+  }
   List<String> members(String id,Set<String> visiting)throws JSONException{
    if(visiting.contains(id))throw new JSONException("Phone playlist source cycle");
    if(resolved.containsKey(id))return resolved.get(id);JSONObject list=lists.get(id);if(list==null)throw new JSONException("Phone source playlist is unavailable");
@@ -40,11 +43,11 @@ final class PlaylistSyncSmart {
    for(int n=0;n<sources.length();n++){
     String source=sources.getString(n);Group group;
     if(source.equals("all"))group=new Group("all","All phone music",all);
-    else if(source.equals("selection"))group=new Group("selection:"+id,list.optString("name")+" selection",selected(list.optJSONArray("songs")));
+    else if(source.equals("selection"))group=new Group("selection:"+id,sourceLabel(list,"Phone playlist")+" selection",selected(list.optJSONArray("songs")));
     else if(source.startsWith("folder:")){
      String folder=source.substring(7).replace('\\','/');List<String> selected=new ArrayList<>();for(String phone:all){String path=folders.getOrDefault(phone,"");if(path.equals(folder)||path.startsWith(folder.endsWith("/")?folder:folder+"/"))selected.add(phone);}
      String label=folder.substring(folder.lastIndexOf('/')+1);group=new Group("folder:"+folder,label.isEmpty()?"Phone folder":label,selected);
-    }else{JSONObject child=lists.get(source);if(child==null)throw new JSONException("Phone source playlist is unavailable");group=new Group((child.optBoolean("smart")?"smart-playlist:":"normal-playlist:")+source,child.optString("name","Phone playlist"),members(source,visiting));}
+    }else{JSONObject child=lists.get(source);if(child==null)throw new JSONException("Phone source playlist is unavailable");group=new Group((child.optBoolean("smart")?"smart-playlist:":"normal-playlist:")+source,sourceLabel(child,"Phone playlist"),members(source,visiting));}
     result.put(group.descriptor,group);
    }
    return new ArrayList<>(result.values());
@@ -60,6 +63,7 @@ final class PlaylistSyncSmart {
   JSONObject histories=state.optJSONObject("phone_smart_sources");if(histories==null){histories=new JSONObject();state.put("phone_smart_sources",histories);}
   for(int n=0;n<local.length();n++){
    JSONObject list=local.getJSONObject(n);if(!list.optBoolean("smart"))continue;String id=list.getString("id");
+   if(list.has("visibility")&&!state.optBoolean("playlist_visibility")){pending++;continue;}
    if(inventory.review.contains(id)||!inventory.groups.containsKey(id)){review++;continue;}
    if(queued>=16){pending++;continue;}List<Group> groups=inventory.groups.get(id);JSONObject selected=new JSONObject();boolean complete=true;
    LinkedHashSet<String> needed=new LinkedHashSet<>();for(Group group:groups)needed.addAll(group.phones);
@@ -73,6 +77,7 @@ final class PlaylistSyncSmart {
      boolean normalSource=group.descriptor.startsWith("normal-playlist:");
      String helperId=PlaylistSyncAuto.id(state,owner,normalSource?group.descriptor.substring("normal-playlist:".length()):"@phone-source:"+group.descriptor);
      JSONObject helper=new JSONObject().put("document_id","normal_"+helperId).put("kind","normal").put("document_version",1).put("new_document",true).put("revision",JSONObject.NULL).put("document",new JSONObject().put("version",1).put("name",name(group.name)).put("companion_available",false).put("tracks",refs));
+     if(state.optBoolean("playlist_visibility"))helper.put("creation_visibility","private");
      helper.getJSONObject("document").put("phone_sync",PhonePlaylistProjection.tag("source",owner,helperId));
      JSONObject sourceHistory=new JSONObject().put("source",group.descriptor).put("phone_songs",new JSONArray(group.phones)).put("server_document_id",helper.getString("document_id"));
      if(!normalSource&&helpers.add(group.descriptor)){int result=PlaylistSyncAuto.copy(state,"@source/"+group.descriptor,helper,helper.getJSONObject("document"),sourceHistory);if(result<0){complete=false;break;}queued+=result;}

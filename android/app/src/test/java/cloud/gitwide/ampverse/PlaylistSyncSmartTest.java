@@ -5,6 +5,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PlaylistSyncSmartTest {
+ @Test public void privateSourcesWaitForSupportAndDoNotExposeTheirNames()throws Exception{
+  JSONObject state=state(),child=smart("hidden","all").put("visibility","private");
+  JSONObject parent=smart("shared","hidden").put("visibility","public");
+  JSONArray local=new JSONArray().put(child).put(parent);
+  PlaylistSyncSmart.Inventory inventory=PlaylistSyncSmart.build(local,Arrays.asList("a","b"),Collections.emptyMap(),(id,rules)->true);
+  assertEquals(2,PlaylistSyncAuto.queue(state,local,"owner",inventory).pending);
+  assertEquals(0,state.getJSONObject("documents").length());
+  state.put("playlist_visibility",true);
+  assertEquals(0,PlaylistSyncAuto.queue(state,local,"owner",inventory).pending);
+  JSONObject shared=document(state,"smart","Phone shared");
+  assertFalse(shared.toString().contains("Phone hidden"));
+  assertEquals(new HashSet<>(Arrays.asList(key("a"),key("b"))),members(shared));
+  JSONObject entries=state.getJSONObject("documents");
+  int helpers=0;
+  for(Iterator<String> ids=entries.keys();ids.hasNext();){
+   JSONObject desired=entries.getJSONObject(ids.next()).getJSONObject("desired");
+   JSONObject marker=PhonePlaylistProjection.marker(desired.getJSONObject("document"));
+   if(marker!=null&&marker.getString("kind").equals("source")){
+    helpers++;
+    assertEquals("private",desired.getString("creation_visibility"));
+   }
+  }
+  assertEquals(2,helpers);
+ }
  private static String key(String id)throws Exception{return PlaylistSyncModel.trackKey("AMP Imports/"+id+".wav");}
  private static JSONObject state()throws Exception{
   JSONObject state=PlaylistSyncModel.state("server","library","device"),refs=new JSONObject();

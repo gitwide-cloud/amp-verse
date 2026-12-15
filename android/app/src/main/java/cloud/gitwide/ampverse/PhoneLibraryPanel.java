@@ -29,7 +29,7 @@ final class PhoneLibraryPanel extends LinearLayout {
     private void draw(){
         removeAllViews();downloadCards.clear();downloadLists.clear();
         try{
-            JSONArray lists=PhonePlaylists.read(activity);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
+            JSONArray lists=PhonePlaylists.read(activity);PlaylistSync.addUnlistedCards(activity,lists);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
             boolean enabled=PlaylistSync.enabled(activity);playlistCount=lists.length();syncEnabled=enabled;
             LinearLayout sync=card();sync.setBackground(Chrome.highlighted(colors,enabled?colors.accent:colors.muted));
             TextView syncHeading=label(PlaylistSync.hasBinding(activity)?"Library sync · "+PlaylistSync.selectedName(activity):"Library sync");syncHeading.setTypeface(null,android.graphics.Typeface.BOLD);syncHeading.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"server",colors.accent),null,null,null);syncHeading.setCompoundDrawablePadding(dp(10));sync.addView(syncHeading);
@@ -47,7 +47,10 @@ final class PhoneLibraryPanel extends LinearLayout {
                 title.setTypeface(null, android.graphics.Typeface.BOLD);
                 deviceCard.addView(title);
                 if (group.playlists.isEmpty()) deviceCard.addView(label("No playlists to show"));
-                for (JSONObject playlist : group.playlists) playlistCard(deviceCard, playlist, artworkSongs);
+                for (JSONObject playlist : group.playlists) {
+                    if(playlist.optBoolean("_unlisted"))deviceCard.addView(label(playlist.getString("name")+" · Unlisted"));
+                    else playlistCard(deviceCard, playlist, artworkSongs);
+                }
             }
 
             updateSummary();
@@ -89,14 +92,29 @@ final class PhoneLibraryPanel extends LinearLayout {
     private void cancelDownload(JSONObject list){try{LibraryOffline.cancel(list);}catch(Exception e){error(e);}}
     private void manageOffline(JSONObject list){new AlertDialog.Builder(activity).setTitle(list.optString("name")+" · Offline copy").setItems(new String[]{"Play offline in Player","Play offline in DJ","Update downloaded songs","Remove download from phone"},(d,n)->{try{if(n==0)play(list,0,true);if(n==1)play(list,1,true);if(n==2)LibraryOffline.start(activity,list);if(n==3)new AlertDialog.Builder(activity).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(x,y)->{try{LibraryOffline.remove(activity,list);}catch(Exception e){error(e);}}).setNegativeButton("Keep",null).show();}catch(Exception e){error(e);}}).setNegativeButton("Close",null).show();}
     private void createPrimary(boolean smart){try{if(PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,smart);else create(smart);}catch(Exception error){error(error);}}
-    private void create(boolean smart){EditText name=new EditText(activity);name.setHint(smart?"Smart Playlist name":"Playlist name");new AlertDialog.Builder(activity).setTitle("New playlist").setView(name).setPositiveButton("Create",(d,w)->{try{String value=name.getText().toString().trim();if(value.isEmpty()){Toast.makeText(activity,"Enter a playlist name",Toast.LENGTH_SHORT).show();return;}JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",value).put("smart",smart).put("songs",new JSONArray()).put("source","");if(smart)ContentPolicy.apply(list,ContentPolicy.AVOID_EXPLICIT);PhonePlaylists.save(activity,list);draw();edit(list);}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();}
+    private void create(boolean smart){
+        PlaylistSyncUi.newPlaylist(activity,smart,(name,visibility)->{
+            JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",name)
+                .put("smart",smart).put("songs",new JSONArray()).put("source","").put("visibility",visibility);
+            if(smart)ContentPolicy.apply(list,ContentPolicy.AVOID_EXPLICIT);
+            PhonePlaylists.save(activity,list);
+            PlaylistSync.wake(activity);
+            draw();
+            edit(list);
+        });
+    }
     private void menu(JSONObject list){
         boolean server=list.has("_sync_envelope"),draft=list.has("_phone_local_draft");
         List<String> labels=new ArrayList<>(Arrays.asList(server?(draft?new String[]{"Preview","Play in Player","Play in DJ","Edit","Edit my unsent changes"}:new String[]{"Preview","Play in Player","Play in DJ","Edit"}):new String[]{"Preview","Play in Player","Play in DJ","Edit","Publish a separate server copy…","Delete…"}));
         boolean saved=false;try{saved=server&&LibraryOffline.saved(activity,list)!=null;}catch(Exception error){error(error);}
         final int offlineChoice=saved?labels.size():-1;if(saved)labels.add("Play downloaded copy");final int offlineDjChoice=saved?labels.size():-1;if(saved)labels.add("Play downloaded copy in DJ");final int phoneChoice=draft?labels.size():-1;if(draft)labels.add("Play my unsent changes");
         JSONObject envelope=server?list.optJSONObject("_sync_envelope"):null;String owner=envelope==null||envelope.isNull("owner_device")?"":envelope.optString("owner_device");final int deleteChoice=server&&(owner.isEmpty()||owner.equals(DeviceKey.id(activity)))?labels.size():-1;if(deleteChoice>=0)labels.add("Delete…");final int copyChoice=server&&deleteChoice<0?labels.size():-1;if(copyChoice>=0)labels.add("Copy to my playlists");
+        boolean canChangeVisibility=false;
+        if(server)try{canChangeVisibility=PlaylistSync.canChangeVisibility(activity,list);}catch(Exception ignored){/* Saved cards remain playable offline. */}
+        final int visibilityChoice=canChangeVisibility?labels.size():-1;
+        if(visibilityChoice>=0)labels.add("Visibility…");
         new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(labels.toArray(new String[0]),(d,n)->{
+            if(n==visibilityChoice){PlaylistSyncUi.changeVisibility(activity,list);return;}
             if(n==copyChoice){try{Toast.makeText(activity,"Copied as \u201c"+PlaylistSync.copyToMine(activity,list)+"\u201d",Toast.LENGTH_SHORT).show();draw();}catch(Exception error){error(error);}return;}if(n==deleteChoice){new AlertDialog.Builder(activity).setTitle("Delete from server?").setMessage("Delete \u201c"+list.optString("name")+"\u201d from the server? It will be removed from every device. Songs stay in the library.").setPositiveButton("Delete",(a,b)->{try{PlaylistSync.deleteFromServer(activity,list);draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();return;}if(n==offlineChoice){play(list,0,true);return;}if(n==offlineDjChoice){play(list,1,true);return;}if(n==phoneChoice){try{play(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}return;}
             if(n==0)play(list,2);else if(n==1)play(list,0,false,server);else if(n==2)play(list,1,false,server);else if(n==3)edit(list);
             else if(n==4){if(draft)try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}else PlaylistSyncUi.publishLocal(activity,list);}

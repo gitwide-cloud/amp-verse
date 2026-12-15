@@ -102,6 +102,42 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void newPlaylistRemembersVisibilityOnlyAfterSaving()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences settings=context.getSharedPreferences("phone-playlists",0);
+        String previous=settings.getString("default_visibility",null);
+        assertTrue(settings.edit().remove("default_visibility").commit());
+        String privateLabel="Private · hidden from other devices";
+        String unlistedLabel="Unlisted · others can see the name";
+        String publicLabel="Public · paired devices can open it";
+        androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        List<String> saved=new CopyOnWriteArrayList<>();
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
+            String[] defaults={unlistedLabel,publicLabel,privateLabel};
+            String[] picks={publicLabel,privateLabel};
+            for(int n=0;n<defaults.length;n++){
+                screen.onActivity(a->PlaylistSyncUi.newPlaylist(a,false,(name,visibility)->saved.add(visibility)));
+                assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(defaults[n])),5000));
+                if(n==picks.length){device.pressBack();break;}
+                device.findObject(new androidx.test.uiautomator.UiSelector().className("android.widget.EditText")).setText("Fixture playlist");
+                device.findObject(new androidx.test.uiautomator.UiSelector().className("android.widget.Spinner")).click();
+                androidx.test.uiautomator.UiObject2 choice=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(picks[n])),5000);
+                assertNotNull(choice);
+                choice.click();
+                androidx.test.uiautomator.UiObject2 create=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(java.util.regex.Pattern.compile("(?i)^create$"))),5000);
+                assertNotNull(create);
+                create.click();
+                int count=n+1;
+                await(()->saved.size()==count);
+            }
+            assertEquals(Arrays.asList("public","private"),saved);
+        }finally{
+            SharedPreferences.Editor restore=settings.edit();
+            if(previous==null)restore.remove("default_visibility");else restore.putString("default_visibility",previous);
+            assertTrue(restore.commit());
+        }
+    }
+
     @Test public void serverSmartEditorExposesGenresAndFiltersWithoutChangingSavedSourcesOnCancel()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();
         JSONObject document=new JSONObject().put("id","editor-fixture").put("name","EDM editor fixture").put("style","hype").put("target_energy",8).put("folders",new JSONArray().put("Dance")).put("restrict_folders",true).put("excluded",new JSONArray().put("server-exception"));

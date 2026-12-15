@@ -153,6 +153,7 @@ mod rule_tests {
             kind: Kind::Smart,
             document_version: 3,
             action: Action::Create,
+            creation_visibility: None,
             base_revision: None,
             document: Some(serde_json::to_value(rules).unwrap()),
         };

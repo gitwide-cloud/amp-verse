@@ -22,6 +22,14 @@ pub enum Action {
     Delete,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    Private,
+    Unlisted,
+    Public,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
@@ -34,6 +42,8 @@ pub struct Operation {
     pub kind: Kind,
     pub document_version: u32,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_visibility: Option<Visibility>,
     pub base_revision: Option<Value>,
     pub document: Option<Value>,
 }
@@ -176,6 +186,9 @@ impl Operation {
                 }
             })
             .ok_or("Invalid document ID")?;
+        if self.action != Action::Create && self.creation_visibility.is_some() {
+            return Err("Initial visibility is only valid when creating a playlist".into());
+        }
         if self.action == Action::Update && self.base_revision.is_none() {
             return Err("Update requires a baseline".into());
         }
@@ -396,12 +409,31 @@ mod tests {
             kind: Kind::Normal,
             document_version: 1,
             action: Action::Create,
+            creation_visibility: None,
             base_revision: None,
             document: Some(
                 json!({"version":1,"name":"Ordered","companion_available":true,"tracks":[track("missing/song.mp3"),track("another.flac"),track("missing/song.mp3")],"future_extension":{"preserve":true}}),
             ),
         }
     }
+    #[test]
+    fn creation_visibility_is_optional_and_changes_the_request_digest() {
+        let mut op = operation();
+        let legacy = serde_json::to_value(&op).unwrap();
+        assert!(legacy.get("creation_visibility").is_none());
+        let legacy_digest = op.request_digest().unwrap();
+
+        op.creation_visibility = Some(Visibility::Private);
+        assert!(op.validate("server", "library").is_ok());
+        assert_ne!(op.request_digest().unwrap(), legacy_digest);
+
+        op.action = Action::Update;
+        op.base_revision = Some(json!({"revision": 1}));
+        assert!(op.validate("server", "library").is_err());
+        op.creation_visibility = None;
+        assert!(op.validate("server", "library").is_ok());
+    }
+
     #[test]
     fn older_saves_keep_visibility_by_stable_playlist_id() {
         let current = json!({"playlists":[

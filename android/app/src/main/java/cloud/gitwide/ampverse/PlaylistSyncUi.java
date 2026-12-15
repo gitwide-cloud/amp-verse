@@ -37,8 +37,59 @@ final class PlaylistSyncUi {
     }
     private static void enableLibrary(Activity a,LibraryDiscovery.Host host,String password,AlertDialog chooser){java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{PlaylistSync.enable(a,host.base,password,host.server,host.library);a.runOnUiThread(()->libraryConnected(a,chooser));}catch(Exception e){a.runOnUiThread(()->error(a,e));}finally{worker.shutdown();}});}
     private static void libraryConnected(Activity a,AlertDialog chooser){if(a.isFinishing())return;chooser.dismiss();Toast.makeText(a,"Library connected · checking saved playlists",Toast.LENGTH_LONG).show();}
-    static void create(Activity a,boolean smart){EditText input=new EditText(a);input.setHint("Saved server playlist name");new AlertDialog.Builder(a).setTitle(smart?"New server Smart Playlist":"New server playlist").setView(input).setPositiveButton("Create",(d,n)->{try{String name=input.getText().toString().trim();if(name.isEmpty())throw new IllegalArgumentException("Enter a playlist name");PlaylistSync.create(a,smart,name);}catch(Exception e){error(a,e);}}).setNegativeButton("Cancel",null).show();}
+    private static final String[] VISIBILITY={"private","unlisted","public"};
+    private static final String[] VISIBILITY_LABELS={"Private · hidden from other devices", "Unlisted · others can see the name", "Public · paired devices can open it"};
+    interface CreatePlaylist {void save(String name,String visibility)throws Exception;}
+
+    static void create(Activity a,boolean smart){
+        newPlaylist(a,smart,(name,visibility)->PlaylistSync.create(a,smart,name,visibility));
+    }
+
+    static void newPlaylist(Activity a,boolean smart,CreatePlaylist create){
+        LinearLayout form=new LinearLayout(a);
+        form.setOrientation(LinearLayout.VERTICAL);
+        EditText name=new EditText(a);
+        name.setHint("Playlist name");
+        name.setSingleLine(true);
+        form.addView(name);
+        Spinner visibility=new Spinner(a);
+        visibility.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,VISIBILITY_LABELS));
+        android.content.SharedPreferences settings=a.getSharedPreferences("phone-playlists",0);
+        int remembered=Arrays.asList(VISIBILITY).indexOf(settings.getString("default_visibility","unlisted"));
+        visibility.setSelection(remembered<0?1:remembered);
+        form.addView(visibility);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(smart?"New Smart Playlist":"New playlist")
+            .setView(form).setPositiveButton("Create",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnShowListener(shown->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            String value=name.getText().toString().trim();
+            if(value.isEmpty()){name.setError("Enter a playlist name");return;}
+            String selected=VISIBILITY[visibility.getSelectedItemPosition()];
+            try{
+                create.save(value,selected);
+                settings.edit().putString("default_visibility",selected).apply();
+                dialog.dismiss();
+            }catch(Exception failure){error(a,failure);}
+        }));
+        dialog.show();
+    }
     static void publishLocal(Activity a,JSONObject list){PlaylistSyncPublishUi.show(a,list);}
+    static void changeVisibility(Activity a, JSONObject list) {
+        JSONObject envelope=list.optJSONObject("_sync_envelope");
+        int current=envelope==null?2:Math.max(0,Arrays.asList(VISIBILITY).indexOf(envelope.optString("visibility","public")));
+        new AlertDialog.Builder(a).setTitle("Who can see this playlist?")
+            .setSingleChoiceItems(VISIBILITY_LABELS,current,(dialog,choice)->{
+                dialog.dismiss();
+                if(choice==current)return;
+                java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+                worker.execute(()->{
+                    try{
+                        PlaylistSync.changeVisibility(a.getApplicationContext(),list,VISIBILITY[choice]);
+                        a.runOnUiThread(()->Toast.makeText(a,"Playlist visibility saved",Toast.LENGTH_SHORT).show());
+                    }catch(Exception failure){a.runOnUiThread(()->error(a,failure));}
+                    finally{worker.shutdown();}
+                });
+            }).setNegativeButton("Cancel",null).show();
+    }
     static void edit(Activity a,JSONObject list,Runnable play){
         try{JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
             LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,10,20,10);ScrollView scroll=new ScrollView(a);scroll.addView(form);EditText name=new EditText(a);name.setText(document.getString("name"));form.addView(name);

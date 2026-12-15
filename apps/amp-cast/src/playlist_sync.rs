@@ -16,6 +16,10 @@ pub fn routes() -> Router<Arc<Cast>> {
     Router::new()
         .route("/api/sync/v1/playlists", get(snapshot))
         .route("/api/sync/v1/playlist-operations", post(apply))
+        .route(
+            "/api/sync/v1/playlists/{id}/visibility",
+            axum::routing::put(set_visibility),
+        )
 }
 fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(json!({"error":message.to_string()}))).into_response()
@@ -148,6 +152,105 @@ fn raw(path: &Path) -> Result<Option<Value>, String> {
 fn rev(v: &Value) -> Value {
     v.get("_amp_sync").cloned().unwrap_or(Value::Null)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VisibilityChange {
+    visibility: contract::Visibility,
+    expected_revision: Value,
+}
+
+async fn set_visibility(
+    State(cast): State<Arc<Cast>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    Json(change): Json<VisibilityChange>,
+) -> Response {
+    if let Some(response) = authority_failure(&cast, &headers) {
+        return response;
+    }
+    let Some(device) = devices::verified(&headers).map(str::to_owned) else {
+        return error(StatusCode::FORBIDDEN, NOT_OWNER);
+    };
+    match tokio::task::spawn_blocking(move || change_visibility(&cast, &id, &device, change)).await
+    {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err((status, message))) => error(status, message),
+        Err(_) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not save playlist visibility",
+        ),
+    }
+}
+
+fn change_visibility(
+    cast: &Cast,
+    id: &str,
+    device: &str,
+    change: VisibilityChange,
+) -> Result<(), (StatusCode, &'static str)> {
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Could not read the saved playlist",
+    );
+    let missing = (StatusCode::NOT_FOUND, "Playlist unavailable");
+    let changed = (
+        StatusCode::CONFLICT,
+        "This playlist changed. Reopen it and try again.",
+    );
+    verify_library(cast).map_err(|_| unavailable)?;
+    let (path, mut stored, smart_id) = if let Some(id) = id.strip_prefix("smart_") {
+        (
+            smart_path(cast),
+            smart_raw(cast).map_err(|_| unavailable)?.ok_or(missing)?,
+            Some(id),
+        )
+    } else {
+        let path = normal_path(cast, id).map_err(|_| missing)?;
+        let stored = raw(&path)
+            .map_err(|_| unavailable)?
+            .filter(|v| !contract::is_deleted(v));
+        (path, stored.ok_or(missing)?, None)
+    };
+    let revision = rev(&stored);
+    let playlist = if let Some(id) = smart_id {
+        stored["playlists"]
+            .as_array_mut()
+            .and_then(|playlists| playlists.iter_mut().find(|playlist| playlist["id"] == id))
+            .ok_or(missing)?
+    } else {
+        &mut stored
+    };
+    if contract::owner(playlist) != Some(device) || contract::is_phone_source_document(playlist) {
+        return Err(missing);
+    }
+    let visibility = json!(change.visibility);
+    if playlist[contract::VISIBILITY] == visibility {
+        return Ok(());
+    }
+    if change.expected_revision != revision {
+        return Err(changed);
+    }
+    playlist[contract::VISIBILITY] = visibility;
+    let library = cast.library_id.as_deref().ok_or(unavailable)?;
+    if serde_json::to_vec(&stored).map_err(|_| unavailable)?.len() > MAX_RECORD {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Playlist is too large to save",
+        ));
+    }
+    amp_core::coordination::save_document(&path, &stored, library).map_err(|problem| {
+        if problem.starts_with("Playlist/rules changed") {
+            changed
+        } else {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not save playlist visibility",
+            )
+        }
+    })
+}
+
 fn normal_path(c: &Cast, id: &str) -> Result<PathBuf, String> {
     let stem = id
         .strip_prefix("normal_")
@@ -508,7 +611,7 @@ fn collect_for(c: &Cast, viewer: Option<&str>) -> Result<Value, String> {
     token_hash.update(serde_json::to_vec(&playback).map_err(|e| e.to_string())?);
     token_hash.update(serde_json::to_vec(&paired_devices).map_err(|e| e.to_string())?);
     let token = format!("{:x}", token_hash.finalize());
-    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"locked_playlists":locked_playlists,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
+    let response = json!({"protocol":1,"server_id":c.server_id,"library_id":c.library_id,"snapshot_token":token,"playback":playback,"documents":documents,"locked_playlists":locked_playlists,"playlist_visibility":true,"paired_devices":paired_devices,"smart_revision":smart_revision,"deleted":deleted,"deletes_supported":true,"automatic_client_sync":false,"max_smart_document_version":5,"smart_document_version":smart_document_version});
     let mut hash = Sha256::new();
     let mut writer = BudgetWriter {
         remaining: MAX_SNAPSHOT,
@@ -598,6 +701,9 @@ fn publish(c: &Cast, op: &Operation, actor: &Actor) -> Result<(), String> {
             if let Some(owner) = owner {
                 p[contract::OWNER] = owner;
             }
+            if let Some(visibility) = op.creation_visibility {
+                p[contract::VISIBILITY] = json!(visibility);
+            }
             (path, current, p)
         }
         Kind::Smart => {
@@ -681,6 +787,9 @@ fn publish(c: &Cast, op: &Operation, actor: &Actor) -> Result<(), String> {
                 let mut document = op.document.clone().ok_or("Missing document")?;
                 if let Some(owner) = owner {
                     document[contract::OWNER] = owner;
+                }
+                if let Some(visibility) = op.creation_visibility {
+                    document[contract::VISIBILITY] = json!(visibility);
                 }
                 if let Some(i) = index {
                     rules[i] = document;
@@ -859,6 +968,12 @@ async fn apply(State(c): State<Arc<Cast>>, h: HeaderMap, Json(op): Json<Operatio
         );
     }
     let actor = Actor::of(&c, &h);
+    if op.creation_visibility.is_some() && actor.device.is_none() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Pair this device to share its playlists",
+        );
+    }
     match tokio::task::spawn_blocking(move || {
         // Refuse cleanly before recording an intent; publication checks again.
         if let Err(reason) = stored(&c, &op)
@@ -931,6 +1046,7 @@ mod tests {
                 kind: Kind::Normal,
                 document_version: 1,
                 action: Action::Create,
+                creation_visibility: None,
                 base_revision: None,
                 document: Some(
                     json!({"version":1,"name":"Keep","companion_available":true,"tracks":[track.clone(),track],"future":{"preserved":true}}),
@@ -1344,6 +1460,84 @@ mod tests {
         let (status, response) = post(&c, Some(&phone), false, &update).await;
         assert_eq!(status, StatusCode::OK, "{response}");
         assert_eq!(response["canonical"]["visibility"], "private");
+    }
+
+    #[tokio::test]
+    async fn new_private_playlist_is_hidden_from_its_first_snapshot() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        let mut create = f.op("private-on-create");
+        create.creation_visibility = Some(contract::Visibility::Private);
+        assert_eq!(post(&c, None, true, &create).await.0, StatusCode::FORBIDDEN);
+        let (status, result) = post(&c, Some(&phone), false, &create).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["canonical"]["visibility"], "private");
+        assert_eq!(
+            result["canonical"]["document"],
+            *create.document.as_ref().unwrap()
+        );
+        let other = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(other["documents"], json!([]));
+        assert_eq!(other["locked_playlists"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn visibility_changes_apply_only_to_the_owners_playlist() {
+        let f = Fixture::new();
+        let c = f.cast();
+        let (phone, laptop) = (device("phone"), device("laptop"));
+        pair(&c, &phone).await;
+        pair(&c, &laptop).await;
+        let (status, created) = post(&c, Some(&phone), false, &f.op("mine")).await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let path = "/api/sync/v1/playlists/normal_saved/visibility";
+        let revision = &created["canonical"]["revision"];
+        let change = json!({"visibility":"private", "expected_revision":revision});
+
+        assert_eq!(
+            send(&c, Some(&laptop), false, "PUT", path, Some(change.clone()))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(&c, None, true, "PUT", path, Some(change.clone()))
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&c, Some(&phone), false, "PUT", path, Some(change.clone()))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            send(&c, Some(&phone), false, "PUT", path, Some(change))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let stale = json!({"visibility":"public", "expected_revision":revision});
+        assert_eq!(
+            send(&c, Some(&phone), false, "PUT", path, Some(stale))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+
+        let owner_view = snapshot_for(&c, Some(&phone)).await;
+        assert_eq!(owner_view["documents"][0]["visibility"], "private");
+        assert_eq!(
+            owner_view["documents"][0]["document"],
+            created["canonical"]["document"]
+        );
+        let other_view = snapshot_for(&c, Some(&laptop)).await;
+        assert_eq!(other_view["documents"], json!([]));
+        assert_eq!(other_view["locked_playlists"], json!([]));
     }
 
     #[tokio::test]

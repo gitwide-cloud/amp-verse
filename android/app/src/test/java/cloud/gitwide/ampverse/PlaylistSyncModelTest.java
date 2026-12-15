@@ -6,6 +6,46 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void unlistedCardsContainNamesWithoutEnteringThePlayableCollection()throws Exception {
+        JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
+        JSONObject locked=new JSONObject().put("locked",true).put("document_id","normal_unlisted")
+            .put("name","Unlisted mix").put("owner_device","laptop").put("owner_name","Laptop")
+            .put("document",new JSONObject().put("tracks",new JSONArray().put("hidden.wav")));
+        PlaylistSyncModel.pull(state,snapshot(remote).put("locked_playlists",new JSONArray().put(locked)));
+        assertFalse(state.getJSONObject("documents").has("normal_unlisted"));
+        JSONObject card=state.getJSONArray("locked_playlists").getJSONObject(0);
+        assertEquals("Unlisted mix",card.getString("name"));
+        assertEquals("Laptop",card.getString("owner_name"));
+        assertFalse(card.has("document"));
+    }
+
+    @Test public void visibilityChangeHidesCachedForeignPlaylistAndRestoresItWhenVisible()throws Exception {
+        JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
+        JSONObject listed=snapshot(remote).put("playlist_visibility",true);
+        PlaylistSyncModel.pull(state,listed);
+        JSONObject hidden=PlaylistSyncModel.copy(listed).put("documents",new JSONArray());
+        PlaylistSyncModel.pull(state,hidden);
+        JSONObject entry=state.getJSONObject("documents").getJSONObject(remote.getString("document_id"));
+        assertTrue(entry.getBoolean("hidden_by_server"));
+        assertTrue(entry.has("baseline"));
+        assertEquals(0,PlaylistSyncModel.removed(state).length());
+        PlaylistSyncModel.pull(state,listed);
+        assertFalse(entry.optBoolean("hidden_by_server"));
+    }
+
+    @Test public void backupRequiresAcknowledgedVisibility()throws Exception {
+        JSONObject state=state().put("playlist_visibility",true);
+        JSONObject playlist=normal("Private",0).put("document_id","normal_private")
+            .put("revision",JSONObject.NULL).put("new_document",true).put("creation_visibility","private");
+        PlaylistSyncModel.save(state,playlist,playlist.getJSONObject("document"));
+        JSONObject operation=PlaylistSyncModel.next(state),receipt=ack(operation,1);
+        assertThrows(JSONException.class,()->PlaylistSyncModel.reply(state,operation,200,receipt));
+        assertTrue(PlaylistSyncModel.equal(operation,PlaylistSyncModel.next(state)));
+        receipt.getJSONObject("canonical").put("visibility","private");
+        PlaylistSyncModel.reply(state,operation,200,receipt);
+        assertNull(PlaylistSyncModel.next(state));
+    }
+
     @Test public void publishedAvoidExplicitSchemaFivePullsAndFutureSchemaIsStillRejected()throws Exception{
         JSONObject remote=normal("Content policy",1).put("kind","smart").put("document_id","smart_policy").put("document_version",5);remote.getJSONObject("document").put("id","policy");ContentPolicy.apply(remote.getJSONObject("document"),ContentPolicy.AVOID_EXPLICIT);
         JSONObject current=state();PlaylistSyncModel.pull(current,snapshot(remote).put("smart_document_version",5).put("max_smart_document_version",5));

@@ -21,7 +21,7 @@ final class PlaylistSyncDraft {
     private static JSONArray keys(JSONObject state,JSONObject selected,JSONArray phones)throws JSONException {JSONArray keys=new JSONArray();if(phones!=null)for(int i=0;i<phones.length();i++)keys.put(reference(state,selected,phones.getString(i)).getString("track_key"));return keys;}
     static JSONObject prepare(JSONObject local,JSONObject state,JSONObject selected,boolean allLibrary,String id)throws JSONException {
         boolean smart=local.optBoolean("smart");JSONObject document=PlaylistSyncModel.copy(local);
-        for(String field:new String[]{"id","smart","songs","source","sources","energy","source_root_hint","source_unavailable","source_library"})document.remove(field);
+        for(String field:new String[]{"id","smart","songs","source","sources","energy","source_root_hint","source_unavailable","source_library","visibility"})document.remove(field);
         document.put("name",local.getString("name")).put("companion_available",false);
         if(smart){
             document.put("id",id).put("style",local.optString("style","steady").toLowerCase(Locale.ROOT));
@@ -36,6 +36,8 @@ final class PlaylistSyncDraft {
             JSONArray refs=new JSONArray(),phones=local.optJSONArray("songs");if(phones!=null)for(int i=0;i<phones.length();i++)refs.put(reference(state,selected,phones.getString(i)));
             document.put("version",1).put("tracks",refs);
         }
-        return new JSONObject().put("document_id",(smart?"smart_":"normal_")+id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("new_document",true).put("revision",smart?state.opt("smart_revision"):JSONObject.NULL).put("document",document);
+        JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id).put("kind",smart?"smart":"normal").put("document_version",smart?2:1).put("new_document",true).put("revision",smart?state.opt("smart_revision"):JSONObject.NULL).put("document",document);
+        if(local.has("visibility"))envelope.put("creation_visibility",local.getString("visibility"));
+        return envelope;
     }
 }

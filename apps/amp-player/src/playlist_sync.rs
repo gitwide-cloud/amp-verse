@@ -476,6 +476,7 @@ fn operation(binding: &Binding, doc: &Document, revision: Value, action: Action)
         kind: doc.kind.clone(),
         document_version: doc.document_version,
         action,
+        creation_visibility: None,
         base_revision: (!revision.is_null()).then_some(revision),
         document: Some(clean(doc.document.clone())),
     }
