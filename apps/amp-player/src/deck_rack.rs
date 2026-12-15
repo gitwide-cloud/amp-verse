@@ -291,6 +291,7 @@ impl Player {
         });
         ui.separator();
         if show_waveforms {
+            self.waveform_section_countdowns(ui);
             for side in 0..2 {
                 let d = self.rack.live[side];
                 if ui.available_width() < 950. && !compact_wave_captions {
@@ -1054,6 +1055,24 @@ impl Player {
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique(("rack-wheel", d)), wheel.rect));
         self.jog_wheel(ui, d, &wheel);
+        let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
+        if let Some((name, text)) = self.section_countdown_readout(d, position) {
+            let text = text.split(" · ").last().unwrap_or(&text);
+            let badge = egui::Rect::from_center_size(
+                wheel.rect.center() + egui::vec2(0., size * 0.31),
+                egui::vec2(size * 0.72, size * 0.12),
+            );
+            let painter = ui.painter_at(wheel.rect);
+            painter.rect_filled(badge, size * 0.03, egui::Color32::BLACK);
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(size * 0.065),
+                accent(d),
+            );
+            wheel.clone().on_hover_text(format!("{name} · {text}. ≈ means estimated bars; seconds mean the saved bar grid is unavailable."));
+        }
     }
     fn rack_pitch(&mut self, ui: &mut egui::Ui, d: usize, size: f32) {
         ui.allocate_ui_with_layout(
