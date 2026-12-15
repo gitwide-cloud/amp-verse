@@ -29,7 +29,7 @@ final class PhoneLibraryPanel extends LinearLayout {
     private void draw(){
         removeAllViews();downloadCards.clear();downloadLists.clear();
         try{
-            JSONArray lists=PhonePlaylists.read(activity);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
+            JSONArray lists=PhonePlaylists.read(activity);PlaylistSync.addUnlistedCards(activity,lists);Map<String,MediaItem> artworkSongs=new HashMap<>();for(MediaItem song:LibraryStore.read(activity))artworkSongs.put(song.mediaId,song);TextView heading=label("Playlists · "+lists.length());heading.setTextSize(22);heading.setTypeface(null,android.graphics.Typeface.BOLD);addView(heading);
             boolean enabled=PlaylistSync.enabled(activity);playlistCount=lists.length();syncEnabled=enabled;
             LinearLayout sync=card();sync.setBackground(Chrome.highlighted(colors,enabled?colors.accent:colors.muted));
             TextView syncHeading=label(PlaylistSync.hasBinding(activity)?"Library sync · "+PlaylistSync.selectedName(activity):"Library sync");syncHeading.setTypeface(null,android.graphics.Typeface.BOLD);syncHeading.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"server",colors.accent),null,null,null);syncHeading.setCompoundDrawablePadding(dp(10));sync.addView(syncHeading);
@@ -47,7 +47,10 @@ final class PhoneLibraryPanel extends LinearLayout {
                 title.setTypeface(null, android.graphics.Typeface.BOLD);
                 deviceCard.addView(title);
                 if (group.playlists.isEmpty()) deviceCard.addView(label("No playlists to show"));
-                for (JSONObject playlist : group.playlists) playlistCard(deviceCard, playlist, artworkSongs);
+                for (JSONObject playlist : group.playlists) {
+                    if(playlist.optBoolean("_unlisted"))deviceCard.addView(label(playlist.getString("name")+" · Unlisted"));
+                    else playlistCard(deviceCard, playlist, artworkSongs);
+                }
             }
 
             updateSummary();

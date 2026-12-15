@@ -6,6 +6,19 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void unlistedCardsContainNamesWithoutEnteringThePlayableCollection()throws Exception {
+        JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
+        JSONObject locked=new JSONObject().put("locked",true).put("document_id","normal_unlisted")
+            .put("name","Unlisted mix").put("owner_device","laptop").put("owner_name","Laptop")
+            .put("document",new JSONObject().put("tracks",new JSONArray().put("hidden.wav")));
+        PlaylistSyncModel.pull(state,snapshot(remote).put("locked_playlists",new JSONArray().put(locked)));
+        assertFalse(state.getJSONObject("documents").has("normal_unlisted"));
+        JSONObject card=state.getJSONArray("locked_playlists").getJSONObject(0);
+        assertEquals("Unlisted mix",card.getString("name"));
+        assertEquals("Laptop",card.getString("owner_name"));
+        assertFalse(card.has("document"));
+    }
+
     @Test public void visibilityChangeHidesCachedForeignPlaylistAndRestoresItWhenVisible()throws Exception {
         JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
         JSONObject listed=snapshot(remote).put("playlist_visibility",true);

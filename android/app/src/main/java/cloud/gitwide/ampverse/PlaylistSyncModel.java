@@ -58,6 +58,17 @@ final class PlaylistSyncModel {
                     entry.put("hidden_by_server",true);
             }
         }
+        JSONArray locked=snapshot.optJSONArray("locked_playlists"),names=new JSONArray();
+        if(locked!=null){
+            if(locked.length()>1000)throw new JSONException("Too many shared playlists");
+            for(int i=0;i<locked.length();i++){
+                JSONObject row=locked.getJSONObject(i);String id=row.optString("document_id"),name=row.optString("name"),owner=row.optString("owner_device","");
+                if(!row.optBoolean("locked")||listed.contains(id)||id.isEmpty()||name.trim().isEmpty()||row.isNull("owner_device")||owner.isEmpty())continue;
+                names.put(new JSONObject().put("document_id",id).put("name",name)
+                    .put("owner_device",owner).put("owner_name",row.optString("owner_name")));
+            }
+        }
+        state.put("locked_playlists",names);
         // An empty older snapshot may represent a v2 container, but an actual
         // v1 Smart document is evidence of its true container version.
         if(!hasSmartDocument&&!snapshot.has("smart_document_version"))containerVersion=2;
