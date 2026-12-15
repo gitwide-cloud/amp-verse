@@ -15,6 +15,7 @@ mod library_peers;
 mod library_read;
 mod live;
 mod player_control;
+mod playlist_access;
 mod playlist_sync;
 mod podcasts_web;
 mod radio;
@@ -335,6 +336,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
     Router::new()
         .merge(updater::routes())
         .merge(playlist_sync::routes())
+        .merge(playlist_access::routes())
         .merge(player_control::routes())
         .merge(transition_reports::routes())
         .merge(google_cast::routes())

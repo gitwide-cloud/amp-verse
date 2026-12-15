@@ -871,7 +871,7 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
                 let p = cast.root.join("ampdj/playlists").join(format!("{id}.json"));
                 let (playlist, mut raw) = sharing::normal_playlist_data(&cast, &p)
                     .map_err(|error| PlaylistReadFailure::catalog("normal_playlist_read", error))?;
-                if !viewer.can_read(&raw) {
+                if !viewer.can_read(&format!("normal_{id}"), &raw) {
                     continue;
                 }
                 amp_core::coordination::adopt_legacy(&mut raw).map_err(|error| {
@@ -911,7 +911,7 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
 
 fn filter_smart_editor_view(settings: &mut Value, viewer: &playlist_sync::PlaylistViewer<'_>) {
     if let Some(rules) = settings.get_mut("playlists").and_then(Value::as_array_mut) {
-        rules.retain(|rule| viewer.can_read(rule));
+        rules.retain(|rule| viewer.can_read_smart(rule));
     }
 }
 #[derive(Deserialize)]

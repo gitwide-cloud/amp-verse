@@ -98,7 +98,7 @@ pub(super) fn contents_source(
     let viewer = playlist_sync::PlaylistViewer::new(cast, device);
     if let Some(id) = id.strip_prefix("smart_") {
         let settings = amp_core::show::Settings::load_playlist_view(&cast.root, |playlist| {
-            viewer.can_read(playlist)
+            viewer.can_read_smart(playlist)
         })?;
         return Ok(settings
             .playlists
@@ -118,7 +118,9 @@ pub(super) fn contents_source(
         return Ok(None);
     };
     let (playlist, raw) = normal_playlist_data(cast, &path)?;
-    if !viewer.can_read(&raw) || amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
+    if !viewer.can_read(&format!("normal_{id}"), &raw)
+        || amp_core::playlist_sync_contract::is_phone_source_document(&raw)
+    {
         return Ok(None);
     }
     let wanted: std::collections::HashSet<_> = playlist
@@ -153,7 +155,7 @@ pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>,
     let viewer = playlist_sync::PlaylistViewer::new(cast, device);
     let mut result = Vec::new();
     let settings = amp_core::show::Settings::load_playlist_view(&cast.root, |playlist| {
-        viewer.can_read(playlist)
+        viewer.can_read_smart(playlist)
     })?;
     for p in settings.playlists {
         let ordered: Vec<_> = cast
@@ -178,7 +180,11 @@ pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>,
             continue;
         }
         if let Ok((p, raw)) = normal_playlist_data(cast, &path) {
-            if !viewer.can_read(&raw)
+            let id = format!(
+                "normal_{}",
+                path.file_stem().unwrap_or_default().to_string_lossy()
+            );
+            if !viewer.can_read(&id, &raw)
                 || amp_core::playlist_sync_contract::is_phone_source_document(&raw)
             {
                 continue;
@@ -188,7 +194,7 @@ pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>,
                 .iter()
                 .filter_map(|path| available.get(&player_control::portable_path(path)).copied())
                 .collect();
-            result.push(json!({"id":format!("normal_{}",path.file_stem().unwrap_or_default().to_string_lossy()),"name":p.name,"kind":"playlist","unavailable":p.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}));
+            result.push(json!({"id":id,"name":p.name,"kind":"playlist","unavailable":p.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}));
         }
     }
     Ok(result)
