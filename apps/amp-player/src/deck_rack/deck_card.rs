@@ -110,16 +110,23 @@ impl Player {
         };
         Some((name, text))
     }
-    pub(super) fn waveform_section_countdowns(&self, ui: &mut egui::Ui) {
+    pub(super) fn waveform_section_countdowns(&self, ui: &mut egui::Ui) -> f32 {
+        let readouts = self.rack.live.map(|d| {
+            let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
+            self.section_countdown_readout(d, position)
+                .map(|readout| (d, readout))
+        });
+        if readouts.iter().all(Option::is_none) {
+            return 0.;
+        }
+        let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
-            for d in self.rack.live {
-                let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
-                if let Some((name, text)) = self.section_countdown_readout(d, position) {
-                    ui.colored_label(accent(d), format!("{} · {name} · {text}", NAMES[d]))
-                        .on_hover_text("Bars remaining in the current section, from saved beat events. ≈ means a BPM estimate; seconds mean the bar grid is unavailable.");
-                }
+            for (d, (name, text)) in readouts.into_iter().flatten() {
+                ui.colored_label(accent(d), format!("{} · {name} · {text}", NAMES[d]))
+                    .on_hover_text("Bars remaining in the current section, from saved beat events. ≈ means a BPM estimate; seconds mean the bar grid is unavailable.");
             }
         });
+        (ui.cursor().top() - top).max(0.)
     }
     fn deck_readout(
         ui: &mut egui::Ui,

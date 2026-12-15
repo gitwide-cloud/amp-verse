@@ -291,7 +291,10 @@ impl Player {
         });
         ui.separator();
         if show_waveforms {
-            self.waveform_section_countdowns(ui);
+            // Spend the existing waveform budget on captions rather than
+            // stealing height from the mixer/faders in small scaled windows.
+            let caption_height = self.waveform_section_countdowns(ui);
+            wave_height = (wave_height - caption_height * 0.5).max(1.);
             for side in 0..2 {
                 let d = self.rack.live[side];
                 if ui.available_width() < 950. && !compact_wave_captions {

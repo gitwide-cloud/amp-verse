@@ -1917,6 +1917,15 @@ mod tests {
                     },
                 })
             });
+            // Real section captions must not steal the initial fader viewport.
+            for track in player.loaded_snapshot.iter_mut().flatten() {
+                track.preparation.extensions.insert(
+                    "energy_profile".into(),
+                    serde_json::json!({
+                        "sections": [{"name":"Verse", "start":0., "end":18.}]
+                    }),
+                );
+            }
             ctx.data_mut(|data| {
                 for deck in 0usize..6 {
                     data.insert_temp(
