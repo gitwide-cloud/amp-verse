@@ -90,9 +90,16 @@ fn visible_playlist_path(cast: &Cast, path: &std::path::Path) -> bool {
 }
 
 /// Read only the requested editor source; do not evaluate unrelated playlists.
-pub(super) fn contents_source(cast: &Cast, id: &str) -> Result<Option<Value>, String> {
+pub(super) fn contents_source(
+    cast: &Cast,
+    id: &str,
+    device: Option<&str>,
+) -> Result<Option<Value>, String> {
+    let viewer = playlist_sync::PlaylistViewer::new(cast, device);
     if let Some(id) = id.strip_prefix("smart_") {
-        let settings = amp_core::show::Settings::load(&cast.root)?;
+        let settings = amp_core::show::Settings::load_playlist_view(&cast.root, |playlist| {
+            viewer.can_read(playlist)
+        })?;
         return Ok(settings
             .playlists
             .into_iter()
@@ -111,7 +118,7 @@ pub(super) fn contents_source(cast: &Cast, id: &str) -> Result<Option<Value>, St
         return Ok(None);
     };
     let (playlist, raw) = normal_playlist_data(cast, &path)?;
-    if amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
+    if !viewer.can_read(&raw) || amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
         return Ok(None);
     }
     let wanted: std::collections::HashSet<_> = playlist
@@ -139,8 +146,15 @@ pub(super) fn contents_source(cast: &Cast, id: &str) -> Result<Option<Value>, St
 }
 
 pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
+    lists_for(cast, None)
+}
+
+pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>, String> {
+    let viewer = playlist_sync::PlaylistViewer::new(cast, device);
     let mut result = Vec::new();
-    let settings = amp_core::show::Settings::load(&cast.root)?;
+    let settings = amp_core::show::Settings::load_playlist_view(&cast.root, |playlist| {
+        viewer.can_read(playlist)
+    })?;
     for p in settings.playlists {
         let ordered: Vec<_> = cast
             .tracks
@@ -164,7 +178,9 @@ pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
             continue;
         }
         if let Ok((p, raw)) = normal_playlist_data(cast, &path) {
-            if amp_core::playlist_sync_contract::is_phone_source_document(&raw) {
+            if !viewer.can_read(&raw)
+                || amp_core::playlist_sync_contract::is_phone_source_document(&raw)
+            {
                 continue;
             }
             let tracks: Vec<_> = p

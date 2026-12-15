@@ -39,10 +39,15 @@ Physical installation and listening on RC53 remain unverified.
 - [Five quick checks](RC53_TEST_GUIDE.md)
 
 RC53 includes fluid keys and harmonic selection at the audio cut. PR233's
-section countdowns merged after the cut. PR239 adds Android Library device cards,
-including paired devices with no visible lists, and refreshes them on pairing
-changes. Its local grouping checks passed and CI is running. Both changes are
-outside RC53.
+section countdowns merged after the cut. PR239 merged as `2c11868` after all
+five final-source workflows passed. This adds a card in Android Library for
+each paired device and refreshes cards when device names or pairing change.
+Both changes are outside RC53. Physical acceptance remains open.
+
+The next RC54 work adds a separate offline song chooser. A regular download
+still selects all songs by default. Skipped downloads are stored per device
+and playlist. They leave the server list and streaming intact. This change
+needs CI and real-device acceptance.
 
 ## Engine development after RC52
 
