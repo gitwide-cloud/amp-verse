@@ -869,6 +869,15 @@ mod section_strip_tests {
             .preparation
             .extensions
             .get_mut("energy_profile")
+            .unwrap()["sections"][0]["end"] = 19.0.into();
+        let fractional = draw(&mut player);
+        assert_eq!(fractional.matches("9.5 left").count(), 5, "{fractional}");
+        player.loaded_snapshot[0]
+            .as_mut()
+            .unwrap()
+            .preparation
+            .extensions
+            .get_mut("energy_profile")
             .unwrap()["sections"][0]["end"] = 18.0.into();
         assert_eq!(
             player.section_countdown_readout(0, 17.),
