@@ -40,16 +40,21 @@ final class PhoneLibraryPanel extends LinearLayout {
             if(!enabled){TextView hint=label("Resume in Sync settings, or choose a server there.");hint.setTextSize(12);hint.setTextColor(colors.muted);create.addView(hint);}
             actionRow(create,action("+ Playlist",()->create(false)),action("+ Smart Playlist",()->create(true)));
             if(lists.length()==0){LinearLayout empty=card();empty.addView(label("Your playlists will appear here"));TextView note=label("Create a phone playlist or enable sync with your server. Original songs stay in place.");note.setTextColor(colors.muted);note.setTextSize(14);empty.addView(note);}
-            for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope")||list.has("_phone_local_draft"))playlistCard(list,artworkSongs);}
-            boolean serverHeading=false;
-            for(int i=0;i<lists.length();i++){JSONObject list=lists.getJSONObject(i);if(!list.has("_sync_envelope")||list.has("_phone_local_draft"))continue;if(!serverHeading){TextView divider=label("Server playlists · "+PlaylistSync.selectedName(activity));divider.setTypeface(null,android.graphics.Typeface.BOLD);divider.setTextColor(colors.muted);divider.setTag("library-server-playlists");addView(divider);serverHeading=true;}playlistCard(list,artworkSongs);}
+            for (LibraryPlaylistGroups.Group group : LibraryPlaylistGroups.group(
+                    lists, DeviceKey.id(activity), DeviceKey.name(activity), PlaylistSync.selectedName(activity))) {
+                LinearLayout deviceCard = card();
+                TextView title = label(group.name);
+                title.setTypeface(null, android.graphics.Typeface.BOLD);
+                deviceCard.addView(title);
+                for (JSONObject playlist : group.playlists) playlistCard(deviceCard, playlist, artworkSongs);
+            }
 
             updateSummary();
         }catch(Exception problem){error(problem);addView(label("Playlists could not be loaded. Your saved data is retained."));addView(action("Retry",this::draw));}
     }
     private void updateSummary(){offlineRevision=LibraryOffline.revision();host.summary(playlistCount,RadioOffline.albums(activity).size(),syncEnabled);}
-    private void playlistCard(JSONObject list,Map<String,MediaItem> artworkSongs)throws Exception{
-        boolean server=list.has("_sync_envelope");LinearLayout c=card();c.setTag("library-playlist-"+list.getString("id"));LinearLayout row=new LinearLayout(activity);row.setGravity(android.view.Gravity.CENTER_VERTICAL);c.addView(row);
+    private void playlistCard(LinearLayout parent,JSONObject list,Map<String,MediaItem> artworkSongs)throws Exception{
+        boolean server=list.has("_sync_envelope");LinearLayout c=new LinearLayout(activity);c.setOrientation(VERTICAL);c.setPadding(dp(4),dp(6),dp(4),dp(6));parent.addView(c,new LayoutParams(-1,-2));c.setTag("library-playlist-"+list.getString("id"));LinearLayout row=new LinearLayout(activity);row.setGravity(android.view.Gravity.CENTER_VERTICAL);c.addView(row);
         ImageButton cover=new ImageButton(activity);cover.setPadding(0,0,0,0);cover.setBackgroundColor(android.graphics.Color.TRANSPARENT);cover.setContentDescription("Open playlist "+list.optString("name"));cover.setOnClickListener(v->openContents(list));MediaItem first=null;JSONArray ids=list.optJSONArray("songs");if(ids!=null)for(int n=0;n<ids.length()&&first==null;n++)first=artworkSongs.get(ids.optString(n));Chrome.artwork(cover,first,server?0xff38d6df:colors.accent);cover.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);LayoutParams art=new LayoutParams(dp(52),dp(52));art.setMargins(0,0,dp(8),0);row.addView(cover,art);
         String detail=server?(list.optBoolean("smart")?"Smart playlist":"Playlist"):(list.optBoolean("smart")?"Smart playlist":(ids==null?0:ids.length())+" songs");
         if(!server&&!list.optBoolean("smart")&&ids!=null){int available=0;for(int n=0;n<ids.length();n++)if(artworkSongs.containsKey(ids.optString(n)))available++;if(available<ids.length())detail+=" · "+available+" on this phone";}
