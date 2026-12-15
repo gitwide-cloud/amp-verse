@@ -108,6 +108,52 @@ impl Timeline {
         self.time_at_bar(self.bar_position(seconds)? + bars)
     }
 }
+impl SourceClock for Timeline {
+    fn beat_position(&self, seconds: f64) -> Option<f64> {
+        self.grid.beat_position(seconds)
+    }
+    fn time_at_beat(&self, beat: f64) -> Option<f64> {
+        self.grid.time_at_beat(beat)
+    }
+    fn bar_position(&self, seconds: f64) -> Option<f64> {
+        self.grid.bar_position(seconds)
+    }
+    fn time_at_bar(&self, bar: f64) -> Option<f64> {
+        self.grid.time_at_bar(bar)
+    }
+    fn phrase_anchor(&self) -> Option<f64> {
+        self.grid.phrase_anchor()
+    }
+}
+/// A UI/control owner's validated timing snapshot. Never refresh on an audio callback.
+#[derive(Clone, Default)]
+pub struct Cache {
+    record: Option<serde_json::Value>,
+    source: Option<String>,
+    parsed: Option<Result<Option<std::sync::Arc<Timeline>>, String>>,
+}
+impl Cache {
+    pub fn read(
+        &mut self,
+        preparation: &Preparation,
+    ) -> Result<Option<std::sync::Arc<Timeline>>, String> {
+        if self.parsed.is_none()
+            || self.record.as_ref() != preparation.extensions.get(FIELD)
+            || self.source != preparation.source_sha256
+        {
+            self.record = preparation.extensions.get(FIELD).cloned();
+            self.source = preparation.source_sha256.clone();
+            self.parsed =
+                Some(Timeline::read(preparation).map(|timeline| timeline.map(std::sync::Arc::new)));
+        }
+        self.parsed
+            .get_or_insert_with(|| {
+                Timeline::read(preparation).map(|timeline| timeline.map(std::sync::Arc::new))
+            })
+            .clone()
+    }
+}
+
 fn nearest(events: &[f64], seconds: f64) -> Option<f64> {
     // A long untracked intro/tail must not snap back to a distant known beat.
     if !seconds.is_finite() || seconds < *events.first()? || seconds > *events.last()? {
@@ -249,6 +295,16 @@ mod tests {
         let last = *timeline.downbeats().last().unwrap();
         assert_eq!(timeline.bar_position(first), Some(0.));
         assert_eq!(timeline.bar_position(last), Some(9.));
+        let section = crate::section_navigation::Passage::new(first, last).unwrap();
+        let countdown = crate::section_navigation::countdown(
+            &timeline,
+            section,
+            timeline.time_at_bar(6.).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(countdown.total, 9.);
+        assert_eq!(countdown.remaining, 3.);
+        assert!(crate::section_navigation::countdown(&timeline, section, first - 0.01).is_none());
         assert_eq!(timeline.advance_bars(first, 9.), Some(last));
         // Nine bars are not nine groups of four beats (this fixture has35 beats).
         assert_eq!(timeline.beat_position(last), Some(35.));
@@ -281,6 +337,23 @@ mod tests {
             assert!(timeline.time_at_bar(0.).is_none());
             assert!(timeline.advance_bars(0.2, 0.).is_none());
         }
+    }
+    #[test]
+    fn runtime_cache_revalidates_changed_source_or_record() {
+        let mut p = reviewed();
+        let mut cache = Cache::default();
+        let first = cache.read(&p).unwrap().unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &cache.read(&p).unwrap().unwrap()
+        ));
+        p.extensions.get_mut(FIELD).unwrap()["version"] = json!(2);
+        assert!(cache.read(&p).is_err());
+        p = reviewed();
+        p.source_sha256 = Some("b".repeat(64));
+        assert!(cache.read(&p).is_err());
+        p.extensions.remove(FIELD);
+        assert!(cache.read(&p).unwrap().is_none());
     }
     #[test]
     fn proposal_review_is_a_draft_and_preserves_every_other_field() {

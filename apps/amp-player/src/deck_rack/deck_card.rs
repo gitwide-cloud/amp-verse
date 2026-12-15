@@ -198,6 +198,9 @@ impl Player {
     }
     fn deck_card_section_bar(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let track = self.loaded_track(d).cloned();
+        if track.is_none() {
+            self.rack.timing_cache[d].replace(Default::default());
+        }
         let position = self
             .audio
             .as_ref()
@@ -208,6 +211,18 @@ impl Player {
             .as_ref()
             .and_then(|t| section_at(&t.preparation, position))
             .map_or((None, None), |(c, n)| (Some(c), n));
+        let measured_bars = current.as_ref().and_then(|(_, start, end)| {
+            let preparation = &track.as_ref()?.preparation;
+            let timeline = self.rack.timing_cache[d]
+                .borrow_mut()
+                .read(preparation)
+                .ok()??;
+            let section = amp_core::section_navigation::Passage::new(*start, *end)?;
+            amp_core::section_navigation::countdown(timeline.as_ref(), section, position)
+        });
+        let variable_grid = track
+            .as_ref()
+            .is_some_and(|t| amp_core::beat_timeline::present(&t.preparation));
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
             egui::vec2(width, if compact { 24. } else { 28. }),
@@ -236,15 +251,17 @@ impl Player {
                                         );
                                         let left = end - position;
                                         let bars =
-                                            bpm.map(|b| ((end - start) * b / 240.).round() as u32);
+                                            bpm.filter(|_| !variable_grid).map(|b| ((end - start) * b / 240.).round() as u32);
                                         let left_bars =
-                                            bpm.map(|b| (left * b / 240.).ceil() as u32);
+                                            bpm.filter(|_| !variable_grid).map(|b| (left * b / 240.).ceil() as u32);
                                         ui.label(
-                                            egui::RichText::new(match (bars, left_bars) {
-                                                (Some(b), Some(l)) => {
-                                                    format!("{b} bars · {l} left")
+                                            egui::RichText::new(if let Some(bars) = measured_bars {
+                                                format!("{:.1} bars · {:.1} left", bars.total, bars.remaining)
+                                            } else {
+                                                match (bars, left_bars) {
+                                                    (Some(b), Some(l)) => format!("≈{b} bars · ≈{l} left"),
+                                                    _ => format!("{} left", clock(left)),
                                                 }
-                                                _ => format!("{} left", clock(left)),
                                             })
                                             .size(12.),
                                         );
