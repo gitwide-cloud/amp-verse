@@ -45,11 +45,52 @@ final class PlaylistContentsUi {
             tools.addView(button("Refresh songs",this::load),new LinearLayout.LayoutParams(0,-2,1));
             if(list.has(PhoneSourcePlaylists.FIELD))tools.addView(button("Imported positions",()->PhoneSourcePlaylists.show(activity,list)),new LinearLayout.LayoutParams(0,-2,1));
             if(!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
+            if(list.has("_sync_envelope"))tools.addView(button("Choose offline songs",this::chooseOfflineSongs),new LinearLayout.LayoutParams(0,-2,1));
             songs=new ListView(activity);LinearLayout details=new LinearLayout(activity);details.setOrientation(LinearLayout.VERTICAL);details.addView(note);details.addView(tools);songs.addHeaderView(details,null,false);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
             dialog=new AlertDialog.Builder(activity).setTitle(list.optString("name")).setView(body).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
         }
         int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density);}
+        void chooseOfflineSongs(){
+            try {
+                if(savedOnly||rows.length()==0)throw new IllegalStateException("Connect to see all available songs before choosing downloads.");
+                JSONObject source=latest();
+                if(!rowsDocument.equals(source.getJSONObject("_sync_envelope").getJSONObject("document").toString()))
+                    throw new IllegalStateException("This playlist changed. Refresh the songs and try again.");
+                Map<String,String> choices=new LinkedHashMap<>();
+                for(int index=0;index<rows.length();index++){
+                    JSONObject row=rows.getJSONObject(index);
+                    if(!row.optBoolean("included")||row.optBoolean("unavailable"))continue;
+                    String key=row.getJSONObject("reference").getString("track_key");
+                    String artist=row.optString("artist","");
+                    choices.putIfAbsent(key,row.getString("title")+(artist.isEmpty()?"":" · "+artist));
+                }
+                if(choices.isEmpty())throw new IllegalStateException("No songs are available to download.");
+                List<String> keys=new ArrayList<>(choices.keySet());
+                Set<String> skipped=LibraryOffline.skippedSongs(activity,source);
+                boolean[] checks=new boolean[keys.size()];
+                for(int i=0;i<checks.length;i++)checks[i]=!skipped.contains(keys.get(i));
+                AlertDialog picker=new AlertDialog.Builder(activity).setTitle("Choose songs to download")
+                    .setMultiChoiceItems(choices.values().toArray(new String[0]),checks,(d,index,on)->checks[index]=on)
+                    .setPositiveButton("Download selected",null).setNegativeButton("Cancel",null).create();
+                picker.setOnShowListener(d->picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                    try {
+                        if(closed||!PlaylistSyncModel.equal(source.getJSONObject("_sync_envelope"),
+                                latest().getJSONObject("_sync_envelope")))
+                            throw new IllegalStateException("This playlist changed. Refresh the songs and try again.");
+                        int selected=0;
+                        for(int index=0;index<checks.length;index++){
+                            if(checks[index]){skipped.remove(keys.get(index));selected++;}
+                            else skipped.add(keys.get(index));
+                        }
+                        if(selected==0)throw new IllegalStateException("Choose at least one song to download.");
+                        LibraryOffline.startSelected(activity,source,skipped);
+                        picker.dismiss();
+                    }catch(Exception failure){error(failure);}
+                }));
+                picker.show();
+            }catch(Exception failure){error(failure);}
+        }
         boolean smart(){return list.has("_sync_envelope")?"smart".equals(list.optJSONObject("_sync_envelope").optString("kind")):list.optBoolean("smart");}
         JSONObject document()throws Exception{return list.has("_sync_envelope")?list.getJSONObject("_sync_envelope").getJSONObject("document"):list;}
         Button button(String text,Runnable run){Button button=new Button(activity);button.setText(text);button.setAllCaps(false);button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(dp(48));button.setTextColor(Chrome.ink(colors,false));button.setBackground(Chrome.button(colors,false));button.setOnClickListener(v->{try{run.run();}catch(Exception error){error(error);}});return button;}

@@ -73,7 +73,7 @@ public class LibrarySyncCardsDeviceTest {
                 for(String name:new String[]{"a","b"})rows.put(new JSONObject().put("reference",ref(name+".wav")).put("title","Generated "+name.toUpperCase(Locale.ROOT)).put("artist","Fixture artist").put("duration",1).put("included",true));
                 body=new JSONObject().put("contents_version",1).put("selection_mode","playlist_contents").put("server_id",identity).put("library_id",library).put("playlist_id",id).put("kind",smart?"smart":"normal").put("unavailable",0).put("tracks",rows);
             }
-            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
+            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_offline_selection")){for(int n=2;n<141;n++)ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
@@ -258,6 +258,43 @@ public class LibrarySyncCardsDeviceTest {
                 screen.onActivity(a->{try{Player player=PlaybackService.player();player.clearMediaItems();player.setMediaItems(PlaylistPlaybackSource.bind(c,items,target));assertEquals("A prepared copy must be rechecked even after the change event already fired",1,player.getMediaItemCount());assertEquals(items.get(0).mediaId,player.getCurrentMediaItem().mediaId);player.clearMediaItems();}catch(Exception error){throw new AssertionError(error);}});
             }
         }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
+    }
+    @Test public void selectedDownloadSkipsAudioAndKeepsTheCompleteServerPlaylist() throws Exception {
+        Context c=ApplicationProvider.getApplicationContext();
+        SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);
+        String previous=selection.getString("active","");
+        JSONObject downloaded=null;
+        try(Fixture fixture=new Fixture()){
+            JSONObject envelope=fixture.envelope("normal_offline_selection",false,"Offline selection fixture");
+            JSONArray refs=new JSONArray().put(fixture.ref("a.wav")).put(fixture.ref("b.wav"));
+            for(int index=2;index<141;index++)refs.put(fixture.ref("a.wav"));
+            envelope.getJSONObject("document").put("tracks",refs);
+            fixture.published.put("normal_offline_selection",envelope);
+            PlaylistSync.enable(c,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
+            downloaded=list(c,"Offline selection fixture");
+            String before=downloaded.getJSONObject("_sync_envelope").getJSONObject("document").toString();
+            String skippedKey=PlaylistSyncModel.trackKey("b.wav");
+            LibraryOffline.startSelected(c,downloaded,Collections.singleton(skippedKey));
+            finish(c,downloaded);
+            assertTrue(LibraryOffline.job(downloaded).error,LibraryOffline.job(downloaded).error.isEmpty());
+            assertTrue(LibraryOffline.saved(c,downloaded).getBoolean("selected_songs_only"));
+            assertEquals(140,LibraryOffline.saved(c,downloaded).getInt("count"));
+            assertEquals(140,LibraryOffline.items(c,downloaded).size());
+            assertTrue(LibraryOffline.items(c,downloaded).stream().noneMatch(
+                    song->skippedKey.equals(PhonePlaylistDislike.serverKey(song))));
+            assertTrue(fixture.requests.stream().noneMatch(request->request.startsWith("GET /api/player/audio?")
+                    &&"b.wav".equals(android.net.Uri.parse(fixture.base()+request.split(" ")[1]).getQueryParameter("path"))));
+            assertEquals(before,PlaylistSync.current(c,downloaded).getJSONObject("_sync_envelope")
+                    .getJSONObject("document").toString());
+            assertEquals(141,PlaylistSync.downloadPlan(c,downloaded,()->true).snapshot.paths.length());
+        }finally{
+            if(downloaded!=null){
+                LibraryOffline.remove(c,downloaded);
+                c.getSharedPreferences("library-offline-selection",0).edit().remove(LibraryOffline.key(downloaded)).commit();
+            }
+            PlaylistSync.pause(c);
+            selection.edit().putString("active",previous).commit();
+        }
     }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
         Context c=ApplicationProvider.getApplicationContext();SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);String previous=selection.getString("active","");
