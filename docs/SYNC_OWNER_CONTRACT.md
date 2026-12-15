@@ -87,6 +87,35 @@ automatically rebuild it. An explicit Update proposes additions/removals for
 review; Apply changes the saved list, Cancel changes nothing. Pins, exclusions
 and other explicit decisions remain protected.
 
+## Library device cards
+
+Show each paired device as its own Library card, with its name and the playlists
+visible to the viewer. Public playlists are open to paired devices. Unlisted
+playlists show their names and a request action until access is granted. Private
+playlists stay hidden from other devices unless they have access through a direct
+link. Keep the device ID stable so a rename updates the card and its playlist
+labels together.
+
+## Pairing, passwords and receiver defaults
+
+- With automatic pairing enabled, devices pair on first contact without a
+  password. Each device keeps its private key. The server distributes the
+  devices' public keys so they can recognize one another. With automatic
+  pairing turned off, new devices wait under Pending.
+- Server setup requires a password. It protects device management, editing
+  server playlists and the library, changing settings, and controlling the
+  server's own playback. Pairing and sending a cast to the server receiver
+  work without the server management password.
+- Devices can set a separate remote-control password. If a device has one,
+  controllers must enter it. Otherwise paired devices can control it.
+- Server Settings contains Pending, Paired, Banned and Blocked lists, the
+  automatic-pairing switch, and Approve, Ban, Block, Unban, Unblock and Unpair
+  actions as applicable. Remote and the web UI open those same server settings
+  with the server password. Ordinary clients can rename themselves and forget
+  their saved connection locally. Forgetting leaves the server pairing intact.
+- Servers receive casts by default. Clients can enable their receiver through
+  a built-in switch in the Cast add-on.
+
 ## Engineering and delivery
 
 - Extend the existing sync and ownership mechanisms; preserve unknown JSON fields,
