@@ -125,34 +125,9 @@ impl SourceClock for Timeline {
         self.grid.phrase_anchor()
     }
 }
-/// A UI/control owner's validated timing snapshot. Never refresh on an audio callback.
-#[derive(Clone, Default)]
-pub struct Cache {
-    record: Option<serde_json::Value>,
-    source: Option<String>,
-    parsed: Option<Result<Option<std::sync::Arc<Timeline>>, String>>,
-}
-impl Cache {
-    pub fn read(
-        &mut self,
-        preparation: &Preparation,
-    ) -> Result<Option<std::sync::Arc<Timeline>>, String> {
-        if self.parsed.is_none()
-            || self.record.as_ref() != preparation.extensions.get(FIELD)
-            || self.source != preparation.source_sha256
-        {
-            self.record = preparation.extensions.get(FIELD).cloned();
-            self.source = preparation.source_sha256.clone();
-            self.parsed =
-                Some(Timeline::read(preparation).map(|timeline| timeline.map(std::sync::Arc::new)));
-        }
-        self.parsed
-            .get_or_insert_with(|| {
-                Timeline::read(preparation).map(|timeline| timeline.map(std::sync::Arc::new))
-            })
-            .clone()
-    }
-}
+#[path = "beat_timeline_cache.rs"]
+mod cache;
+pub use cache::Cache;
 
 fn nearest(events: &[f64], seconds: f64) -> Option<f64> {
     // A long untracked intro/tail must not snap back to a distant known beat.
