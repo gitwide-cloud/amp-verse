@@ -125,10 +125,17 @@ final class PhoneLibraryPanel extends LinearLayout {
     }
     private void menu(JSONObject list){
         boolean server=list.has("_sync_envelope"),draft=list.has("_phone_local_draft");
-        List<String> labels=new ArrayList<>(Arrays.asList(server?(draft?new String[]{"Preview","Play in Player","Play in DJ","Edit","Edit my unsent changes"}:new String[]{"Preview","Play in Player","Play in DJ","Edit"}):new String[]{"Preview","Play in Player","Play in DJ","Edit","Publish a separate server copy…","Delete…"}));
+        boolean readOnly=PlaylistSync.ownedByAnotherDevice(activity,list);
+        List<String> labels=new ArrayList<>(Arrays.asList("Preview","Play in Player","Play in DJ"));
+        final int editChoice=readOnly?-1:labels.size();if(editChoice>=0)labels.add("Edit");
+        final int pendingEdit=server&&draft&&!readOnly?labels.size():-1;if(pendingEdit>=0)labels.add("Edit my unsent changes");
+        final int publishChoice=server?-1:labels.size();if(publishChoice>=0)labels.add("Publish a separate server copy…");
+        final int localDelete=server?-1:labels.size();if(localDelete>=0)labels.add("Delete…");
         boolean saved=false;try{saved=server&&LibraryOffline.saved(activity,list)!=null;}catch(Exception error){error(error);}
         final int offlineChoice=saved?labels.size():-1;if(saved)labels.add("Play downloaded copy");final int offlineDjChoice=saved?labels.size():-1;if(saved)labels.add("Play downloaded copy in DJ");final int phoneChoice=draft?labels.size():-1;if(draft)labels.add("Play my unsent changes");
-        JSONObject envelope=server?list.optJSONObject("_sync_envelope"):null;String owner=envelope==null||envelope.isNull("owner_device")?"":envelope.optString("owner_device");final int deleteChoice=server&&(owner.isEmpty()||owner.equals(DeviceKey.id(activity)))?labels.size():-1;if(deleteChoice>=0)labels.add("Delete…");final int copyChoice=server&&deleteChoice<0?labels.size():-1;if(copyChoice>=0)labels.add("Copy to my playlists");
+        JSONObject envelope=server?list.optJSONObject("_sync_envelope"):null;
+        final int deleteChoice=server&&!readOnly?labels.size():-1;if(deleteChoice>=0)labels.add("Delete…");
+        final int copyChoice=readOnly?labels.size():-1;if(copyChoice>=0)labels.add("Copy to my playlists");
         boolean canChangeVisibility=false;
         if(server)try{canChangeVisibility=PlaylistSync.canChangeVisibility(activity,list);}catch(Exception ignored){/* Saved cards remain playable offline. */}
         final int visibilityChoice=canChangeVisibility?labels.size():-1;
@@ -138,10 +145,11 @@ final class PhoneLibraryPanel extends LinearLayout {
         new AlertDialog.Builder(activity).setTitle(list.optString("name")).setItems(labels.toArray(new String[0]),(d,n)->{
             if(n==visibilityChoice){PlaylistSyncUi.changeVisibility(activity,list);return;}
             if(n==linkChoice){PlaylistSharingUi.copyLink(activity,list);return;}
-            if(n==copyChoice){try{Toast.makeText(activity,"Copied as \u201c"+PlaylistSync.copyToMine(activity,list)+"\u201d",Toast.LENGTH_SHORT).show();draw();}catch(Exception error){error(error);}return;}if(n==deleteChoice){new AlertDialog.Builder(activity).setTitle("Delete from server?").setMessage("Delete \u201c"+list.optString("name")+"\u201d from the server? It will be removed from every device. Songs stay in the library.").setPositiveButton("Delete",(a,b)->{try{PlaylistSync.deleteFromServer(activity,list);draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();return;}if(n==offlineChoice){play(list,0,true);return;}if(n==offlineDjChoice){play(list,1,true);return;}if(n==phoneChoice){try{play(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}return;}
-            if(n==0)play(list,2);else if(n==1)play(list,0,false,server);else if(n==2)play(list,1,false,server);else if(n==3)edit(list);
-            else if(n==4){if(draft)try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}else PlaylistSyncUi.publishLocal(activity,list);}
-            else if(n==5)new AlertDialog.Builder(activity).setTitle("Delete playlist?").setMessage("Songs and original files are retained.").setPositiveButton("Delete",(a,b)->{try{PhonePlaylists.remove(activity,list.getString("id"));draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();
+            if(n==copyChoice){PlaylistSyncUi.copyToMyPlaylists(activity,list,this::draw);return;}if(n==deleteChoice){new AlertDialog.Builder(activity).setTitle("Delete from server?").setMessage("Delete \u201c"+list.optString("name")+"\u201d from the server? It will be removed from every device. Songs stay in the library.").setPositiveButton("Delete",(a,b)->{try{PlaylistSync.deleteFromServer(activity,list);draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();return;}if(n==offlineChoice){play(list,0,true);return;}if(n==offlineDjChoice){play(list,1,true);return;}if(n==phoneChoice){try{play(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}return;}
+            if(n==0)play(list,2);else if(n==1)play(list,0,false,server);else if(n==2)play(list,1,false,server);else if(n==editChoice)edit(list);
+            else if(n==pendingEdit)try{edit(PlaylistSyncModel.copy(list.getJSONObject("_phone_local_draft")));}catch(Exception error){error(error);}
+            else if(n==publishChoice)PlaylistSyncUi.publishLocal(activity,list);
+            else if(n==localDelete)new AlertDialog.Builder(activity).setTitle("Delete playlist?").setMessage("Songs and original files are retained.").setPositiveButton("Delete",(a,b)->{try{PhonePlaylists.remove(activity,list.getString("id"));draw();}catch(Exception error){error(error);}}).setNegativeButton("Cancel",null).show();
         }).setNegativeButton("Close",null).show();
     }
 

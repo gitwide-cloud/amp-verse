@@ -30,27 +30,42 @@ final class PlaylistContentsUi {
         final SharedPreferences localPreferences;
         final SharedPreferences.OnSharedPreferenceChangeListener localChanged=(preferences,key)->{if("lists".equals(key)&&!this.list.has("_sync_envelope")&&!this.closed)load();};
         JSONObject list, metadata; JSONArray rows=new JSONArray();String rowsDocument="", renderedRows="";
+        final boolean readOnly;
         volatile boolean closed; boolean savedOnly; volatile long generation; long projectionGeneration; Set<String> downloadedKeys=Collections.emptySet();
         View(Activity activity, Appearance colors, JSONObject list, Actions actions) {
             this.activity=activity; this.colors=colors; this.list=list; this.actions=actions;this.localPreferences=activity.getSharedPreferences("phone-playlists",0);
+            readOnly=PlaylistSync.ownedByAnotherDevice(activity,list);
             body=new LinearLayout(activity); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(12),dp(4),dp(12),0);
             LinearLayout controls=new LinearLayout(activity);
             controls.addView(button("Play",()->freshAction(source->actions.play(source,false))),new LinearLayout.LayoutParams(0,-2,1));
             controls.addView(button("Play in DJ",()->freshAction(source->actions.play(source,true))),new LinearLayout.LayoutParams(0,-2,1));
-            controls.addView(button("Edit",()->freshAction(actions::edit)),new LinearLayout.LayoutParams(0,-2,1));
+            if(!readOnly)controls.addView(button("Edit",()->freshAction(actions::edit)),new LinearLayout.LayoutParams(0,-2,1));
             controls.addView(button("Manage",()->freshAction(actions::manage)),new LinearLayout.LayoutParams(0,-2,1));
             body.addView(controls); note=new TextView(activity);note.setTextColor(colors.muted);note.setPadding(0,dp(8),0,dp(8));
             note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout tools=new LinearLayout(activity);
             tools.addView(button("Refresh songs",this::load),new LinearLayout.LayoutParams(0,-2,1));
             if(list.has(PhoneSourcePlaylists.FIELD))tools.addView(button("Imported positions",()->PhoneSourcePlaylists.show(activity,list)),new LinearLayout.LayoutParams(0,-2,1));
-            if(!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
+            if(!readOnly&&!smart())tools.addView(button("Add song",this::add),new LinearLayout.LayoutParams(0,-2,1));
             if(list.has("_sync_envelope"))tools.addView(button("Choose offline songs",this::chooseOfflineSongs),new LinearLayout.LayoutParams(0,-2,1));
-            songs=new ListView(activity);LinearLayout details=new LinearLayout(activity);details.setOrientation(LinearLayout.VERTICAL);details.addView(note);details.addView(tools);songs.addHeaderView(details,null,false);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
+            songs=new ListView(activity);LinearLayout details=new LinearLayout(activity);details.setOrientation(LinearLayout.VERTICAL);details.addView(note);
+            if(readOnly){
+                JSONObject source=list.optJSONObject("_sync_envelope");
+                String owner=source.optString("owner_name","").trim();
+                TextView explanation=new TextView(activity);
+                explanation.setTextColor(colors.muted);
+                explanation.setText(owner.isEmpty()||source.isNull("owner_name")
+                    ?"Another device owns this playlist. Make a copy to change it."
+                    :"This is "+owner+"’s playlist. Make a copy to change it.");
+                details.addView(explanation);
+                details.addView(button("Copy to my playlists",this::copyPlaylist));
+            }
+            details.addView(tools);songs.addHeaderView(details,null,false);songs.setAdapter(adapter);body.addView(songs,new LinearLayout.LayoutParams(-1,0,1));
             dialog=new AlertDialog.Builder(activity).setTitle(list.optString("name")).setView(body).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
         }
         int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density);}
+        void copyPlaylist(){freshAction(source->PlaylistSyncUi.copyToMyPlaylists(activity,source,dialog::dismiss));}
         void chooseOfflineSongs(){
             try {
                 if(savedOnly||rows.length()==0)throw new IllegalStateException("Connect to see all available songs before choosing downloads.");
@@ -159,7 +174,7 @@ final class PlaylistContentsUi {
                 final String rowContent=ready.toString(), documentContent=capturedDocument.toString();
                 final String status=ready.length()+" songs · "+included+" included"+(cached?" · saved song list":"")
                     +(capturedList.optBoolean("_sync_pending")?" · edits waiting to sync":"")
-                    +(smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove.");
+                    +(readOnly?"":smart?". Uncheck to exclude from this playlist.":". Hold a song to drag it; tap for move or remove.");
                 main.post(()->{
                     if(!current(loadGeneration)||token!=projectionGeneration)return;
                     rowsDocument=documentContent;
@@ -197,10 +212,10 @@ final class PlaylistContentsUi {
             public android.view.View getView(int position,android.view.View recycled,ViewGroup parent){
                 LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(4),0,dp(4));row.setMinimumHeight(dp(64));
                 try{JSONObject song=rows.getJSONObject(position);song.getJSONObject("reference").getString("track_key");
-                    if(smart()){CheckBox check=new CheckBox(activity);check.setMinWidth(dp(48));check.setMinHeight(dp(48));check.setChecked(song.getBoolean("included"));check.setContentDescription("Include "+song.getString("title")+" in this playlist");check.setOnCheckedChangeListener((button,checked)->include(song,checked));row.addView(check);}
+                    if(smart()&&!readOnly){CheckBox check=new CheckBox(activity);check.setMinWidth(dp(48));check.setMinHeight(dp(48));check.setChecked(song.getBoolean("included"));check.setContentDescription("Include "+song.getString("title")+" in this playlist");check.setOnCheckedChangeListener((button,checked)->include(song,checked));row.addView(check);}
                     TextView title=new TextView(activity);String name=PlaylistContentsData.title(song.getString("title"),song.getJSONObject("reference").optString("relative_path"));String artist=song.isNull("artist")?"":song.optString("artist","");double seconds=song.optDouble("duration",Double.NaN);String length=Double.isFinite(seconds)?String.format(java.util.Locale.ROOT," · %d:%02d",(int)seconds/60,(int)seconds%60):" · Length unknown";
                     title.setText(name+"\n"+artist+length+"\n"+(song.optBoolean("downloaded")?"Downloaded":song.optBoolean("unavailable")?"Unavailable":"Not downloaded"));title.setTextColor(song.optBoolean("included")?colors.text:colors.muted);title.setTextSize(15);title.setPadding(dp(6),dp(4),dp(6),dp(4));row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-                    if(!smart()){row.setContentDescription(name+". Hold to reorder. Tap for playlist actions.");row.setOnClickListener(v->options(position));row.setOnLongClickListener(v->{try{v.startDragAndDrop(ClipData.newPlainText("playlist song",""),new android.view.View.DragShadowBuilder(v),new Drag(position,rowsDocument),0);return true;}catch(Exception error){error(error);return false;}});
+                    if(!smart()&&!readOnly){row.setContentDescription(name+". Hold to reorder. Tap for playlist actions.");row.setOnClickListener(v->options(position));row.setOnLongClickListener(v->{try{v.startDragAndDrop(ClipData.newPlainText("playlist song",""),new android.view.View.DragShadowBuilder(v),new Drag(position,rowsDocument),0);return true;}catch(Exception error){error(error);return false;}});
                         row.setOnDragListener((v,event)->{if(!(event.getLocalState() instanceof Drag))return false;if(event.getAction()==DragEvent.ACTION_DROP){Drag drag=(Drag)event.getLocalState();move(drag.index,position,drag.document);}return true;});}
                 }catch(Exception error){TextView failed=new TextView(activity);failed.setText("Song details unavailable");row.addView(failed);}
                 return row;

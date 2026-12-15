@@ -219,7 +219,7 @@ pub fn manage(ui: &mut eframe::egui::Ui, server: &Server) -> Result<(), String> 
     result
 }
 
-fn verify_address(id: &str, kind: &str, base: &str) -> Result<Server, String> {
+pub(crate) fn verify_address(id: &str, kind: &str, base: &str) -> Result<Server, String> {
     let url = url::Url::parse(base).map_err(|_| "Enter a server address")?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()

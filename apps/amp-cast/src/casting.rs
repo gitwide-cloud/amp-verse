@@ -41,6 +41,11 @@ pub(super) fn safe_label(value: &str, fallback: &str) -> String {
     }
 }
 pub(super) fn host_label() -> String {
+    if let Ok(name) = std::env::var("AMP_CAST_SERVER_NAME")
+        && let Some(name) = amp_core::device_auth::clean_name(&name)
+    {
+        return safe_label(&name, "AMP Verse host");
+    }
     let host = std::env::var("COMPUTERNAME")
         .ok()
         .or_else(|| std::env::var("HOSTNAME").ok())
