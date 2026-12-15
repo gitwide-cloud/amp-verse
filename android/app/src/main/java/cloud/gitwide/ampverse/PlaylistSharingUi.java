@@ -27,7 +27,9 @@ final class PlaylistSharingUi {
     static final String OPEN_REQUESTS = "open-playlist-requests";
     private static final String CHANNEL = "playlist-requests";
 
+    @android.annotation.SuppressLint("NotificationPermission")
     static void notifyIncoming(Context context, String device, JSONArray previous, JSONArray current) {
+        // The host declares this permission. Add-ons compile the shared code with their own manifests.
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
