@@ -64,12 +64,21 @@ Join plays the sender's live audio in sync, including DJ transitions, with
 minimal latency. Measure startup delay, end-to-end audio delay and drift on
 actual devices. Opening a shared playlist starts independent playback.
 
+Use one **Cast** output picker for Google Home, DLNA, AMP servers and AMP
+desktop receivers. Select one output or several, including a mix of receiver
+types, to hear the same playlist or live mix. Show which receivers are connected
+or failed. One failed or disconnected receiver must leave the others playing.
+Account for receiver buffering when aligning playback and measure the result on
+each receiver type before claiming synchronized output.
+
 Android Cast and desktop Cast currently mix station controls with server
 discovery, playlist access and output controls. Move those retained actions to
 their own flows before removing the station UI. Keep any underlying audio
 transport still needed by casting or Join, and preserve older-client compatibility
 during the transition. Acceptance covers playlist streaming, optional offline
 downloads, casting and live Join without a station setup step.
+Casting acceptance covers each receiver type alone, a mixed group, and removing
+or losing one receiver while the remaining outputs continue.
 
 ## Smart playlists
 
