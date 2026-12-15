@@ -469,7 +469,9 @@ pub fn save_document(path: &Path, proposed: &Value, library: &str) -> Result<(),
             conflict.display()
         ));
     }
-    let value = merge(&current, &current, proposed, &device, library)?;
+    let mut proposed = proposed.clone();
+    crate::playlist_sync_contract::retain_visibility(&current, &mut proposed);
+    let value = merge(&current, &current, &proposed, &device, library)?;
     atomic_write(path, &value)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

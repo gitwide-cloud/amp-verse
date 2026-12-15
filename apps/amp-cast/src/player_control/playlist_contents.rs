@@ -25,6 +25,7 @@ pub(super) async fn read(
         );
     }
     let source = cast.clone();
+    let device = devices::verified(&headers).map(str::to_owned);
     let result = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
         super::super::playlist_sync::verify_library(&source).map_err(|_| {
             (
@@ -32,7 +33,7 @@ pub(super) async fn read(
                 "Selected library changed; reopen the playlist".into(),
             )
         })?;
-        let list = sharing::contents_source(&source, &request.playlist_id)
+        let list = sharing::contents_source(&source, &request.playlist_id, device.as_deref())
             .map_err(|_| {
                 (
                     StatusCode::SERVICE_UNAVAILABLE,

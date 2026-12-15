@@ -822,11 +822,14 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
     if !cast.authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let device = devices::verified(&headers).map(str::to_owned);
     let result = tokio::task::spawn_blocking(move || -> Result<Value, PlaylistReadFailure> {
-        let settings = read_smart_settings(&cast)?;
+        let viewer = playlist_sync::PlaylistViewer::new(&cast, device.as_deref());
+        let mut settings = read_smart_settings(&cast)?;
         let _: amp_core::show::Settings = serde_json::from_value(settings.clone())
             .map_err(|error| PlaylistReadFailure::parse("smart_settings_schema", error))?;
-        let mut lists = sharing::lists(&cast)
+        filter_smart_editor_view(&mut settings, &viewer);
+        let lists = sharing::lists_for(&cast, device.as_deref())
             .map_err(|error| PlaylistReadFailure::catalog("playlist_listing", error))?;
         // Which device made each playlist, so the Studio can group them.
         let devices = cast
@@ -854,7 +857,8 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
                     .map_or_else(|| "Unknown device".to_owned(), |(name, _)| name.clone())
             })
         };
-        for list in &mut lists {
+        let mut visible = Vec::with_capacity(lists.len());
+        for mut list in lists {
             if let Some(owner) = list["id"].as_str().and_then(|id| smart_owners.get(id)) {
                 list["owner_device"] = owner.clone();
                 list["owner_name"] = json!(name_of(owner));
@@ -867,6 +871,9 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
                 let p = cast.root.join("ampdj/playlists").join(format!("{id}.json"));
                 let (playlist, mut raw) = sharing::normal_playlist_data(&cast, &p)
                     .map_err(|error| PlaylistReadFailure::catalog("normal_playlist_read", error))?;
+                if !viewer.can_read(&raw) {
+                    continue;
+                }
                 amp_core::coordination::adopt_legacy(&mut raw).map_err(|error| {
                     PlaylistReadFailure::new("normal_playlist_revision", "metadata", &error, &error)
                 })?;
@@ -884,8 +891,9 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
                     list["owner_name"] = json!(name_of(owner));
                 }
             }
+            visible.push(list);
         }
-        Ok(json!({"playlists":lists,"smart_revision":settings}))
+        Ok(json!({"playlists":visible,"smart_revision":settings}))
     })
     .await;
     match result {
@@ -898,6 +906,12 @@ async fn playlists(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Respons
             error,
         )
         .response(),
+    }
+}
+
+fn filter_smart_editor_view(settings: &mut Value, viewer: &playlist_sync::PlaylistViewer<'_>) {
+    if let Some(rules) = settings.get_mut("playlists").and_then(Value::as_array_mut) {
+        rules.retain(|rule| viewer.can_read(rule));
     }
 }
 #[derive(Deserialize)]
@@ -934,10 +948,13 @@ async fn save_playlist(
     if e.name.trim().is_empty() || e.name.len() > 200 || e.tracks.len() > 20000 {
         return err(StatusCode::BAD_REQUEST, "Invalid playlist");
     }
+    let device = devices::verified(&headers).map(str::to_owned);
     let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         if let Some(mut rules) = e.rules {
             let mut current = raw_smart_settings(&cast)?;
-            if e.revision.as_ref() != Some(&current) {
+            let mut visible = current.clone();
+            filter_smart_editor_view(&mut visible, &playlist_sync::PlaylistViewer::new(&cast, device.as_deref()));
+            if e.revision.as_ref() != Some(&visible) {
                 return Err("Smart playlists changed; reload settings revision".into());
             }
             if !rules.is_object() {return Err("Invalid Smart rules".into());}

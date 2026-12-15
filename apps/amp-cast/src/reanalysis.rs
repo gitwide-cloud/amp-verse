@@ -43,7 +43,7 @@ fn plan(cast: &Cast, request: &Request) -> Result<(Vec<PathBuf>, String), String
     }
     let list = if request.scope == "playlist" {
         Some(
-            crate::sharing::contents_source(cast, &request.playlist_id)?
+            crate::sharing::contents_source(cast, &request.playlist_id, None)?
                 .ok_or("Playlist is no longer available")?,
         )
     } else {
