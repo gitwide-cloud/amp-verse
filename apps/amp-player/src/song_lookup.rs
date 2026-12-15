@@ -54,7 +54,15 @@ pub struct Evidence {
 pub fn evidence(lyrics: &Lyrics) -> Vec<Evidence> {
     let synced = lyrics.synced.as_deref().map(lines).unwrap_or_default();
     let inputs: Vec<_> = if synced.is_empty() {
-        vec![(None, lyrics.plain.clone().unwrap_or_default())]
+        vec![(
+            None,
+            lyrics
+                .plain
+                .as_deref()
+                .filter(|text| text.len() <= lrc::MAX_BYTES)
+                .unwrap_or("")
+                .to_owned(),
+        )]
     } else {
         synced
             .into_iter()

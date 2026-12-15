@@ -41,7 +41,7 @@ impl Panel {
             }
             Err(error) => {
                 self.lines.clear();
-                self.evidence.clear();
+                self.evidence = song_lookup::evidence(&lyrics);
                 // Retain existing edits so the owner can repair them or choose provider lyrics.
                 self.lyrics = Some(lyrics);
                 Err(error)
@@ -360,6 +360,25 @@ fn display(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
+    #[test]
+    fn rejected_timed_rows_keep_plain_text_hints_without_invented_timestamps() {
+        let mut panel = Panel::default();
+        let lyrics = Lyrics {
+            edited: true,
+            id: None,
+            artist: "Artist".into(),
+            title: "Song".into(),
+            duration: 10.,
+            plain: Some("A shit line".into()),
+            synced: Some(format!("{}{}", "[00:01]".repeat(300), "x".repeat(5000))),
+            instrumental: false,
+        };
+        assert!(panel.adopt_lyrics(lyrics).is_err());
+        assert!(panel.lines.is_empty());
+        assert_eq!(panel.evidence.len(), 1);
+        assert_eq!(panel.evidence[0].word, "shit");
+        assert_eq!(panel.evidence[0].line_seconds, None);
+    }
     #[test]
     fn rejected_cached_edits_remain_available_to_repair_without_partial_lines() {
         let original = format!("{}{}", "[00:01]".repeat(300), "x".repeat(5000));
