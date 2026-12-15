@@ -6,6 +6,20 @@ import org.json.*;
 import java.util.*;
 
 public class PlaylistSyncModelTest {
+    @Test public void visibilityChangeHidesCachedForeignPlaylistAndRestoresItWhenVisible()throws Exception {
+        JSONObject state=state(),remote=normal("Shared",1).put("owner_device","laptop");
+        JSONObject listed=snapshot(remote).put("playlist_visibility",true);
+        PlaylistSyncModel.pull(state,listed);
+        JSONObject hidden=PlaylistSyncModel.copy(listed).put("documents",new JSONArray());
+        PlaylistSyncModel.pull(state,hidden);
+        JSONObject entry=state.getJSONObject("documents").getJSONObject(remote.getString("document_id"));
+        assertTrue(entry.getBoolean("hidden_by_server"));
+        assertTrue(entry.has("baseline"));
+        assertEquals(0,PlaylistSyncModel.removed(state).length());
+        PlaylistSyncModel.pull(state,listed);
+        assertFalse(entry.optBoolean("hidden_by_server"));
+    }
+
     @Test public void backupRequiresAcknowledgedVisibility()throws Exception {
         JSONObject state=state().put("playlist_visibility",true);
         JSONObject playlist=normal("Private",0).put("document_id","normal_private")

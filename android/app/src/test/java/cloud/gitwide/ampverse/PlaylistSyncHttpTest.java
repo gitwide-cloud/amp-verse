@@ -34,13 +34,13 @@ public class PlaylistSyncHttpTest {
         }
     }
     @Test public void snapshotOmitsControlCodeAndExplicitWriteKeepsIt() throws Exception {
-        try(ServerSocket listener=new ServerSocket(0,2,InetAddress.getLoopbackAddress())) {
+        try(ServerSocket listener=new ServerSocket(0,3,InetAddress.getLoopbackAddress())) {
             listener.setSoTimeout(5000);
             ExecutorService worker=Executors.newSingleThreadExecutor();
             try {
                 Future<java.util.List<String>> served=worker.submit(()->{
                     java.util.List<String> requests=new java.util.ArrayList<>();
-                    for(int n=0;n<2;n++)try(Socket socket=listener.accept()) {
+                    for(int n=0;n<3;n++)try(Socket socket=listener.accept()) {
                         socket.setSoTimeout(5000);
                         BufferedReader in=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
                         StringBuilder headers=new StringBuilder();String line;int length=0;
@@ -58,10 +58,14 @@ public class PlaylistSyncHttpTest {
                 PlaylistSyncHttp client=new PlaylistSyncHttp(base,"fixture-control","server","library",address->new LibraryDiscovery.Host(address,"server","library","Fixture",true));
                 assertEquals(200,client.request("/api/sync/v1/playlists",null).code);
                 assertEquals(200,client.request("/api/sync/v1/playlist-operations",new org.json.JSONObject()).code);
+                PlaylistSyncHttp paired=new PlaylistSyncHttp(base,"","server","library");
+                assertEquals(200,paired.put("/api/sync/v1/playlists/normal_saved/visibility",new org.json.JSONObject().put("visibility","private")).code);
                 java.util.List<String> requests=served.get(5,TimeUnit.SECONDS);
                 assertFalse(requests.get(0).contains("x-amp-password"));
                 assertTrue(requests.get(0).contains("x-amp-server: server"));
                 assertTrue(requests.get(1).contains("x-amp-password: fixture-control"));
+                assertTrue(requests.get(2).startsWith("put /api/sync/v1/playlists/normal_saved/visibility "));
+                assertFalse(requests.get(2).contains("x-amp-password"));
             } finally {worker.shutdownNow();}
         }
     }
