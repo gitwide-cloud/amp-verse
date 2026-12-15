@@ -78,17 +78,22 @@ final class PhoneLibraryPanel extends LinearLayout {
         String detail=server?(list.optBoolean("smart")?"Smart playlist":"Playlist"):(list.optBoolean("smart")?"Smart playlist":(ids==null?0:ids.length())+" songs");
         if(!server&&!list.optBoolean("smart")&&ids!=null){int available=0;for(int n=0;n<ids.length();n++)if(artworkSongs.containsKey(ids.optString(n)))available++;if(available<ids.length())detail+=" · "+available+" on this phone";}
         if(list.optBoolean("_phone_sync_copy")&&!list.optBoolean("_sync_blocked")&&!list.optBoolean("_sync_pending"))detail+=" · Synced";
-        if(list.optBoolean("_sync_blocked"))detail+=" · Review needed";else if(list.optBoolean("_sync_pending"))detail+=" · Sync pending";
+        if(list.optBoolean("_sync_review"))detail+=" · Needs your review";
+        else if(list.optBoolean("_sync_blocked"))detail+=" · Check sync settings";
+        else if(list.optBoolean("_sync_pending"))detail+=" · Sync pending";
         Button name=action(list.optString("name")+"\n"+(server?"SERVER":"LOCAL")+" · "+detail,()->openContents(list));name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);name.setTextSize(16);name.setMaxLines(3);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setBackgroundColor(android.graphics.Color.TRANSPARENT);name.setOnLongClickListener(v->{menu(list);return true;});row.addView(name,new LayoutParams(0,-2,1));
         Button play=action("▶",()->play(list));play.setTextColor(colors.accent);play.setContentDescription("Play playlist "+list.optString("name"));row.addView(play,new LayoutParams(dp(48),dp(52)));
         Button more=action("⋮",()->menu(list));more.setContentDescription("Playlist options for "+list.optString("name"));row.addView(more,new LayoutParams(dp(48),dp(52)));
         if(server){LinearLayout footer=new LinearLayout(activity);footer.setOrientation(VERTICAL);footer.setPadding(dp(60),dp(3),0,0);c.addView(footer);String key=LibraryOffline.key(list);downloadCards.put(key,footer);downloadLists.put(key,list);downloadState(footer,list);}
     }
-    private void openContents(JSONObject list){PlaylistContentsUi.show(activity,colors,list,new PlaylistContentsUi.Actions(){
+    private void openContents(JSONObject list){
+        if(list.optBoolean("_sync_review")){PlaylistSyncUi.review(activity,list);return;}
+        PlaylistContentsUi.show(activity,colors,list,new PlaylistContentsUi.Actions(){
         public void play(JSONObject source,boolean dj){PhoneLibraryPanel.this.play(source,dj?1:0);}
         public void edit(JSONObject source){PhoneLibraryPanel.this.edit(source);}
         public void manage(JSONObject source){PhoneLibraryPanel.this.menu(source);}
-    });}
+        });
+    }
     private void refreshDownloads(){refreshDownloads(downloadCards.keySet());}
     private void refreshDownloads(Set<String> keys){for(String key:keys)if(downloadCards.containsKey(key))try{downloadState(downloadCards.get(key),downloadLists.get(key));}catch(Exception e){error(e);}}
     private void downloadState(LinearLayout footer,JSONObject list)throws Exception{

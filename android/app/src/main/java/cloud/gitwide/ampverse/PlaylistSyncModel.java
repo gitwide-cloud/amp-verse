@@ -38,7 +38,12 @@ final class PlaylistSyncModel {
             if(version<1||version>MAX_SMART_DOCUMENT_VERSION||kind.equals("normal")&&version!=1)throw new JSONException("Update AMP Verse to use this playlist format; saved drafts were kept");
             if(kind.equals("normal")){JSONArray refs=canonical.getJSONObject("document").getJSONArray("tracks");if(refs.length()>20000)throw new JSONException("Too many ordered references");for(int n=0;n<refs.length();n++){JSONObject ref=refs.getJSONObject(n);String path=ref.getString("relative_path");if(!state.getString("library_id").equals(ref.getString("library_id"))||path.isEmpty()||path.startsWith("/")||path.contains("\\")||path.contains(":")||Arrays.asList(path.split("/",-1)).contains("..")||Arrays.asList(path.split("/",-1)).contains("")||!trackKey(path).equals(ref.getString("track_key")))throw new JSONException("Server track reference identity is invalid");JSONObject known=copy(ref).put("title",path);if(!state.getJSONObject("catalog").has(ref.getString("track_key")))state.getJSONObject("catalog").put(ref.getString("track_key"),known);}}
             JSONObject entry=entries.optJSONObject(id);if(entry==null){entry=new JSONObject();entries.put(id,entry);}
-            entry.remove("hidden_by_server");entry.put("current",canonical);if(!entry.has("desired")&&!entry.has("pending")&&!entry.has("blocked"))entry.put("baseline",canonical);
+            JSONObject prior=entry.optJSONObject("current");
+            if(prior==null||!equal(prior.opt("revision"),canonical.opt("revision")))
+                entry.put("current_received_ms",System.currentTimeMillis());
+            entry.remove("hidden_by_server");entry.put("current",canonical);
+            rebaseUnsentEdit(state,entry,canonical);
+            if(!entry.has("desired")&&!entry.has("pending")&&!entry.has("blocked"))entry.put("baseline",canonical);
         }
         // Server deletes: drop untouched copies; keep a phone copy that has unsent edits.
         JSONArray gone=snapshot.optJSONArray("deleted");
@@ -109,9 +114,65 @@ final class PlaylistSyncModel {
         return "Server saved playlists verified. Other devices receive updates when connected; phone-only drafts are not uploaded.";
     }
     static JSONObject visible(JSONObject entry)throws JSONException {return copy(entry.has("desired")?entry.getJSONObject("desired"):entry.getJSONObject("baseline"));}
+    private static void rebaseUnsentEdit(JSONObject state,JSONObject entry,JSONObject canonical)throws JSONException {
+        JSONObject desired=entry.optJSONObject("desired");
+        if(desired==null||desired.optBoolean("new_document")||entry.has("pending")||entry.has("blocked")
+            ||equal(desired.opt("revision"),canonical.opt("revision")))return;
+        JSONObject base=entry.optJSONObject("desired_base_document");
+        JSONObject current=canonical.getJSONObject("document"),proposed=desired.getJSONObject("document");
+        if(base==null)return;
+        JSONArray baseTracks=base.optJSONArray("tracks"),currentTracks=current.optJSONArray("tracks"),
+            proposedTracks=proposed.optJSONArray("tracks");
+        if(baseTracks==null||currentTracks==null||proposedTracks==null||currentTracks.length()<=baseTracks.length()
+            ||proposedTracks.length()<=baseTracks.length())return;
+        JSONObject merged,rebased;
+        try{
+            merged=mergeDraft(base,current,proposed);
+            rebased=copy(desired).put("document",merged).put("revision",canonical.get("revision"))
+                .put("document_version",Math.max(desired.getInt("document_version"),canonical.getInt("document_version")));
+            wireBound(operation(state,rebased,"00000000-0000-0000-0000-000000000000"));
+        }catch(JSONException conflict){
+            entry.put("blocked",new JSONObject().put("status","overlapping_edit"))
+                .put("blocked_message","This playlist changed in two places. Review both versions.");
+            return;
+        }
+        entry.put("baseline",canonical);
+        if(equal(merged,current)){
+            entry.remove("desired");entry.remove("desired_base_document");
+        }else{
+            entry.put("desired",rebased).put("desired_base_document",copy(current));
+        }
+    }
     private static JSONObject mergeDraft(JSONObject base,JSONObject current,JSONObject proposed)throws JSONException {
         JSONObject merged=copy(current);Set<String> keys=new HashSet<>();Iterator<String> a=base.keys(),b=proposed.keys();while(a.hasNext())keys.add(a.next());while(b.hasNext())keys.add(b.next());
-        for(String key:keys){if(equal(base.opt(key),proposed.opt(key)))continue;if(!equal(current.opt(key),base.opt(key))&&!equal(current.opt(key),proposed.opt(key)))throw new JSONException("Both drafts changed "+key);if(proposed.has(key))merged.put(key,proposed.get(key));else merged.remove(key);}return merged;
+        for(String key:keys){
+            if(equal(base.opt(key),proposed.opt(key)))continue;
+            if(!equal(current.opt(key),base.opt(key))&&!equal(current.opt(key),proposed.opt(key))){
+                JSONArray appended="tracks".equals(key)?mergeAppendedTracks(base,current,proposed):null;
+                if(appended==null)throw new JSONException("Both drafts changed "+key);
+                merged.put(key,appended);
+            }else if(proposed.has(key))merged.put(key,proposed.get(key));else merged.remove(key);
+        }
+        return merged;
+    }
+    private static JSONArray mergeAppendedTracks(JSONObject base,JSONObject current,JSONObject proposed)throws JSONException {
+        JSONArray original=base.optJSONArray("tracks"),theirs=current.optJSONArray("tracks"),mine=proposed.optJSONArray("tracks");
+        if(original==null||theirs==null||mine==null||theirs.length()<original.length()||mine.length()<original.length())
+            return null;
+        int prefix=original.length();
+        if((long)theirs.length()+mine.length()-prefix>20000)return null;
+        for(int i=0;i<prefix;i++){
+            if(!equal(original.get(i),theirs.get(i))||!equal(original.get(i),mine.get(i)))return null;
+        }
+        Set<String> added=new HashSet<>();
+        for(int i=prefix;i<theirs.length();i++)added.add(theirs.getJSONObject(i).getString("track_key"));
+        JSONArray merged=new JSONArray(theirs.toString());
+        for(int i=prefix;i<mine.length();i++){
+            JSONObject song=mine.getJSONObject(i);
+            if(added.contains(song.getString("track_key")))return null;
+            merged.put(song);
+        }
+        return merged;
     }
     private static JSONObject operation(JSONObject state,JSONObject desired,String operationId)throws JSONException {
         Object baseline=desired.opt("revision");boolean creating=desired.optBoolean("new_document");
@@ -212,13 +273,57 @@ final class PlaylistSyncModel {
         entry.put("baseline",copy(entry.getJSONObject("current")));entry.remove("desired");entry.remove("desired_base_document");entry.remove("other_local_draft");entry.remove("pending");entry.remove("blocked");entry.remove("blocked_message");
     }
     static void reviewKeepDraft(JSONObject state,String id,JSONObject reviewed)throws JSONException {
+        reviewKeepDraft(state,id,reviewed,false);
+    }
+    private static void reviewKeepDraft(JSONObject state,String id,JSONObject reviewed,boolean preferPhone)throws JSONException {
         JSONObject entry=state.getJSONObject("documents").getJSONObject(id);if(!equal(entry.opt("current"),reviewed))throw new JSONException("The server version changed since review; reopen the review.");if(!entry.has("current")||!entry.has("desired"))throw new JSONException("Both server version and phone draft are required");
         // Called only after explicit review. New operation uses the freshly reviewed canonical revision.
         JSONObject base=entry.getJSONObject("desired_base_document"),proposed=entry.getJSONObject("desired").getJSONObject("document"),current=copy(entry.getJSONObject("current").getJSONObject("document"));
         Set<String> keys=new HashSet<>();Iterator<String> b=base.keys(),p=proposed.keys();while(b.hasNext())keys.add(b.next());while(p.hasNext())keys.add(p.next());
-        JSONObject merged=copy(current);for(String key:keys){Object before=base.opt(key),after=proposed.opt(key);if(equal(before,after))continue;if(!equal(current.opt(key),before)&&!equal(current.opt(key),after))throw new JSONException("Both versions changed "+key+". Keep this conflict for review, or use the server version.");if(proposed.has(key))merged.put(key,after);else merged.remove(key);}
+        JSONObject merged=copy(current);for(String key:keys){Object before=base.opt(key),after=proposed.opt(key);if(equal(before,after))continue;if(!preferPhone&&!equal(current.opt(key),before)&&!equal(current.opt(key),after))throw new JSONException("Both versions changed "+key+". Keep this conflict for review, or use the server version.");if(proposed.has(key))merged.put(key,after);else merged.remove(key);}
         entry.getJSONObject("desired").put("document",merged).put("revision",entry.getJSONObject("current").get("revision")).put("document_version",entry.getJSONObject("current").getInt("document_version")).remove("new_document");entry.put("desired_base_document",current);
         entry.remove("pending");entry.remove("blocked");entry.remove("blocked_message");entry.remove("other_local_draft");
+    }
+    static void resolveReviewedConflict(JSONObject state,String id,JSONObject reviewed,String choice)throws JSONException {
+        JSONObject entry=state.getJSONObject("documents").getJSONObject(id);
+        for(String key:new String[]{"blocked","current","desired","other_local_draft"}){
+            if(!equal(entry.opt(key),reviewed.opt(key)))throw new JSONException("This playlist changed. Open the review again.");
+        }
+        if(!canReview(entry))
+            throw new JSONException("Both versions need to be available. Connect and open the review again.");
+        JSONObject theirs=reviewed.getJSONObject("current");
+        switch(choice){
+            case "mine" -> reviewKeepDraft(state,id,theirs,true);
+            case "theirs" -> useServer(state,id,theirs);
+            case "both" -> {
+                saveConflictCopy(state,reviewed.getJSONObject("desired")," (my copy)");
+                if(reviewed.has("other_local_draft"))
+                    saveConflictCopy(state,reviewed.getJSONObject("other_local_draft")," (my earlier copy)");
+                useServer(state,id,theirs);
+            }
+            default -> throw new IllegalArgumentException("Unknown playlist review choice");
+        }
+    }
+    static boolean canReview(JSONObject entry){
+        JSONObject blocked=entry.optJSONObject("blocked");
+        if(blocked==null||!entry.has("current")||!entry.has("desired")||entry.optBoolean("hidden_by_server"))return false;
+        String reason=blocked.optString("status");
+        return !reason.equals("server_update_required")&&!reason.equals("deleted_on_server");
+    }
+    private static void saveConflictCopy(JSONObject state,JSONObject source,String suffix)throws JSONException {
+        String kind=source.getString("kind"),id=UUID.randomUUID().toString();
+        boolean smart="smart".equals(kind);
+        JSONObject document=copy(source.getJSONObject("document"));
+        String name=document.getString("name");
+        while((name+suffix).getBytes(java.nio.charset.StandardCharsets.UTF_8).length>200)
+            name=name.substring(0,name.offsetByCodePoints(name.length(),-1));
+        document.put("name",name+suffix);
+        if(smart)document.put("id",id);
+        JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id)
+            .put("kind",kind).put("document_version",source.getInt("document_version")).put("new_document",true)
+            .put("revision",smart?state.opt("smart_revision"):JSONObject.NULL).put("document",document)
+            .put("creation_visibility","private");
+        save(state,envelope,document);
     }
     static JSONArray orderedReferences(JSONObject envelope)throws JSONException {return new JSONArray(envelope.getJSONObject("document").getJSONArray("tracks").toString());}
     static List<String> mappedNormal(JSONObject envelope,JSONObject mappings)throws JSONException {
