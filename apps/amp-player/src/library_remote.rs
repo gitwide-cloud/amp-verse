@@ -549,7 +549,7 @@ impl Remote {
         let mut open = true;
         let mut download = false;
         egui::Window::new("Choose songs to download")
-            .id(egui::Id::new("server-library-offline-songs"))
+            .id(egui::Id::unique("server-library-offline-songs"))
             .open(&mut open)
             .default_width(440.)
             .show(ui.ctx(), |ui| {
