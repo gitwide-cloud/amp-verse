@@ -154,9 +154,25 @@ final class PlaylistSharingUi {
     }
 
     static void openLink(Activity activity) {
+        openLink(activity, "");
+    }
+
+    static String incomingLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        String incoming = intent.getDataString();
+        if (incoming == null) return null;
+        try {
+            return LINK_PREFIX + linkCode(incoming);
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
+    static void openLink(Activity activity, String initialLink) {
         EditText input = new EditText(activity);
         input.setHint("Paste a playlist link");
         input.setSingleLine(true);
+        input.setText(initialLink);
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Open playlist link").setView(input)
             .setPositiveButton("Open", null).setNegativeButton("Cancel", null).create();
         dialog.setOnShowListener(event -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {

@@ -102,6 +102,24 @@ public class LibrarySyncCardsDeviceTest {
     private static JSONObject list(Context c,String name)throws Exception{JSONArray lists=PlaylistSync.lists(c);for(int n=0;n<lists.length();n++)if(name.equals(lists.getJSONObject(n).optString("name")))return lists.getJSONObject(n);throw new AssertionError("Missing synced playlist "+name);}
     private static void click(ActivityScenario<MainActivity> screen,String description){screen.onActivity(a->{View found=described(a.getWindow().getDecorView(),description);assertNotNull(description,found);found.performClick();});}
     private static void finish(Context c,JSONObject list)throws Exception{await(()->{LibraryOffline.Job job=LibraryOffline.job(list);return job!=null&&job.done;});}
+    @Test public void sharedPlaylistLinkOpensInLibraryForConfirmation() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String link = "ampverse://playlist/" + UUID.randomUUID();
+        Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.getPackageName());
+        ComponentName target = intent.resolveActivity(context.getPackageManager());
+        assertNotNull(target);
+        assertEquals(MainActivity.class.getName(), target.getClassName());
+        androidx.test.uiautomator.UiDevice device =
+            androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(intent)) {
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
+                androidx.test.uiautomator.By.text("Open playlist link")), 5000));
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
+                androidx.test.uiautomator.By.text(link)), 5000));
+            device.pressBack();
+        }
+    }
     @Test public void newPlaylistRemembersVisibilityOnlyAfterSaving()throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         SharedPreferences settings=context.getSharedPreferences("phone-playlists",0);

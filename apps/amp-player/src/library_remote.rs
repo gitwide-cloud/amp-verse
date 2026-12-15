@@ -1111,6 +1111,10 @@ impl Remote {
             library: "fixture-library".into(),
             password: String::new(),
         });
+        self.lists = vec![serde_json::json!({
+            "document_id": "normal_fixture",
+            "document": {"name": "Fixture playlist"}
+        })];
         self.tx
             .send(Event::Preview(
                 self.epoch,
@@ -1398,5 +1402,29 @@ mod tests {
             listener.accept().is_err(),
             "Do not probe an old per-screen address or send its password"
         );
+    }
+
+    #[test]
+    fn a_playlist_locked_during_preview_does_not_admit_stale_tracks() {
+        let mut remote = Remote {
+            lists: vec![serde_json::json!({
+                "document_id": "normal_fixture",
+                "locked": true,
+            })],
+            busy: true,
+            ..Remote::default()
+        };
+        remote
+            .tx
+            .send(Event::Preview(
+                remote.epoch,
+                "normal_fixture".into(),
+                "Fixture playlist".into(),
+                Ok(Vec::new()),
+            ))
+            .unwrap();
+        assert!(remote.poll().is_none());
+        assert!(!remote.busy);
+        assert_eq!(remote.status, "This playlist is no longer available");
     }
 }
