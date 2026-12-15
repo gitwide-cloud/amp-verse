@@ -54,15 +54,21 @@ public final class PhoneCastPicker {
         String[] labels=new String[choices.size()+1];for(int i=0;i<choices.size();i++)labels[i]=ServerRegistry.label(choices.get(i));labels[choices.size()]="Find receivers";
         new AlertDialog.Builder(activity).setTitle("AMP Verse receivers").setItems(labels,(d,n)->{
             if(n==choices.size()){status.setText("Looking for AMP Verse receivers…");work(()->{List<JSONObject> found=ReceiverDiscovery.find();for(JSONObject host:found)ServerConnections.get(activity).registry.remember(host);JSONArray updated=ServerConnections.get(activity).registry.snapshot().getJSONArray("servers");activity.runOnUiThread(()->{if(!closed)try{status.setText(found.isEmpty()?"No new receivers found. Turn on the receiver's listener server.":"Choose a receiver");showAmp(updated);}catch(Exception error){fail(error);}});});return;}
-            JSONObject receiver=choices.get(n);EditText password=new EditText(activity);password.setHint("Password, if set on the receiver");password.setInputType(129);
+            JSONObject receiver=choices.get(n);
+            JSONObject capabilities=receiver.optJSONObject("capabilities");
+            if(capabilities!=null&&capabilities.optInt("paired_receiver")>0){sendAmp(receiver,"");return;}
+            EditText password=new EditText(activity);password.setHint("Password, if set on the receiver");password.setInputType(129);
             new AlertDialog.Builder(activity).setTitle("Cast to "+labels[n]).setMessage("Play this phone's live mix on this receiver's speakers.").setView(password).setPositiveButton("Cast",(confirm,which)->sendAmp(receiver,password.getText().toString())).setNegativeButton("Cancel",null).show();
         }).setNegativeButton("Cancel",null).show();
     }
     private void sendAmp(JSONObject receiver,String password){final long request=++generation;status.setText("Connecting to "+ServerRegistry.label(receiver)+"…");
         work(()->{CastClient client=new CastClient(receiver.getString("base"),password);JSONObject snapshot=client.connect();if(!receiver.getString("id").equals(snapshot.optString("server_id")))throw new java.io.IOException("Receiver identity changed. Find it again before casting.");JSONObject caps=snapshot.optJSONObject("capabilities");if(caps==null||!caps.optBoolean("server_output_control"))throw new java.io.IOException("Turn on speaker output on this AMP Verse receiver, or update its listener server.");
+            boolean pairedReceiver=caps.optInt("paired_receiver")>0;
+            if(pairedReceiver&&!DeviceKey.ensurePaired(activity.getApplicationContext(),client.base,snapshot.getString("server_id")))
+                throw new java.io.IOException("Pair this phone with the receiver before casting. Check Devices in the receiver's settings.");
             activity.runOnUiThread(()->{if(closed||request!=generation)return;
                 
-                String result=PlaybackService.castToAmpSpeakers(client,text->activity.runOnUiThread(()->{if(!closed)status.setText(text+" · "+ServerRegistry.label(receiver));}));status.setText(result);
+                String result=PlaybackService.castToAmpSpeakers(client,pairedReceiver,text->activity.runOnUiThread(()->{if(!closed)status.setText(text+" · "+ServerRegistry.label(receiver));}));status.setText(result);
             });
         });
     }

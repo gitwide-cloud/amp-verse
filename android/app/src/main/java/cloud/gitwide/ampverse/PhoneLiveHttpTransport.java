@@ -37,6 +37,7 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
   private final String password;
   private final PhoneLiveSession.Identity selected;
   private final Call.Factory calls;
+  private final boolean pairedReceiver;
   private final Object publication = new Object();
   private Call current;
   private boolean currentCleanup;
@@ -47,9 +48,19 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
     this(address, password, selected, Client.INSTANCE);
   }
 
+  PhoneLiveHttpTransport(String address, PhoneLiveSession.Identity selected) throws IOException {
+    this(address, "", selected, Client.INSTANCE, true);
+  }
+
   PhoneLiveHttpTransport(
       String address, String password, PhoneLiveSession.Identity selected, Call.Factory calls)
       throws IOException {
+    this(address, password, selected, calls, false);
+  }
+
+  private PhoneLiveHttpTransport(
+      String address, String password, PhoneLiveSession.Identity selected, Call.Factory calls,
+      boolean pairedReceiver) throws IOException {
     try {
       URI uri = new URI(address);
       if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
@@ -71,6 +82,7 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
     this.password = password;
     this.selected = selected;
     this.calls = calls;
+    this.pairedReceiver = pairedReceiver;
   }
 
   public PhoneLiveSession.Identity verify() throws IOException {
@@ -128,6 +140,9 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
       throws IOException {
     boolean cleanup = route.equals("/api/live/stop");
     checkActive(cleanup);
+    if (pairedReceiver && post && route.startsWith("/api/live/")) {
+      route = "/api/receiver/" + route.substring("/api/live/".length());
+    }
     Request.Builder builder =
         new Request.Builder()
             .url(base.resolve(route).toString())
@@ -135,6 +150,11 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
             .header("x-amp-station", selected.station)
             .header("x-amp-library", selected.library);
     if (!password.isEmpty()) builder.header("x-amp-password", password);
+    if (pairedReceiver && post) {
+      for (java.util.Map.Entry<String,String> header : DeviceKey.headers("POST", route).entrySet()) {
+        builder.header(header.getKey(), header.getValue());
+      }
+    }
     if (previous != null) builder.header("x-amp-previous-session", previous);
     if (owner != null) {
       builder.header("x-amp-live-session", owner.token);
@@ -162,7 +182,7 @@ final class PhoneLiveHttpTransport implements PhoneLiveSession.Transport {
         if (code >= 400 && code < 500)
           throw new PhoneLiveSession.Rejected(
               code == 409
-                  ? "Live owner or upload sequence changed"
+                  ? (pairedReceiver ? "Receiver is busy or this cast has ended" : "Live owner or upload sequence changed")
                   : "Host rejected live access; reconnect explicitly");
         if (code >= 300 && code < 400)
           throw new PhoneLiveSession.Rejected("Live host redirected; select it explicitly");
