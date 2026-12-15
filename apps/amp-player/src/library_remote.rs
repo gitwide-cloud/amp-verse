@@ -69,6 +69,8 @@ pub struct Remote {
     query: String,
     preview: Option<Preview>,
     preview_playlist: Option<String>,
+    offline_request: Option<String>,
+    offline_skipped: BTreeSet<String>,
     pub status: String,
     busy: bool,
     epoch: u64,
@@ -113,6 +115,8 @@ impl Default for Remote {
             query: String::new(),
             preview: None,
             preview_playlist: None,
+            offline_request: None,
+            offline_skipped: BTreeSet::new(),
             status: String::new(),
             busy: false,
             epoch: 0,
@@ -329,6 +333,8 @@ impl Remote {
         self.epoch = self.epoch.wrapping_add(1);
         self.preview = None;
         self.preview_playlist = None;
+        self.offline_request = None;
+        self.offline_skipped.clear();
         self.sharing_requests = None;
         let epoch = self.connection_epoch;
         self.busy = true;
@@ -516,6 +522,97 @@ impl Remote {
             let result = Cache::playlist(&Http::default(), &a, &id);
             let _ = tx.send(Event::Preview(epoch, id, name, result));
         });
+    }
+    fn choose_offline_songs(&mut self, id: &str, name: &str) {
+        self.offline_request = Some(id.to_owned());
+        self.offline_skipped.clear();
+        self.prefetch_preview = false;
+        if self.preview_playlist.as_deref() != Some(id) {
+            self.request_preview(id.to_owned(), name.to_owned());
+        }
+    }
+    fn show_offline_songs(&mut self, ui: &mut egui::Ui) {
+        let (Some(id), Some(preview)) = (self.offline_request.clone(), self.preview.as_ref())
+        else {
+            return;
+        };
+        if self.preview_playlist.as_deref() != Some(id.as_str()) {
+            return;
+        }
+        let name = preview.name.clone();
+        let mut unique = BTreeSet::new();
+        let songs = preview
+            .paths
+            .iter()
+            .filter_map(|path| self.entries.get(path).map(|(_, item)| item))
+            .filter(|item| unique.insert(item.path.as_str()))
+            .collect::<Vec<_>>();
+        let mut open = true;
+        let mut download = false;
+        egui::Window::new("Choose songs to download")
+            .id(egui::Id::unique("server-library-offline-songs"))
+            .open(&mut open)
+            .default_width(440.)
+            .show(ui.ctx(), |ui| {
+                ui.heading(&name);
+                if ui.button("Select all").clicked() {
+                    self.offline_skipped.clear();
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(ui.ctx().content_rect().height() * 0.5)
+                    .show_rows(
+                        ui,
+                        ui.spacing().interact_size.y,
+                        songs.len(),
+                        |ui, range| {
+                            for item in &songs[range] {
+                                let mut selected = !self.offline_skipped.contains(&item.path);
+                                if ui.checkbox(&mut selected, &item.title).changed() {
+                                    if selected {
+                                        self.offline_skipped.remove(&item.path);
+                                    } else {
+                                        self.offline_skipped.insert(item.path.clone());
+                                    }
+                                }
+                            }
+                        },
+                    );
+                let count = songs
+                    .iter()
+                    .filter(|item| !self.offline_skipped.contains(&item.path))
+                    .count();
+                ui.label(format!("{count} of {} songs selected", songs.len()));
+                download = ui
+                    .add_enabled(
+                        count > 0 && !self.busy && self.online.load(Ordering::Acquire),
+                        egui::Button::new("Download…"),
+                    )
+                    .clicked();
+            });
+        if !open {
+            self.offline_request = None;
+        }
+        if download
+            && let Some(a) = self.online_authority()
+            && let Some(destination) = rfd::FileDialog::new()
+                .set_title("Choose where to save the offline playlist")
+                .pick_folder()
+        {
+            self.offline_request = None;
+            self.busy = true;
+            let selected = songs
+                .iter()
+                .filter(|item| !self.offline_skipped.contains(&item.path))
+                .map(|item| item.path.clone())
+                .collect();
+            self.offline_skipped.clear();
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let result =
+                    Cache::save_offline(&Http::default(), &a, &id, &name, &destination, &selected);
+                let _ = tx.send(Event::Offline(result));
+            });
+        }
     }
     pub fn online_authority(&self) -> Option<Authority> {
         self.online
@@ -733,6 +830,7 @@ impl Remote {
                                 )
                                 .clicked()
                             {
+                                self.offline_request = None;
                                 self.request_preview(id.into(), name.into());
                             }
                             if ui
@@ -742,25 +840,8 @@ impl Remote {
                                         .min_size(egui::vec2(140., 36.)),
                                 )
                                 .clicked()
-                                && let Some(destination) = rfd::FileDialog::new()
-                                    .set_title("Save an independent offline Library playlist")
-                                    .pick_folder()
-                                && let Some(a) = self.authority.clone()
                             {
-                                self.busy = true;
-                                let tx = self.tx.clone();
-                                let id = id.to_owned();
-                                let name = name.to_owned();
-                                std::thread::spawn(move || {
-                                    let result = Cache::save_offline(
-                                        &Http::default(),
-                                        &a,
-                                        &id,
-                                        &name,
-                                        &destination,
-                                    );
-                                    let _ = tx.send(Event::Offline(result));
-                                });
+                                self.choose_offline_songs(id, name);
                             }
                         });
                     });
@@ -805,6 +886,7 @@ impl Remote {
         if !self.status.is_empty() {
             ui.weak(&self.status);
         }
+        self.show_offline_songs(ui);
         action
     }
     pub fn poll(&mut self) -> Option<Preview> {
@@ -937,6 +1019,8 @@ impl Remote {
                             }) {
                                 self.preview = None;
                                 self.preview_playlist = None;
+                                self.offline_request = None;
+                                self.offline_skipped.clear();
                                 self.epoch = self.epoch.wrapping_add(1);
                             }
                             self.paired_devices = view.paired_devices;
@@ -1014,10 +1098,11 @@ impl Remote {
                                 self.entries.insert(path.clone(), (a.clone(), item));
                                 paths.push(path);
                             }
+                            self.prefetch_preview =
+                                self.offline_request.as_deref() != Some(id.as_str());
                             self.preview = Some(Preview { name, paths });
                             self.preview_playlist = Some(id);
                             self.new_preview = true;
-                            self.prefetch_preview = true;
                         }
                         Err(e) => {
                             self.status = e;

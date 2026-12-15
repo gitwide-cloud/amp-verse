@@ -418,8 +418,15 @@ impl Cache {
         id: &str,
         name: &str,
         destination: &Path,
+        selected: &std::collections::BTreeSet<String>,
     ) -> Result<PathBuf, String> {
-        let items = Self::playlist(source, a, id)?;
+        let items = Self::playlist(source, a, id)?
+            .into_iter()
+            .filter(|item| selected.contains(&item.path))
+            .collect::<Vec<_>>();
+        if items.is_empty() {
+            return Err("Choose at least one song to download".into());
+        }
         let stage = tempfile::Builder::new()
             .prefix(".amp-library-offline-")
             .tempdir_in(destination)
@@ -732,6 +739,7 @@ mod tests {
         calls: Mutex<Vec<(String, bool)>>,
         wrong: bool,
         corrupt: bool,
+        extra_playlist_song: bool,
         preparation: Mutex<amp_core::Preparation>,
     }
     impl Fixture {
@@ -740,6 +748,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 wrong: false,
                 corrupt: false,
+                extra_playlist_song: false,
                 preparation: Mutex::new(amp_core::Preparation::default()),
             }
         }
@@ -750,7 +759,14 @@ mod tests {
             Ok(if path == "/api/status" {
                 serde_json::json!({"server_id":if self.wrong{"other"}else{"s"},"library_id":"l"})
             } else if path.starts_with("/api/player/playlist?") {
-                serde_json::json!({"library_id":"l","playlist_id":"normal_x","selection_mode":"ordered","tracks":[{"path":"song.mp3","title":"Song"},{"path":"song.mp3","title":"Song"}]})
+                let mut tracks = vec![
+                    serde_json::json!({"path":"song.mp3","title":"Song"}),
+                    serde_json::json!({"path":"song.mp3","title":"Song"}),
+                ];
+                if self.extra_playlist_song {
+                    tracks.insert(1, serde_json::json!({"path":"other.mp3","title":"Other"}));
+                }
+                serde_json::json!({"library_id":"l","playlist_id":"normal_x","selection_mode":"ordered","tracks":tracks})
             } else {
                 serde_json::json!({"server_id":"s","library_id":"l","path":if path.contains("other.mp3"){"other.mp3"}else{"song.mp3"},"bytes":5,"sha256":format!("{:x}",Sha256::digest(b"audio")),"preparation":self.preparation.lock().unwrap().clone()})
             })
@@ -867,7 +883,10 @@ mod tests {
     }
     #[test]
     fn explicit_offline_copy_preserves_duplicates_and_excludes_credentials() {
-        let source = Fixture::new();
+        let source = Fixture {
+            extra_playlist_song: true,
+            ..Fixture::new()
+        };
         let destination = tempfile::tempdir().unwrap();
         let saved = Cache::save_offline(
             &source,
@@ -875,6 +894,7 @@ mod tests {
             "normal_x",
             "Saved mix",
             destination.path(),
+            &["song.mp3".to_owned()].into(),
         )
         .unwrap();
         let json = std::fs::read_to_string(saved.join("playlist.json")).unwrap();
@@ -882,6 +902,22 @@ mod tests {
         let list = amp_core::Playlist::load(&saved.join("playlist.json"), &saved).unwrap();
         assert_eq!(list.tracks.len(), 2);
         assert_eq!(list.tracks[0], list.tracks[1]);
+        assert!(
+            source
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(path, _)| !path.contains("other.mp3"))
+        );
+        let online = Cache::playlist(&source, &authority(), "normal_x").unwrap();
+        assert_eq!(
+            online
+                .iter()
+                .map(|item| item.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["song.mp3", "other.mp3", "song.mp3"]
+        );
         assert_eq!(
             std::fs::read(saved.join(&list.tracks[0])).unwrap(),
             b"audio"
