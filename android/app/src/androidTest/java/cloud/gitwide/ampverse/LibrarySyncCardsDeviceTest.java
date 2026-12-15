@@ -638,6 +638,43 @@ public class LibrarySyncCardsDeviceTest {
             }
         }finally{selected.edit().putString("active",previous).commit();}
     }
+    @Test public void longPlaylistTitleKeepsStatusAndActionsAvailable() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        String id="long-title-"+UUID.randomUUID();
+        String title="An evening playlist with a very long name for everyone coming to the party after work";
+        PhonePlaylists.save(context,new JSONObject().put("id",id).put("name",title)
+                .put("songs",new JSONArray()));
+        try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(
+                new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
+            screen.onActivity(activity->{
+                PhoneLibraryPanel panel=new PhoneLibraryPanel(activity,new Appearance(activity),items->{});
+                activity.setContentView(panel);
+                int width=Math.round(320*activity.getResources().getDisplayMetrics().density);
+                panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                panel.layout(0,0,width,panel.getMeasuredHeight());
+                ViewGroup card=panel.findViewWithTag("library-playlist-"+id);
+                assertNotNull(card);
+                ViewGroup row=(ViewGroup)card.getChildAt(0);
+                ViewGroup titleColumn=(ViewGroup)row.getChildAt(1);
+                Button titleButton=(Button)titleColumn.getChildAt(0);
+                assertEquals(title,titleButton.getText().toString());
+                assertEquals(2,titleButton.getLineCount());
+                assertTrue(titleButton.getLayout().getEllipsisCount(1)>0);
+                assertEquals("On this phone · 0 songs",((TextView)titleColumn.getChildAt(1)).getText().toString());
+                View options=described(row,"Playlist options for "+title);
+                assertNotNull(options);
+                assertTrue(options.performClick());
+            });
+            androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(
+                    InstrumentationRegistry.getInstrumentation());
+            assertNotNull(device.wait(androidx.test.uiautomator.Until.findObject(
+                    androidx.test.uiautomator.By.text(title)),5000));
+        }finally{
+            PhonePlaylists.remove(context,id);
+        }
+    }
+
     private static boolean deviceContainsPlaylist(View view,String device,String playlist){
         if(!(view instanceof ViewGroup))return false;
         ViewGroup group=(ViewGroup)view;

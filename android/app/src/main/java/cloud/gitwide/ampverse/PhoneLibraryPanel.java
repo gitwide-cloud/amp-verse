@@ -81,7 +81,22 @@ final class PhoneLibraryPanel extends LinearLayout {
         if(list.optBoolean("_sync_review"))detail+=" · Needs your review";
         else if(list.optBoolean("_sync_blocked"))detail+=" · Check sync settings";
         else if(list.optBoolean("_sync_pending"))detail+=" · Sync pending";
-        Button name=action(list.optString("name")+"\n"+(server?"SERVER":"LOCAL")+" · "+detail,()->openContents(list));name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);name.setTextSize(16);name.setMaxLines(3);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setBackgroundColor(android.graphics.Color.TRANSPARENT);name.setOnLongClickListener(v->{menu(list);return true;});row.addView(name,new LayoutParams(0,-2,1));
+        LinearLayout titleColumn=new LinearLayout(activity);
+        titleColumn.setOrientation(VERTICAL);
+        row.addView(titleColumn,new LayoutParams(0,-2,1));
+        Button name=action(list.optString("name"),()->openContents(list));
+        name.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+        name.setTextSize(16);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        name.setOnLongClickListener(v->{menu(list);return true;});
+        titleColumn.addView(name,new LayoutParams(-1,-2));
+        TextView status=label((server?"On server":"On this phone")+" · "+detail);
+        status.setPadding(dp(5),0,dp(5),dp(4));
+        status.setTextColor(colors.muted);
+        status.setTextSize(13);
+        titleColumn.addView(status,new LayoutParams(-1,-2));
         Button play=action("▶",()->play(list));play.setTextColor(colors.accent);play.setContentDescription("Play playlist "+list.optString("name"));row.addView(play,new LayoutParams(dp(48),dp(52)));
         Button more=action("⋮",()->menu(list));more.setContentDescription("Playlist options for "+list.optString("name"));row.addView(more,new LayoutParams(dp(48),dp(52)));
         if(server){LinearLayout footer=new LinearLayout(activity);footer.setOrientation(VERTICAL);footer.setPadding(dp(60),dp(3),0,0);c.addView(footer);String key=LibraryOffline.key(list);downloadCards.put(key,footer);downloadLists.put(key,list);downloadState(footer,list);}
