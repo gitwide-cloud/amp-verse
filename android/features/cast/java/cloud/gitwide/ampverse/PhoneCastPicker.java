@@ -157,7 +157,7 @@ public final class PhoneCastPicker {
     private void sendAmp(JSONObject receiver,String password){final long request=++generation;status.setText("Connecting to "+ServerRegistry.label(receiver)+"…");
         work(()->{CastClient client=new CastClient(receiver.getString("base"),password);JSONObject snapshot=client.connect();if(!receiver.getString("id").equals(snapshot.optString("server_id")))throw new java.io.IOException("Receiver identity changed. Find it again before casting.");JSONObject caps=snapshot.optJSONObject("capabilities");if(caps==null||!caps.optBoolean("server_output_control"))throw new java.io.IOException("Turn on speaker output on this AMP Verse receiver, or update its listener server.");
             boolean pairedReceiver=caps.optInt("paired_receiver")>0;
-            if(pairedReceiver&&!DeviceKey.ensurePaired(activity.getApplicationContext(),client.base,snapshot.getString("server_id")))
+            if(pairedReceiver&&!DeviceKey.ensureReceiverPaired(activity.getApplicationContext(),client.base,snapshot.getString("server_id")))
                 throw new java.io.IOException("Pair this phone with the receiver before casting. Check Devices in the receiver's settings.");
             activity.runOnUiThread(()->{if(closed||request!=generation)return;
                 

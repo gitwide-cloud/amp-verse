@@ -18,10 +18,11 @@ use std::{
 /// Set by [`verify_device`] on requests signed by a paired or banned device.
 /// Anything a client sends under this name is removed first.
 pub(crate) const VERIFIED: &str = "x-amp-verified-device";
+pub(super) const LINKED_RECEIVER: &str = "x-amp-verified-linked-receiver";
 const MAX_DEVICES: usize = 500;
 const MAX_NONCES: usize = 4096;
 const PAIR_PATH: &str = "/api/devices/pair";
-const ROSTER_SIGNATURE_PREFIX: &str = "AMP-PEER-ROSTER-1\n";
+use crate::pairing_link::SIGNATURE_PREFIX as ROSTER_SIGNATURE_PREFIX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -252,6 +253,7 @@ pub(crate) async fn verify_device(
 ) -> Response {
     if request.extensions().get::<Checked>().is_none() {
         request.headers_mut().remove(VERIFIED);
+        request.headers_mut().remove(LINKED_RECEIVER);
         request.extensions_mut().insert(Checked);
         if request.headers().contains_key(device_auth::SIGNATURE)
             && let Some(dir) = config_dir(&cast)
@@ -264,18 +266,65 @@ pub(crate) async fn verify_device(
                 .to_owned();
             // Pairing checks its own signature against the offered key.
             if path != PAIR_PATH {
-                let registry = cast.devices.clone();
+                let receiver = matches!(
+                    request.uri().path(),
+                    "/api/receiver/start" | "/api/receiver/audio" | "/api/receiver/stop"
+                ) && cast.request_allowed(request.headers());
                 let headers = request.headers().clone();
-                let checked = tokio::task::spawn_blocking(move || {
-                    registry.check(&dir, &method, &path, &headers, None)
+                let verified = tokio::task::spawn_blocking(move || {
+                    let checked = cast.devices.check(&dir, &method, &path, &headers, None);
+                    if let Some((id, Some(Status::Paired | Status::Banned))) = &checked {
+                        return Some((VERIFIED, id.clone()));
+                    }
+                    if !receiver {
+                        return None;
+                    }
+                    let device = headers.get(device_auth::DEVICE)?.to_str().ok()?;
+                    let nonce = headers.get(device_auth::NONCE)?.to_str().ok()?;
+                    let time = headers
+                        .get(device_auth::TIME)?
+                        .to_str()
+                        .ok()?
+                        .parse()
+                        .ok()?;
+                    if !device_auth::safe_token(device)
+                        || !device_auth::safe_token(nonce)
+                        || !signature_time_is_current(time, now())
+                        || matches!(
+                            cast.devices.status(&dir, device),
+                            Some(Status::Banned | Status::Blocked)
+                        )
+                    {
+                        return None;
+                    }
+                    let key =
+                        cast.pairing_link
+                            .key(&dir, &cast.server_id, &cast.station_name, device)?;
+                    if checked.is_some() {
+                        let same_key = cast
+                            .devices
+                            .with(&dir, |book| {
+                                book.devices
+                                    .get(device)
+                                    .is_some_and(|record| record.public_key == key)
+                            })
+                            .ok()?;
+                        if !same_key {
+                            return None;
+                        }
+                    } else {
+                        cast.devices
+                            .check(&dir, &method, &path, &headers, Some(&key))?;
+                    }
+                    Some((LINKED_RECEIVER, device.to_owned()))
                 })
                 .await
                 .ok()
                 .flatten();
-                if let Some((id, Some(Status::Paired | Status::Banned))) = checked
+                if let Some((header, id)) = verified
                     && let Ok(value) = HeaderValue::from_str(&id)
                 {
-                    request.headers_mut().insert(VERIFIED, value);
+                    request.headers_mut().insert(header, value);
                 }
             }
         }
@@ -307,6 +356,8 @@ struct PairRequest {
     public_key: String,
     #[serde(default)]
     platform: String,
+    #[serde(default)]
+    receiver_only: bool,
 }
 
 async fn pair(
@@ -327,6 +378,7 @@ async fn pair(
         return reply(StatusCode::BAD_REQUEST, "This device's key isn't usable.");
     }
     let registry = cast.devices.clone();
+    let receiver = cast.clone();
     let platform: String = body.platform.chars().take(32).collect();
     let result = tokio::task::spawn_blocking(move || {
         let Some((id, known)) =
@@ -337,6 +389,21 @@ async fn pair(
                 "This device couldn't prove who it is. Check that its clock is right.",
             ));
         };
+        if body.receiver_only && receiver.pairing_link.active() {
+            let status = match known {
+                Some(status @ (Status::Banned | Status::Blocked | Status::Paired)) => status,
+                _ if receiver
+                    .pairing_link
+                    .key(&dir, &receiver.server_id, &receiver.station_name, &id)
+                    .as_deref()
+                    == Some(body.public_key.as_str()) =>
+                {
+                    Status::Paired
+                }
+                _ => Status::Pending,
+            };
+            return Ok((status, Vec::new(), false));
+        }
         let (status, roster_changed) = registry
             .with(&dir, |s| {
                 let now = now();

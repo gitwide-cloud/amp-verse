@@ -91,7 +91,10 @@ public class CastPathsDeviceTest {
                     if(path.equals("/api/status"))body="{\"server_id\":\"paths-fixture\",\"station_id\":\"paths-station\",\"library_id\":\"paths-library\",\"station_name\":\"Generated catalog fixture\",\"password_required\":false,\"running\":false,\"on_air\":false,\"capabilities\":{\"player_queue\":1,\"player_track_refs\":\"library_path_v1\",\"private_audio\":\"library_path_v1\",\"playlist_snapshot\":\"library_path_v1\"}}";
                     else if(path.equals("/api/playlist"))body="{\"tracks\":[]}";
                     else if(path.equals("/api/sync/v1/playlists"))body="{\"server_id\":\"paths-fixture\",\"library_id\":\"paths-library\",\"documents\":[{\"document_id\":\"generated\",\"revision\":\"test\",\"document\":{\"name\":\"Generated playlist\"}}]}";
-                    else if(path.equals("/api/status/events")){status="404 Not Found";body="{}";}
+                    else if(path.equals("/api/status/events")){
+                        failure.compareAndSet(null,new AssertionError("A server without live status must not be asked for an event stream"));
+                        status="404 Not Found";body="{}";
+                    }
                     else if(path.startsWith("/api/studio/tracks?"))body="{\"tracks\":[],\"total\":0,\"offset\":0,\"limit\":50}";
                     else {failure.compareAndSet(null,new AssertionError("Unexpected fixture request: "+first));body="{}";}
                     byte[] bytes=body.getBytes(StandardCharsets.UTF_8);

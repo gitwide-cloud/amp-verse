@@ -96,7 +96,13 @@ final class DeviceKey {
      * errors: a saved password still works.
      */
     static boolean ensurePaired(Context c,String base,String server){
-        init(c);String key=base+"\n"+server;
+        return ensurePaired(c, base, server, false);
+    }
+    static boolean ensureReceiverPaired(Context c,String base,String server){
+        return ensurePaired(c, base, server, true);
+    }
+    private static boolean ensurePaired(Context c,String base,String server,boolean receiverOnly){
+        init(c);String key=base+"\n"+server+(receiverOnly ? "\nreceiver" : "");
         long generation;
         synchronized(DeviceKey.class){
             if(paired.contains(key))return true;
@@ -108,7 +114,7 @@ final class DeviceKey {
         }
         HttpURLConnection connection=null;
         try{
-            byte[] body=new JSONObject().put("name",name(c)).put("public_key",publicKey()).put("platform","android").toString().getBytes(StandardCharsets.UTF_8);
+            byte[] body=new JSONObject().put("name",name(c)).put("public_key",publicKey()).put("platform","android").put("receiver_only",receiverOnly).toString().getBytes(StandardCharsets.UTF_8);
             connection=(HttpURLConnection)new URL(base+"/api/devices/pair").openConnection(Proxy.NO_PROXY);
             connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(4000);connection.setReadTimeout(8000);
             connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");
