@@ -190,8 +190,10 @@ public class LanQualificationDeviceTest {
         assertTrue("The paired phone can see the reviewed server membership", matched);
 
         LibraryStore.Snapshot original = LibraryStore.snapshot(context);
-        File first = File.createTempFile("curated-first-", ".mp3", context.getCacheDir());
-        File second = File.createTempFile("curated-new-", ".mp3", context.getCacheDir());
+        File audioFolder = new File(context.getFilesDir(), "audio");
+        assertTrue(audioFolder.mkdirs() || audioFolder.isDirectory());
+        File first = File.createTempFile("curated-first-", ".mp3", audioFolder);
+        File second = File.createTempFile("curated-new-", ".mp3", audioFolder);
         MediaItem existing = new MediaItem.Builder().setMediaId("curated-first").setUri(Uri.fromFile(first)).build();
         MediaItem added = new MediaItem.Builder().setMediaId("curated-new").setUri(Uri.fromFile(second)).build();
         try {
@@ -204,6 +206,7 @@ public class LanQualificationDeviceTest {
             JSONObject phone = new JSONObject().put("id", "curated-qa").put("name", "Generated Smart Playlist")
                     .put("smart", true).put("source", "all");
             LibraryStore.write(context, original, java.util.List.of(existing));
+            assertEquals("The generated fixture was indexed", 1, LibraryStore.read(context).size());
             phone.put("curated_tracks", PhonePlaylists.proposeMembership(context, phone));
             LibraryStore.write(context, LibraryStore.snapshot(context), java.util.List.of(existing, added));
             assertEquals(1, PhonePlaylists.tracks(context, phone).size());
