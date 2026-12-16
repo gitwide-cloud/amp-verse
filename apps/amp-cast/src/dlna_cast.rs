@@ -347,6 +347,117 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn worker_checks_the_stream_and_disconnects_the_renderer() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = "http://127.0.0.1:56543/api/dlna/stream/fixture";
+        let control = format!("http://{}/transport", listener.local_addr().unwrap());
+        let requests = std::thread::spawn(move || {
+            let mut actions = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                let mut stream = match listener.accept() {
+                    Ok((socket, _)) => socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(error) => panic!("DLNA fixture listener: {error}"),
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut action = String::new();
+                let mut bytes = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    let Some((name, value)) = header.split_once(':') else {
+                        if header.trim().is_empty() {
+                            break;
+                        }
+                        continue;
+                    };
+                    if name.eq_ignore_ascii_case("content-length") {
+                        bytes = value.trim().parse::<usize>().unwrap();
+                    }
+                    if name.eq_ignore_ascii_case("soapaction") {
+                        action = value
+                            .trim()
+                            .trim_end_matches('"')
+                            .rsplit('#')
+                            .next()
+                            .unwrap()
+                            .into();
+                    }
+                }
+                assert!(bytes < 65_536);
+                let mut body = vec![0; bytes];
+                reader.read_exact(&mut body).unwrap();
+                if action == "SetAVTransportURI" {
+                    assert!(String::from_utf8(body).unwrap().contains(url));
+                }
+                let payload = match action.as_str() {
+                    "GetTransportInfo" => {
+                        "<result><CurrentTransportState>PLAYING</CurrentTransportState></result>"
+                            .into()
+                    }
+                    "GetMediaInfo" => format!("<result><CurrentURI>{url}</CurrentURI></result>"),
+                    _ => String::from("<result/>"),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK
+Content-Length: {}
+Connection: close
+
+{payload}",
+                    payload.len()
+                )
+                .unwrap();
+                let terminal = action == "Stop";
+                actions.push(action);
+                if terminal {
+                    return actions;
+                }
+            }
+            panic!("Timed out waiting for the renderer stop");
+        });
+        let library = tempfile::tempdir().unwrap();
+        let cast = Cast::new(
+            library.path().into(),
+            amp_core::scan(library.path()).unwrap(),
+            None,
+        );
+        cast.station.lock().await.running = true;
+        let mut output = fixture("Kitchen", "fixture");
+        Arc::get_mut(&mut output).unwrap().renderer.control = control;
+        output.update(&cast, "connecting", "Connecting");
+        let worker = tokio::spawn(run_output(cast.clone(), output.clone(), url.into()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while output.view.lock().unwrap().state != "playing" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        output.stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(5), worker)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.view.lock().unwrap().state, "stopped");
+        let actions = requests.join().unwrap();
+        assert_eq!(&actions[..2], ["SetAVTransportURI", "Play"]);
+        assert!(actions.iter().any(|action| action == "GetTransportInfo"));
+        assert_eq!(actions.last().unwrap(), "Stop");
+    }
+
     #[test]
     fn disconnecting_a_speaker_revokes_only_its_stream() {
         let service = Service::default();

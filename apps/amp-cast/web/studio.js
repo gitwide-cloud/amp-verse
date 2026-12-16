@@ -156,7 +156,7 @@ $('player-playlist-start').onclick=run(()=>playSavedPlaylist($('player-playlist'
 $('station-start').onclick=run(async()=>{requireServerEvents();const id=$('station-playlist').value;if(!id)throw Error('Select a saved server playlist first.');const current=state.liveStatus;await serverPlay({library_id:libraryIdentity(),playlist_id:id,shuffle:false,server_speakers:serverOutput()||Boolean(current.server_output)});message('Server playlist started.');await status();});$('station-stop').onclick=run(async()=>{requireServerEvents();await api('stop',{});await status();});$('listen').onclick=run(async()=>{const a=$('station-audio');a.src='/listen.mp3';pauseOthers(a);await a.play();});$('stop-listen').onclick=()=>{$('station-audio').pause();$('station-audio').removeAttribute('src');$('station-audio').load();};
 function googleCastStatus(s){
  const outputs=(s?.casting?.outputs||[]).filter(output=>output.protocol==='google_cast'||output.protocol==='dlna');
- $('google-cast-status').textContent=outputs.map(output=>[output.receiver_name,output.state].filter(Boolean).join(' · ')).join(' / ')||'No speakers are playing.';
+ $('google-cast-status').textContent=outputs.map(output=>[output.receiver_name,output.state==='error'?(output.message||'Could not play'):output.state].filter(Boolean).join(' · ')).join(' / ')||'No speakers are playing.';
  $('google-cast-start').disabled=!state.reportAccess||!s?.running;
  $('google-cast-stop').disabled=!state.reportAccess;
 }
