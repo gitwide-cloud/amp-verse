@@ -576,13 +576,16 @@ mod tests {
             "Radio".into(),
         );
         let app = host.router();
-        for route in ["/health", "/", "/cast", "/studio.js"] {
+        for route in ["/health", "/", "/studio.js"] {
             assert_eq!(
                 response(&app, "GET", route, None, None).await.status(),
                 200,
                 "{route}"
             );
         }
+        let cast = response(&app, "GET", "/cast", None, None).await;
+        assert_eq!(cast.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(cast.headers()["location"], "/#cast");
         let status = response(&app, "GET", "/api/status", None, None).await;
         assert_eq!(status.status(), 503);
         assert!(!status.headers().contains_key("retry-after"));
