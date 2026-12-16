@@ -151,9 +151,10 @@ fn idle_player_and_remote_status_do_not_load_unused_modules() {
         root: PathBuf::new(),
         ..Default::default()
     };
+    let ctx = egui::Context::default();
     for _ in 0..3 {
         player.poll();
-        player.update_live_broadcast();
+        player.update_live_broadcast(&ctx);
         let snapshot = player.control_snapshot();
         assert_eq!(snapshot["google_cast"]["discovering"], false);
         assert!(!player.podcasts.is_active());
