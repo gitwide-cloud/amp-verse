@@ -35,7 +35,7 @@ pub(super) fn routes() -> Router<Arc<Cast>> {
         .layer(axum::extract::DefaultBodyLimit::max(65_536))
 }
 
-fn paired<'a>(cast: &Cast, headers: &'a HeaderMap) -> Option<&'a str> {
+pub(super) fn paired<'a>(cast: &Cast, headers: &'a HeaderMap) -> Option<&'a str> {
     let device = devices::verified(headers)?;
     let dir = cast.config_dir.lock().ok()?.clone()?;
     (cast.request_allowed(headers)

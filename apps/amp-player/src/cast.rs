@@ -278,7 +278,7 @@ pub struct Dashboard {
     station_routes: Vec<RouteProbe>,
     route_watches: std::collections::BTreeMap<String, identity::RouteWatch>,
     receiver_sender_id: String,
-    receiver_publisher: Option<identity::ReceiverPublisher>,
+    receiver_publishers: Vec<identity::ReceiverPublisher>,
     source_contexts: Vec<identity::SourceContext>,
     busy: bool,
     message: String,
@@ -397,13 +397,11 @@ impl Default for Dashboard {
                     .unwrap_or_default()
                     .as_nanos()
             ),
-            receiver_publisher: None,
+            receiver_publishers: Vec::new(),
             source_contexts: Vec::new(),
             busy: false,
             last_poll_error: None,
-            message:
-                "Search LAN or broadcast stations, or host a Smart Station to share your playlists."
-                    .into(),
+            message: "Find a server or choose speakers to cast your music.".into(),
             section: 0,
             discovery: None,
             servers: saved_cast_hosts().unwrap_or_default(),
@@ -1159,23 +1157,24 @@ impl Dashboard {
                                 true,
                             );
                         }
-                        if let Some((source, receiver)) = self.dlna.active_route()
-                            && source == server.address
-                            && !self.station_routes.iter().any(|route| {
-                                route.address == source
-                                    && route.casting.as_ref().is_some_and(|casting| {
-                                        casting.outputs.iter().any(|output| {
-                                            output.protocol == "dlna"
-                                                && output.receiver_name == receiver
-                                                && output.active()
+                        for (source, receiver) in self.dlna.active_routes() {
+                            if source == server.address
+                                && !self.station_routes.iter().any(|route| {
+                                    route.address == source
+                                        && route.casting.as_ref().is_some_and(|casting| {
+                                            casting.outputs.iter().any(|output| {
+                                                output.protocol == "dlna"
+                                                    && output.receiver_name == receiver
+                                                    && output.active()
+                                            })
                                         })
-                                    })
-                            })
-                        {
-                            ui.horizontal_wrapped(|ui| {
-                                identity::active_protocol(ui, "DLNA");
-                                ui.label(format!("to {receiver}"));
-                            });
+                                })
+                            {
+                                ui.horizontal_wrapped(|ui| {
+                                    identity::active_protocol(ui, "DLNA");
+                                    ui.label(format!("to {receiver}"));
+                                });
+                            }
                         }
                     });
                 }
@@ -1301,37 +1300,38 @@ impl Dashboard {
                         fresh,
                     );
                 }
-                if let Some((source, receiver)) = self.dlna.active_route()
-                    && source == self.connected_address
-                    && !snapshot.status.casting.as_ref().is_some_and(|casting| {
-                        casting.outputs.iter().any(|output| {
-                            output.protocol == "dlna"
-                                && output.receiver_name == receiver
-                                && output.active()
+                for (source, receiver) in self.dlna.active_routes() {
+                    if source == self.connected_address
+                        && !snapshot.status.casting.as_ref().is_some_and(|casting| {
+                            casting.outputs.iter().any(|output| {
+                                output.protocol == "dlna"
+                                    && output.receiver_name == receiver
+                                    && output.active()
+                            })
                         })
-                    })
-                {
-                    ui.horizontal_wrapped(|ui| {
-                        identity::active_protocol(ui, "DLNA");
-                        let host = snapshot
-                            .status
-                            .casting
-                            .as_ref()
-                            .map(|c| c.host_label.as_str())
-                            .unwrap_or("Connected player");
-                        ui.label(format!("{host} to {receiver}"));
-                        if fresh
-                            && ui.button("Control source").clicked()
-                            && let Some(casting) = &snapshot.status.casting
-                            && let Some(url) = casting.control_url(
-                                &self.connected_address,
-                                &snapshot.status.server_id,
-                                &snapshot.status.station_id,
-                            )
-                        {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    });
+                    {
+                        ui.horizontal_wrapped(|ui| {
+                            identity::active_protocol(ui, "DLNA");
+                            let host = snapshot
+                                .status
+                                .casting
+                                .as_ref()
+                                .map(|c| c.host_label.as_str())
+                                .unwrap_or("Connected player");
+                            ui.label(format!("{host} to {receiver}"));
+                            if fresh
+                                && ui.button("Control source").clicked()
+                                && let Some(casting) = &snapshot.status.casting
+                                && let Some(url) = casting.control_url(
+                                    &self.connected_address,
+                                    &snapshot.status.server_id,
+                                    &snapshot.status.station_id,
+                                )
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            }
+                        });
+                    }
                 }
                 ui.label(format!(
                     "{} songs · {} listeners",

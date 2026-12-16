@@ -311,6 +311,7 @@ impl Route {
                 .unwrap()
                 .is_some_and(|seen| seen.elapsed() <= Duration::from_secs(10))
     }
+    #[cfg(test)]
     fn invalidate(&self) {
         self.cancel.store(true, Ordering::Relaxed);
         *self.observation.lock().unwrap() = None;
@@ -319,26 +320,37 @@ impl Route {
 enum Update {
     Devices(Result<Vec<Renderer>, String>),
     Played(Result<Route, String>),
-    Stopped(Result<(), String>),
+    Stopped(String, Result<(), String>),
 }
 #[derive(Default)]
 pub struct Output {
     devices: Vec<Renderer>,
     job: Option<mpsc::Receiver<Update>>,
-    active: Option<Route>,
+    active: Vec<Route>,
     message: String,
 }
 impl Output {
+    #[cfg(test)]
     pub fn active_route(&self) -> Option<(&str, &str)> {
+        self.active_routes().next()
+    }
+
+    pub fn active_routes(&self) -> impl Iterator<Item = (&str, &str)> {
         self.active
-            .as_ref()
+            .iter()
             .filter(|route| route.confirmed())
             .map(|route| (route.authority.as_str(), route.device.name.as_str()))
     }
 
+    #[cfg(test)]
     pub fn observer(&self) -> Option<RouteObserver> {
-        self.active.as_ref().map(Route::observer)
+        self.observers().next()
     }
+
+    pub fn observers(&self) -> impl Iterator<Item = RouteObserver> + '_ {
+        self.active.iter().map(Route::observer)
+    }
+
     pub fn poll(&mut self) {
         if let Some(rx) = &self.job
             && let Ok(update) = rx.try_recv()
@@ -350,13 +362,15 @@ impl Output {
                 }
                 Update::Played(Ok(route)) => {
                     self.message = format!("Checking playback on {}", route.device.name);
-                    self.active = Some(route);
+                    self.active
+                        .retain(|old| old.device.control != route.device.control);
+                    self.active.push(route);
                 }
-                Update::Stopped(Ok(())) => {
-                    self.message = "DLNA output stopped".into();
-                    self.active = None;
+                Update::Stopped(control, Ok(())) => {
+                    self.message = "DLNA speaker stopped".into();
+                    self.active.retain(|route| route.device.control != control);
                 }
-                Update::Devices(Err(e)) | Update::Played(Err(e)) | Update::Stopped(Err(e)) => {
+                Update::Devices(Err(e)) | Update::Played(Err(e)) | Update::Stopped(_, Err(e)) => {
                     self.message = e
                 }
             }
@@ -366,7 +380,7 @@ impl Output {
     pub fn show(&mut self, ui: &mut egui::Ui, address: &str, running: bool) {
         self.poll();
         ui.heading("UPnP / DLNA speakers & TVs");
-        ui.weak("Compatible audio renderers on your LAN. Uses the station or live MP3 stream; devices must support live HTTP MP3 audio.");
+        ui.weak("Choose one or more DLNA speakers for the same stream.");
         if ui
             .add_enabled(self.job.is_none(), egui::Button::new("Find DLNA devices"))
             .clicked()
@@ -380,11 +394,15 @@ impl Output {
         }
         let mut selected = None;
         for device in &self.devices {
+            let already_playing = self
+                .active
+                .iter()
+                .any(|route| route.device.control == device.control);
             ui.horizontal_wrapped(|ui| {
                 ui.label(&device.name);
                 if ui
                     .add_enabled(
-                        running && self.job.is_none(),
+                        running && !already_playing && self.job.is_none(),
                         egui::Button::new("Play here"),
                     )
                     .clicked()
@@ -394,7 +412,6 @@ impl Output {
             });
         }
         if let Some(device) = selected {
-            self.active = None;
             let address = address.to_owned();
             let (tx, rx) = mpsc::channel();
             self.job = Some(rx);
@@ -404,34 +421,31 @@ impl Output {
                 let _ = tx.send(Update::Played(result));
             });
         }
-        if let Some(device) = &self.active
-            && ui
-                .add_enabled(self.job.is_none(), egui::Button::new("Stop DLNA output"))
-                .clicked()
-        {
-            device.invalidate();
-            let device = device.device.clone();
+        let mut stopped = None;
+        for route in &self.active {
+            ui.horizontal_wrapped(|ui| {
+                if route.confirmed() {
+                    ui.colored_label(egui::Color32::GREEN, &route.device.name);
+                } else {
+                    ui.weak(format!("{} · Playback not confirmed", route.device.name));
+                }
+                if ui
+                    .add_enabled(self.job.is_none(), egui::Button::new("Stop"))
+                    .clicked()
+                {
+                    stopped = Some(route.device.clone());
+                }
+            });
+        }
+        if let Some(device) = stopped {
             let (tx, rx) = mpsc::channel();
             self.job = Some(rx);
             std::thread::spawn(move || {
-                let _ = tx.send(Update::Stopped(soap(&device, "Stop", "").map(|_| ())));
+                let result = soap(&device, "Stop", "").map(|_| ());
+                let _ = tx.send(Update::Stopped(device.control, result));
             });
         }
         ui.label(&self.message);
-        if let Some(route) = &self.active {
-            if route.confirmed() {
-                ui.colored_label(
-                    egui::Color32::GREEN,
-                    format!("DLNA · {}", route.device.name),
-                );
-            } else {
-                ui.weak(format!(
-                    "DLNA · {} · playback not confirmed",
-                    route.device.name
-                ));
-            }
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
-        }
         if self.job.is_some() {
             ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -458,7 +472,7 @@ pub(crate) fn observed_test_route(authority: &str, receiver: &str) -> (Output, R
     let observer = route.observer();
     (
         Output {
-            active: Some(route),
+            active: vec![route],
             ..Output::default()
         },
         observer,
@@ -548,6 +562,33 @@ mod tests {
         worker.join().unwrap();
     }
     #[test]
+    fn adding_and_stopping_one_speaker_keeps_the_other_route_confirmed() {
+        fn post(output: &mut Output, update: Update) {
+            let (tx, rx) = mpsc::channel();
+            output.job = Some(rx);
+            tx.send(update).unwrap();
+            output.poll();
+        }
+        let (mut output, first) = observed_test_route("server:8787", "Kitchen");
+        let (mut next, second) = observed_test_route("server:8787", "Office");
+        let one = output.active[0].device.control.clone();
+        next.active[0].device.control = "http://127.0.0.2/control".into();
+        let other = next.active[0].device.control.clone();
+        post(&mut output, Update::Played(Ok(next.active.pop().unwrap())));
+        assert_eq!(output.active_routes().count(), 2);
+        post(
+            &mut output,
+            Update::Stopped(other.clone(), Err("offline".into())),
+        );
+        assert!(first.confirmed());
+        assert!(second.confirmed());
+        post(&mut output, Update::Stopped(other, Ok(())));
+        assert!(first.confirmed());
+        assert!(!second.confirmed());
+        assert_eq!(output.active[0].device.control, one);
+    }
+
+    #[test]
     fn confirmed_route_preserves_sent_authority_and_expires_without_ui_polling() {
         let (device, worker) = fixture(vec![
             state_xml("PLAYING"),
@@ -562,7 +603,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
         };
         let output = Output {
-            active: Some(route),
+            active: vec![route],
             ..Output::default()
         };
         assert_eq!(
@@ -586,7 +627,7 @@ mod tests {
 
         // A newly selected station must compare against this authority, not relabel this route.
         assert_ne!(output.active_route().unwrap().0, "new-selection:8787");
-        let route = output.active.as_ref().unwrap();
+        let route = output.active.first().unwrap();
         *route.observation.lock().unwrap() = Some(Instant::now() - Duration::from_secs(11));
         assert!(output.active_route().is_none());
         assert!(!observer.confirmed());
