@@ -10,6 +10,7 @@
 //! Android Keystore key.
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const DEVICE: &str = "x-amp-device";
@@ -35,6 +36,12 @@ pub fn message(method: &str, path_and_query: &str, device: &str, time: u64, nonc
         "AMP-DEVICE-1\n{}\n{path_and_query}\n{device}\n{time}\n{nonce}",
         method.to_ascii_uppercase()
     )
+}
+
+/// The signed target for Remote binds the route, receiver session and exact request bytes.
+pub fn control_target(path: &str, session: &str, body: &[u8]) -> String {
+    let digest = b64().encode(Sha256::digest(body));
+    format!("AMP-CONTROL-1\n{path}\n{session}\n{digest}")
 }
 
 /// A device ID, nonce or name piece that is safe to put in headers and files.

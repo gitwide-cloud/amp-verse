@@ -40,8 +40,9 @@ final class RemotePanel extends LinearLayout {
     private volatile int generation;private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final okhttp3.OkHttpClient socketClient=new okhttp3.OkHttpClient.Builder().pingInterval(10,TimeUnit.SECONDS).build();
     private okhttp3.WebSocket socket;
+    private static volatile android.content.Context signingContext;
     RemotePanel(Activity a,Appearance c){this(a,c,true);}
-    RemotePanel(Activity a,Appearance c,boolean background){super(a);activity=a;colors=c;setOrientation(VERTICAL);setPadding(12,12,12,12);
+    RemotePanel(Activity a,Appearance c,boolean background){super(a);activity=a;colors=c;signingContext=a.getApplicationContext();setOrientation(VERTICAL);setPadding(12,12,12,12);
         setBackground(Chrome.panel(colors,false));addView(label("Remote · your desktop",22));addView(label("Control its Player and DJ decks. Audio stays on the selected computer.",14));
         discoverButton=button("Discover devices",this::discover);discoverButton.setContentDescription("Discover AMP Verse devices");addView(discoverButton);
         discoveryStatus=label("Find Player, DJ and Cast hosts on your Wi-Fi.",14);addView(discoveryStatus);
@@ -224,7 +225,17 @@ final class RemotePanel extends LinearLayout {
         },error->{if(automatic&&retryable(error))lost(generation,error);else problem("Could not connect.",error);});
     }catch(Exception error){problem("Could not connect.",error);}}
     private void openEvents(final int expected,String endpoint,String credential,String identity){
-        okhttp3.Request request=new okhttp3.Request.Builder().url(endpoint.replaceFirst("^http","ws")+"/api/v1/events").header("x-amp-password",credential).header("x-amp-session",identity).build();
+        worker.execute(()->{
+            Map<String,String> signing=signedControl("GET","/api/v1/events",identity,new byte[0]);
+            activity.runOnUiThread(()->{
+                if(!closed&&expected==generation)openEvents(expected,endpoint,credential,identity,signing);
+            });
+        });
+    }
+    private void openEvents(final int expected,String endpoint,String credential,String identity,Map<String,String> signing){
+        okhttp3.Request.Builder subscription=new okhttp3.Request.Builder().url(endpoint.replaceFirst("^http","ws")+"/api/v1/events").header("x-amp-password",credential).header("x-amp-session",identity);
+        signing.forEach(subscription::header);
+        okhttp3.Request request=subscription.build();
         socket=socketClient.newWebSocket(request,new okhttp3.WebSocketListener(){
             @Override public void onMessage(okhttp3.WebSocket ws,String text){if(text.length()>1024*1024){ws.cancel();return;}try{JSONObject state=new JSONObject(text);RemoteEventProtocol.requireSession(state,identity);activity.runOnUiThread(()->{if(!closed&&expected==generation){connected=true;controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);songs.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);libraryCard.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);showState(state);status.setText("Connected to "+connectedName+" · source events");}});}catch(Exception e){ws.cancel();}}
             @Override public void onFailure(okhttp3.WebSocket ws,Throwable error,okhttp3.Response response){activity.runOnUiThread(()->lost(expected,error));}
@@ -326,9 +337,25 @@ final class RemotePanel extends LinearLayout {
     private void requestSong(JSONObject song){command("request_song","song",song.optString("id"),"within",5);}
     private void renderSongs(){songs.removeAllViews();String query=search.getText().toString().toLowerCase(Locale.ROOT);int count=0;for(int i=0;i<catalog.length();i++){JSONObject song=catalog.optJSONObject(i);if(song==null)continue;if(count++>=100)break;songs.addView(button("Request · "+song.optString("title")+" · "+song.optString("artist","Unknown artist"),()->requestSong(song)));if(basicRemote)continue;songs.addView(button(song.optString("title")+" · "+song.optString("artist","Unknown artist"),()->new AlertDialog.Builder(activity).setTitle(song.optString("title")).setItems(new String[]{"Load → A","Load → B","Load left Cue Deck","Load right Cue Deck","Saved cues","Request in next 1–5 songs"},(d,n)->{if(n<2)command("call_song","song",song.optString("id"),"deck",n==0?"a":"b","execution","load_only");else if(n<4)cue(n-2,"load","song",song.optString("id"));else if(n==5){new AlertDialog.Builder(activity).setTitle("Play within how many songs?").setItems(new String[]{"1","2","3","4","5"},(a,j)->command("request_song","song",song.optString("id"),"within",j+1)).show();}else{JSONArray cues=song.optJSONArray("cues");if(cues==null)cues=new JSONArray();final JSONArray saved=cues;String[] names=new String[cues.length()];for(int j=0;j<names.length;j++)names[j]=cues.optJSONObject(j).optString("name")+" · "+cues.optJSONObject(j).optDouble("seconds");new AlertDialog.Builder(activity).setTitle("Load saved cue → "+deck.toUpperCase(Locale.ROOT)).setItems(names,(a,j)->command("call_song","song",song.optString("id"),"cue",saved.optJSONObject(j).optString("id"),"deck",deck,"execution","load_only")).show();}}).show()));}if(count>100)songs.addView(label("First 100 matches · refine search",13));}
     static JSONObject request(String base,String secret,String path,JSONObject body)throws Exception {return request(base,secret,path,body,"");}
+    private static Map<String,String> signedControl(String method,String path,String session,byte[] body){
+        android.content.Context context=signingContext;
+        if(context==null)return Collections.emptyMap();
+        try{
+            JSONObject headers=ModuleRpc.call(context,"remote_control_headers",new JSONObject()
+                    .put("method",method).put("path",path).put("session",session)
+                    .put("body",new String(body,StandardCharsets.UTF_8)));
+            Map<String,String> signed=new LinkedHashMap<>();
+            for(java.util.Iterator<String> keys=headers.keys();keys.hasNext();){
+                String name=keys.next();signed.put(name,headers.getString(name));
+            }
+            return signed;
+        }catch(Exception unavailable){return Collections.emptyMap();}
+    }
     static JSONObject request(String base,String secret,String path,JSONObject body,String identity)throws Exception {
         HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection();connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(4000);connection.setReadTimeout(7000);if(!secret.isEmpty())connection.setRequestProperty("x-amp-password",secret);if(!identity.isEmpty())connection.setRequestProperty("x-amp-session",identity);
-        try{if(body!=null){connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");try(OutputStream output=connection.getOutputStream()){output.write(body.toString().getBytes(StandardCharsets.UTF_8));}}int code=connection.getResponseCode();if(code<200||code>=300){String reason=code==401||code==403?"Incorrect password or host session changed. Connect again.":"desktop rejected this request";InputStream failure=connection.getErrorStream();if(failure!=null)try(InputStream input=failure;ByteArrayOutputStream message=new ByteArrayOutputStream()){byte[] buffer=new byte[512];int count;while(message.size()<4096&&(count=input.read(buffer,0,Math.min(buffer.length,4096-message.size())))!=-1)message.write(buffer,0,count);String text=message.toString("UTF-8");try{reason=new JSONObject(text).optString("error",reason);}catch(JSONException ignored){if(!text.isEmpty())reason=text.substring(0,Math.min(180,text.length()));}}throw new IOException("HTTP "+code+": "+reason);}try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){byte[] bytes=new byte[8192];int n;while((n=input.read(bytes))!=-1){if(output.size()+n>8*1024*1024)throw new IOException("This response is too large; refine the song search");output.write(bytes,0,n);}JSONObject result=new JSONObject(output.toString("UTF-8"));if(!identity.isEmpty()&&path.equals("/api/v1/state")){JSONObject control=result.optJSONObject("control");if(control==null||!identity.equals(control.optString("session")))throw new IOException("Host session changed. Reconnect before sending more commands.");}return result;}}finally{connection.disconnect();}
+        byte[] bytes=body==null?new byte[0]:body.toString().getBytes(StandardCharsets.UTF_8);
+        signedControl(body==null?"GET":"POST",path,identity,bytes).forEach(connection::setRequestProperty);
+        try{if(body!=null){connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");try(OutputStream output=connection.getOutputStream()){output.write(bytes);}}int code=connection.getResponseCode();if(code<200||code>=300){String reason=code==401||code==403?"Could not control this device. Check pairing and its password.":"The device rejected this request";InputStream failure=connection.getErrorStream();if(failure!=null)try(InputStream input=failure;ByteArrayOutputStream message=new ByteArrayOutputStream()){byte[] buffer=new byte[512];int count;while(message.size()<4096&&(count=input.read(buffer,0,Math.min(buffer.length,4096-message.size())))!=-1)message.write(buffer,0,count);String text=message.toString("UTF-8");try{reason=new JSONObject(text).optString("error",reason);}catch(JSONException ignored){if(!text.isEmpty())reason=text.substring(0,Math.min(180,text.length()));}}throw new IOException("HTTP "+code+": "+reason);}try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){byte[] buffer=new byte[8192];int n;while((n=input.read(buffer))!=-1){if(output.size()+n>8*1024*1024)throw new IOException("This response is too large; refine the song search");output.write(buffer,0,n);}JSONObject result=new JSONObject(output.toString("UTF-8"));if(!identity.isEmpty()&&path.equals("/api/v1/state")){JSONObject control=result.optJSONObject("control");if(control==null||!identity.equals(control.optString("session")))throw new IOException("Host session changed. Reconnect before sending more commands.");}return result;}}finally{connection.disconnect();}
     }
     void close(){ServerRegistryClient.get(activity).unlisten(registryListener);closed=true;generation++;discoveryGeneration++;discoveryWorkers.shutdownNow();handler.removeCallbacksAndMessages(null);if(socket!=null)socket.cancel();socketClient.dispatcher().executorService().shutdown();socketClient.connectionPool().evictAll();worker.shutdownNow();browsingWorker.shutdownNow();}
 }
