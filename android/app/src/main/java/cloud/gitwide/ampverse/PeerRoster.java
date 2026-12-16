@@ -40,7 +40,7 @@ final class PeerRoster {
                 throw new IOException("The saved server identity changed. Reconnect in Library.");
             if (payload.length() > MAX_PAYLOAD || !verified(loadKey(key), SIGNATURE_PREFIX + payload, signature))
                 throw new IOException("The server could not verify its device list.");
-            JSONObject roster = new JSONObject(payload);
+            JSONObject roster = PreparationJsonBounds.object(payload);
             if (roster.optInt("version") != 1 || !server.equals(roster.optString("server_id"))
                     || !library.equals(roster.optString("library_id"))
                     || !viewer.equals(roster.optString("device_id"))
