@@ -31,7 +31,7 @@ public final class GoogleCastActivity extends AppCompatActivity {
             case MediaStatus.PLAYER_STATE_PLAYING:status.setText("Receiver reports playing the live audio. Physical audibility is unverified.");break;
             case MediaStatus.PLAYER_STATE_BUFFERING:status.setText("Speaker is buffering the live audio…");break;
             case MediaStatus.PLAYER_STATE_PAUSED:status.setText("Speaker playback is paused.");break;
-            case MediaStatus.PLAYER_STATE_IDLE:status.setText(observed.getIdleReason()==MediaStatus.IDLE_REASON_ERROR?"Speaker could not play the stream. Check that it can reach the host LAN address and the station is on air.":"Speaker is idle. Tap Play to send this live audio.");break;
+            case MediaStatus.PLAYER_STATE_IDLE:status.setText(observed.getIdleReason()==MediaStatus.IDLE_REASON_ERROR?"The speaker could not play the stream. Check that it is on the same network and the source is playing.":"Speaker is idle. Tap Play to send this live audio.");break;
             default:status.setText("Waiting for receiver playback status.");
         }
     }
@@ -55,8 +55,8 @@ public final class GoogleCastActivity extends AppCompatActivity {
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(colors.background);scroll.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);int pad=(int)(20*getResources().getDisplayMetrics().density);content.setPadding(pad,pad,pad,pad);scroll.addView(content);setContentView(scroll);
         TextView heading=new TextView(this);heading.setText("Google Home / Chromecast");heading.setTextSize(24);heading.setTextColor(colors.text);content.addView(heading);
-        status=new TextView(this);status.setText(getIntent().getBooleanExtra("phone_master",false)?"Choose a Google speaker for this phone’s live Player or DJ mix. Keep the phone connected.":"Choose a Google speaker for the selected station.");status.setTextSize(17);status.setTextColor(colors.muted);content.addView(status);
-        TextView source=new TextView(this);source.setTextColor(colors.text);String title=getIntent().getStringExtra("title");source.setText((getIntent().getBooleanExtra("phone_master",false)?"This phone: ":"Host station: ")+(title==null||title.trim().isEmpty()?"Selected station":title));content.addView(source);
+        status=new TextView(this);status.setText(getIntent().getBooleanExtra("phone_master",false)?"Choose a Google speaker or speaker group for this phone’s Player or DJ mix. Keep the phone connected.":"Choose a Google speaker or speaker group for this live audio.");status.setTextSize(17);status.setTextColor(colors.muted);content.addView(status);
+        TextView source=new TextView(this);source.setTextColor(colors.text);String title=getIntent().getStringExtra("title");source.setText((getIntent().getBooleanExtra("phone_master",false)?"This phone: ":"Source: ")+(title==null||title.trim().isEmpty()?"Selected server":title));content.addView(source);
         try {
             CastContext.getSharedInstance(this);
             boolean light=getSharedPreferences("settings",MODE_PRIVATE).getString("theme","classic").equals("modern-light");
