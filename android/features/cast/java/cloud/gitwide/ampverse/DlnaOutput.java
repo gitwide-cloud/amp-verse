@@ -51,12 +51,13 @@ final class DlnaOutput {
     record Result(Receiver receiver,String error) {}
     interface Starter {void start(Receiver receiver,String url)throws Exception;}
 
-    static List<Result> playGroup(List<Receiver> receivers,String url,Starter starter)throws InterruptedException{
+    static List<Result> playGroup(Map<Receiver,String> receivers,Starter starter)throws InterruptedException{
         ExecutorService starts=Executors.newFixedThreadPool(Math.max(1,Math.min(receivers.size(),4)));
         try{
             List<Callable<Result>> actions=new ArrayList<>();
-            for(Receiver receiver:receivers)actions.add(()->{
-                try{starter.start(receiver,url);return new Result(receiver,null);}
+            for(var entry:receivers.entrySet())actions.add(()->{
+                Receiver receiver=entry.getKey();
+                try{starter.start(receiver,entry.getValue());return new Result(receiver,null);}
                 catch(Exception error){
                     String message=error.getMessage();
                     return new Result(receiver,message==null||message.isBlank()?"Receiver did not respond":message);
