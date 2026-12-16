@@ -365,7 +365,8 @@ class CastPanel extends LinearLayout {
                 if(closed||version!=operationVersion||!hostSession.selection.current(generation))return;
                 if(error!=null){
                     verified=false;pollFailed=true;hostSession.selection.failed(android.os.SystemClock.elapsedRealtime());
-                    status.setText("Selected host retained · reconnect explicitly. "+error.getMessage());
+                    diagnostics.setText(error.getMessage());
+                    status.setText("Could not reconnect to your saved server. Check Wi-Fi or choose the server again.");
                     now.setText("Your selected server is temporarily unavailable");
                 }else{
                     client=restored;address.setText(restored.base);
