@@ -145,8 +145,9 @@ public class LanQualificationDeviceTest {
         String server=args.getString("ampQualifyServer");
         String library=args.getString("ampQualifyLibrary");
         DeviceKey.init(context);
-        assertTrue(DeviceKey.ensurePaired(context,base,server));
-        LiveJoinApi join=new LiveJoinApi(new PlaylistSyncHttp(base,"",server,library));
+        PlaylistSyncHttp sync=new PlaylistSyncHttp(base,"",server,library);
+        assertEquals("The phone paired during the library check",200,sync.request("/api/devices/keys",null).code);
+        LiveJoinApi join=new LiveJoinApi(sync);
         JSONArray peers=join.presence();
         assertEquals("Only the generated sender is present",1,peers.length());
         assertEquals(source,peers.getJSONObject(0).getString("device_id"));
