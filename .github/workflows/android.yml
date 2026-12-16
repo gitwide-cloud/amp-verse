@@ -44,6 +44,13 @@ jobs:
               assert content.count(original) == 1
               content = content.replace(original, f'android:authorities="cloud.gitwide.ampverse.qualification.{suffix}"')
           manifest.write_text(content)
+
+          for fixture in Path("android/app/src/androidTest").rglob("*"):
+              if fixture.suffix in (".xml", ".java"):
+                  current = fixture.read_text()
+                  isolated = current.replace("cloud.gitwide.ampverse.test.", "cloud.gitwide.ampverse.qualification.test.")
+                  if current != isolated:
+                      fixture.write_text(isolated)
           PY
       - name: Build the isolated Android app and its tests
         run: gradle -p android :app:assembleFullDebug :app:assembleFullDebugAndroidTest :app:testFullDebugUnitTest
