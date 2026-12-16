@@ -23,6 +23,7 @@ final class PhoneAudioStream implements PhoneLiveSession.Transport, AutoCloseabl
         Thread accept=new Thread(this::accept,"phone-live-http");accept.setDaemon(true);accept.start();
     }
     String url(String address){return "http://"+(address.contains(":")?"["+address+"]":address)+":"+server.getLocalPort()+path;}
+    boolean owns(String url){return url.endsWith(path);}
     public PhoneLiveSession.Identity verify()throws IOException{check();return IDENTITY;}
     public synchronized PhoneLiveSession.Started start(String previous)throws IOException{check();return new PhoneLiveSession.Started(path,sequence,true,true);}
     public synchronized long upload(String token,long next,byte[] packet)throws IOException {

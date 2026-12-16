@@ -65,7 +65,7 @@ public class LibrarySyncCardsDeviceTest {
             if(path.equals("/api/library/events")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 JSONObject event=new JSONObject().put("version",1).put("server_id",identity).put("library_id",library).put("watch_state","ready").put("epoch","fixture").put("revision",1).put("changes",new JSONObject().put("playlists",0).put("catalog",0).put("preparation",0).put("analysis",0).put("library",0));
-                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>();subscribers.add(queue);try{while(true){JSONObject update=queue.take();if(!update.has("version"))break;out.write(("event: changed\ndata: "+update+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();}}finally{subscribers.remove(queue);}return;
+                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: "+event+"\n\n").getBytes(StandardCharsets.UTF_8));BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>();subscribers.add(queue);try{out.flush();while(true){JSONObject update=queue.take();if(!update.has("version"))break;out.write(("event: changed\ndata: "+update+"\n\n").getBytes(StandardCharsets.UTF_8));out.flush();}}finally{subscribers.remove(queue);}return;
             }
             else if(path.equals("/api/status"))body=status();
             else if(path.equals("/api/sync/v1/playlists"))body=new JSONObject().put("protocol",1).put("server_id",identity).put("library_id",library).put("smart_document_version",2).put("max_smart_document_version",5).put("smart_revision","smart-r1").put("documents",documents());
@@ -216,6 +216,7 @@ public class LibrarySyncCardsDeviceTest {
         try(Fixture fixture=new Fixture()){
             PlaylistSync.enable(context,fixture.base(),"fixture-secret",fixture.identity,fixture.library);
             JSONObject original=list(context,"Office mix");
+            await(()->PlaylistSync.connectionLabel(context).equals("Connected")&&!fixture.subscribers.isEmpty());
             fixture.conflictNextEdit.set(true);
             JSONObject edit=PlaylistSyncModel.copy(original.getJSONObject("_sync_envelope").getJSONObject("document")).put("name","Phone edit");
             PlaylistSync.saved(context,original,edit);

@@ -23,7 +23,7 @@ public final class PhoneCastPicker {
         add("AMP Verse receivers",()->amp());add("Stop this phone's cast",()->{generation++;PlaybackService.stopPhoneBroadcast();status.setText("Phone casting stopped. Local playback is unchanged.");});
         ScrollView scroll=new ScrollView(activity);scroll.addView(rows);
         dialog=new AlertDialog.Builder(activity).setTitle("Cast your audio").setView(scroll).setNegativeButton("Close",null).create();
-        dialog.setOnDismissListener(d->{closed=true;generation++;worker.shutdownNow();});dialog.show();
+        dialog.setOnDismissListener(d->{closed=true;generation++;worker.shutdown();});dialog.show();
     }
     private void add(String label,Runnable run){Button button=new Button(activity);button.setAllCaps(false);button.setText(label);button.setTextColor(colors.text);button.setBackground(Chrome.button(colors,false));button.setMinHeight(Math.round(48*activity.getResources().getDisplayMetrics().density));button.setOnClickListener(v->run.run());rows.addView(button);}
     private void fail(Exception error){status.setText(error.getMessage()==null?"Could not connect to the receiver":error.getMessage());}
@@ -36,15 +36,66 @@ public final class PhoneCastPicker {
     }
     private String stream()throws Exception{return PlaybackService.startPhoneSpeakerStream(address(activity));}
     private void google(){try{
-        String url=stream();activity.startActivity(new Intent(activity,GoogleCastActivity.class).putExtra("stream",url).putExtra("title","AMP Verse · "+(PlaybackService.owner().equals("dj")?"Phone DJ mix":"Phone Player")).putExtra("phone_master",true).putExtra("phone_master_stop",new android.os.ResultReceiver(new android.os.Handler(android.os.Looper.getMainLooper())){@Override protected void onReceiveResult(int code,android.os.Bundle data){PlaybackService.stopPhoneBroadcast();}}));dialog.dismiss();
+        String url=stream();activity.startActivity(new Intent(activity,GoogleCastActivity.class).putExtra("stream",url).putExtra("title","AMP Verse · "+(PlaybackService.owner().equals("dj")?"Phone DJ mix":"Phone Player")).putExtra("phone_master",true).putExtra("phone_master_stop",new android.os.ResultReceiver(new android.os.Handler(android.os.Looper.getMainLooper())){@Override protected void onReceiveResult(int code,android.os.Bundle data){PlaybackService.stopPhoneSpeakerStream(url);}}));dialog.dismiss();
     }catch(Exception error){fail(error);}}
     private void dlna(){status.setText("Looking for DLNA speakers and TVs…");final long request=++generation;
         work(()->{List<DlnaOutput.Receiver> found=DlnaOutput.discover();activity.runOnUiThread(()->{
             if(closed||request!=generation)return;if(found.isEmpty()){status.setText("No DLNA receivers found. Check Wi-Fi and the receiver's media-sharing setting.");return;}
-            String[] labels=new String[found.size()];for(int i=0;i<labels.length;i++)labels[i]=found.get(i).name;
-            new AlertDialog.Builder(activity).setTitle("DLNA · send phone audio").setItems(labels,(d,n)->{try{String url=stream();status.setText("Connecting to "+labels[n]+"…");work(()->{DlnaOutput.play(found.get(n),url);activity.runOnUiThread(()->{if(!closed)status.setText("Phone audio sent to "+labels[n]+" · DLNA");});});}catch(Exception error){fail(error);}}).setNegativeButton("Cancel",null).show();
+            chooseDlna(found);
         });});
     }
+
+    private void chooseDlna(List<DlnaOutput.Receiver> found){
+        String[] labels=new String[found.size()];
+        for(int i=0;i<found.size();i++)labels[i]=found.get(i).name;
+        boolean[] selected=new boolean[found.size()];
+        AlertDialog choose=new AlertDialog.Builder(activity)
+                .setTitle("Choose up to 4 DLNA speakers or TVs")
+                .setMultiChoiceItems(labels,selected,(prompt,index,checked)->{
+                    selected[index]=checked;
+                    int count=0;
+                    for(boolean on:selected)if(on)count++;
+                    AlertDialog current=(AlertDialog)prompt;
+                    if(count>4){
+                        selected[index]=false;
+                        current.getListView().setItemChecked(index,false);
+                        Toast.makeText(activity,"Choose up to 4 speakers or TVs",Toast.LENGTH_SHORT).show();
+                        count--;
+                    }
+                    current.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(count>0);
+                })
+                .setPositiveButton("Cast",(prompt,which)->{
+                    List<DlnaOutput.Receiver> speakers=new ArrayList<>();
+                    for(int i=0;i<selected.length;i++)if(selected[i])speakers.add(found.get(i));
+                    startDlna(speakers);
+                })
+                .setNegativeButton("Cancel",null).create();
+        choose.setOnShowListener(prompt->choose.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false));
+        choose.show();
+    }
+
+    private void startDlna(List<DlnaOutput.Receiver> speakers){
+        try{
+            String url=stream();
+            long request=++generation;
+            status.setText("Connecting to "+speakers.size()+(speakers.size()==1?" receiver…":" receivers…"));
+            work(()->{
+                List<DlnaOutput.Result> results=DlnaOutput.playGroup(speakers,url,DlnaOutput::play);
+                activity.runOnUiThread(()->{
+                    boolean anyConnected=results.stream().anyMatch(result->result.error()==null);
+                    if(!anyConnected)PlaybackService.stopPhoneSpeakerStream(url);
+                    if(closed||request!=generation)return;
+                    List<String> lines=new ArrayList<>();
+                    for(DlnaOutput.Result result:results){
+                        lines.add(result.receiver().name+" · "+
+                                (result.error()==null?"Cast started":result.error()));
+                    }
+                    status.setText(String.join("\n",lines));
+                });
+            });
+        }catch(Exception error){fail(error);}
+    }
+
     private void amp(){
         try{JSONArray saved=ServerConnections.get(activity).registry.snapshot().getJSONArray("servers");showAmp(saved);}
         catch(Exception error){fail(error);}
