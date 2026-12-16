@@ -115,6 +115,9 @@ pub struct SmartPlaylist {
     pub allowed: Vec<String>,
     #[serde(default)]
     pub restrict_allowed: bool,
+    /// Saved membership. Absent on playlists created before curation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curated_tracks: Option<std::collections::BTreeSet<String>>,
     #[serde(default)]
     pub excluded: Vec<String>,
     #[serde(default)]
@@ -133,6 +136,26 @@ pub struct SmartPlaylist {
     pub use_manual_cues: bool,
 }
 impl SmartPlaylist {
+    /// Re-evaluate sources and rules only when the owner asks for a new list.
+    pub fn proposed_membership(&self, tracks: &[Track]) -> std::collections::BTreeSet<String> {
+        tracks
+            .iter()
+            .filter_map(|track| {
+                let id = song_id(track);
+                let pinned = self
+                    .curated_tracks
+                    .as_ref()
+                    .is_some_and(|saved| saved.contains(&id) && self.preferred.contains(&id));
+                (matches_rules(self, track, &id)
+                    || (pinned
+                        && !self.source_unavailable
+                        && !self.excluded.contains(&id)
+                        && self.allows_content(track)))
+                .then_some(id)
+            })
+            .collect()
+    }
+
     pub fn requires_annotations(&self) -> bool {
         use crate::smart_filters::Field;
         self.filters.iter().any(|f| {
@@ -203,6 +226,7 @@ impl Default for Settings {
                     restrict_folders: false,
                     allowed: vec![],
                     restrict_allowed: false,
+                    curated_tracks: None,
                     excluded: vec![],
                     preferred: vec![],
                     recognition_song: None,
@@ -367,6 +391,14 @@ impl Settings {
             playlist.allowed = ledger.registry().canonicalize_ids(&playlist.allowed);
             playlist.excluded = ledger.registry().canonicalize_ids(&playlist.excluded);
             playlist.preferred = ledger.registry().canonicalize_ids(&playlist.preferred);
+            if let Some(tracks) = &mut playlist.curated_tracks {
+                let ids: Vec<_> = tracks.iter().cloned().collect();
+                *tracks = ledger
+                    .registry()
+                    .canonicalize_ids(&ids)
+                    .into_iter()
+                    .collect();
+            }
             if let Some(id) = &mut playlist.recognition_song
                 && let Some(canonical) = ledger.registry().canonical_id(id)
             {
@@ -496,34 +528,44 @@ pub fn energy(p: &Preparation) -> Option<f64> {
     crate::smart::energy(p).map(|e| 1. + e * 9.)
 }
 pub fn eligible(p: &SmartPlaylist, t: &Track) -> bool {
+    let id = song_id(t);
+    if let Some(saved) = &p.curated_tracks {
+        return !p.source_unavailable
+            && saved.contains(&id)
+            && !p.excluded.contains(&id)
+            && p.allows_content(t);
+    }
+    matches_rules(p, t, &id)
+}
+
+fn matches_rules(p: &SmartPlaylist, t: &Track, id: &str) -> bool {
     if p.source_unavailable {
         return false;
     }
-    let id = song_id(t);
     // Broad folder selections are still music mixes. Spoken audio requires an
     // explicit song selection or playlist membership, not merely a parent folder.
     if !crate::media_kind::is_music(&t.path, &t.preparation)
-        && !p.allowed.contains(&id)
+        && !p.allowed.iter().any(|candidate| candidate == id)
         && !p
             .playlist_sources
             .iter()
-            .any(|source| source.songs.contains(&id))
+            .any(|source| source.songs.iter().any(|candidate| candidate == id))
     {
         return false;
     }
     // Folder sources include all descendants. Older drafts used restrict_allowed as
     // an empty-source guard; do not require per-song Allow ticks after a folder is chosen.
-    let allowed = p.allowed.contains(&id)
+    let allowed = p.allowed.iter().any(|candidate| candidate == id)
         || (p.allowed.is_empty() && (!p.restrict_allowed || !p.folders.is_empty()));
     p.filters.iter().all(|f| f.matches(t))
         && (p.genres.is_empty() || crate::genres::matches(&p.genres, &t.preparation))
-        && !p.excluded.contains(&id)
+        && !p.excluded.iter().any(|candidate| candidate == id)
         && ((allowed
             && ((!p.restrict_folders && p.folders.is_empty())
                 || p.folders.iter().any(|f| crate::folder_contains(&t.path, f))))
             || p.playlist_sources
                 .iter()
-                .any(|source| source.songs.contains(&id)))
+                .any(|source| source.songs.iter().any(|candidate| candidate == id)))
 }
 pub fn choose(
     p: &SmartPlaylist,
@@ -1274,6 +1316,35 @@ mod tests {
             assert_eq!(tracks[0].preparation, saved);
         }
     }
+    #[test]
+    fn curated_membership_survives_catalog_changes_until_applied() {
+        let track = |path: &str| Track {
+            path: path.into(),
+            title: path.into(),
+            preparation: Default::default(),
+        };
+        let first = track("first.wav");
+        let added = track("added.wav");
+        let mut playlist = Settings::default().playlists.remove(0);
+        assert!(eligible(&playlist, &added));
+
+        playlist.curated_tracks = Some(playlist.proposed_membership(std::slice::from_ref(&first)));
+        let saved = serde_json::to_vec(&playlist).unwrap();
+        let mut restored: SmartPlaylist = serde_json::from_slice(&saved).unwrap();
+        assert!(eligible(&restored, &first));
+        assert!(!eligible(&restored, &added));
+
+        let proposal = restored.proposed_membership(&[first.clone(), added.clone()]);
+        assert!(proposal.contains(&song_id(&added)));
+        assert!(!eligible(&restored, &added));
+        restored.curated_tracks = Some(proposal);
+        assert!(eligible(&restored, &added));
+        restored.excluded.push(song_id(&added));
+        assert!(!eligible(&restored, &added));
+        restored.curated_tracks = Some(Default::default());
+        assert!(!eligible(&restored, &first));
+    }
+
     #[test]
     fn allow_exclude_and_recent_fallback_are_enforced() {
         let tracks = vec![

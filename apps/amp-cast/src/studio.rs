@@ -924,7 +924,35 @@ struct PlaylistEdit {
     tracks: Vec<usize>,
     rules: Option<Value>,
     revision: Option<Value>,
+    #[serde(default)]
+    review_membership: bool,
 }
+fn review_playlist_membership(
+    existing: &amp_core::show::SmartPlaylist,
+    edited: &amp_core::show::SmartPlaylist,
+    tracks: &[amp_core::Track],
+) -> Value {
+    let proposed = edited.proposed_membership(tracks);
+    let previous = existing
+        .curated_tracks
+        .as_ref()
+        .cloned()
+        .unwrap_or_default();
+    let added = proposed.difference(&previous).count();
+    let removed = previous.difference(&proposed).count();
+    let examples: Vec<_> = tracks
+        .iter()
+        .filter_map(|track| {
+            let id = amp_core::show::song_id(track);
+            let was = previous.contains(&id);
+            let will = proposed.contains(&id);
+            (was != will).then(|| json!({"title":track.title,"add":will}))
+        })
+        .take(16)
+        .collect();
+    json!({"curated_tracks":proposed,"added":added,"removed":removed,"examples":examples})
+}
+
 const NOT_OWNER: &str = "Only the device that made this playlist can change it.";
 async fn save_playlist(
     State(cast): State<Arc<Cast>>,
@@ -966,7 +994,22 @@ async fn save_playlist(
             }
             rules["id"] = json!(id);
             // Validate a typed copy, but preserve the caller's full raw nested rules.
-            let _:amp_core::show::SmartPlaylist=serde_json::from_value(rules.clone()).map_err(|e|e.to_string())?;
+            let typed: amp_core::show::SmartPlaylist =
+                serde_json::from_value(rules.clone()).map_err(|e| e.to_string())?;
+            let existing = current["playlists"].as_array().ok_or("Invalid Smart playlist container")?
+                .iter().find(|playlist| playlist["id"] == id);
+            if existing.is_some_and(|playlist| amp_core::playlist_sync_contract::owner(playlist).is_some()) {
+                return Err(NOT_OWNER.into());
+            }
+            if e.review_membership {
+                let existing = existing.ok_or("Save the playlist before reviewing song list changes.")?;
+                let current: amp_core::show::SmartPlaylist =
+                    serde_json::from_value(existing.clone()).map_err(|e| e.to_string())?;
+                return Ok(review_playlist_membership(&current, &typed, &cast.tracks));
+            }
+            if existing.is_none() && typed.curated_tracks.is_none() {
+                rules["curated_tracks"] = json!(typed.proposed_membership(&cast.tracks));
+            }
             let mut rule_value = rules;
             if let Some(map) = rule_value.as_object_mut() {
                 map.retain(|k, _| !k.starts_with("_amp_"));
@@ -1437,6 +1480,51 @@ mod api_tests {
             .await
             .unwrap()
     }
+    #[tokio::test]
+    async fn studio_smart_review_only_changes_membership_after_save() {
+        let (_root, cast, app) = fixture();
+        let revision =
+            value(read(&app, "/api/studio/playlists").await).await["smart_revision"].clone();
+        let mut rules = revision["playlists"][0].clone();
+        rules["curated_tracks"] = json!([]);
+        let created = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"name":"Curated","rules":rules,"revision":revision}),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let id = value(created).await["id"].clone();
+        let revision =
+            value(read(&app, "/api/studio/playlists").await).await["smart_revision"].clone();
+        let mut saved_rules = revision["playlists"][1].clone();
+        let before = raw_smart_settings(&cast).unwrap();
+
+        let response = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"id":id,"name":"Curated","rules":saved_rules,"revision":revision,"review_membership":true}),
+        ).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let preview = value(response).await;
+        assert_eq!(preview["added"], cast.tracks.len());
+        assert_eq!(preview["removed"], 0);
+        assert_eq!(raw_smart_settings(&cast).unwrap(), before);
+
+        saved_rules["curated_tracks"] = preview["curated_tracks"].clone();
+        let response = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"id":id,"name":"Curated","rules":saved_rules,"revision":revision}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            raw_smart_settings(&cast).unwrap()["playlists"][1]["curated_tracks"],
+            preview["curated_tracks"],
+        );
+    }
+
     #[tokio::test]
     async fn smart_creation_preserves_opaque_container_rules_hints_version_and_rejects_stale_revision()
      {

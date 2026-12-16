@@ -18,7 +18,11 @@ function page(){
   if(url.startsWith('/api/studio/tracks?'))return response(200,{tracks:[{id:20573,path:'far/song-20573.mp3',title:'Outside any initial catalog page'}],total:20574});
   if(url==='/api/status')return response(200,{listeners:0,running:false});
   if(url==='/api/studio/playlists'){
-   if(options.method==='POST')return response(rejectSave?409:200,rejectSave?{error:'Playlist changed; reload before saving'}:{id:JSON.parse(options.body).id});
+   if(options.method==='POST'){
+    const request=JSON.parse(options.body);
+    if(request.review_membership) return response(200,{curated_tracks:['stable','new'],added:1,removed:0,examples:[{title:'New song',add:true}]});
+    return response(rejectSave?409:200,rejectSave?{error:'Playlist changed; reload before saving'}:{id:request.id});
+   }
    return response(200,data);
   }
   throw Error('Unexpected request '+url);
@@ -62,4 +66,25 @@ test('Cancel/New require explicit discard and long names use a short accessible 
  await edits(p)[0].onclick();p.get('saved-playlist-name').value='Unsaved';p.get('saved-playlist-name').oninput();
  p.get('saved-playlist-new').onclick();assert.equal(p.get('saved-playlist-editor').hidden,false);
  p.setConfirm(true);p.get('saved-playlist-cancel').onclick();assert.equal(p.get('saved-playlist-editor').hidden,true);assert.equal(posts(p).length,0);
+});
+
+test('reviewing a song list never writes and only a confirmed review is saved',async()=>{
+ const p=page();
+ await p.settle();
+ p.rules.curated_tracks=['stable'];
+ await p.get('saved-playlists-refresh').onclick();
+ await edits(p)[1].onclick();
+ await p.get('saved-playlist-review-songs').onclick();
+ assert.equal(posts(p).length,1);
+ assert.equal(posts(p)[0].review_membership,true);
+ await p.get('saved-playlist-form').onsubmit({preventDefault(){}});
+ assert.deepEqual(posts(p).at(-1).rules.curated_tracks,['stable']);
+
+ await edits(p)[1].onclick();
+ p.setConfirm(true);
+ await p.get('saved-playlist-review-songs').onclick();
+ assert.deepEqual(p.rules.curated_tracks,['stable']);
+ await p.get('saved-playlist-form').onsubmit({preventDefault(){}});
+ assert.deepEqual(posts(p).at(-1).rules.curated_tracks,['stable','new']);
+ assert.equal(posts(p).at(-1).review_membership,undefined);
 });

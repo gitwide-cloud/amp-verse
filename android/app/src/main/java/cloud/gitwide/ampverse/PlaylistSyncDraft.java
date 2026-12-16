@@ -7,6 +7,7 @@ final class PlaylistSyncDraft {
     static JSONArray required(JSONObject local,boolean allLibrary)throws JSONException {
         LinkedHashSet<String> ids=new LinkedHashSet<>();
         if(!local.optBoolean("smart")||!allLibrary)add(ids,local.optJSONArray("songs"));
+        add(ids,local.optJSONArray("curated_tracks"));
         add(ids,local.optJSONArray("excluded"));add(ids,local.optJSONArray("preferred"));
         String recognition=local.optString("recognition_song");if(!recognition.isEmpty())ids.add(recognition);
         JSONArray result=new JSONArray();for(String id:ids)result.put(id);return result;
@@ -21,12 +22,16 @@ final class PlaylistSyncDraft {
     private static JSONArray keys(JSONObject state,JSONObject selected,JSONArray phones)throws JSONException {JSONArray keys=new JSONArray();if(phones!=null)for(int i=0;i<phones.length();i++)keys.put(reference(state,selected,phones.getString(i)).getString("track_key"));return keys;}
     static JSONObject prepare(JSONObject local,JSONObject state,JSONObject selected,boolean allLibrary,String id)throws JSONException {
         boolean smart=local.optBoolean("smart");JSONObject document=PlaylistSyncModel.copy(local);
-        for(String field:new String[]{"id","smart","songs","source","sources","energy","source_root_hint","source_unavailable","source_library","visibility"})document.remove(field);
+        for(String field:new String[]{"id","smart","songs","source","sources","energy","source_root_hint","source_unavailable","source_library","visibility","_initial_curation"})document.remove(field);
         document.put("name",local.getString("name")).put("companion_available",false);
         if(smart){
             document.put("id",id).put("style",local.optString("style","steady").toLowerCase(Locale.ROOT));
             document.put("folders",new JSONArray()).put("playlist_sources",new JSONArray()).put("restrict_folders",false);
             document.put("allowed",allLibrary?new JSONArray():keys(state,selected,local.optJSONArray("songs"))).put("restrict_allowed",!allLibrary);
+            if (local.has("curated_tracks")) {
+                JSONArray curated = keys(state, selected, local.optJSONArray("curated_tracks"));
+                document.put("curated_tracks", curated).put("allowed", curated).put("restrict_allowed", true);
+            }
             document.put("excluded",keys(state,selected,local.optJSONArray("excluded"))).put("preferred",keys(state,selected,local.optJSONArray("preferred")));
             String recognition=local.optString("recognition_song");document.put("recognition_song",recognition.isEmpty()?JSONObject.NULL:reference(state,selected,recognition).getString("track_key"));
             double energy=local.optDouble("energy",-1);document.put("target_energy",energy<0?JSONObject.NULL:1+9*energy);

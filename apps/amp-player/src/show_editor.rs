@@ -67,12 +67,14 @@ pub struct Editor {
     existing_sources: Vec<amp_core::Playlist>,
     cache_bytes: Vec<u8>,
     conflict_review: Option<(Settings, Settings)>,
+    membership_review: Option<(String, std::collections::BTreeSet<String>)>,
     review_scroll: bool,
 }
 impl Editor {
     pub fn open_playlist(&mut self, id: &str, root: &std::path::Path, saved: &Settings) {
         if self.draft.is_none() || self.root != root {
             self.conflict_review = None;
+            self.membership_review = None;
             self.review_scroll = false;
             self.draft = Some(saved.clone());
             self.baseline = Some(saved.clone());
@@ -330,6 +332,24 @@ impl Editor {
                 if !p.source_unavailable && let Some(lib)=library {normalize_folder_spelling(p,&lib.tree);}
                 let counts = library.map(|lib| matching_content_counts(p,lib));
                 let count = counts.map(|(matching,_)|matching);
+                if let Some(lib) = library.filter(|_| !p.source_unavailable) {
+                    if ui.button("Review song list update").clicked() {
+                        self.membership_review =
+                            Some((p.id.clone(), p.proposed_membership(&lib.tracks)));
+                    }
+                    if let Some((id, proposed)) = self.membership_review.as_ref()
+                        && *id == p.id
+                    {
+                        let (apply, cancel) = review_membership(ui, p, proposed, lib);
+                        if apply {
+                            p.curated_tracks = Some(proposed.clone());
+                            self.status = "Save Playlist to keep the reviewed song list.".into();
+                        }
+                        if apply || cancel {
+                            self.membership_review = None;
+                        }
+                    }
+                }
                 let source = source_summary(p);
                 ui.add(egui::Label::new(format!("{} — {}", source, count.map_or("waiting for library scan".into(), |count|format!("{count} songs")))).wrap());
                 ui.add_enabled_ui(!p.source_unavailable, |ui| {
@@ -664,12 +684,13 @@ impl Editor {
             if approve_review && let Some((mut proposed,_))=self.conflict_review.take(){self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){self.saved_changed=true;*settings=proposed;self.baseline=Some(saved.clone());}}
             if save {
                 self.conflict_review=None;
-                match Settings::load(root){
-                    Ok(current)=>{
-                        let baseline=self.baseline.as_ref().unwrap_or(saved);
-                        match merge_rules(baseline,settings,&current,false){
+                let baseline=self.baseline.as_ref().unwrap_or(saved);
+                let initial = initialize_membership(settings, baseline, library);
+                match initial.and_then(|initialized| Settings::load(root).map(|current| (initialized, current))){
+                    Ok((initialized,current))=>{
+                        match merge_rules(baseline,&initialized,&current,false){
                             Ok(mut proposed)=>{self.status=save_rules(root,&mut proposed,saved);if self.status.starts_with("Saved."){self.saved_changed=true;*settings=proposed;self.baseline=Some(saved.clone());}},
-                            Err(error)=>{self.status=error;if let Ok(proposed)=merge_rules(baseline,settings,&current,true){self.conflict_review=Some((proposed,current));self.review_scroll=true;}}
+                            Err(error)=>{self.status=error;if let Ok(proposed)=merge_rules(baseline,&initialized,&current,true){self.conflict_review=Some((proposed,current));self.review_scroll=true;}}
                         }
                     }
                     Err(error)=>self.status=error,
@@ -1002,6 +1023,69 @@ fn import_m3u(
     p.allowed = ids;
     Ok((p.allowed.len(), missing))
 }
+fn initialize_membership(
+    draft: &Settings,
+    baseline: &Settings,
+    library: Option<&amp_core::Library>,
+) -> Result<Settings, String> {
+    let mut initialized = draft.clone();
+    for playlist in &mut initialized.playlists {
+        if playlist.id.starts_with("custom-")
+            && playlist.curated_tracks.is_none()
+            && !baseline
+                .playlists
+                .iter()
+                .any(|previous| previous.id == playlist.id)
+        {
+            let library =
+                library.ok_or("Wait for the music library to load before saving this playlist.")?;
+            playlist.curated_tracks = Some(playlist.proposed_membership(&library.tracks));
+        }
+    }
+    Ok(initialized)
+}
+
+fn review_membership(
+    ui: &mut egui::Ui,
+    playlist: &amp_core::show::SmartPlaylist,
+    proposed: &std::collections::BTreeSet<String>,
+    library: &amp_core::Library,
+) -> (bool, bool) {
+    let (added, removed) = if let Some(current) = &playlist.curated_tracks {
+        (
+            proposed.difference(current).count(),
+            current.difference(proposed).count(),
+        )
+    } else {
+        (proposed.len(), 0)
+    };
+    ui.strong(format!("{added} songs to add · {removed} songs to remove"));
+    egui::ScrollArea::vertical()
+        .id_salt(("curated-track-changes", &playlist.id))
+        .max_height(140.)
+        .show(ui, |ui| {
+            for track in &library.tracks {
+                let id = amp_core::show::song_id(track);
+                let before = playlist
+                    .curated_tracks
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&id));
+                let after = proposed.contains(&id);
+                if before != after {
+                    let change = if after { "Add" } else { "Remove" };
+                    ui.label(format!("{change} · {}", track.title));
+                }
+            }
+        });
+    ui.horizontal_wrapped(|ui| {
+        (
+            ui.button("Apply song list changes").clicked(),
+            ui.button("Cancel update").clicked(),
+        )
+    })
+    .inner
+}
+
 fn preview_mix(p: &amp_core::show::SmartPlaylist, library: &amp_core::Library) -> Vec<usize> {
     let count = library
         .tracks
