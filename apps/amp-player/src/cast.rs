@@ -752,7 +752,7 @@ impl Dashboard {
             {
                 let (bound_address, _) = self.endpoint();
                 self.connected_address = bound_address;
-                self.message = "Stop sending live audio before changing stations.".into();
+                self.message = "Stop sending live audio before changing servers.".into();
                 return;
             }
             self.connection_generation = self.connection_generation.wrapping_add(1);
@@ -947,12 +947,12 @@ impl Dashboard {
     }
     fn listen(&mut self, url: &str) {
         if self.sending() {
-            self.message = "Stop sending live audio before receiving a station.".into();
+            self.message = "Stop sending live audio before receiving live audio.".into();
             return;
         }
         if self.local_playback_active {
             self.message =
-                "Pause local Player/DJ, previews and samples before listening to a station.".into();
+                "Pause local Player/DJ, previews and samples before listening to the server.".into();
             return;
         }
         if let Some(previous) = &self.radio {
@@ -1170,7 +1170,7 @@ impl Dashboard {
                         0,
                     ));
                 }
-                egui::CollapsingHeader::new("Connect by address / access code").show(ui, |ui| {
+                egui::CollapsingHeader::new("Connect by address").show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.text_edit_singleline(&mut self.address);
                         ui.add(
@@ -1320,7 +1320,7 @@ impl Dashboard {
                     snapshot.status.tracks, snapshot.status.listeners
                 ));
                 if snapshot.status.password_required && self.password.is_empty() {
-                    ui.weak("This server needs its access code.");
+                    ui.weak("The server password protects server controls.");
                 }
                 egui::CollapsingHeader::new("Current queue").show(ui, |ui| {
                     for track in &snapshot.queue.tracks {
