@@ -7,11 +7,21 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import androidx.annotation.OptIn;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlayer;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -119,5 +129,88 @@ public class LanQualificationDeviceTest {
         Request.Builder request=new Request.Builder().url(target);
         if(range!=null)request.header("Range",range);
         return client.newCall(request.build()).execute();
+    }
+
+    @Test
+    @OptIn(markerClass=UnstableApi.class)
+    public void physicalPhonePlaysGeneratedWindowsJoinStream() throws Exception {
+        Bundle args=InstrumentationRegistry.getArguments();
+        String source=args.getString("ampQualifyJoinSource");
+        Assume.assumeNotNull(source);
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("cloud.gitwide.ampverse.qualification",context.getPackageName());
+        String base=args.getString("ampQualifyBase");
+        assertNotNull(base);
+        assertTrue(base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+        String server=args.getString("ampQualifyServer");
+        String library=args.getString("ampQualifyLibrary");
+        DeviceKey.init(context);
+        assertTrue(DeviceKey.ensurePaired(context,base,server));
+        LiveJoinApi join=new LiveJoinApi(new PlaylistSyncHttp(base,"",server,library));
+        JSONArray peers=join.presence();
+        assertEquals("Only the generated sender is present",1,peers.length());
+        assertEquals(source,peers.getJSONObject(0).getString("device_id"));
+        String id=join.request(source);
+        try{
+            String stream=awaitOffer(join,id);
+            assertTrue("Only the generated USB audio listener is accepted",
+                stream.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/live/[a-f0-9-]{36}\\.mp3"));
+            assertDecoderAdvances(context,id,stream);
+        }finally{
+            join.leave(id);
+        }
+        assertEquals("Leaving does not withdraw the sender",source,
+            join.presence().getJSONObject(0).getString("device_id"));
+    }
+
+    private static String awaitOffer(LiveJoinApi join,String id) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+15_000;
+        while(SystemClock.elapsedRealtime()<deadline){
+            JSONArray requests=join.requests();
+            for(int i=0;i<requests.length();i++){
+                JSONObject request=requests.getJSONObject(i);
+                if(id.equals(request.optString("id"))&&"ready".equals(request.optString("status")))
+                    return request.getString("stream");
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Windows did not answer the generated Join request");
+    }
+
+    @OptIn(markerClass=UnstableApi.class)
+    private static void assertDecoderAdvances(Context context,String id,String stream) throws Exception {
+        AtomicReference<ExoPlayer> audio=new AtomicReference<>();
+        AtomicReference<PlaybackException> error=new AtomicReference<>();
+        CountDownLatch started=new CountDownLatch(1);
+        long requested=SystemClock.elapsedRealtime();
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        try{
+            instrumentation.runOnMainSync(()->{
+                ExoPlayer player=new ExoPlayer.Builder(context).setLoadControl(new JoinLoadControl()).build();
+                audio.set(player);
+                player.setVolume(0);
+                player.addListener(new Player.Listener(){
+                    @Override public void onIsPlayingChanged(boolean playing){if(playing)started.countDown();}
+                    @Override public void onPlayerError(PlaybackException failure){error.set(failure);started.countDown();}
+                });
+                player.setMediaItem(new MediaItem.Builder().setMediaId("amp-join-"+id).setUri(stream).build());
+                player.prepare();
+                player.play();
+            });
+            assertTrue("The direct feed reaches the phone decoder",started.await(12,TimeUnit.SECONDS));
+            assertNull(error.get());
+            long startupMillis=SystemClock.elapsedRealtime()-requested;
+            long deadline=SystemClock.elapsedRealtime()+4_000;
+            java.util.concurrent.atomic.AtomicLong current=new java.util.concurrent.atomic.AtomicLong();
+            while(SystemClock.elapsedRealtime()<deadline&&current.get()<600){
+                instrumentation.runOnMainSync(()->current.set(audio.get().getCurrentPosition()));
+                Thread.sleep(50);
+            }
+            assertNull(error.get());
+            assertTrue("The clock advances while the Windows feed is live",current.get()>=600);
+            android.util.Log.i("AMP-LAN-QUALIFICATION","join="+id+" decoderStartMs="+startupMillis+" positionMs="+current.get());
+        }finally{
+            instrumentation.runOnMainSync(()->{if(audio.get()!=null)audio.get().release();});
+        }
     }
 }
