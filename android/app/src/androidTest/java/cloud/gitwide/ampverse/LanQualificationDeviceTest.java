@@ -360,7 +360,7 @@ public class LanQualificationDeviceTest {
         assertEquals("cloud.gitwide.ampverse.qualification",context.getPackageName());
         String base=args.getString("ampQualifyBase");
         assertNotNull(base);
-        assertTrue(base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+        assertQualificationAddress(base, args.getString("ampQualifyTransport", "usb"));
         String server=args.getString("ampQualifyServer");
         String library=args.getString("ampQualifyLibrary");
         DeviceKey.init(context);
@@ -373,8 +373,11 @@ public class LanQualificationDeviceTest {
         String id=join.request(source);
         try{
             String stream=awaitOffer(join,id);
-            assertTrue("Only the generated USB audio listener is accepted",
-                stream.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/live/[a-f0-9-]{36}\\.mp3"));
+            java.net.URI audioAddress = java.net.URI.create(stream);
+            assertEquals("http", audioAddress.getScheme());
+            assertEquals("Only the isolated sender is accepted",
+                    java.net.URI.create(base).getHost(), audioAddress.getHost());
+            assertTrue(audioAddress.getPath().matches("/live/[a-f0-9-]{36}\\.mp3"));
             assertDecoderAdvances(context,id,stream);
         }finally{
             join.leave(id);
@@ -394,7 +397,7 @@ public class LanQualificationDeviceTest {
             }
             Thread.sleep(100);
         }
-        throw new AssertionError("Windows did not answer the generated Join request");
+        throw new AssertionError("The generated sender did not answer the Join request");
     }
 
     @OptIn(markerClass=UnstableApi.class)
@@ -427,7 +430,7 @@ public class LanQualificationDeviceTest {
                 Thread.sleep(50);
             }
             assertNull(error.get());
-            assertTrue("The clock advances while the Windows feed is live",current.get()>=600);
+            assertTrue("The clock advances while the generated feed is live",current.get()>=600);
             android.util.Log.i("AMP-LAN-QUALIFICATION","join="+id+" decoderStartMs="+startupMillis+" positionMs="+current.get());
         }finally{
             instrumentation.runOnMainSync(()->{if(audio.get()!=null)audio.get().release();});
