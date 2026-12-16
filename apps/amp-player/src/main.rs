@@ -106,6 +106,7 @@ mod receiver_settings;
 mod remote_access;
 mod remote_catalog;
 mod remote_devices;
+mod remote_peer_trust;
 mod remote_subscription;
 mod resources;
 mod sample_editor;

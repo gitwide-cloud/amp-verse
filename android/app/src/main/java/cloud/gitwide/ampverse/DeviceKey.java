@@ -56,7 +56,7 @@ final class DeviceKey {
         return clean;
     }
 
-    private static KeyPair pair()throws GeneralSecurityException,IOException{
+    private static synchronized KeyPair pair()throws GeneralSecurityException,IOException{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
         if(store.containsAlias(ALIAS)){
             KeyStore.Entry entry=store.getEntry(ALIAS,null);
