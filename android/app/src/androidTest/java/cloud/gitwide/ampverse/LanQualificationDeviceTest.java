@@ -76,6 +76,11 @@ public class LanQualificationDeviceTest {
         if(host.capabilities.optInt("signed_device_roster")==1)
             verifyPairedRemote(context,base,server,library);
 
+        if("silent".equals(args.getString("ampQualifyServerReceiver"))) {
+            assertEquals("Receiver test uses only the forwarded disposable port", "usb",
+                    args.getString("ampQualifyTransport"));
+            verifyServerReceiver(base, new PhoneLiveSession.Identity(server, host.station, library));
+        }
         if(host.capabilities.optInt("live_presence")==1){
             LiveJoinApi join=new LiveJoinApi(sync);
             assertEquals(host.station,join.station());
@@ -88,6 +93,38 @@ public class LanQualificationDeviceTest {
         }
     }
 
+    private static void verifyServerReceiver(String base, PhoneLiveSession.Identity expected)
+            throws Exception {
+        byte[] mp3;
+        try (InputStream fixture = InstrumentationRegistry.getInstrumentation().getContext()
+                .getAssets().open("loudness-probe-tone.mp3")) {
+            mp3 = fixture.readAllBytes();
+        }
+        assertTrue(mp3.length > 0 && mp3.length <= 65_536);
+        PhoneLiveHttpTransport transport = new PhoneLiveHttpTransport(base, expected);
+        assertEquals(expected.server, transport.verify().server);
+        PhoneLiveSession.Started first = transport.start(null);
+        try {
+            assertTrue(first.sequenced && first.guardedResume);
+            assertEquals(0, first.nextSequence);
+            assertEquals(1, transport.upload(first.token, 0, mp3));
+            assertEquals("Retrying the same frame leaves its acknowledgement alone", 1,
+                    transport.upload(first.token, 0, mp3));
+            PhoneLiveSession.Started resumed = transport.start(first.token);
+            assertEquals(first.token, resumed.token);
+            assertEquals(1, resumed.nextSequence);
+            assertEquals(2, transport.upload(first.token, 1, mp3));
+        } finally {
+            transport.stop(first.token);
+        }
+        PhoneLiveSession.Started next = transport.start(null);
+        try {
+            assertNotEquals(first.token, next.token);
+            assertEquals(0, next.nextSequence);
+        } finally {
+            transport.stop(next.token);
+        }
+    }
     private static void verifyPairedRemote(Context context,String base,String server,String library) throws Exception {
         AtomicInteger commands=new AtomicInteger();
         PhoneRemoteServer.Backend playback=new PhoneRemoteServer.Backend(){
