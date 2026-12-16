@@ -49,6 +49,7 @@ final class LiveJoinPanel {
     private final Context context;
     private Activity activity;
     private final LiveJoinApi api;
+    private final PlaylistSyncHttp connection;
     private final SharedPreferences settings;
     private Appearance appearance;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -69,6 +70,7 @@ final class LiveJoinPanel {
     private String lastPublished="";
     private boolean closed;
     private boolean refreshQueued;
+    private boolean connectingEvents;
     private boolean refreshAgain;
     private long presenceRevision=-1;
 
@@ -85,7 +87,11 @@ final class LiveJoinPanel {
     }
 
     static void startIfSharing(Context context){
-        if(shown!=null||!context.getSharedPreferences("settings",0).getBoolean(SHARE,false))return;
+        if(shown!=null){
+            shown.ensureEvents();
+            return;
+        }
+        if(!context.getSharedPreferences("settings",0).getBoolean(SHARE,false))return;
         try{shown=new LiveJoinPanel(context);}
         catch(Exception unavailable){android.util.Log.d("AMPLiveJoin","Waiting for a paired server");}
     }
@@ -97,12 +103,9 @@ final class LiveJoinPanel {
     private LiveJoinPanel(Context context)throws Exception{
         this.context=context.getApplicationContext();
         settings=this.context.getSharedPreferences("settings",0);
-        PlaylistSyncHttp connection=PlaylistSync.livePeerConnection(this.context);
+        connection=PlaylistSync.livePeerConnection(this.context);
         api=new LiveJoinApi(connection);
-        run(()->{
-            String station=api.station();
-            main.post(()->startEvents(connection,station));
-        });
+        ensureEvents();
         publish();
         refresh();
     }
@@ -157,7 +160,24 @@ final class LiveJoinPanel {
         refresh();
     }
 
-    private void startEvents(PlaylistSyncHttp connection,String station){
+    private void ensureEvents(){
+        if(closed||connectingEvents||events!=null&&events.active())return;
+        connectingEvents=true;
+        run(()->{
+            try{
+                String station=api.station();
+                main.post(()->{
+                    connectingEvents=false;
+                    startEvents(station);
+                });
+            }catch(Exception error){
+                main.post(()->connectingEvents=false);
+                throw error;
+            }
+        });
+    }
+
+    private void startEvents(String station){
         if(closed)return;
         events=new StatusEventStream(connection.base,connection.server,station,new StatusEventStream.Listener(){
             public void state(JSONObject ignored){}
@@ -198,9 +218,11 @@ final class LiveJoinPanel {
         MediaItem song=settings.getBoolean(SHARE,false)?PlaybackService.liveJoinSong():null;
         JSONObject details=null;
         try{
-            if(song!=null&&song.mediaMetadata.title!=null)details=new JSONObject()
-                .put("title",song.mediaMetadata.title.toString())
-                .put("artist",song.mediaMetadata.artist==null?"":song.mediaMetadata.artist.toString());
+            if(song!=null){
+                String title=presenceText(song.mediaMetadata.title);
+                if(!title.isBlank())details=new JSONObject()
+                        .put("title",title).put("artist",presenceText(song.mediaMetadata.artist));
+            }
         }catch(Exception ignored){return;}
         String mode=details==null?"off":settings.getString(JOIN_MODE,"ask");
         String key=details==null?"off":mode+details;
@@ -218,8 +240,17 @@ final class LiveJoinPanel {
         });
     }
 
+    private static String presenceText(CharSequence value){
+        if(value==null)return "";
+        StringBuilder clean=new StringBuilder();
+        value.toString().codePoints().filter(point->!Character.isISOControl(point)).limit(256)
+                .forEach(clean::appendCodePoint);
+        return clean.toString();
+    }
+
     private void refresh(){
         if(closed)return;
+        ensureEvents();
         if(refreshQueued){refreshAgain=true;return;}
         refreshQueued=true;
         worker.execute(()->{
