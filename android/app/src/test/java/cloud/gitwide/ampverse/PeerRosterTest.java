@@ -14,17 +14,17 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class PeerRosterTest {
-    private static KeyPair key() throws Exception {
+    static KeyPair key() throws Exception {
         KeyPairGenerator keys = KeyPairGenerator.getInstance("EC");
         keys.initialize(new ECGenParameterSpec("secp256r1"));
         return keys.generateKeyPair();
     }
 
-    private static String encode(KeyPair key) {
+    static String encode(KeyPair key) {
         return Base64.getEncoder().encodeToString(key.getPublic().getEncoded());
     }
 
-    private static JSONObject proof(KeyPair server, KeyPair phone, String challenge) throws Exception {
+    static JSONObject proof(KeyPair server, KeyPair phone, String challenge) throws Exception {
         String payload = new JSONObject().put("version",1).put("server_id","server")
                 .put("library_id","library").put("device_id","phone").put("challenge",challenge)
                 .put("devices",new JSONArray().put(new JSONObject().put("device_id","phone")
