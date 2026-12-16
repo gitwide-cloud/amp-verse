@@ -49,7 +49,7 @@ class CastPanel extends LinearLayout {
     private CastLibraryView libraryView;
     private org.json.JSONArray tracks=new org.json.JSONArray();
     private Button find;
-    private final Button connect,listen,refresh;
+    private final Button connect,listen,refresh,manualConnection;
     volatile CastClient client;
     boolean closed,busy,polling,running,preparing,passwordRequired,authRejected,sharingVisible,pollFailed;
     private long operationVersion;
@@ -77,7 +77,11 @@ class CastPanel extends LinearLayout {
         find=action("Nearby AMP servers",this::findServers);addView(find);
         serverList=new LinearLayout(activity);serverList.setOrientation(VERTICAL);addView(serverList);
         connectionFields=new LinearLayout(activity);connectionFields.setOrientation(VERTICAL);
-        Button manual=action("Advanced connection settings",()->connectionFields.setVisibility(connectionFields.getVisibility()==VISIBLE?GONE:VISIBLE));addView(manual);
+        manualConnection=action("Advanced connection settings",()->{
+            if(connectionFields.getVisibility()==VISIBLE)connectionFields.setVisibility(GONE);
+            else reveal(connectionFields);
+        });
+        addView(manualConnection);
         addView(connectionFields);connectionFields.setVisibility(GONE);
         address=field("http://192.168.1.50:8787",false);address.setContentDescription("AMP Cast server address");address.setText(activity.getSharedPreferences("settings",Context.MODE_PRIVATE).getString("cast-server",""));
         password=field("Optional admin password",true);password.setContentDescription("AMP Cast admin password");
@@ -159,11 +163,14 @@ class CastPanel extends LinearLayout {
             tiles(discovery,find,cast);
         }
         discovery.addView(serverList);
+        discovery.addView(manualConnection);
+        discovery.addView(connectionFields);
         addView(section("Quick Actions"));LinearLayout quick=new LinearLayout(activity);quick.setOrientation(VERTICAL);addView(quick);Button offline=action("Offline",()->openLibrary(activity,true)),saved=action("Saved Playlists",()->reveal(libraryView)),remote=action("Remote",listener::remote);offline.setTag("cast-offline-playlists");offline.setContentDescription("Open offline playlists");icon(offline,new CardIcon(activity,"download",colors.accent));icon(saved,new CardIcon(activity,"playlist",colors.accent));icon(remote,new DevicesIcon(activity,"remote",colors.accent));tiles(quick,offline,saved,remote);allowPhoneRemote=new Switch(activity);allowPhoneRemote.setText("Allow remote control");allowPhoneRemote.setTextColor(colors.text);allowPhoneRemote.setMinHeight(dp(48));allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());allowPhoneRemote.setOnCheckedChangeListener((button,enabled)->{
             if(updatingRemoteSwitch)return;
             Runnable apply=()->applyPhoneRemote(enabled,null);
             if(enabled&&!listener.phoneRemoteHasPassword())confirmOpenRemote(apply);else apply.run();
         });quick.addView(allowPhoneRemote);quick.addView(action("Live phone remote controls…",this::phoneRemoteSettings));
+        addView(libraryView);
         int advancedStart=getChildCount();LinearLayout advanced=new LinearLayout(activity);advanced.setOrientation(VERTICAL);addView(advanced);for(android.view.View view:original)if(view.getParent()==null)advanced.addView(view);UiSections.fold(this,colors,"More · library, host controls & diagnostics",advancedStart);
         enabled(client!=null);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
