@@ -394,9 +394,11 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         cast.status_events.publish(Topic::Tasks);
+        cast.status_events.publish(Topic::Presence);
         let changed = frame(&mut body).await;
         assert_eq!(changed["changes"]["tasks"], 1);
         assert_eq!(changed["changes"]["update"], 1);
+        assert_eq!(changed["changes"]["presence"], 1);
         assert!(
             changed.get("status").is_none(),
             "private job/update invalidation must not fabricate a status mutation"

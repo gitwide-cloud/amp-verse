@@ -60,17 +60,31 @@ pub(super) struct Presence {
 }
 impl Presence {
     fn retain_fresh(&mut self, now: Instant) {
+        self.entries
+            .retain(|_, value| now.duration_since(value.updated) < TTL);
+        for request in self.joins.values_mut() {
+            if request.ended.is_none()
+                && !self
+                    .entries
+                    .get(&request.host)
+                    .is_some_and(|host| host.joinable != Joinable::Off)
+            {
+                request.offer = None;
+                request.ended = Some("left");
+                request.changed = now;
+            }
+        }
         self.joins.retain(|_, request| {
             request.offer.is_some() || now.duration_since(request.changed) < TTL
         });
-        self.entries
-            .retain(|_, value| now.duration_since(value.updated) < TTL);
     }
 
     fn update(&mut self, id: String, update: Update, now: Instant) -> bool {
         self.retain_fresh(now);
         let Some(now_playing) = update.now_playing else {
-            return self.entries.remove(&id).is_some();
+            let removed = self.entries.remove(&id).is_some();
+            self.retain_fresh(now);
+            return removed;
         };
         let changed = self.entries.get(&id).is_none_or(|entry| {
             entry.now_playing != now_playing || entry.joinable != update.joinable
@@ -83,6 +97,7 @@ impl Presence {
                 updated: now,
             },
         );
+        self.retain_fresh(now);
         changed
     }
 
@@ -513,6 +528,52 @@ mod tests {
         );
         assert_eq!(presence.joins[&id].listener, "guest");
         assert!(presence.request("guest", "host", now + TTL).is_err());
+    }
+
+    #[test]
+    fn withdrawing_or_expiring_presence_revokes_existing_stream_offers() {
+        for action in ["expire", "withdraw", "nobody"] {
+            let mut presence = Presence::default();
+            let now = Instant::now();
+            presence.update(
+                "host".into(),
+                Update {
+                    now_playing: Some(NowPlaying {
+                        title: "Song".into(),
+                        artist: String::new(),
+                        playlist: String::new(),
+                    }),
+                    joinable: Joinable::Ask,
+                },
+                now,
+            );
+            let (id, _) = presence.request("guest", "host", now).unwrap();
+            presence.joins.get_mut(&id).unwrap().offer = Some("fixture".into());
+
+            let ended_at = if action != "expire" {
+                presence.update(
+                    "host".into(),
+                    Update {
+                        now_playing: (action == "nobody").then(|| NowPlaying {
+                            title: "Still playing".into(),
+                            artist: String::new(),
+                            playlist: String::new(),
+                        }),
+                        joinable: Joinable::Off,
+                    },
+                    now,
+                );
+                now
+            } else {
+                presence.retain_fresh(now + TTL);
+                now + TTL
+            };
+
+            assert_eq!(presence.joins[&id].ended, Some("left"));
+            assert!(presence.joins[&id].offer.is_none());
+            presence.retain_fresh(ended_at + TTL);
+            assert!(presence.joins.is_empty());
+        }
     }
 
     #[test]
