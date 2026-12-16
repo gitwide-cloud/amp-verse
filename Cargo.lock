@@ -110,6 +110,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "tokio",
+ "ureq",
  "url",
  "uuid",
 ]

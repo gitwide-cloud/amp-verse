@@ -3,6 +3,8 @@ pub use amp_dj_policy::section_navigation;
 pub mod device_auth;
 pub mod dj_engine;
 pub mod dj_logic;
+#[cfg(feature = "dlna")]
+pub mod dlna;
 pub mod library_engine;
 pub mod limiter;
 pub mod loudness;

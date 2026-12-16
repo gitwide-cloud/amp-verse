@@ -409,7 +409,7 @@ fn source_address(listener: SocketAddr, route: IpAddr) -> Result<SocketAddr, &'s
         );
     }
     if listener.is_ipv4() != route.is_ipv4() {
-        return Err("Use the server IPv4 LAN listener for this Google speaker.");
+        return Err("Use the server IPv4 LAN listener for this speaker.");
     }
     let ip = if listener.ip().is_unspecified() {
         route
@@ -421,7 +421,10 @@ fn source_address(listener: SocketAddr, route: IpAddr) -> Result<SocketAddr, &'s
     }
     Ok(SocketAddr::new(ip, listener.port()))
 }
-fn media_url(listener: SocketAddr, device: SocketAddr, token: &str) -> Result<String, String> {
+pub(super) fn lan_stream_address(
+    listener: SocketAddr,
+    device: SocketAddr,
+) -> Result<SocketAddr, String> {
     let socket = UdpSocket::bind(if device.is_ipv4() {
         "0.0.0.0:0"
     } else {
@@ -435,7 +438,10 @@ fn media_url(listener: SocketAddr, device: SocketAddr, token: &str) -> Result<St
         .local_addr()
         .map_err(|_| "No LAN route to this speaker.")?
         .ip();
-    let source = source_address(listener, route)?;
+    source_address(listener, route).map_err(str::to_owned)
+}
+fn media_url(listener: SocketAddr, device: SocketAddr, token: &str) -> Result<String, String> {
+    let source = lan_stream_address(listener, device)?;
     Ok(format!("http://{source}/api/google-cast/stream/{token}"))
 }
 async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Start>) -> Response {
