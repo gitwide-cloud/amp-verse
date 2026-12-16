@@ -373,6 +373,7 @@ impl ReceiverPublisher {
     ) -> Self {
         static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sender_id = format!("{sender_id}-{generation}");
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = Self {
             observer: observer.clone(),
@@ -441,30 +442,36 @@ impl Client {
 impl Dashboard {
     pub(super) fn report_verified_receiver(&mut self) {
         self.dlna.poll();
-        let Some(observer) = self.dlna.observer() else {
-            self.receiver_publisher = None;
-            return;
-        };
-        let Some(context) = self
-            .source_contexts
-            .iter()
-            .find(|context| context.address == observer.authority())
-            .cloned()
-        else {
-            return;
-        };
-        if self
-            .receiver_publisher
-            .as_ref()
-            .is_some_and(|current| current.matches(&observer, &context))
-        {
-            return;
+        let bindings: Vec<_> = self
+            .dlna
+            .observers()
+            .filter_map(|observer| {
+                let context = self
+                    .source_contexts
+                    .iter()
+                    .find(|context| context.address == observer.authority())?
+                    .clone();
+                Some((observer, context))
+            })
+            .collect();
+        self.receiver_publishers.retain(|current| {
+            bindings
+                .iter()
+                .any(|(observer, context)| current.matches(observer, context))
+        });
+        for (observer, context) in bindings {
+            if !self
+                .receiver_publishers
+                .iter()
+                .any(|current| current.matches(&observer, &context))
+            {
+                self.receiver_publishers.push(ReceiverPublisher::start(
+                    observer,
+                    context,
+                    self.receiver_sender_id.clone(),
+                ));
+            }
         }
-        self.receiver_publisher = Some(ReceiverPublisher::start(
-            observer,
-            context,
-            self.receiver_sender_id.clone(),
-        ));
     }
 }
 
