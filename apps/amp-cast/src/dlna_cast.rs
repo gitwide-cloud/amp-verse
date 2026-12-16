@@ -369,6 +369,9 @@ mod tests {
                     }
                     Err(error) => panic!("DLNA fixture listener: {error}"),
                 };
+                // Windows can inherit nonblocking mode from the listener.
+                // This fixture reads a complete request before it responds.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
