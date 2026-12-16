@@ -180,6 +180,11 @@ fn get(base: &str, path: &str, password: &str, session: &str) -> Result<Value, S
     if !session.is_empty() {
         request = request.header("x-amp-session", session);
     }
+    if path.starts_with("/api/v1/") {
+        for (name, value) in crate::device_pairing::control_headers("GET", path, session, &[]) {
+            request = request.header(name, value);
+        }
+    }
     let mut response = request.call().map_err(|e| {
         format!("Device request failed: {e}. Check its local Remote password and connection.")
     })?;
@@ -390,11 +395,23 @@ fn execute(work: Work) -> Result<Reply, String> {
         Work::Command(client, mut command) => {
             let id = amp_core::coordination::token();
             command["id"] = json!(&id);
-            let mut response = agent()
+            let body =
+                serde_json::to_vec(&command).map_err(|_| "Could not read the Remote action")?;
+            let mut request = agent()
                 .post(format!("{}/api/v1/command", client.host.base))
                 .header("x-amp-password", &client.password)
                 .header("x-amp-session", &client.session)
-                .send_json(command)
+                .header("content-type", "application/json");
+            for (name, value) in crate::device_pairing::control_headers(
+                "POST",
+                "/api/v1/command",
+                &client.session,
+                &body,
+            ) {
+                request = request.header(name, value);
+            }
+            let mut response = request
+                .send(body.as_slice())
                 .map_err(|e| format!("Source control failed: {e}"))?;
             let reply: Value = response
                 .body_mut()

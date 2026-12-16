@@ -240,7 +240,7 @@ class CastPanel extends LinearLayout {
         dialog.setOnCancelListener(d->{if(cancel!=null)cancel.run();});dialog.setOnDismissListener(d->remoteDialogs.remove(dialog));remoteDialogs.add(dialog);dialog.show();return dialog;
     }
     private void confirmOpenRemote(Runnable apply){
-        showRemoteDialog("Allow control without a password?","Other devices on your Wi-Fi will be able to control this phone while it shares music.",null,this::refreshPhoneRemoteSwitch,
+        showRemoteDialog("Allow control without a password?","Paired devices will be able to control this phone without a password while it shares music.",null,this::refreshPhoneRemoteSwitch,
             new RemoteAction("Allow",android.R.id.button1,true,d->{apply.run();d.dismiss();}),new RemoteAction("Cancel",android.R.id.button2,true,d->{refreshPhoneRemoteSwitch();d.dismiss();}));
     }
     private void refreshPhoneRemoteSwitch(){if(allowPhoneRemote==null)return;updatingRemoteSwitch=true;allowPhoneRemote.setChecked(listener.phoneRemoteAllowed());updatingRemoteSwitch=false;}
@@ -251,7 +251,7 @@ class CastPanel extends LinearLayout {
         CheckBox reveal=new CheckBox(activity);reveal.setText("Show password");reveal.setMinHeight(dp(48));reveal.setTextColor(colors.text);reveal.setOnCheckedChangeListener((button,checked)->{int position=localPassword.getSelectionStart();localPassword.setTransformationMethod(checked?null:android.text.method.PasswordTransformationMethod.getInstance());if(position>=0)localPassword.setSelection(Math.min(position,localPassword.length()));});body.addView(reveal);
         showRemoteDialog("Remote control password","Other devices on your Wi-Fi can control this phone's music while it's playing. Set a password so only people you choose can.",body,null,
             new RemoteAction("Save",android.R.id.button1,true,d->{String value=localPassword.getText().toString();applyPhoneRemote(listener.phoneRemoteAllowed(),value.isEmpty()&&listener.phoneRemoteHasPassword()?null:value);d.dismiss();}),
-            new RemoteAction("Delete password",android.R.id.button3,listener.phoneRemoteHasPassword(),parent->{Runnable remove=()->{applyPhoneRemote(listener.phoneRemoteAllowed(),"");parent.dismiss();};if(listener.phoneRemoteAllowed())showRemoteDialog("Delete remote control password?","Other devices on your Wi-Fi will be able to control this phone while it shares music.",null,null,new RemoteAction("Delete password",android.R.id.button1,true,d->{remove.run();d.dismiss();}),new RemoteAction("Cancel",android.R.id.button2,true,d->d.dismiss()));else remove.run();}),
+            new RemoteAction("Delete password",android.R.id.button3,listener.phoneRemoteHasPassword(),parent->{Runnable remove=()->{applyPhoneRemote(listener.phoneRemoteAllowed(),"");parent.dismiss();};if(listener.phoneRemoteAllowed())showRemoteDialog("Delete remote control password?","Paired devices will be able to control this phone without a password while it shares music.",null,null,new RemoteAction("Delete password",android.R.id.button1,true,d->{remove.run();d.dismiss();}),new RemoteAction("Cancel",android.R.id.button2,true,d->d.dismiss()));else remove.run();}),
             new RemoteAction("Cancel",android.R.id.button2,true,d->d.dismiss()));
     }
     interface Operation {String run()throws Exception;}

@@ -33,6 +33,20 @@ pub fn sign<B>(
         })
 }
 
+pub fn control_headers(
+    method: &str,
+    path: &str,
+    session: &str,
+    body: &[u8],
+) -> Vec<(&'static str, String)> {
+    key()
+        .map(|key| {
+            key.headers(method, &device_auth::control_target(path, session, body))
+                .into()
+        })
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pairing {
     Paired,

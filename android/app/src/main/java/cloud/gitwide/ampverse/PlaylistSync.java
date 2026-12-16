@@ -52,7 +52,7 @@ final class PlaylistSync {
     private static final java.util.concurrent.atomic.AtomicBoolean cycleQueued=new java.util.concurrent.atomic.AtomicBoolean();
     private static boolean subscriptionReady(String key){LibraryEventStream source=push;return key.equals(pushKey)&&source!=null&&source.ready();}
     static String connectionLabel(Context c){try{if(!hasBinding(c))return "No server";if(!enabled(c))return "Paused";}catch(Exception error){return "Disconnected";}return subscriptionReady(active(c))?"Connected":phase==Phase.CONNECTING?"Connecting":phase==Phase.UNSUPPORTED?"Update server":"Disconnected";}
-    private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";if(previous!=null)previous.close();}
+    private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";PeerControlTrust.clear();if(previous!=null)previous.close();}
     static void start(Context context){
         Context c=context.getApplicationContext();if(!STARTUP.begin())return;
         android.net.ConnectivityManager network=c.getSystemService(android.net.ConnectivityManager.class);
@@ -97,7 +97,7 @@ final class PlaylistSync {
         source[0]=new LibraryEventStream(verified.base,access.getString("password"),verified.server,verified.library,new LibraryEventStream.Listener(){
             public void ready(JSONObject event){WORK.execute(()->{if(push!=source[0])return;phase=Phase.CHECKING;status="Connected. Syncing saved playlists.";cycle(c);});}
             public void changed(JSONObject event,boolean definitions){if(push!=source[0])return;if(definitions)wake(c);else PlaylistSync.changed();}
-            public void disconnected(String message,boolean unsupported){WORK.execute(()->{if(push!=source[0])return;phase=unsupported?Phase.UNSUPPORTED:Phase.DISCONNECTED;status=message;try{ServerConnections.get(c).registry.state(boundServer,"offline");}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share Library status",invalid);}PlaylistSyncMusic.cancel();PlaylistSync.changed();});}
+            public void disconnected(String message,boolean unsupported){WORK.execute(()->{if(push!=source[0])return;PeerControlTrust.clear();phase=unsupported?Phase.UNSUPPORTED:Phase.DISCONNECTED;status=message;try{ServerConnections.get(c).registry.state(boundServer,"offline");}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share Library status",invalid);}PlaylistSyncMusic.cancel();PlaylistSync.changed();});}
         });
         synchronized(LOCK){if(generation!=bindingGeneration||!key.equals(active(c))||!selected(c,key,read(c,key))){source[0].close();return;}closePush();access.put("base",verified.base);credential(c,key,access);state.put("base",verified.base).put("server_name",verified.name);write(c,key,state);c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();pushKey=key;push=source[0];}
         source[0].start();
@@ -152,10 +152,14 @@ final class PlaylistSync {
                 c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();
             }
             // Paired phones sync their own playlists without the server password.
-            if(verified.capabilities!=null&&verified.capabilities.optInt("device_pairing")>0&&DeviceKey.ensurePaired(c,sealed.getString("base"),state.getString("server_id")))
+            boolean paired=verified.capabilities!=null&&verified.capabilities.optInt("device_pairing")>0&&DeviceKey.ensurePaired(c,sealed.getString("base"),state.getString("server_id"));
+            if(paired)
                 synchronized(LOCK){state=read(c,key);String device=DeviceKey.id(c);if(!device.equals(state.optString("device_id"))){state.put("device_id",device);write(c,key,state);}}
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
+            if(paired&&verified.capabilities.optInt("signed_device_roster")>0){
+                PeerControlTrust.refresh(c,http.base,http.server,http.library,()->key.equals(active(c))&&subscriptionReady(key));
+            }
             JSONArray sharingRequests=null;
             if(snapshot.optBoolean("playlist_access"))try{
                 PlaylistSyncHttp paired=new PlaylistSyncHttp(http.base,"",http.server,http.library);

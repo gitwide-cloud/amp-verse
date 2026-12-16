@@ -74,6 +74,14 @@ impl Subscription {
         let (cancel, mut stopped) = oneshot::channel();
         std::thread::spawn(move || {
             let result = (|| -> Result<(), String> {
+                for (name, value) in
+                    crate::device_pairing::control_headers("GET", "/api/v1/events", &session, &[])
+                {
+                    request.headers_mut().insert(
+                        name,
+                        HeaderValue::from_str(&value).map_err(|_| "Invalid device credentials")?,
+                    );
+                }
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()

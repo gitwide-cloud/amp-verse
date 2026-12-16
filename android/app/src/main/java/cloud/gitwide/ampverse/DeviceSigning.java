@@ -10,6 +10,13 @@ final class DeviceSigning {
         return "AMP-DEVICE-1\n"+method.toUpperCase(java.util.Locale.ROOT)+"\n"+pathAndQuery+"\n"+device+"\n"+time+"\n"+nonce;
     }
 
+    static String controlTarget(String path, String session, byte[] body)
+            throws java.security.GeneralSecurityException {
+        byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(body);
+        return "AMP-CONTROL-1\n" + path + "\n" + session + "\n"
+                + java.util.Base64.getEncoder().encodeToString(hash);
+    }
+
     static boolean safe(String id){
         if(id==null||id.isEmpty()||id.length()>128)return false;
         for(int i=0;i<id.length();i++){char ch=id.charAt(i);if(!(ch<128&&(Character.isLetterOrDigit(ch)||ch=='-'||ch=='_')))return false;}
