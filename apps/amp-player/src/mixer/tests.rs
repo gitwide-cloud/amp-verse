@@ -1760,6 +1760,40 @@ fn headphones_only_excludes_speakers_and_broadcast_but_keeps_monitor() {
     assert!(peak > 0.1);
 }
 #[test]
+fn join_and_server_cast_keep_reading_when_the_other_output_is_busy_or_stopped() {
+    let controls = Arc::new(Controls::default());
+    set(&controls.master, 1.);
+    set(&controls.gain[0], 1.);
+    set(&controls.crossfader, 0.);
+    let (tx, rx) = mpsc::sync_channel(8);
+    let (relay_tap, mut relay) = RingBuffer::new(8);
+    let (join_tap, mut join) = RingBuffer::new(2000);
+    tx.send(Command::Broadcast(Some(relay_tap))).unwrap();
+    tx.send(Command::JoinBroadcast(Some(join_tap))).unwrap();
+    tx.send(Command::Load(0, source(0.2, 20000), true, 0))
+        .unwrap();
+    let mut mixer = Mixer::new(1000, rx, controls);
+    mixer.render(1000, |_, _| {});
+    let joined: Vec<_> = std::iter::from_fn(|| join.pop().ok()).collect();
+    let cast: Vec<_> = std::iter::from_fn(|| relay.pop().ok()).collect();
+    assert_eq!(cast, joined[..8]);
+    assert_eq!(joined.len(), 1000);
+    assert!(joined.iter().any(|frame| frame[0].abs() > 0.1));
+
+    tx.send(Command::Broadcast(None)).unwrap();
+    mixer.render(1000, |_, _| {});
+    assert_eq!(join.slots(), 1000);
+    assert!(relay.pop().is_err());
+
+    let (relay_tap, mut relay) = RingBuffer::new(1000);
+    tx.send(Command::Broadcast(Some(relay_tap))).unwrap();
+    tx.send(Command::JoinBroadcast(None)).unwrap();
+    mixer.render(1000, |_, _| {});
+    assert_eq!(relay.slots(), 1000);
+    assert_eq!(join.slots(), 1000);
+}
+
+#[test]
 fn headphone_cue_is_pre_fader_and_trim_and_kills_affect_both_buses() {
     let controls = Arc::new(Controls::default());
     set(&controls.master, 0.);
