@@ -65,6 +65,20 @@ try {
     File.WriteAllText(state, "existing profile sentinel");
     namedProfile.Save(settings);
     Check(ServerProfile.Load(settings) == namedProfile, "manager preferences and server name round trip");
+    if (OperatingSystem.IsWindows() && args.Length == 2 && args[0] == "--manager-exe") {
+        var name = "Local\\AMPVerseManager-" + profile.Identity;
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Open");
+        using var existingManager = new Mutex(true, name, out var created);
+        Check(created, "isolated manager fixture owns its instance name");
+        try {
+            var open = new ProcessStartInfo(Path.GetFullPath(args[1])) { UseShellExecute = false, CreateNoWindow = true };
+            open.ArgumentList.Add("--window");
+            open.ArgumentList.Add(settings);
+            using var second = Process.Start(open)!;
+            Check(second.WaitForExit(10000) && second.ExitCode == 0, "second launch exits successfully");
+            Check(activation.WaitOne(1000), "second launch signals the running manager to open its window");
+        } finally { existingManager.ReleaseMutex(); }
+    }
     Check(File.ReadAllText(state) == "existing profile sentinel", "server config untouched");
     // Manager launcher exits, while a genuine child keeps running. No network or music.
     var sourceDirectory = AppContext.BaseDirectory;

@@ -121,7 +121,12 @@ if($CreateShortcuts){
  $shortcut=$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) ('AMP Verse'+$(if($m.role -eq 'Server'){' Server'}else{''})+'.lnk')))
  $shortcut.TargetPath=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
  $shortcut.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $dest 'launch-windows-installed.ps1')+'"'
- $shortcut.WorkingDirectory=$dest;$shortcut.Save()
+ $shortcut.WorkingDirectory=$dest
+ if($m.role -eq 'Server'){
+  $managerIcon=Join-Path $dest 'manager\amp-server-manager.exe'
+  if(Test-Path -LiteralPath $managerIcon){$shortcut.IconLocation=$managerIcon+',0'}
+ }
+ $shortcut.Save()
 }
 Write-Output "Installed $($m.role) at $dest. Private state: $stateRoot. No startup task, service or firewall rule was created."
 if($StartAfterInstall -and !$NoStart){& (Join-Path $dest 'launch-windows-installed.ps1')}
