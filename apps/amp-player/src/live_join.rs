@@ -392,7 +392,7 @@ impl Panel {
         self.receive();
         if self
             .playing
-            .as_ref()
+            .as_mut()
             .is_some_and(|(_, player)| player.status().finished)
             && let Some((id, _)) = self.playing.take()
         {
@@ -439,7 +439,7 @@ impl Panel {
             return;
         }
         let mut action = None;
-        if let Some((id, player)) = &self.playing {
+        if let Some((id, player)) = &mut self.playing {
             let visible = self
                 .view
                 .requests
@@ -497,7 +497,7 @@ impl Panel {
                 if ui.button("Refresh").clicked() {
                     action = Some(Action::Refresh);
                 }
-                if let Some((id, player)) = &self.playing {
+                if let Some((id, player)) = &mut self.playing {
                     ui.label(player.status().message);
                     if ui.button("Leave").clicked() {
                         player.stop();
