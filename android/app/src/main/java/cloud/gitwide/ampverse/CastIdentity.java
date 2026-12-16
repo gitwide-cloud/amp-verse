@@ -7,7 +7,7 @@ final class CastIdentity {
  static CastIdentity read(JSONObject snapshot){
   JSONObject cast=snapshot.optJSONObject("casting");
   if(cast==null||cast.optInt("version")!=1||snapshot.optString("server_id").isEmpty()||snapshot.optString("station_id").isEmpty()||!snapshot.optString("server_id").equals(cast.optString("owner_server_id"))||!snapshot.optString("station_id").equals(cast.optString("owner_station_id")))return null;
-  String host=label(cast.optString("host_label"),"Selected host"),source=label(cast.optString("source_label"),"Station program");
+  String host=label(cast.optString("host_label"),"Selected host"),source=label(cast.optString("source_label"),"Server playback");
   StringBuilder receivers=new StringBuilder(),badges=new StringBuilder();JSONArray outputs=cast.optJSONArray("outputs");
   if(outputs!=null)for(int i=0;i<outputs.length();i++){
    JSONObject output=outputs.optJSONObject(i);if(output==null)continue;
