@@ -118,11 +118,30 @@ $('saved-playlists-refresh').onclick=run(loadPlaylists);
 $('saved-playlist-cancel').onclick=()=>{if(leavePlaylistEditor())closePlaylistEditor();};
 $('saved-playlist-new').onclick=()=>{if(leavePlaylistEditor()){closePlaylistEditor();$('playlist-create').open=true;$('playlist-name').focus();}};
 $('saved-playlist-reload').onclick=run(async()=>{const id=state.playlistEdit?.id;if(!id||!leavePlaylistEditor())return;const data=await api('studio/playlists'),saved=(data.playlists||[]).find(p=>p.id===id);if(!saved)throw Error('This saved playlist is no longer available. Your draft was retained.');state.playlistEdit.dirty=false;openPlaylistEditor(saved,data);});
-$('saved-playlist-form').onsubmit=run(async event=>{
- event.preventDefault();const edit=state.playlistEdit;if(!edit||state.playlistSaving)return;
+function savedPlaylistPayload(edit){
  const payload={id:edit.id,name:$('saved-playlist-name').value,revision:edit.revision};
  if(edit.kind==='smart'){payload.rules=JSON.parse(JSON.stringify(edit.rules));payload.rules.name=payload.name;payload.rules.genres=$('saved-playlist-genres').value.split(/\r?\n/).map(g=>g.trim()).filter(Boolean);payload.rules.style=$('saved-playlist-style').value;const raw=String($('saved-playlist-energy').value).trim();payload.rules.target_energy=raw===''?null:Number(raw);if(raw!==''&&(!Number.isFinite(payload.rules.target_energy)||payload.rules.target_energy<1||payload.rules.target_energy>10))throw Error('Target energy must be 1–10, or blank for automatic energy.');}
  else{payload.library_id=libraryIdentity();payload.track_paths=edit.paths.slice();}
+ return payload;
+}
+$('saved-playlist-review-songs').onclick=run(async()=>{
+ const edit=state.playlistEdit;
+ if(edit?.kind!=='smart'||state.playlistSaving)return;
+ const payload=savedPlaylistPayload(edit);
+ const change=await api('studio/playlists',{...payload,review_membership:true});
+ if(state.playlistEdit!==edit)return;
+ if(!Array.isArray(change.curated_tracks))throw Error('Song list review needs a server update.');
+ const lines=[change.added+' to add · '+change.removed+' to remove',
+  ...(change.examples||[]).map(item=>(item.add?'Add · ':'Remove · ')+item.title)];
+ if(window.confirm(lines.join('\n')+'\n\nApply this song list when you save?')){
+  edit.rules.curated_tracks=change.curated_tracks;
+  edit.dirty=true;
+  message('Song list reviewed. Save changes to keep it.');
+ }
+});
+$('saved-playlist-form').onsubmit=run(async event=>{
+ event.preventDefault();const edit=state.playlistEdit;if(!edit||state.playlistSaving)return;
+ const payload=savedPlaylistPayload(edit);
  state.playlistSaving=true;const fields=[...($('saved-playlist-form').querySelectorAll?.('input,select,textarea,button')||[])];for(const field of fields)field.disabled=true;
  try{await api('studio/playlists',payload);closePlaylistEditor();message('Saved playlist updated. Playback was not changed.');try{await loadPlaylists();}catch{message('Saved playlist updated. Refresh the saved list when the connection is available.');}}
  finally{state.playlistSaving=false;for(const field of fields)field.disabled=false;}

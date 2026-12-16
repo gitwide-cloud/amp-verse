@@ -15,11 +15,38 @@ final class PhonePlaylists {
     static double energy(Context context,MediaItem item){double e=knownEnergy(context,item);return Double.isFinite(e)?Math.max(0,Math.min(1,e)):.5;}
     static double knownEnergy(Context context,MediaItem item){android.content.SharedPreferences prefs=context.getSharedPreferences("phone-track-details",0);double value;if(prefs.contains(item.mediaId+":energy"))value=prefs.getFloat(item.mediaId+":energy",Float.NaN);else value=PhoneMixSections.trackEnergy(DjEngine.preparation(item));return Double.isFinite(value)&&value>=0&&value<=1?value:Double.NaN;}
     static List<MediaItem> tracks(Context context,JSONObject list)throws JSONException{if(list.has("_sync_envelope"))try{if(LibraryOffline.saved(context,list)!=null)return LibraryOffline.items(context,list);return PlaylistSync.items(context,list);}catch(Exception e){throw new IllegalStateException("Cannot resolve saved server playlist",e);}return tracks(context,list,new HashSet<>());}
+    static JSONArray proposeMembership(Context context, JSONObject list) throws JSONException {
+        JSONObject rules = new JSONObject(list.toString());
+        rules.remove("curated_tracks");
+        Set<String> included = new LinkedHashSet<>();
+        for (MediaItem item : tracks(context, rules)) included.add(item.mediaId);
+        for (MediaItem item : savedMembership(list, LibraryStore.read(context))) {
+            if (PhoneSmartRules.contains(list.optJSONArray("preferred"), item.mediaId)) {
+                included.add(item.mediaId);
+            }
+        }
+        return new JSONArray(included);
+    }
+
+    private static List<MediaItem> savedMembership(JSONObject list, List<MediaItem> library) {
+        List<MediaItem> result = new ArrayList<>();
+        JSONArray saved = list.optJSONArray("curated_tracks");
+        if (saved == null) return result;
+        Map<String, MediaItem> byId = new HashMap<>();
+        for (MediaItem item : library) byId.put(item.mediaId, item);
+        for (int i = 0; i < saved.length(); i++) {
+            MediaItem item = byId.get(saved.optString(i));
+            if (item != null && PhoneSmartRules.matchesSavedMembership(item, list)) result.add(item);
+        }
+        return result;
+    }
+
     private static List<MediaItem> tracks(Context context,JSONObject list,Set<String> visited)throws JSONException {
         if(list.has("_sync_envelope"))try{if(LibraryOffline.saved(context,list)!=null)return LibraryOffline.items(context,list);return PlaylistSync.items(context,list);}catch(Exception error){throw new IllegalStateException("Saved server playlist unavailable",error);}
         if(!visited.add(list.getString("id")))throw new IllegalArgumentException("Playlist sources cannot refer to each other in a loop");
         List<MediaItem> library=LibraryStore.read(context),songs=new ArrayList<>();
         if(!list.optBoolean("smart")){JSONArray ids=list.optJSONArray("songs");if(ids!=null)for(int i=0;i<ids.length();i++)for(MediaItem song:library)if(song.mediaId.equals(ids.getString(i))){songs.add(song);break;}return songs;}
+        if (list.has("curated_tracks")) return savedMembership(list, library);
         JSONArray sources=list.optJSONArray("sources");if(sources==null){sources=new JSONArray();if(!list.optString("source").isEmpty())sources.put(list.optString("source"));}
         Set<String> added=new HashSet<>();
         for(int sourceIndex=0;sourceIndex<sources.length();sourceIndex++){
