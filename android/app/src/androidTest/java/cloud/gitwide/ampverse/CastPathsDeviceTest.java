@@ -107,7 +107,9 @@ public class CastPathsDeviceTest {
         String[] keys={"cast-server","cast-server-id","cast-station-id"};Map<String,String> saved=new HashMap<>();
         for(String key:keys)saved.put(key,settings.getString(key,null));
         String sectionKey="MainActivity:Advanced playback controls";boolean hadSection=sections.contains(sectionKey),expanded=sections.getBoolean(sectionKey,false);
-        sections.edit().putBoolean(sectionKey,false).commit();
+        String moreKey="MainActivity:More · library, host controls & diagnostics";
+        boolean hadMore=sections.contains(moreKey),moreExpanded=sections.getBoolean(moreKey,false);
+        sections.edit().putBoolean(sectionKey,false).putBoolean(moreKey,false).commit();
         try(CatalogFixture fixture=new CatalogFixture()){
             Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP Cast").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
@@ -163,7 +165,7 @@ public class CastPathsDeviceTest {
             synchronized(fixture.requests){assertFalse(fixture.requests.isEmpty());for(String request:fixture.requests)assertTrue("Browsing/output selection must not send playback or download commands: "+request,request.startsWith("GET "));}
         }finally{
             SharedPreferences.Editor restore=settings.edit();for(String key:keys)if(saved.get(key)==null)restore.remove(key);else restore.putString(key,saved.get(key));restore.commit();
-            SharedPreferences.Editor restoreSection=sections.edit();if(hadSection)restoreSection.putBoolean(sectionKey,expanded);else restoreSection.remove(sectionKey);restoreSection.commit();
+            SharedPreferences.Editor restoreSection=sections.edit();if(hadSection)restoreSection.putBoolean(sectionKey,expanded);else restoreSection.remove(sectionKey);if(hadMore)restoreSection.putBoolean(moreKey,moreExpanded);else restoreSection.remove(moreKey);restoreSection.commit();
         }
     }
 }
