@@ -86,7 +86,8 @@ impl Broadcast {
     }
 
     pub fn confirmed_on_air(&self) -> bool {
-        !self.stop.load(Relaxed)
+        !self.direct_only
+            && !self.stop.load(Relaxed)
             && self
                 .confirmed_audio
                 .lock()
