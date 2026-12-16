@@ -39,7 +39,7 @@ final class StationMediaSourceFactory implements MediaSource.Factory {
         return new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .connectTimeout(1500,TimeUnit.MILLISECONDS).readTimeout(2500,TimeUnit.MILLISECONDS).callTimeout(4000,TimeUnit.MILLISECONDS)
             .addInterceptor(chain->{
-                if(!sameStationResource(master,chain.request().url()))throw new IOException("Station playlist tried to leave its selected server");
+                if(!sameStationResource(master,chain.request().url()))throw new IOException("The playlist stream no longer matches the selected server");
                 return chain.proceed(chain.request().newBuilder().header("x-amp-server",server).header("x-amp-station",station).build());
             }).build();
     }
