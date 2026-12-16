@@ -242,6 +242,7 @@ struct Player {
     sampler: sampler::Sampler,
     sample_library: sample_library::Browser,
     live_mix: Option<live_mix::Broadcast>,
+    join_mix: Option<live_mix::Broadcast>,
     right_sampler: sampler::Sampler,
     right_sample_audio: Option<mixer::Engine>,
     sides: [side_deck::SideDeck; 2],
@@ -376,6 +377,7 @@ impl Default for Player {
             sampler: Default::default(),
             sample_library: Default::default(),
             live_mix: None,
+            join_mix: None,
             right_sampler: sampler::Sampler::separate_bank("sampler-right.json"),
             right_sample_audio: None,
             sides: [side_deck::SideDeck::new(0), side_deck::SideDeck::new(1)],
@@ -3822,8 +3824,13 @@ impl Player {
     }
     fn follow_live_broadcast_owner(&mut self) {
         let player_only = self.current_cast_player_only();
-        if let (Some(broadcast), Some(audio)) = (&mut self.live_mix, &self.audio) {
-            broadcast.follow_source(audio, player_only);
+        if let Some(audio) = &self.audio {
+            for broadcast in [&mut self.live_mix, &mut self.join_mix]
+                .into_iter()
+                .flatten()
+            {
+                broadcast.follow_source(audio, player_only);
+            }
         }
         self.cast.live_player_only = player_only;
     }
@@ -3919,10 +3926,10 @@ impl Player {
                     if !usable {
                         return Err("Play a song or a DJ mix before allowing a listener.".into());
                     }
-                    if self.live_mix.is_none() {
+                    if self.join_mix.is_none() {
                         self.ensure_audio()?;
                         self.ensure_right_samples()?;
-                        self.live_mix = Some(live_mix::Broadcast::start_source_normalized(
+                        self.join_mix = Some(live_mix::Broadcast::start_source_normalized(
                             self.audio.as_ref().unwrap(),
                             self.right_sample_audio.as_ref().unwrap(),
                             String::new(),
@@ -3931,21 +3938,29 @@ impl Player {
                             false,
                         )?);
                     }
-                    self.live_mix.as_ref().unwrap().open_join_output(address)
+                    self.join_mix.as_ref().unwrap().open_join_output(address)
                 })();
                 self.cast.join_result(id, result);
             }
             Some(cast::JoinAction::Close(token)) => {
-                if let Some(output) = &self.live_mix {
+                if let Some(output) = &self.join_mix {
                     output.close_join_output(&token);
                 }
             }
             None => {}
         }
-        if self.live_mix.as_ref().is_some_and(|output| {
-            output.direct_only() && (!output.has_join_outputs() || !output.running())
-        }) {
-            self.clear_live_broadcast();
+        if self
+            .join_mix
+            .as_ref()
+            .is_some_and(|output| !output.has_join_outputs() || !output.running())
+        {
+            self.join_mix = None;
+            for audio in [&self.audio, &self.right_sample_audio]
+                .into_iter()
+                .flatten()
+            {
+                audio.stop_join_broadcast_tap();
+            }
         }
     }
 

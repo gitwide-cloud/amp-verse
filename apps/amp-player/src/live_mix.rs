@@ -57,11 +57,13 @@ impl Drop for Broadcast {
     }
 }
 impl Broadcast {
-    pub fn direct_only(&self) -> bool {
-        self.direct_only
-    }
-
     pub fn open_join_output(&self, address: std::net::IpAddr) -> Result<(u16, String), String> {
+        if !self.direct_only {
+            return Err("Start the Listen together output first.".into());
+        }
+        if !self.running() {
+            return Err("The Listen together audio stopped. Try again.".into());
+        }
         let mut direct = self.direct.lock().unwrap();
         if direct.is_none() {
             *direct = Some(live_direct::Output::start(address).map_err(|error| error.to_string())?);
@@ -128,10 +130,19 @@ impl Broadcast {
                 "Sampler and DJ outputs need the same sample rate for live broadcast".into(),
             );
         }
-        let main = audio.broadcast_source_tap(player_only)?;
+        let direct_only = matches!(destination, Destination::Direct);
+        let main = if direct_only {
+            audio.join_broadcast_tap(player_only)?
+        } else {
+            audio.broadcast_source_tap(player_only)?
+        };
         // Keep the sampler subscription warm even in Player mode. Its frames are
         // drained but excluded until the actual playback owner changes to DJ.
-        let samples = Some(aux.broadcast_tap()?);
+        let samples = Some(if direct_only {
+            aux.join_broadcast_tap(false)?
+        } else {
+            aux.broadcast_tap()?
+        });
         let source_player_only = Arc::new(AtomicBool::new(player_only));
         let child = Arc::new(Mutex::new(encoder(audio.sample_rate, normalize)?));
         let level = Arc::new(AtomicU32::new(1f32.to_bits()));
@@ -139,7 +150,6 @@ impl Broadcast {
         let stop = Arc::new(AtomicBool::new(false));
         let confirmed_audio = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new("Connecting live output…".into()));
-        let direct_only = matches!(destination, Destination::Direct);
         let direct = Arc::new(Mutex::new(None));
         let sender = Sender {
             main: Some(main),
