@@ -81,6 +81,7 @@ public final class MainActivity extends Activity {
         else pendingExternalAudio=state.getParcelable("external-audio");
         draw();if(openLab)handler.post(()->selectModule("AMP Lab"));
         if(sharingLink!=null && state==null)handler.post(()->showSharingLink(sharingLink));
+        else if(getIntent().getBooleanExtra(LiveJoinPanel.OPEN_REQUESTS,false))handler.post(()->LiveJoinPanel.show(this));
         else if(getIntent().getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false))handler.post(()->PlaylistSharingUi.requests(this));
         else if(getIntent().getBooleanExtra("music-setup",false))handler.post(()->showSetup(false));
         else if(state==null&&pendingExternalAudio==null&&FirstRunSetup.needed(this)&&!alreadySetUp())handler.post(()->showSetup(true));
@@ -101,7 +102,7 @@ public final class MainActivity extends Activity {
         selectModule("AMP Library");
         PlaylistSharingUi.openLink(this, link);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String link=PlaylistSharingUi.incomingLink(intent);if(link!=null){handler.post(()->showSharingLink(link));return;}if(intent.getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false)){libraryTab="Playlists";selectModule("AMP Library");handler.post(()->PlaylistSharingUi.requests(this));return;}if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String link=PlaylistSharingUi.incomingLink(intent);if(link!=null){handler.post(()->showSharingLink(link));return;}if(intent.getBooleanExtra(LiveJoinPanel.OPEN_REQUESTS,false)){selectModule("AMP Cast");handler.post(()->LiveJoinPanel.show(this));return;}if(intent.getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false)){libraryTab="Playlists";selectModule("AMP Library");handler.post(()->PlaylistSharingUi.requests(this));return;}if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
     @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putString("libraryFolder",libraryFolder);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
     @Override public void onStart() {
         super.onStart();
@@ -205,6 +206,7 @@ public final class MainActivity extends Activity {
         }else if(module.equals("AMP Remote")){
             remotePanel=new RemotePanel(this,appearance);page.addView(remotePanel);
         }else if(module.equals("AMP Cast")){
+            root.addView(button("Listen together",()->LiveJoinPanel.show(this)));
             castPanel=new FullCastPanel(this,appearance,new CastPanel.Listener(){
                 public boolean phoneRemoteEnabled(){return PlaybackService.phoneRemoteEnabled();}
                 public boolean phoneRemoteAllowed(){return PlaybackService.phoneRemoteAllowed();}
