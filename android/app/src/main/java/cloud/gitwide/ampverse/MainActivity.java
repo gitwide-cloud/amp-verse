@@ -115,7 +115,7 @@ public final class MainActivity extends Activity {
                 syncSavedLibrary();
                 playExternalAudio();
                 player.addListener(new Player.Listener() {
-                    @Override public void onPlayerError(PlaybackException error) { message = isRadio()?"Phone station playback failed. Check the host stream and tap Listen to retry.":"Cannot play this file: " + error.getErrorCodeName(); if(castPanel!=null&&isRadio())castPanel.phoneFeedback(message);refresh(); }
+                    @Override public void onPlayerError(PlaybackException error) { message = isRadio()?"The stream stopped. Tap Listen to try again.":"Cannot play this file: " + error.getErrorCodeName(); if(castPanel!=null&&isRadio())castPanel.phoneFeedback(message);refresh(); }
                     @Override public void onMediaItemTransition(MediaItem item, int reason) { refresh(); }
                 });
                 draw();
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity {
                     player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.prepare();player.play();message="Phone listening requested: "+name;castPanel.phoneFeedback(message);refresh();
                 }
                 public void playlist(java.util.List<MediaItem> items){if(player==null||items.isEmpty()){message="No offline songs available.";return;}player.setMediaItems(items);player.setRepeatMode(Player.REPEAT_MODE_OFF);player.prepare();player.play();message="Playing downloaded playlist";refresh();}
-                public void stopListening(){if(player!=null&&(isRadio()||PrivateLibraryPlayback.owns(player.getCurrentMediaItem()))){PhoneListening.stop(player);message="Phone listening stopped. Server station remains independent.";}else message="Phone station listening is already stopped. Other phone playback is unchanged.";castPanel.phoneFeedback(message);refresh();}
+                public void stopListening(){if(player!=null&&(isRadio()||PrivateLibraryPlayback.owns(player.getCurrentMediaItem()))){PhoneListening.stop(player);message="Listening stopped on this phone.";}else message="This phone is already disconnected from the stream.";castPanel.phoneFeedback(message);refresh();}
             });page.addView(castPanel);
         }else if(module.equals("AMP Podcasts")){podcastsPanel=new PodcastsPanel(this,appearance);page.addView(podcastsPanel);
         }else{
@@ -381,7 +381,7 @@ public final class MainActivity extends Activity {
         parent.addView(label("Songs in this folder and its subfolders",13,muted));
     }
     private void refresh() {
-        if(playbackContext!=null){String context=module.equals("AMP Library")?"Library · music, playlists & offline files":module.equals("AMP DJ")?"DJ · two-deck mixing · Android playback":module.equals("AMP Remote")?"REMOTE · controls your selected computer":module.equals("AMP Cast")?"DEVICES · station listening & speaker casting":PlaybackService.owner().equals("dj")?"PHONE · DJ playback · Android audio output":"PHONE · Player · Android audio output";if(!context.contentEquals(playbackContext.getText()))playbackContext.setText(context);}
+        if(playbackContext!=null){String context=module.equals("AMP Library")?"Library · music, playlists & offline files":module.equals("AMP DJ")?"DJ · two-deck mixing · Android playback":module.equals("AMP Remote")?"REMOTE · controls your selected computer":module.equals("AMP Cast")?"Cast · stream playlists and choose speakers":PlaybackService.owner().equals("dj")?"PHONE · DJ playback · Android audio output":"PHONE · Player · Android audio output";if(!context.contentEquals(playbackContext.getText()))playbackContext.setText(context);}
         if (status == null) return; status.setText(message);status.setVisibility(message.isEmpty()||(module.equals("AMP Player")&&!importing&&!message.startsWith("Cannot")&&!message.startsWith("Could not"))?View.GONE:View.VISIBLE);
         if (player == null || title == null || clock == null || seek == null || play == null) return;
         MediaItem item = player.getCurrentMediaItem(); title.setText(item == null ? "Choose a song" : item.mediaMetadata.title);
