@@ -38,7 +38,7 @@ use axum::{
     body::Body,
     extract::State,
     http::{HeaderMap, HeaderValue, StatusCode},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
 use bytes::Bytes;
@@ -352,10 +352,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
             "/",
             get(|| async { Html(include_str!("../web/studio.html")) }),
         )
-        .route(
-            "/cast",
-            get(|| async { Html(include_str!("../web/index.html")) }),
-        )
+        .route("/cast", get(|| async { Redirect::temporary("/#cast") }))
         .route(
             "/reanalysis.js",
             get(|| async {

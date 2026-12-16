@@ -458,10 +458,25 @@ final class PlaylistSync {
         PlaylistSyncHttp publicHttp=new PlaylistSyncHttp(base,"","","");PlaylistSyncHttp privateHttp=new PlaylistSyncHttp(base,sealed.getString("password"),server,library);
         return PlaylistSyncSearch.fetch(path->publicHttp.request(path,null,cancel),path->privateHttp.request(path,null,cancel),()->{synchronized(LOCK){return searchCurrent(c,captured);}},cancel,server,library,query);
     }
+    static PlaylistSyncSearch.Result searchSavedCatalog(Context c,JSONObject captured,String query,PlaylistSyncSearch.Cancel cancel)throws Exception {
+        JSONObject snapshot;
+        synchronized(LOCK){
+            if(!searchCurrent(c,captured))throw new IOException("Selected server changed; reopen saved songs");
+            snapshot=read(c,active(c));
+        }
+        return PlaylistSyncSearch.saved(snapshot,query,cancel);
+    }
     static JSONObject rememberSearchChoice(Context c,JSONObject captured,PlaylistSyncSearch.Result result,String key,PlaylistSyncSearch.Cancel cancel)throws Exception {
         synchronized(LOCK){String binding=hash(captured.getString("server_id")+"\n"+captured.getString("library_id"));JSONObject state=read(c,binding);
             JSONObject reference=PlaylistSyncSearch.mergeChoice(state,result,key,captured.getString("server_id"),captured.getString("library_id"),searchCurrent(c,captured),cancel);
             write(c,binding,state);return reference;
+        }
+    }
+    static void deliverSearchChoice(Context c,JSONObject captured,PlaylistSyncSearch.Cancel cancel,java.util.concurrent.Callable<Void> apply)throws Exception {
+        synchronized(LOCK){
+            boolean current=captured.optLong("_publication_generation",-1)==selectionGeneration
+                && hash(captured.getString("server_id")+"\n"+captured.getString("library_id")).equals(active(c));
+            PlaylistSyncSearch.deliver(current,cancel,apply);
         }
     }
     static void publishLocal(Context c,String server,String library,long expectedGeneration,JSONObject local,JSONObject selected,boolean allLibrary)throws Exception {
