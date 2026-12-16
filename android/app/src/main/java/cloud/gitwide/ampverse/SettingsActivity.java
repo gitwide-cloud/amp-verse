@@ -79,7 +79,7 @@ public final class SettingsActivity extends Activity {
         label("Offline downloads: "+storage.label+" · "+OfflineStorage.size(used)+" used"+(limit>0?" of "+OfflineStorage.size(limit):"")+" · "+OfflineStorage.size(storage.free())+" free",14,OfflineStorage.nearlyFull(this)?colors.accent:colors.muted);
         if(OfflineStorage.nearlyFull(this))label("Downloads are close to your space limit. Raise the limit or remove an offline playlist.",14,colors.accent);
         button("Change where music comes from and where downloads go",()->startActivity(new Intent(this,MainActivity.class).putExtra("music-setup",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)));
-        label("Local storage",20,colors.text);label("Phone-folder music stays separate from station downloads. In AMP Cast, connect to a Smart Station and save its playlists with cues for offline listening. Offline cue changes stay local.",14,colors.muted);
+        label("Local storage",20,colors.text);label("Phone folders and downloaded playlists are stored separately. Open Library, then Offline, to see your downloads.",14,colors.muted);
         label("About",20,colors.text);button("GitHub",()->open(AppUpdate.GITHUB));label("AMP Verse "+BuildConfig.VERSION_NAME+" · Integrated Android app · No plugin loader",14,colors.muted);
     }
     private void refreshMixerOption(){

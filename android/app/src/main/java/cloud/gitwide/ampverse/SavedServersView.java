@@ -44,12 +44,12 @@ final class SavedServersView extends LinearLayout {
             LayoutParams spacing=new LayoutParams(-1,-2);spacing.setMargins(0,dp(4),0,dp(4));card.setLayoutParams(spacing);
             TextView title=text(label);title.setTextSize(18);title.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(title);
             TextView state=text("● "+statusLabel(server,status));state.setTextColor(tone);state.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(state);
-            String details=details(server,status);if(!details.isEmpty()){TextView info=text(details);info.setTextColor(colors.muted);info.setTextSize(14);card.addView(info);}
+            String details=details(server,status,!"listen".equals(role));if(!details.isEmpty()){TextView info=text(details);info.setTextColor(colors.muted);info.setTextSize(14);card.addView(info);}
             JSONObject observed=server.optJSONObject("observation");CastIdentity casting=observed==null?null:CastIdentity.read(observed);
             if(casting!=null&&!casting.badge.isEmpty()){TextView badge=text("● "+casting.badge);badge.setTextColor(0xff63d783);card.addView(badge);card.addView(text(casting.receivers));}
             LinearLayout controls=new LinearLayout(activity);
             JSONObject caps=server.optJSONObject("capabilities");boolean player="control".equals(server.optString("kind"));boolean serverControls=caps!=null&&caps.optInt("full_web_ui")==1;
-            card.addView(text(player?"Player · DJ controls":serverControls?"Library · Radio · Server controls":"Library · Listening"));
+            card.addView(text(player?"Player · DJ controls":serverControls?"Library · Server controls":"Library · Listening"));
             String action=role.equals("remote")?(player?"Control":serverControls?"Web UI":"Listen only"):"Select";
             Button choose=button(action,()->select.choose(server));choose.setEnabled(!role.equals("remote")||player||serverControls);choose.setContentDescription(action+" · "+label);controls.addView(choose,new LayoutParams(0,-2,1));
             if(allowManagement)controls.addView(button("Manage",()->manage(server)),new LayoutParams(0,-2,1));card.addView(controls);addView(card);
@@ -82,9 +82,10 @@ final class SavedServersView extends LinearLayout {
         long hours=minutes/60;if(hours<24)return hours+" h ago";
         long days=hours/24;return days==1?"yesterday":days+" days ago";
     }
-    static String details(JSONObject server,String status){
+    static String details(JSONObject server,String status){return details(server,status,true);}
+    private static String details(JSONObject server,String status,boolean showAddress){
         java.util.List<String> parts=new java.util.ArrayList<>();
-        String base=server.optString("base","");if(!base.isEmpty())parts.add(base.replaceFirst("^https?://",""));
+        String base=server.optString("base","");if(showAddress&&!base.isEmpty())parts.add(base.replaceFirst("^https?://",""));
         if(server.has("password_required"))parts.add(server.optBoolean("password_required")?"Password needed":"No password");
         JSONObject observed=server.optJSONObject("observation");
         if("online".equals(status)&&observed!=null&&observed.has("running"))parts.add(observed.optBoolean("running")?"Playing":"Idle");
