@@ -12,9 +12,12 @@ public class DlnaOutputTest {
         DlnaOutput.Receiver offline=new DlnaOutput.Receiver("Kitchen",service,new URL("http://192.168.1.22/control"));
         DlnaOutput.Receiver online=new DlnaOutput.Receiver("Living room",service,new URL("http://192.168.1.23/control"));
         String stream="http://192.168.1.10/live/example.mp3";
-        java.util.List<DlnaOutput.Result> result=DlnaOutput.playGroup(java.util.List.of(offline,online),stream,
+        java.util.Map<DlnaOutput.Receiver,String> targets=new java.util.LinkedHashMap<>();
+        targets.put(offline,stream);
+        targets.put(online,stream+"-other");
+        java.util.List<DlnaOutput.Result> result=DlnaOutput.playGroup(targets,
                 (receiver,url)->{
-                    assertEquals(stream,url);
+                    assertEquals(targets.get(receiver),url);
                     if(receiver==offline)throw new java.io.IOException("Receiver is offline");
                 });
         assertEquals(2,result.size());
