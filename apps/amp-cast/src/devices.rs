@@ -21,6 +21,7 @@ pub(crate) const VERIFIED: &str = "x-amp-verified-device";
 const MAX_DEVICES: usize = 500;
 const MAX_NONCES: usize = 4096;
 const PAIR_PATH: &str = "/api/devices/pair";
+const ROSTER_SIGNATURE_PREFIX: &str = "AMP-PEER-ROSTER-1\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -217,14 +218,25 @@ impl Registry {
 
     /// Public keys of every paired device.
     fn keys(&self, dir: &Path) -> Result<Vec<serde_json::Value>, String> {
-        self.with(dir, |s| {
-            s.devices
-                .iter()
-                .filter(|(_, d)| d.status == Status::Paired)
-                .map(|(id, d)| json!({"device_id":id,"name":d.name,"public_key":d.public_key}))
-                .collect()
+        self.with(dir, |book| paired_public_keys(book))
+    }
+
+    fn keys_for(&self, dir: &Path, viewer: &str) -> Result<Option<Vec<serde_json::Value>>, String> {
+        self.with(dir, |book| {
+            book.devices
+                .get(viewer)
+                .filter(|device| device.status == Status::Paired)
+                .map(|_| paired_public_keys(book))
         })
     }
+}
+
+fn paired_public_keys(book: &Book) -> Vec<serde_json::Value> {
+    book.devices
+        .iter()
+        .filter(|(_, device)| device.status == Status::Paired)
+        .map(|(id, device)| json!({"device_id":id,"name":device.name,"public_key":device.public_key}))
+        .collect()
 }
 
 fn config_dir(cast: &Cast) -> Option<PathBuf> {
@@ -414,16 +426,56 @@ async fn own(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
     Json(json!({"device_id":id,"name":name,"status":status})).into_response()
 }
 
-async fn keys(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+struct KeysQuery {
+    challenge: Option<String>,
+}
+
+async fn keys(
+    State(cast): State<Arc<Cast>>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<KeysQuery>,
+) -> Response {
     let (Some(id), Some(dir)) = (verified(&headers), config_dir(&cast)) else {
         return reply(StatusCode::UNAUTHORIZED, "This device isn't paired.");
     };
-    if cast.devices.status(&dir, id) != Some(Status::Paired) {
-        return reply(StatusCode::FORBIDDEN, "This device isn't paired.");
+    if let Some(challenge) = &query.challenge {
+        if challenge.len() < 32 || !device_auth::safe_token(challenge) {
+            return reply(StatusCode::BAD_REQUEST, "The device check is invalid.");
+        }
+        if headers.get("x-amp-server").and_then(|v| v.to_str().ok())
+            != Some(cast.server_id.as_str())
+        {
+            return reply(StatusCode::CONFLICT, "The selected server changed.");
+        }
     }
-    match cast.devices.keys(&dir) {
-        Ok(devices) => Json(json!({"devices":devices})).into_response(),
-        Err(_) => reply(
+    let id = id.to_owned();
+    let work = tokio::task::spawn_blocking(move || -> Result<Option<serde_json::Value>, String> {
+        let Some(devices) = cast.devices.keys_for(&dir, &id)? else {
+            return Ok(None);
+        };
+        let mut response = json!({"devices":devices});
+        if let Some(challenge) = query.challenge {
+            let signer =
+                device_auth::DeviceKey::load_from(&dir.join("peer-trust"), cast.server_id.clone())?;
+            let roster = json!({
+                "version":1, "server_id":cast.server_id, "library_id":cast.library_id,
+                "device_id":id, "challenge":challenge, "devices":response["devices"],
+            })
+            .to_string();
+            response["roster"] = json!({
+                "public_key":signer.public_key(),
+                "signature":signer.sign(&format!("{ROSTER_SIGNATURE_PREFIX}{roster}")),
+                "payload":roster,
+            });
+        }
+        Ok(Some(response))
+    })
+    .await;
+    match work {
+        Ok(Ok(Some(response))) => Json(response).into_response(),
+        Ok(Ok(None)) => reply(StatusCode::FORBIDDEN, "This device isn't paired."),
+        _ => reply(
             StatusCode::SERVICE_UNAVAILABLE,
             "The device list is unavailable.",
         ),
@@ -714,6 +766,52 @@ mod tests {
                 .unwrap(),
             None => request.body(Body::empty()).unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn paired_devices_can_verify_a_roster_bound_to_their_request() {
+        let f = fixture(Some("secret"));
+        let (_phone_dir, phone) = key("phone-test");
+        let (_desktop_dir, desktop) = key("desktop-test");
+        assert_eq!(pair(&f.app, &phone, "Phone").await.0, StatusCode::OK);
+        assert_eq!(pair(&f.app, &desktop, "Desktop").await.0, StatusCode::OK);
+        let challenge = "device-check-386b3698-d3a3-404d-bd6e-86b854160726";
+        let path = format!("/api/devices/keys?challenge={challenge}");
+        let request = |device: &DeviceKey| {
+            let mut request = signed(device, "GET", &path, None);
+            request
+                .headers_mut()
+                .insert("x-amp-server", f.cast.server_id.parse().unwrap());
+            request
+        };
+        let (status, response) = call(&f.app, request(&phone)).await;
+        assert_eq!(status, StatusCode::OK);
+        let roster = &response["roster"];
+        let payload = roster["payload"].as_str().unwrap();
+        let key = roster["public_key"].as_str().unwrap();
+        assert!(device_auth::verify(
+            key,
+            &format!("{ROSTER_SIGNATURE_PREFIX}{payload}"),
+            roster["signature"].as_str().unwrap(),
+        ));
+        let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(payload["device_id"], phone.id());
+        assert_eq!(payload["server_id"], f.cast.server_id);
+        assert_eq!(payload["challenge"], challenge);
+        assert_eq!(payload["devices"], response["devices"]);
+
+        call(&f.app, admin("POST", "/api/devices/desktop-test/ban", None)).await;
+        let (status, response) = call(&f.app, request(&phone)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response["roster"]["public_key"], key);
+        let payload: serde_json::Value =
+            serde_json::from_str(response["roster"]["payload"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["devices"][0]["device_id"], phone.id());
+        assert_eq!(
+            call(&f.app, request(&desktop)).await.0,
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[tokio::test]
