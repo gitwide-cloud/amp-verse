@@ -30,6 +30,8 @@ hmac = "0.12"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
+roxmltree = "=0.21.2"
+url = "2"
 ureq = { version = "3", default-features = false, features = ["json"] }
 tempfile = "3"
 

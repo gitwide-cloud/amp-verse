@@ -1,8 +1,9 @@
 //! SSDP discovery and UPnP AVTransport output using the existing MP3 live stream.
+use amp_cast::dlna::{Renderer, discover, soap, transport_playing};
+#[cfg(test)]
+use amp_cast::dlna::{description, escape, receiver_name};
 use eframe::egui;
-use std::io::Read;
 use std::{
-    net::UdpSocket,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -10,195 +11,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-#[derive(Clone, Debug)]
-struct Renderer {
-    name: String,
-    control: String,
-    service: String,
-    host: String,
-}
-fn child(node: roxmltree::Node<'_, '_>, name: &str) -> String {
-    node.children()
-        .find(|n| n.tag_name().name() == name)
-        .and_then(|n| n.text())
-        .unwrap_or("")
-        .trim()
-        .into()
-}
-fn receiver_name(raw: &str) -> String {
-    let raw = raw.trim();
-    if raw.is_empty()
-        || raw.len() > 160
-        || raw.chars().any(char::is_control)
-        || raw.contains("://")
-        || raw.contains('@')
-        || raw.contains(char::from(92))
-        || raw.contains('?')
-        || raw.contains('=')
-        || raw.starts_with('/')
-        || raw.contains("//")
-    {
-        return "DLNA speaker".into();
-    }
-    let human = raw
-        .split_whitespace()
-        .filter(|word| {
-            let token = word.trim_matches(['(', ')', '[', ']', ',', ';']);
-            token.parse::<std::net::IpAddr>().is_err()
-                && word
-                    .trim_matches(['(', ')', ',', ';'])
-                    .parse::<std::net::SocketAddr>()
-                    .is_err()
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let human = human.trim_start_matches(|c: char| c == '-' || c.is_whitespace());
-    // A spaced slash is a human room separator. Unspaced slashes look like paths.
-    let human = human.replace(" / ", " · ");
-    if human.is_empty() || human.len() > 160 || human.contains('/') {
-        "DLNA speaker".into()
-    } else {
-        human
-    }
-}
-fn description(location: &str, xml: &str) -> Result<Renderer, String> {
-    let location = crate::media_lookup::http_url(location)?;
-    let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
-    let service = doc
-        .descendants()
-        .find(|n| {
-            n.tag_name().name() == "service"
-                && child(*n, "serviceType").starts_with("urn:schemas-upnp-org:service:AVTransport:")
-        })
-        .ok_or("Device has no AVTransport service")?;
-    let base = doc
-        .descendants()
-        .find(|n| n.tag_name().name() == "URLBase")
-        .and_then(|n| n.text())
-        .and_then(|v| crate::media_lookup::http_url(v).ok())
-        .unwrap_or(location.clone());
-    let control = base
-        .join(&child(service, "controlURL"))
-        .map_err(|e| e.to_string())?;
-    if control.host_str() != location.host_str() || control.scheme() != "http" {
-        return Err("Renderer control URL must stay on the discovered device".into());
-    }
-    let device = service
-        .ancestors()
-        .find(|n| n.tag_name().name() == "device")
-        .ok_or("Missing renderer device")?;
-    Ok(Renderer {
-        name: receiver_name(&child(device, "friendlyName")),
-        control: control.to_string(),
-        service: child(service, "serviceType"),
-        host: location.host_str().ok_or("Missing renderer host")?.into(),
-    })
-}
-fn discover() -> Result<Vec<Renderer>, String> {
-    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    socket
-        .set_read_timeout(Some(Duration::from_millis(200)))
-        .map_err(|e| e.to_string())?;
-    let message=b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n";
-    for _ in 0..2 {
-        socket
-            .send_to(message, "239.255.255.250:1900")
-            .map_err(|e| e.to_string())?;
-    }
-    let start = Instant::now();
-    let mut locations = Vec::new();
-    let mut buffer = [0u8; 8192];
-    while start.elapsed() < Duration::from_secs(4) {
-        if let Ok((n, source)) = socket.recv_from(&mut buffer) {
-            let response = String::from_utf8_lossy(&buffer[..n]);
-            for line in response.lines() {
-                if let Some((name, value)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("location")
-                    && let Ok(u) = crate::media_lookup::http_url(value.trim())
-                    && u.host_str() == Some(source.ip().to_string().as_str())
-                    && locations.len() < 64
-                    && !locations.contains(&u.to_string())
-                {
-                    locations.push(u.to_string());
-                }
-            }
-        }
-    }
-    let mut devices = Vec::new();
-    for location in locations {
-        if let Ok(data) = crate::media_lookup::bytes(&location, 1024 * 1024)
-            && let Ok(xml) = std::str::from_utf8(&data)
-            && let Ok(device) = description(&location, xml)
-            && !devices
-                .iter()
-                .any(|d: &Renderer| d.control == device.control)
-        {
-            devices.push(device);
-        }
-    }
-    devices.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(devices)
-}
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-fn soap(device: &Renderer, action: &str, arguments: &str) -> Result<String, String> {
-    let body = format!(
-        r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{}"><InstanceID>0</InstanceID>{arguments}</u:{action}></s:Body></s:Envelope>"#,
-        escape(&device.service)
-    );
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(3)))
-        .max_redirects(0)
-        .build()
-        .into();
-    let mut response = agent
-        .post(&device.control)
-        .header("Content-Type", "text/xml; charset=\"utf-8\"")
-        .header("SOAPACTION", format!("\"{}#{action}\"", device.service))
-        .send(body.as_bytes())
-        .map_err(|e| format!("{} rejected {action}: {e}", device.name))?;
-    let mut xml = String::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(128 * 1024)
-        .read_to_string(&mut xml)
-        .map_err(|e| e.to_string())?;
-    if let Ok(doc) = roxmltree::Document::parse(&xml)
-        && doc.descendants().any(|n| n.tag_name().name() == "Fault")
-    {
-        let reason = doc
-            .descendants()
-            .find(|n| {
-                n.tag_name().name() == "errorDescription" || n.tag_name().name() == "faultstring"
-            })
-            .and_then(|n| n.text())
-            .unwrap_or("Unsupported action or audio format");
-        return Err(format!("{} rejected {action}: {reason}", device.name));
-    }
-    Ok(xml)
-}
 fn play(device: &Renderer, address: &str) -> Result<String, String> {
     let url = crate::google_cast::stream_url(address, &device.host)?;
-    let metadata = format!(
-        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="amp-live" parentID="0" restricted="1"><dc:title>AMP Verse live audio</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*">{}</res></item></DIDL-Lite>"#,
-        escape(&url)
-    );
-    soap(
-        device,
-        "SetAVTransportURI",
-        &format!(
-            "<CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
-            escape(&url),
-            escape(&metadata)
-        ),
-    )?;
-    soap(device, "Play", "<Speed>1</Speed>")?;
+    amp_cast::dlna::play(device, &url)?;
     Ok(url)
 }
 // A route is bound to the authority and stream actually sent, never the current UI selection.
@@ -240,26 +55,6 @@ impl Drop for Route {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
-fn transport_playing(device: &Renderer, expected_uri: &str) -> Result<bool, String> {
-    let xml = soap(device, "GetTransportInfo", "")?;
-    let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
-    let state = doc
-        .descendants()
-        .find(|n| n.tag_name().name() == "CurrentTransportState")
-        .and_then(|n| n.text())
-        .ok_or("Renderer omitted transport state")?;
-    if state != "PLAYING" {
-        return Ok(false);
-    }
-    let xml = soap(device, "GetMediaInfo", "")?;
-    let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
-    Ok(doc
-        .descendants()
-        .find(|n| n.tag_name().name() == "CurrentURI")
-        .and_then(|n| n.text())
-        == Some(expected_uri))
-}
-// A transient failed poll does not erase a recent receiver confirmation.
 fn observe(observation: &Mutex<Option<Instant>>, result: Result<bool, String>, now: Instant) {
     match result {
         Ok(true) => *observation.lock().unwrap() = Some(now),
@@ -482,7 +277,7 @@ pub(crate) fn observed_test_route(authority: &str, receiver: &str) -> (Output, R
 mod tests {
     use super::*;
     fn fixture(responses: Vec<String>) -> (Renderer, std::thread::JoinHandle<Vec<String>>) {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let worker = std::thread::spawn(move || {
@@ -735,7 +530,7 @@ mod tests {
     }
     #[test]
     fn sends_standard_transport_requests_to_real_http_endpoint() {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();

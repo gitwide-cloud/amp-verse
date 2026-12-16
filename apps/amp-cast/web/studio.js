@@ -56,7 +56,7 @@ let preferServerOutput=new URLSearchParams(location.search).get('amp_output')===
 async function connect(signIn=false){if(signIn){await api('studio/session',{},$('password').value);$('password').value='';}state.ticketUntil=0;state.bootstrap=await api('studio/bootstrap');if(state.bootstrap.capabilities?.status_events!==1)throw Error('Unsupported server: change-driven live updates are required. Update this source.');state.signedIn=true;$('remote-source-stop').disabled=!remoteSourceControl;if(remoteSourceControl||(preferServerOutput&&state.bootstrap.capabilities?.server_output_control)){setOutput('server');preferServerOutput=false;}if(state.bootstrap.browser_session_persistent===false)$('session-note').textContent='Signed in to a temporary server. This browser will need to sign in again after this server restarts.';$('connection').textContent=state.bootstrap.password_required===false?'Connected · Trusted LAN':'Signed in';$('access-panel').hidden=state.bootstrap.password_required===false;$('access-panel').open=false;renderCapabilities();setServerAccess(Boolean(statusStream?.active));await status();readServerUpdate();await loadTracks();await loadPlaylists();message(remoteSourceControl?'Remote source controls connected. Browser audio continues unchanged.':'Library connected. Select a song to begin.');}
 $('access').onsubmit=run(async e=>{e.preventDefault();await connect(true);});
 $('sign-out').onclick=run(async()=>{await api('studio/session/logout',{});pauseOthers(null);state.signedIn=false;state.ticket='';state.ticketUntil=0;$('password').value='';signInRequired();message('Signed out of this browser.');});
-function renderCapabilities(){$('google-cast-panel').hidden=!state.bootstrap?.capabilities?.google_cast_server_owned;const list=$('addon-list');list.replaceChildren();const caps=state.bootstrap?.capabilities||{};for(const [key,value] of Object.entries(caps))list.append(node('li',key.replaceAll('_',' ')+' — '+(value===true?'Available on server':value===false?'Unavailable on server':JSON.stringify(value))));list.append(node('li','Browser DJ: two decks, cue, tempo matching, crossfade and local sampler are available in this page.'));if(!list.children.length)list.append(node('li','No capability information was returned by the server.'));}
+function renderCapabilities(){$('google-cast-panel').hidden=!state.bootstrap?.capabilities?.google_cast_server_owned&&!state.bootstrap?.capabilities?.dlna_cast_server_owned;const list=$('addon-list');list.replaceChildren();const caps=state.bootstrap?.capabilities||{};for(const [key,value] of Object.entries(caps))list.append(node('li',key.replaceAll('_',' ')+' — '+(value===true?'Available on server':value===false?'Unavailable on server':JSON.stringify(value))));list.append(node('li','Browser DJ: two decks, cue, tempo matching, crossfade and local sampler are available in this page.'));if(!list.children.length)list.append(node('li','No capability information was returned by the server.'));}
 async function loadTracks(){const data=await api('studio/tracks?q='+encodeURIComponent($('search').value)+'&offset='+state.offset+'&limit='+state.limit);state.tracks=data.tracks||[];state.total=data.total||0;$('tracks').replaceChildren();for(const t of state.tracks){const row=node('tr');const title=node('td',name(t));title.append(node('small',t.artist||t.path?.split(/[\\/]/).pop()||'Unknown artist'));title.append(node('small',t.bpm?t.bpm+' BPM':'BPM not analyzed'));row.append(title,node('td',t.album||'—'),node('td',seconds(t.duration)));const actions=node('div',undefined,'toolbar');for(const [text,fn] of [['Play',()=>play(t)],['Queue',()=>queueTrack(t)],['A',()=>loadDeck(0,t)],['B',()=>loadDeck(1,t)],['Prepare',()=>prepare(t)],['Add to playlist',()=>addPlaylistTrack(t)]])actions.append(action(text,fn));const cell=node('td');cell.append(actions);row.append(cell);$('tracks').append(row);}if(!state.tracks.length){const row=node('tr'),cell=node('td',state.total?'No songs on this page.':'No matching songs. Try a different search, or add music sources on the server.');cell.colSpan=4;row.append(cell);$('tracks').append(row);}$('library-count').textContent=state.total+' songs found';$('page').textContent=state.total?`${state.offset+1}–${Math.min(state.offset+state.limit,state.total)} of ${state.total}`:'No results';$('previous').disabled=state.offset===0;$('next').disabled=state.offset+state.limit>=state.total;}
 $('search-form').onsubmit=run(async e=>{e.preventDefault();state.offset=0;await loadTracks();});$('refresh-library').onclick=run(loadTracks);$('previous').onclick=run(async()=>{state.offset=Math.max(0,state.offset-state.limit);await loadTracks();});$('next').onclick=run(async()=>{state.offset+=state.limit;await loadTracks();});
 function pauseOthers(except){for(const audio of [$('player-audio'),$('station-audio'),...state.decks.map(d=>d.audio),state.preview?.audio].filter(Boolean))if(audio!==except)audio.pause();}
@@ -155,23 +155,60 @@ async function playSavedPlaylist(id){if(!id)throw Error('Create or select a save
 $('player-playlist-start').onclick=run(()=>playSavedPlaylist($('player-playlist').value));
 $('station-start').onclick=run(async()=>{requireServerEvents();const id=$('station-playlist').value;if(!id)throw Error('Select a saved server playlist first.');const current=state.liveStatus;await serverPlay({library_id:libraryIdentity(),playlist_id:id,shuffle:false,server_speakers:serverOutput()||Boolean(current.server_output)});message('Server playlist started.');await status();});$('station-stop').onclick=run(async()=>{requireServerEvents();await api('stop',{});await status();});$('listen').onclick=run(async()=>{const a=$('station-audio');a.src='/listen.mp3';pauseOthers(a);await a.play();});$('stop-listen').onclick=()=>{$('station-audio').pause();$('station-audio').removeAttribute('src');$('station-audio').load();};
 function googleCastStatus(s){
- const outputs=(s?.casting?.outputs||[]).filter(output=>output.protocol==='google_cast');
- $('google-cast-status').textContent=outputs.map(output=>[output.receiver_name,output.state].filter(Boolean).join(' · ')).join(' / ')||'No Google speakers are playing.';
+ const outputs=(s?.casting?.outputs||[]).filter(output=>output.protocol==='google_cast'||output.protocol==='dlna');
+ $('google-cast-status').textContent=outputs.map(output=>[output.receiver_name,output.state].filter(Boolean).join(' · ')).join(' / ')||'No speakers are playing.';
  $('google-cast-start').disabled=!state.reportAccess||!s?.running;
  $('google-cast-stop').disabled=!state.reportAccess;
 }
 async function changeGoogleSpeakers(start){
  requireServerEvents();
  const speakers=[...$('google-cast-device').selectedOptions];
- if(!speakers.length)throw Error('Find and select at least one Google speaker.');
- const results=await Promise.allSettled(speakers.map(option=>start
-  ?api('google-cast/start',{device_id:option.value})
-  :api('google-cast/stop/'+encodeURIComponent(option.value),{})));
+ if(!speakers.length)throw Error('Find and select at least one speaker.');
+ const results=await Promise.allSettled(speakers.map(option=>{
+  if(option.value.startsWith('dlna:')){
+   return api('dlna/'+(start?'start/':'stop/')+encodeURIComponent(option.value.slice(5)),{});
+  }
+  return start
+   ?api('google-cast/start',{device_id:option.value})
+   :api('google-cast/stop/'+encodeURIComponent(option.value),{});
+ }));
  const errors=results.flatMap((result,index)=>result.status==='rejected'
   ?[speakers[index].textContent+': '+(result.reason?.message||String(result.reason))]:[]);
  message(errors.length?errors.join(' / '):start?'Connecting to the selected speakers.':'Stopping the selected speakers.',errors.length>0);
 }
-$('google-cast-find').onclick=run(async()=>{$('google-cast-find').disabled=true;$('google-cast-status').textContent='Finding Google speakers…';try{const data=await api('google-cast/discover',{});const select=$('google-cast-device'),old=new Set([...select.selectedOptions].map(option=>option.value));select.replaceChildren();for(const device of data.devices||[]){const option=node('option',device.name||'Google speaker');option.value=device.id;option.selected=old.has(device.id);select.append(option);}$('google-cast-status').textContent=select.options.length?'Choose speakers to hear what the server is playing.':'No Google speakers found on the same network.';}finally{$('google-cast-find').disabled=false;}});
+$('google-cast-find').onclick=run(async()=>{
+ const button=$('google-cast-find'), select=$('google-cast-device'), label=$('google-cast-status');
+ button.disabled=true;
+ label.textContent='Finding speakers…';
+ const types=[];
+ const capabilities=state.bootstrap?.capabilities||{};
+ if(capabilities.google_cast_server_owned)types.push(['google-cast','Google']);
+ if(capabilities.dlna_cast_server_owned)types.push(['dlna','DLNA']);
+ try{
+  const found=await Promise.allSettled(types.map(([protocol])=>api(protocol+'/discover',{})));
+  const selected=new Set([...select.selectedOptions].map(option=>option.value));
+  const errors=[];
+  select.replaceChildren();
+  for(const [index,result] of found.entries()){
+   const [protocol, name]=types[index];
+   if(result.status==='rejected'){
+    errors.push('Could not find '+name+' speakers.');
+    continue;
+   }
+   for(const device of result.value.devices||[]){
+    const prefix=protocol==='dlna'?'dlna:':'';
+    const option=node('option',(device.name||'Speaker')+' · '+name);
+    option.value=prefix+device.id;
+    option.selected=selected.has(option.value);
+    select.append(option);
+   }
+  }
+  const summary=select.options.length?'Choose one or more speakers.':'No speakers found on this network.';
+  label.textContent=[summary,...errors].join(' ');
+ }finally{
+  button.disabled=false;
+ }
+});
 $('google-cast-start').onclick=run(()=>changeGoogleSpeakers(true));
 $('google-cast-stop').onclick=run(()=>changeGoogleSpeakers(false));
 function renderMixReports(s){
