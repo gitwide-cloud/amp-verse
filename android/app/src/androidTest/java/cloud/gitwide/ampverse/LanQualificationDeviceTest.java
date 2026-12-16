@@ -219,6 +219,32 @@ public class LanQualificationDeviceTest {
         }
     }
 
+    @Test public void pairedPhoneCastsAcrossLinkedWindowsAndLinuxServers() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String base = args.getString("ampQualifyBase");
+        Assume.assumeNotNull(base);
+        assertQualificationAddress(base, "usb");
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("cloud.gitwide.ampverse.qualification", context.getPackageName());
+        String primary = args.getString("ampQualifyAuthorityBase");
+        assertQualificationAddress(primary, "wifi");
+        String primaryServer = args.getString("ampQualifyAuthorityServer");
+        String server = args.getString("ampQualifyServer");
+        String library = args.getString("ampQualifyLibrary");
+        assertNotEquals(primaryServer, server);
+        assertTrue("Paired with the main Linux server", DeviceKey.ensurePaired(context, primary, primaryServer));
+
+        PlaylistSyncHttp linked = new PlaylistSyncHttp(base, "", server, library);
+        JSONObject status = linked.request("/api/status", null).body;
+        assertEquals(server, status.getString("server_id"));
+        assertEquals(library, status.getString("library_id"));
+        assertTrue("Recognized for casting by the linked Windows server",
+                DeviceKey.ensureReceiverPaired(context, base, server));
+        assertEquals("The pairing link does not grant a second library account", 401,
+                linked.request("/api/devices/self", null).code);
+        verifyServerReceiver(base, new PhoneLiveSession.Identity(server, status.getString("station_id"), library));
+    }
+
     private static void assertQualificationAddress(String base, String transport) throws Exception {
         java.net.URI address = java.net.URI.create(base);
         assertEquals("http", address.getScheme());
