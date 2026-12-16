@@ -26,6 +26,9 @@ jobs:
       - name: Build embedded Windows manager
         if: runner.os == 'Windows'
         run: dotnet publish apps/amp-server-manager/Windows -c Release -r win-x64 --self-contained true -o manager-candidate
+      - name: Verify reopening the existing manager
+        if: runner.os == 'Windows'
+        run: dotnet run --project apps/amp-server-manager/Tests -c Release -- --manager-exe manager-candidate/amp-server-manager.exe
       - name: Record candidate hashes
         if: runner.os == 'Windows'
         shell: pwsh
