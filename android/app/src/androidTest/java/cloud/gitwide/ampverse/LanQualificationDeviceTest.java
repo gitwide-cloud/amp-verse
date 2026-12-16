@@ -227,6 +227,8 @@ public class LanQualificationDeviceTest {
                 command.countDown();
             }
         };
+        File acknowledgement = new File(context.getCacheDir(), "remote-" + testId + ".ack");
+        Files.deleteIfExists(acknowledgement.toPath());
         PeerControlTrust.refresh(context, base, server, library, () -> true);
         try (PhoneRemoteServer receiver = new PhoneRemoteServer(InetAddress.getByName("0.0.0.0"), 0, 0,
                 "Generated phone player", "", simulatedPlayback)) {
@@ -234,8 +236,14 @@ public class LanQualificationDeviceTest {
             assertTrue("The Windows peer did not send the verified command", command.await(25, TimeUnit.SECONDS));
             assertEquals(testId, received.get().getString("id"));
             assertEquals("player_next", received.get().getString("action"));
+            long deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(5);
+            while (!acknowledgement.isFile() && SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(25);
+            }
+            assertTrue("Windows received the command response", acknowledgement.isFile());
         } finally {
             PeerControlTrust.clear();
+            Files.deleteIfExists(acknowledgement.toPath());
         }
     }
     private static void verifyPairedRemote(Context context,String base,String server,String library) throws Exception {
