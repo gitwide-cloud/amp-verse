@@ -537,7 +537,7 @@ impl Panel {
                 "ready" => {
                     self.joining = None;
                     if let Some(url) = request.stream.as_deref().and_then(listen_url) {
-                        match crate::station_receiver::Receiver::start(url, gate.clone()) {
+                        match crate::station_receiver::Receiver::start_join(url, gate.clone()) {
                             Ok(player) => self.playing = Some((request.id.clone(), player)),
                             Err(error) => self.status = error,
                         }

@@ -255,7 +255,7 @@ public final class PlaybackService extends MediaSessionService {
             .setMediaSourceFactory(playbackSources())
             .setBandwidthMeter(new androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(220000).build())
             .setTrackSelector(new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,new androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(2500,1500,2500,.7f)))
-            .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1500,6000,1000,1500).setPrioritizeTimeOverSizeThresholds(true).build()).build();
+            .setLoadControl(new JoinLoadControl()).build();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true);
         player.setHandleAudioBecomingNoisy(true);
         player.setWakeMode(C.WAKE_MODE_LOCAL);
