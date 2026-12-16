@@ -45,6 +45,15 @@ jobs:
               content = content.replace(original, f'android:authorities="cloud.gitwide.ampverse.qualification.{suffix}"')
           manifest.write_text(content)
 
+          for directory in (Path("android/app/src/main/java"), Path("android/features")):
+              for source in directory.rglob("*.java"):
+                  current = source.read_text()
+                  isolated = current
+                  for suffix in ("playlist.imports", "library.names", "modules"):
+                      isolated = isolated.replace(f"content://cloud.gitwide.ampverse.{suffix}", f"content://cloud.gitwide.ampverse.qualification.{suffix}")
+                  if current != isolated:
+                      source.write_text(isolated)
+
           for fixture in Path("android/app/src/androidTest").rglob("*"):
               if fixture.suffix in (".xml", ".java"):
                   current = fixture.read_text()

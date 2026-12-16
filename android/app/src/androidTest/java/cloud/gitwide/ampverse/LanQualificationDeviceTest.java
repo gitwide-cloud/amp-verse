@@ -21,12 +21,19 @@ public class LanQualificationDeviceTest {
         String library=args.getString("ampQualifyLibrary");
         assertNotNull(server);
         assertNotNull(library);
-        LibraryDiscovery.Host host=LibraryDiscovery.probe(base);
+        DeviceKey.init(context);
+        LibraryDiscovery.Host host;
+        if("usb".equals(args.getString("ampQualifyTransport"))){
+            assertTrue("USB fixture uses only a forwarded loopback port",base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+            PlaylistSyncHttp probe=new PlaylistSyncHttp(base,"",server,library);
+            PlaylistSyncHttp.Reply reply=probe.request("/api/status",null);
+            assertEquals(200,reply.code);
+            host=LibraryDiscovery.fromStatus(base,reply.body);
+        }else host=LibraryDiscovery.probe(base);
         assertTrue("Only the isolated Windows library can be changed",host.matches(server,library));
         assertTrue("The fixture protects server management",host.passwordRequired);
         assertEquals(1,host.capabilities.optInt("paired_receiver"));
 
-        DeviceKey.init(context);
         assertTrue("Pairing does not require the management password",DeviceKey.ensurePaired(context,host.base,host.server));
         PlaylistSyncHttp sync=new PlaylistSyncHttp(host.base,"",host.server,host.library);
         JSONObject snapshot=sync.snapshot();
