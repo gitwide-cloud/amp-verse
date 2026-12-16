@@ -354,8 +354,8 @@ impl Sender {
             .build()
             .into();
         if let Destination::Receiver { server_id } = &self.destination {
-            use crate::device_pairing::{Pairing, ensure};
-            match ensure(&agent, &format!("http://{}", self.address), server_id) {
+            use crate::device_pairing::{Pairing, ensure_receiver};
+            match ensure_receiver(&agent, &format!("http://{}", self.address), server_id) {
                 Pairing::Paired => {}
                 Pairing::Pending => return Err("Approve this computer on the server first".into()),
                 Pairing::Banned | Pairing::Blocked => {

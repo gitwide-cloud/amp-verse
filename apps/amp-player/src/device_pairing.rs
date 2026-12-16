@@ -57,7 +57,7 @@ pub enum Pairing {
     Unavailable,
 }
 
-type Seen = Mutex<HashMap<(String, String), (Pairing, Instant)>>;
+type Seen = Mutex<HashMap<(String, String, bool), (Pairing, Instant)>>;
 static NAME_GENERATION: AtomicU64 = AtomicU64::new(0);
 fn seen() -> &'static Seen {
     static SEEN: OnceLock<Seen> = OnceLock::new();
@@ -121,16 +121,24 @@ fn update_saved_servers() {
 /// Pairs with the server at `base` once per run (again after a few minutes
 /// if it didn't pair). Failures are not errors: the saved password still works.
 pub fn ensure(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
+    ensure_scope(agent, base, server_id, false)
+}
+
+pub(super) fn ensure_receiver(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
+    ensure_scope(agent, base, server_id, true)
+}
+
+fn ensure_scope(agent: &ureq::Agent, base: &str, server_id: &str, receiver_only: bool) -> Pairing {
     let seen = seen();
     let base = base.trim_end_matches('/');
-    let key = (base.to_owned(), server_id.to_owned());
+    let key = (base.to_owned(), server_id.to_owned(), receiver_only);
     let generation = NAME_GENERATION.load(Ordering::Relaxed);
     if let Some((pairing, at)) = seen.lock().ok().and_then(|s| s.get(&key).copied())
         && (pairing == Pairing::Paired || at.elapsed() < Duration::from_secs(300))
     {
         return pairing;
     }
-    let pairing = pair(agent, base, server_id);
+    let pairing = pair(agent, base, server_id, receiver_only);
     if let Ok(mut seen) = seen.lock()
         && generation == NAME_GENERATION.load(Ordering::Relaxed)
     {
@@ -139,7 +147,7 @@ pub fn ensure(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
     pairing
 }
 
-fn pair(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
+fn pair(agent: &ureq::Agent, base: &str, server_id: &str, receiver_only: bool) -> Pairing {
     let Some(key) = key() else {
         return Pairing::Unavailable;
     };
@@ -148,6 +156,7 @@ fn pair(agent: &ureq::Agent, base: &str, server_id: &str) -> Pairing {
         "name": device_auth::device_name(),
         "public_key": key.public_key(),
         "platform": "desktop",
+        "receiver_only": receiver_only,
     });
     let response = sign(agent.post(&url), "POST", &url)
         .header("x-amp-server", server_id)

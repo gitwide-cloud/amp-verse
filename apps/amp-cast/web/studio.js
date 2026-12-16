@@ -269,7 +269,27 @@ const deviceActions={pending:[['approve','Approve'],['block','Block']],paired:[[
 const deviceConfirm={ban:'Ban this device? Its playlists disappear for everyone else until you unban it. It can still back up its own playlists.',block:'Block this device? It stops working with this server at once and can’t pair again until you unblock it.',unpair:'Unpair this device? It’s removed from this server. With automatic pairing on, it pairs again next time it connects.'};
 function lastSeen(at){if(!at)return 'never';const minutes=Math.round((Date.now()/1000-at)/60);return minutes<1?'just now':minutes<60?minutes+' min ago':minutes<1440?Math.round(minutes/60)+' h ago':new Date(at*1000).toLocaleDateString();}
 function drawDevices(){
- for(const b of document.querySelectorAll('[data-devices]')){const tab=b.dataset.devices,count=deviceRows.filter(d=>d.status===tab).length;b.textContent=tab[0].toUpperCase()+tab.slice(1)+' ('+count+')';b.setAttribute('aria-selected',String(tab===deviceTab));}
+ async function loadServerPairing(){
+ const details=await api('devices/pairing-link');
+ const {server_id,library_id,public_key,authority}=details;
+ $('own-server-pairing').value=JSON.stringify({base:location.origin,server_id,library_id,public_key});
+ $('server-pairing-note').textContent=authority?'Linked to '+authority.base:'This server is not linked.';
+}
+$('load-server-pairing').onclick=run(loadServerPairing);
+$('server-pairing-form').onsubmit=run(async e=>{
+ e.preventDefault();
+ let authority;
+ try{authority=JSON.parse($('main-server-pairing').value);}catch{throw Error('Paste the pairing details shown on the main server.');}
+ if(!authority||typeof authority!=='object'||Array.isArray(authority))throw Error('Paste the pairing details shown on the main server.');
+ await api('devices/pairing-link',{authority});
+ $('main-server-pairing').value='';
+ await loadServerPairing();
+});
+$('remove-server-pairing').onclick=run(async()=>{
+ await api('devices/pairing-link',{authority:null});
+ await loadServerPairing();
+});
+for(const b of document.querySelectorAll('[data-devices]')){const tab=b.dataset.devices,count=deviceRows.filter(d=>d.status===tab).length;b.textContent=tab[0].toUpperCase()+tab.slice(1)+' ('+count+')';b.setAttribute('aria-selected',String(tab===deviceTab));}
  const shown=deviceRows.filter(d=>d.status===deviceTab);
  $('device-list').replaceChildren(...shown.map(d=>{const li=node('li');li.append(node('strong',d.name),node('span',' · '+(d.platform==='android'?'phone':d.platform==='desktop'?'computer':d.platform||'device')+' · last seen '+lastSeen(d.last_seen)+' '));for(const [act,label] of deviceActions[deviceTab])li.append(action(label,()=>manageDevice(d,act)),' ');return li;}));
  $('devices-note').textContent=shown.length?'':'No '+deviceTab+' devices.';
@@ -282,5 +302,25 @@ async function loadDevices(){
 }
 async function manageDevice(device,act){if(deviceConfirm[act]&&!confirm(deviceConfirm[act]))return;await api('devices/'+encodeURIComponent(device.device_id)+'/'+act,{});await loadDevices();}
 $('auto-pairing').onchange=run(async()=>{try{await api('devices/settings',{auto_pairing:$('auto-pairing').checked});}finally{await loadDevices();}});
+async function loadServerPairing(){
+ const details=await api('devices/pairing-link');
+ const {server_id,library_id,public_key,authority}=details;
+ $('own-server-pairing').value=JSON.stringify({base:location.origin,server_id,library_id,public_key});
+ $('server-pairing-note').textContent=authority?'Linked to '+authority.base:'This server is not linked.';
+}
+$('load-server-pairing').onclick=run(loadServerPairing);
+$('server-pairing-form').onsubmit=run(async e=>{
+ e.preventDefault();
+ let authority;
+ try{authority=JSON.parse($('main-server-pairing').value);}catch{throw Error('Paste the pairing details shown on the main server.');}
+ if(!authority||typeof authority!=='object'||Array.isArray(authority))throw Error('Paste the pairing details shown on the main server.');
+ await api('devices/pairing-link',{authority});
+ $('main-server-pairing').value='';
+ await loadServerPairing();
+});
+$('remove-server-pairing').onclick=run(async()=>{
+ await api('devices/pairing-link',{authority:null});
+ await loadServerPairing();
+});
 for(const b of document.querySelectorAll('[data-devices]'))b.onclick=()=>{deviceTab=b.dataset.devices;drawDevices();};
 })();
