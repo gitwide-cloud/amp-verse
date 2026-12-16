@@ -16,12 +16,19 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -66,6 +73,8 @@ public class LanQualificationDeviceTest {
         assertEquals("Generated LAN qualification playlist",playlist.getString("name"));
         assertEquals(200,sync.request("/api/devices/keys",null).code);
         verifyStreamingAndDownload(context,base,server,library);
+        if(host.capabilities.optInt("signed_device_roster")==1)
+            verifyPairedRemote(context,base,server,library);
 
         if(host.capabilities.optInt("live_presence")==1){
             LiveJoinApi join=new LiveJoinApi(sync);
@@ -77,6 +86,48 @@ public class LanQualificationDeviceTest {
                 join.presence(null,"off");
             }
         }
+    }
+
+    private static void verifyPairedRemote(Context context,String base,String server,String library) throws Exception {
+        AtomicInteger commands=new AtomicInteger();
+        PhoneRemoteServer.Backend playback=new PhoneRemoteServer.Backend(){
+            public JSONObject state(){return new JSONObject();}
+            public JSONArray playlists(){return new JSONArray();}
+            public void command(JSONObject ignored){commands.incrementAndGet();}
+        };
+        PeerControlTrust.refresh(context,base,server,library,()->true);
+        try(PhoneRemoteServer local=new PhoneRemoteServer(InetAddress.getByName("127.0.0.1"),0,0,
+                "Generated phone player","",playback)){
+            String remote="http://127.0.0.1:"+local.port();
+            String session;
+            HttpURLConnection identity=(HttpURLConnection)new URL(remote+"/api/v1/identity").openConnection(Proxy.NO_PROXY);
+            try{
+                identity.setConnectTimeout(1000);identity.setReadTimeout(1000);
+                assertEquals(200,identity.getResponseCode());
+                try(InputStream in=identity.getInputStream()){
+                    session=new JSONObject(new String(in.readAllBytes(),StandardCharsets.UTF_8)).getString("session");
+                }
+            }finally{identity.disconnect();}
+            assertEquals("The server's signed roster admits the paired phone",200,remoteCommand(remote,session,"paired"));
+            PeerControlTrust.clear();
+            assertEquals("A cleared roster blocks further password-free controls",403,remoteCommand(remote,session,"disconnected"));
+            assertEquals(1,commands.get());
+        }finally{PeerControlTrust.clear();}
+    }
+
+    private static int remoteCommand(String base,String session,String command) throws Exception {
+        String path="/api/v1/command";
+        byte[] body=new JSONObject().put("id",command).put("action","player_next").toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection connection=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);
+        try{
+            connection.setConnectTimeout(1000);connection.setReadTimeout(1000);
+            connection.setRequestMethod("POST");connection.setDoOutput(true);
+            connection.setRequestProperty("x-amp-session",session);
+            connection.setRequestProperty("Content-Type","application/json");
+            DeviceKey.sign(connection,"POST",DeviceSigning.controlTarget(path,session,body));
+            try(var output=connection.getOutputStream()){output.write(body);}
+            return connection.getResponseCode();
+        }finally{connection.disconnect();}
     }
 
     private static void verifyStreamingAndDownload(Context context,String base,String server,String library) throws Exception {
