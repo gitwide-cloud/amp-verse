@@ -397,9 +397,7 @@ impl Default for Dashboard {
             source_contexts: Vec::new(),
             busy: false,
             last_poll_error: None,
-            message:
-                "Search LAN or broadcast stations, or host a Smart Station to share your playlists."
-                    .into(),
+            message: "Find a server to stream playlists or choose where to cast.".into(),
             section: 0,
             discovery: None,
             servers: saved_cast_hosts().unwrap_or_default(),
@@ -754,7 +752,7 @@ impl Dashboard {
             {
                 let (bound_address, _) = self.endpoint();
                 self.connected_address = bound_address;
-                self.message = "Stop sending live audio before changing stations.".into();
+                self.message = "Stop sending live audio before connecting to another server.".into();
                 return;
             }
             self.connection_generation = self.connection_generation.wrapping_add(1);
