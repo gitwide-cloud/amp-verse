@@ -138,3 +138,18 @@ test('missing or failed report storage disables report actions instead of choosi
  const count=p.calls.length;p.stream.callbacks.snapshot({mix_report:{ready:true,last_id:'mix',flagged_count:1,error:'History unavailable'}});await p.settle();
  assert.equal(p.get('mix-report-flag').disabled,true);assert.equal(p.get('mix-report-csv').disabled,true);assert.match(p.get('mix-report-status').textContent,/History unavailable/);assert.equal(p.calls.length,count);
 });
+
+test('pushed playback updates the title without a status request',async()=>{
+ const p=page(true,false,false,false,'?control=source',true);
+ await p.settle();
+ const requests=p.calls.length;
+ p.stream.callbacks.snapshot({
+   server_id:'server',station_id:'station',running:true,source:'player_queue',listeners:1,
+   now_playing:'Generated live song'
+ });
+ await p.settle();
+ assert.equal(p.get('player-title').textContent,'Generated live song');
+ assert.equal(p.calls.length,requests);
+ assert.equal(p.get('player-audio').src,'existing-browser-track');
+ assert.equal(p.get('player-audio').pauseCalls,undefined);
+});

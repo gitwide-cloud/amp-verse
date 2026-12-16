@@ -54,30 +54,30 @@ impl Cursor {
             || value["server_id"] != self.server
             || value["station_id"] != self.station
         {
-            return Err("Selected station identity changed".into());
+            return Err("The selected server changed. Connect again.".into());
         }
         let epoch = value["epoch"]
             .as_str()
             .filter(|v| !v.is_empty() && v.len() <= 128)
-            .ok_or("Station event epoch missing")?;
+            .ok_or("The server sent an incomplete playback update.")?;
         let revision = value["revision"]
             .as_u64()
-            .ok_or("Station event revision missing")?;
+            .ok_or("The server sent an incomplete playback update.")?;
         if let Some(old) = &self.epoch {
             if event != "changed" || old != epoch || revision < self.revision {
                 return Err(
-                    "Station restarted or event sequence changed; reconnect explicitly".into(),
+                    "The server restarted or the connection changed. Connect again.".into(),
                 );
             }
             if revision == self.revision {
                 return Ok(None);
             }
         } else if event != "ready" {
-            return Err("Station did not send initial state".into());
+            return Err("The server did not send its playback status.".into());
         }
         let counter = value["changes"]["status"]
             .as_u64()
-            .ok_or("Station change counter missing")?;
+            .ok_or("The server sent an incomplete playback update.")?;
         let metadata = self.status_revision != Some(counter);
         self.epoch = Some(epoch.into());
         self.revision = revision;
@@ -86,7 +86,7 @@ impl Cursor {
         }
         let status = value["status"].clone();
         if status["server_id"] != self.server || status["station_id"] != self.station {
-            return Err("Station snapshot identity changed".into());
+            return Err("The selected server changed. Connect again.".into());
         }
         self.status_revision = Some(counter);
         Ok(Some((status, metadata)))
@@ -146,7 +146,7 @@ fn stream(
         .get(format!("{base}/api/status/events"))
         .header("Accept", "text/event-stream")
         .call()
-        .map_err(|e| format!("Station subscription unavailable: {e}"))?;
+        .map_err(|e| format!("Could not get playback updates: {e}"))?;
     if !response
         .headers()
         .get("content-type")
@@ -179,10 +179,10 @@ fn stream(
             .map_err(|e| e.to_string())?
             == 0
         {
-            return Err("Station disconnected. Its saved identity and playback were kept.".into());
+            return Err("The server disconnected. Connect again when it is available.".into());
         }
         if line.len() > 524288 || data.len() > 524288 {
-            return Err("Station event exceeds its limit".into());
+            return Err("The server sent too much playback data.".into());
         }
         let text = line.trim_end_matches(['\r', '\n']);
         if text.is_empty() {
@@ -216,7 +216,7 @@ fn stream(
             }
             data.push_str(value.trim_start());
         } else if !text.starts_with(':') && !text.starts_with("id:") {
-            return Err("Unsupported station event field".into());
+            return Err("This playback update uses an unsupported format.".into());
         }
     }
 }
