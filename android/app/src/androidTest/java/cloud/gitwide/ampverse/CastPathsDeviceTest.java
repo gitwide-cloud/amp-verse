@@ -116,13 +116,13 @@ public class CastPathsDeviceTest {
                     View root=activity.getWindow().getDecorView(),devices=tagged(root,"nav-devices");assertNotNull(devices);devices.performClick();
                     root=activity.getWindow().getDecorView();View cast=tagged(root,"nav-cast");assertNotNull(cast);if(!cast.isSelected())cast.performClick();
                 });
-                visible(scenario,root->find(root,"Choose a server"),"Named server selection");
+                visible(scenario,root->find(root,"Nearby AMP servers"),"Server discovery");
                 scenario.onActivity(activity->{
                     View root=activity.getWindow().getDecorView();
                     CastLibraryView library=type(root,CastLibraryView.class);assertNotNull(library);assertFalse("Unselected server Library must stay hidden",library.isShown());
                     TextView connect=find(root,"Connect");assertNotNull(connect);assertFalse("Manual Connect starts in Advanced",connect.isShown());
                     View address=described(root,"AMP Cast server address"),password=described(root,"AMP Cast admin password");assertNotNull(address);assertNotNull(password);assertFalse(address.isShown());assertFalse(password.isShown());
-                    for(String text:new String[]{"Listen to host on this phone","Send host stream to Chromecast","Request playback on server speakers","Request desktop host Player/DJ master…"}){
+                    for(String text:new String[]{"Send host stream to Chromecast","Play on server speakers","Request desktop host Player/DJ master…"}){
                         TextView action=find(root,text);assertNotNull(text,action);assertFalse("Disconnected host action "+text,action.isEnabled());assertFalse("Legacy host action stays in Advanced "+text,action.isShown());
                     }
                     assertFriendlyVisibleLabels(root);
