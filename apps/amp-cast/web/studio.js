@@ -154,10 +154,26 @@ $('player-server-stop').onclick=run(async()=>{requireServerEvents();await api('s
 async function playSavedPlaylist(id){if(!id)throw Error('Create or select a saved playlist first.');const requestedServer=serverOutput();if(requestedServer){await serverPlay({library_id:libraryIdentity(),playlist_id:id,shuffle:$('player-shuffle').checked,server_speakers:true});pauseOthers(null);message('Playlist started on server speakers.');await status();return;}message('Loading playlist for this device…');const data=await api('player/playlist?library_id='+encodeURIComponent(libraryIdentity())+'&playlist_id='+encodeURIComponent(id));const tracks=[...(data.tracks||[])];if(!tracks.length)throw Error('This playlist has no available songs.');if(data.selection_mode==='ordered'&&$('player-shuffle').checked){for(let i=tracks.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[tracks[i],tracks[j]]=[tracks[j],tracks[i]];}}state.queue=tracks.slice(1);renderQueue();await playHere(tracks[0]);message(data.selection_mode==='eligible_snapshot'?'Playing this Smart Playlist selection on this device. Continuous DJ selection is available on Server speakers.':'Playing the playlist on this device. Server playback was kept.');}
 $('player-playlist-start').onclick=run(()=>playSavedPlaylist($('player-playlist').value));
 $('station-start').onclick=run(async()=>{requireServerEvents();const id=$('station-playlist').value;if(!id)throw Error('Select a saved server playlist first.');const current=state.liveStatus;await serverPlay({library_id:libraryIdentity(),playlist_id:id,shuffle:false,server_speakers:serverOutput()||Boolean(current.server_output)});message('Server playlist started.');await status();});$('station-stop').onclick=run(async()=>{requireServerEvents();await api('stop',{});await status();});$('listen').onclick=run(async()=>{const a=$('station-audio');a.src='/listen.mp3';pauseOthers(a);await a.play();});$('stop-listen').onclick=()=>{$('station-audio').pause();$('station-audio').removeAttribute('src');$('station-audio').load();};
-function googleCastStatus(s){const session=(s?.casting?.outputs||[]).find(o=>o.protocol==='google_cast')||{};$('google-cast-status').textContent=(session.receiver_name?session.receiver_name+' · ':'')+(session.state||'No Google speaker selected.');$('google-cast-start').disabled=Boolean(session.controller_active);}
-$('google-cast-find').onclick=run(async()=>{$('google-cast-find').disabled=true;$('google-cast-status').textContent='Finding Google speakers on the server private LAN…';try{const data=await api('google-cast/discover',{});const select=$('google-cast-device'),old=select.value;select.replaceChildren();for(const device of data.devices||[]){const option=node('option',device.name||'Google speaker');option.value=device.id;select.append(option);}if([...select.options].some(o=>o.value===old))select.value=old;$('google-cast-status').textContent=select.options.length?'Choose a speaker. Casting uses the current server broadcast.':'No Google speakers found. Check multicast and that the server and speaker share the private LAN.';}finally{$('google-cast-find').disabled=false;}});
-$('google-cast-start').onclick=run(async()=>{requireServerEvents();const device=$('google-cast-device').value;if(!device)throw Error('Find and select a Google speaker first.');await api('google-cast/start',{device_id:device});message('Server Cast controller started. Waiting for speaker playback confirmation.');});
-$('google-cast-stop').onclick=run(async()=>{requireServerEvents();await api('google-cast/stop',{});message('Google speaker stop requested. Server program and server speakers were kept.');});
+function googleCastStatus(s){
+ const outputs=(s?.casting?.outputs||[]).filter(output=>output.protocol==='google_cast');
+ $('google-cast-status').textContent=outputs.map(output=>[output.receiver_name,output.state].filter(Boolean).join(' · ')).join(' / ')||'No Google speakers are playing.';
+ $('google-cast-start').disabled=!state.reportAccess||!s?.running;
+ $('google-cast-stop').disabled=!state.reportAccess;
+}
+async function changeGoogleSpeakers(start){
+ requireServerEvents();
+ const speakers=[...$('google-cast-device').selectedOptions];
+ if(!speakers.length)throw Error('Find and select at least one Google speaker.');
+ const results=await Promise.allSettled(speakers.map(option=>start
+  ?api('google-cast/start',{device_id:option.value})
+  :api('google-cast/stop/'+encodeURIComponent(option.value),{})));
+ const errors=results.flatMap((result,index)=>result.status==='rejected'
+  ?[speakers[index].textContent+': '+(result.reason?.message||String(result.reason))]:[]);
+ message(errors.length?errors.join(' / '):start?'Connecting to the selected speakers.':'Stopping the selected speakers.',errors.length>0);
+}
+$('google-cast-find').onclick=run(async()=>{$('google-cast-find').disabled=true;$('google-cast-status').textContent='Finding Google speakers…';try{const data=await api('google-cast/discover',{});const select=$('google-cast-device'),old=new Set([...select.selectedOptions].map(option=>option.value));select.replaceChildren();for(const device of data.devices||[]){const option=node('option',device.name||'Google speaker');option.value=device.id;option.selected=old.has(device.id);select.append(option);}$('google-cast-status').textContent=select.options.length?'Choose speakers to hear what the server is playing.':'No Google speakers found on the same network.';}finally{$('google-cast-find').disabled=false;}});
+$('google-cast-start').onclick=run(()=>changeGoogleSpeakers(true));
+$('google-cast-stop').onclick=run(()=>changeGoogleSpeakers(false));
 function renderMixReports(s){
  const report=s?.mix_report,ready=Boolean(state.reportAccess&&state.signedIn&&report?.ready&&!report.error);
  $('mix-report-status').textContent=report?.error?'Mix history: '+report.error:report?.last_id?'Last mix: '+report.outgoing+' → '+report.incoming+(report.flagged?' · Flagged':'')+' · '+report.flagged_count+' flagged':report?.ready?'No mix recorded yet.':'Mix history is unavailable or loading.';

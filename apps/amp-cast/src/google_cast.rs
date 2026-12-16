@@ -133,6 +133,8 @@ impl Shared {
     }
 }
 struct Controller {
+    device_id: String,
+    owner: Option<String>,
     shared: Arc<Shared>,
     token: String,
 }
@@ -150,7 +152,7 @@ pub(super) struct Service {
     devices: StdMutex<HashMap<String, Device>>,
     discovered: StdMutex<Option<Instant>>,
     discovering: AtomicBool,
-    controller: StdMutex<Option<Controller>>,
+    controllers: StdMutex<Vec<Controller>>,
 }
 fn public_view(view: &View) -> Value {
     let fresh = view
@@ -170,36 +172,57 @@ fn public_view(view: &View) -> Value {
     })
 }
 impl Service {
-    pub(super) fn public_output(&self) -> Option<Value> {
-        let view = self.view();
-        view.device.as_ref()?;
-        Some(public_view(&view))
-    }
-    fn view(&self) -> View {
-        self.controller
+    pub(super) fn public_outputs(&self) -> Vec<Value> {
+        self.controllers
             .lock()
             .unwrap()
-            .as_ref()
-            .map_or_else(View::default, |c| c.shared.snapshot())
+            .iter()
+            .filter_map(|controller| {
+                let view = controller.shared.snapshot();
+                view.device.as_ref()?;
+                Some(public_view(&view))
+            })
+            .collect()
     }
-    fn valid(&self, token: &str) -> bool {
-        self.controller
+
+    fn json(&self) -> Value {
+        let controllers = self.controllers.lock().unwrap();
+        let sessions: Vec<_> = controllers.iter().map(|controller| {
+            json!({"device_id":controller.device_id,"session":controller.shared.snapshot()})
+        }).collect();
+        json!({
+            "server_owned": true,
+            "session": controllers.last().map_or_else(View::default, |last| last.shared.snapshot()),
+            "sessions": sessions,
+        })
+    }
+
+    fn stream_for(&self, token: &str) -> Option<Arc<Shared>> {
+        self.controllers
             .lock()
             .unwrap()
-            .as_ref()
-            .is_some_and(|c| c.token == token && c.shared.valid.load(Relaxed))
+            .iter()
+            .find(|controller| controller.token == token && controller.shared.valid.load(Relaxed))
+            .map(|controller| controller.shared.clone())
     }
-    fn stop(&self) {
-        if let Some(c) = self.controller.lock().unwrap().as_ref() {
-            c.shared.revoke();
-            c.shared.cancel.store(true, Relaxed);
-            let mut v = c.shared.view.lock().unwrap();
-            if !["stopped", "error", "idle"].contains(&v.state.as_str()) {
-                v.state = "stopping".into();
-                v.confirmed_playing = false;
-                v.message = "Stopping Google speaker; waiting for confirmation.".into();
-            }
+
+    fn stop(&self, device: Option<&str>, access: &Access) -> bool {
+        let controllers = self.controllers.lock().unwrap();
+        let selected = controllers.iter().rev().find(|controller| {
+            device.is_none_or(|id| id == controller.device_id) && access.owns(controller)
+        });
+        let Some(controller) = selected else {
+            return false;
+        };
+        controller.shared.revoke();
+        controller.shared.cancel.store(true, Relaxed);
+        let mut view = controller.shared.view.lock().unwrap();
+        if !["stopped", "error", "idle"].contains(&view.state.as_str()) {
+            view.state = "stopping".into();
+            view.confirmed_playing = false;
+            view.message = "Stopping Google speaker. Waiting for confirmation.".into();
         }
+        true
     }
 }
 pub(super) fn routes() -> Router<Arc<Cast>> {
@@ -208,29 +231,78 @@ pub(super) fn routes() -> Router<Arc<Cast>> {
         .route("/api/google-cast/start", post(start))
         .route("/api/google-cast/status", get(status))
         .route("/api/google-cast/stop", post(stop))
+        .route("/api/google-cast/stop/{device_id}", post(stop_device))
         .route("/api/google-cast/stream/{token}", get(stream))
 }
 fn failure(code: StatusCode, message: &str) -> Response {
     (code, Json(json!({"error":message}))).into_response()
 }
-fn allowed(c: &Cast, h: &HeaderMap) -> bool {
-    c.authorized(h)
-        && h.get("x-amp-library")
-            .is_none_or(|v| v.to_str().ok() == c.library_id.as_deref())
+enum Access {
+    Admin,
+    Paired(String),
 }
+impl Access {
+    fn owns(&self, controller: &Controller) -> bool {
+        match self {
+            Self::Admin => true,
+            Self::Paired(device) => controller.owner.as_ref() == Some(device),
+        }
+    }
+
+    fn owner(self) -> Option<String> {
+        match self {
+            Self::Admin => None,
+            Self::Paired(device) => Some(device),
+        }
+    }
+}
+
+fn access(c: &Cast, h: &HeaderMap) -> Option<Access> {
+    if !h
+        .get("x-amp-library")
+        .is_none_or(|value| value.to_str().ok() == c.library_id.as_deref())
+    {
+        return None;
+    }
+    if c.authorized(h) {
+        Some(Access::Admin)
+    } else {
+        super::paired_receiver::paired(c, h).map(|device| Access::Paired(device.into()))
+    }
+}
+
+fn allowed(c: &Cast, h: &HeaderMap) -> bool {
+    access(c, h).is_some()
+}
+
 async fn status(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
     if !allowed(&c, &h) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(json!({"server_owned":true,"session":c.google_cast.view()})).into_response()
+    Json(c.google_cast.json()).into_response()
 }
+
 async fn stop(State(c): State<Arc<Cast>>, h: HeaderMap) -> Response {
-    if !allowed(&c, &h) {
+    let Some(access) = access(&c, &h) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
-    c.google_cast.stop();
-    status(State(c), h).await
+    };
+    c.google_cast.stop(None, &access);
+    Json(c.google_cast.json()).into_response()
 }
+
+async fn stop_device(State(c): State<Arc<Cast>>, h: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(access) = access(&c, &h) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if !c.google_cast.stop(Some(&id), &access) {
+        return failure(
+            StatusCode::NOT_FOUND,
+            "This device has no Cast output on that speaker.",
+        );
+    }
+    Json(c.google_cast.json()).into_response()
+}
+
 fn lan(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
@@ -367,9 +439,9 @@ fn media_url(listener: SocketAddr, device: SocketAddr, token: &str) -> Result<St
     Ok(format!("http://{source}/api/google-cast/stream/{token}"))
 }
 async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Start>) -> Response {
-    if !allowed(&c, &h) {
+    let Some(access) = access(&c, &h) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
     if c.google_cast
         .discovered
         .lock()
@@ -411,14 +483,22 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         Ok(url) => url,
         Err(error) => return failure(StatusCode::CONFLICT, &error),
     };
-    let mut controller = c.google_cast.controller.lock().unwrap();
-    if controller
-        .as_ref()
-        .is_some_and(|old| !old.shared.done.load(Relaxed))
+    let mut controllers = c.google_cast.controllers.lock().unwrap();
+    if controllers
+        .iter()
+        .any(|old| old.device_id == device.id && !old.shared.done.load(Relaxed))
     {
         return failure(
             StatusCode::CONFLICT,
-            "Stop the current Google Cast output before selecting another speaker.",
+            "This speaker already has a Cast connection.",
+        );
+    }
+    // Keep currently connected speakers intact when starting another route.
+    controllers.retain(|old| !old.shared.done.load(Relaxed));
+    if controllers.len() >= 16 {
+        return failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many Google speakers are already connected.",
         );
     }
     let shared = Arc::new(Shared {
@@ -440,10 +520,13 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         socket: StdMutex::new(None),
         diagnostics: Diagnostics::default(),
     });
-    *controller = Some(Controller {
+    controllers.push(Controller {
+        device_id: device.id.clone(),
+        owner: access.owner(),
         shared: shared.clone(),
         token,
     });
+    drop(controllers);
     c.status_events.publish(status_events::Topic::Status);
     std::thread::spawn(move || {
         let result = control(device, url, shared.clone());
@@ -458,23 +541,12 @@ async fn start(State(c): State<Arc<Cast>>, h: HeaderMap, Json(request): Json<Sta
         shared.view.lock().unwrap().controller_active = false;
         shared.done.store(true, Relaxed);
     });
-    Json(json!({"server_owned":true,"session":controller.as_ref().unwrap().shared.view.lock().unwrap().clone()})).into_response()
+    Json(c.google_cast.json()).into_response()
 }
+
 async fn stream(State(c): State<Arc<Cast>>, Path(token): Path<String>) -> Response {
-    // A revocable capability grants only the already-running station bytes, never
-    // library files, credentials or control APIs. Google receivers cannot send app headers.
-    if !c.google_cast.valid(&token) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let Some(shared) = c
-        .google_cast
-        .controller
-        .lock()
-        .unwrap()
-        .as_ref()
-        .filter(|controller| controller.token == token)
-        .map(|controller| controller.shared.clone())
-    else {
+    // A revocable capability grants only the current audio bytes.
+    let Some(shared) = c.google_cast.stream_for(&token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut rx = c.audio.subscribe();
@@ -485,7 +557,7 @@ async fn stream(State(c): State<Arc<Cast>>, Path(token): Path<String>) -> Respon
     let mut source_changes = c.status_events.subscribe();
     let mut revoked = shared.revoked.subscribe();
     let body = async_stream::stream! {loop{
-     if !c.google_cast.valid(&token){break}
+     if !shared.valid.load(Relaxed){break}
      tokio::select!{chunk=rx.recv()=>match chunk{Ok(bytes)=>{shared.diagnostics.chunks.fetch_add(1,Relaxed);shared.diagnostics.last_chunk.store(shared.diagnostics.started.elapsed().as_millis() as u64+1,Relaxed);yield Ok::<Bytes,std::io::Error>(bytes)},Err(broadcast::error::RecvError::Lagged(skipped))=>{shared.diagnostics.lagged.fetch_add(skipped,Relaxed);continue},Err(broadcast::error::RecvError::Closed)=>break},_=revoked.changed()=>break,change=source_changes.changed()=>{if change.is_err()||!c.station.lock().await.running{break}}}
     }};
     (
@@ -1078,9 +1150,31 @@ mod tests {
             .status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
-        assert!(cast.google_cast.controller.lock().unwrap().is_none());
+        assert!(cast.google_cast.controllers.lock().unwrap().is_empty());
         assert!(!cast.station.lock().await.running);
     }
+    #[test]
+    fn paired_google_outputs_stop_independently() {
+        let outputs = Service::default();
+        for (id, owner) in [("kitchen", "phone"), ("office", "computer")] {
+            outputs.controllers.lock().unwrap().push(Controller {
+                device_id: id.into(),
+                owner: Some(owner.into()),
+                shared: shared(),
+                token: id.into(),
+            });
+        }
+
+        assert!(outputs.stream_for("kitchen").is_some());
+        assert!(outputs.stream_for("office").is_some());
+        assert!(!outputs.stop(Some("office"), &Access::Paired("phone".into())));
+        assert!(outputs.stop(Some("kitchen"), &Access::Paired("phone".into())));
+        assert!(outputs.stream_for("kitchen").is_none());
+        assert!(outputs.stream_for("office").is_some());
+        assert!(outputs.stop(Some("office"), &Access::Admin));
+        assert!(outputs.stream_for("office").is_none());
+    }
+
     #[tokio::test]
     async fn revocable_stream_only_contains_station_bytes_and_detach_keeps_owner_and_library() {
         let root = tempfile::tempdir().unwrap();
@@ -1097,10 +1191,16 @@ mod tests {
             station.source = "smart_radio".into();
         }
         let active = shared();
-        *cast.google_cast.controller.lock().unwrap() = Some(Controller {
-            shared: active.clone(),
-            token: "fixture-capability".into(),
-        });
+        cast.google_cast
+            .controllers
+            .lock()
+            .unwrap()
+            .push(Controller {
+                device_id: "fixture-speaker".into(),
+                owner: None,
+                shared: active.clone(),
+                token: "fixture-capability".into(),
+            });
         let app = routes().with_state(cast.clone());
         assert_eq!(
             app.clone()
