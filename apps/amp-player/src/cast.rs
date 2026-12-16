@@ -952,7 +952,8 @@ impl Dashboard {
         }
         if self.local_playback_active {
             self.message =
-                "Pause local Player/DJ, previews and samples before listening to the server.".into();
+                "Pause local Player/DJ, previews and samples before listening to the server."
+                    .into();
             return;
         }
         if let Some(previous) = &self.radio {
