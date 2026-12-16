@@ -4620,7 +4620,7 @@ impl eframe::App for Player {
             && self
                 .live_mix
                 .as_ref()
-                .is_some_and(|b| !b.direct_only() && b.confirmed_on_air());
+                .is_some_and(live_mix::Broadcast::confirmed_on_air);
         let occupied = self.control.is_some()
             || self.control_start.is_some()
             || self.control_restart.is_some();
