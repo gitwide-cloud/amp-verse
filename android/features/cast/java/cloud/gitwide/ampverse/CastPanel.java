@@ -63,7 +63,10 @@ class CastPanel extends LinearLayout {
     private boolean restoredOnce;
     private void closeStatusEvents(){StatusEventStream old=statusEvents;statusEvents=null;if(old!=null)old.close();}
     private void startStatusEvents(CastClient selected,JSONObject initial){
-        closeStatusEvents();final StatusEventStream[] source=new StatusEventStream[1];
+        closeStatusEvents();
+        JSONObject capabilities = initial.optJSONObject("capabilities");
+        if (capabilities == null || capabilities.optInt("status_events") < 1) return;
+        final StatusEventStream[] source=new StatusEventStream[1];
         source[0]=new StatusEventStream(selected.base,initial.optString("server_id"),initial.optString("station_id"),new StatusEventStream.Listener(){
             public void state(JSONObject snapshot){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;try{render(snapshot,new JSONObject().put("tracks",tracks));enabled(true);}catch(Exception error){report(error.getMessage());}});}
             public void disconnected(String message){activity.runOnUiThread(()->{if(closed||client!=selected||statusEvents!=source[0])return;verified=false;pollFailed=true;ServerRegistryClient.get(activity).disconnected(initial.optString("server_id"));enabled(true);status.setText(message);});}
