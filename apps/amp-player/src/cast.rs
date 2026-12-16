@@ -3,7 +3,10 @@ use eframe::egui;
 use serde::Deserialize;
 #[path = "cast_identity.rs"]
 mod identity;
+#[path = "live_join.rs"]
+mod live_join;
 use identity::{RouteProbe, render_cast_route};
+pub(crate) use live_join::HostAction as JoinAction;
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
@@ -292,6 +295,7 @@ pub struct Dashboard {
     receiver_status: String,
     hosting: String,
     radio: Option<crate::station_receiver::Receiver>,
+    join: live_join::Panel,
     pub local_playback_active: bool,
     pub output_gate: std::sync::Arc<crate::output_admission::Gate>,
 }
@@ -412,6 +416,7 @@ impl Default for Dashboard {
             receiver_status: "Receiver off".into(),
             hosting: String::new(),
             radio: None,
+            join: Default::default(),
             local_playback_active: false,
             output_gate: crate::output_admission::current(),
         };
@@ -446,7 +451,7 @@ impl Dashboard {
         }
     }
     pub fn request_live(&mut self, player_only: bool) {
-        if self.radio.is_some() {
+        if self.radio.is_some() || self.join.active() {
             self.live_status = "Stop receiving the station before sending live audio.".into();
             return;
         }
@@ -581,7 +586,7 @@ impl Dashboard {
         self.live_binding.is_some() || self.pending_binding.is_some()
     }
     fn arm_live_start(&mut self) {
-        if self.radio.is_some() {
+        if self.radio.is_some() || self.join.active() {
             self.live_status = "Stop receiving the station before sending live audio.".into();
             return;
         }
@@ -778,6 +783,19 @@ impl Dashboard {
             }
         }
     }
+    pub(crate) fn join_source(
+        &mut self,
+        song: Option<(String, String)>,
+        ctx: &egui::Context,
+    ) -> Option<JoinAction> {
+        self.join.share_song(song, ctx);
+        self.join.host_action()
+    }
+
+    pub(crate) fn join_result(&mut self, id: String, output: Result<(u16, String), String>) {
+        self.join.host_result(id, output);
+    }
+
     pub fn poll(&mut self) {
         self.report_verified_receiver();
         self.google.poll();
@@ -1392,6 +1410,21 @@ impl Dashboard {
                 self.dlna.show(ui, &cast_address, running);
             });
         }
+        let join_server = self.snapshot.as_ref().and_then(|snapshot| {
+            let status = &snapshot.status;
+            if self.last_poll_error.is_some() || status.capabilities["live_presence"] != 1 {
+                return None;
+            }
+            Some(live_join::Server {
+                base: format!("http://{}", self.connected_address),
+                id: status.server_id.clone(),
+                station: status.station_id.clone(),
+                library: status.library_id.clone()?,
+            })
+        });
+        self.join.bind(join_server, ui.ctx());
+        let other_audio = self.sending() || self.local_playback_active || self.radio.is_some();
+        self.join.show(ui, other_audio, &self.output_gate);
         if let Some(receiver) = &mut self.radio {
             ui.label(receiver.status().message);
             if ui.button("Stop listening").clicked() {

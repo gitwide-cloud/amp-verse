@@ -72,7 +72,7 @@ public final class PlaybackService extends MediaSessionService {
     private volatile long phoneRemoteIntent;
     static long phoneControlIntent(){PlaybackService current=instance;return current==null?-1:current.phoneRemoteIntent;}
     static void phoneControlChanged(){PlaybackService current=instance;if(current!=null){current.phoneRemoteIntent++;phoneStateChanged();}}
-    static void phoneStateChanged(){PlaybackService current=instance;if(current!=null&&current.phoneRemote!=null)current.phoneRemote.changed();}
+    static void phoneStateChanged(){PlaybackService current=instance;if(current!=null&&current.phoneRemote!=null)current.phoneRemote.changed();LiveJoinPanel.playbackChanged();}
     private final PhoneRemotePolicy phoneRemotePolicy=new PhoneRemotePolicy();
     static boolean phoneRemoteEnabled(){return instance!=null&&instance.phoneRemote!=null;}
     static boolean phoneRemoteAllowed(){return instance!=null&&instance.phoneRemotePolicy.allowed();}
@@ -94,6 +94,21 @@ public final class PlaybackService extends MediaSessionService {
     private volatile long phoneSourceVersion;
     private volatile String phoneTargetBase="";
     static OwnedAudioOutput ownedOutput(){return instance==null?null:instance.ownedOutput;}
+    static androidx.media3.common.MediaItem liveJoinSong(){
+        PlaybackService service=instance;
+        if(service==null)return null;
+        if(!service.djOwner){
+            Player player=player();
+            if(player==null||!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_ENDED)return null;
+            androidx.media3.common.MediaItem song=player.getCurrentMediaItem();
+            return ampReceiver(song)?null:song;
+        }
+        DjEngine dj=service.dj;
+        if(dj==null)return null;
+        int deck=dj.fader<.5f?0:1;
+        if(!dj.decks[deck].isPlaying())deck=1-deck;
+        return dj.decks[deck].isPlaying()?dj.decks[deck].getCurrentMediaItem():null;
+    }
     static boolean mixerSettingsBusy(){
         PlaybackService service=instance;if(service==null)return false;
         if(service.phoneBroadcast!=null&&service.phoneBroadcast.active())return true;
@@ -183,6 +198,7 @@ public final class PlaybackService extends MediaSessionService {
         return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),base);
     }
     private static boolean ampReceiver(androidx.media3.common.MediaItem item){
+        if(item!=null&&item.mediaId.startsWith("amp-join-"))return true;
         PlaybackService service=instance;
         if(readsFrom(item,service==null?"":service.phoneTargetBase))return true;
         return service!=null&&service.phoneAudioStream!=null&&item!=null&&item.localConfiguration!=null&&
@@ -274,7 +290,11 @@ public final class PlaybackService extends MediaSessionService {
         if(session!=null&&"repeat".equals(key))session.getPlayer().setRepeatMode(prefs.getBoolean("repeat",false)?Player.REPEAT_MODE_ALL:Player.REPEAT_MODE_OFF);
         if(session!=null&&"shuffle".equals(key))session.getPlayer().setShuffleModeEnabled(prefs.getBoolean("shuffle",false));
     };
-    private final Runnable playerPlaylistChanged=()->{if(session!=null)PlaylistPlaybackSource.changed(this,session.getPlayer());};
+    private final Runnable playerPlaylistChanged=()->{
+        if(session==null)return;
+        PlaylistPlaybackSource.changed(this,session.getPlayer());
+        LiveJoinPanel.startIfSharing(this);
+    };
     private final SharedPreferences.OnSharedPreferenceChangeListener playerPlaylistDraftChanged=(preferences,key)->{if("lists".equals(key))playerPlaylistChanged.run();};
     @Override public void onCreate() {
         super.onCreate();
@@ -312,7 +332,7 @@ public final class PlaybackService extends MediaSessionService {
             @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){phoneControlChanged();}
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error){retryRadio(player);}
             @Override public void onPlaybackStateChanged(int state){phoneStateChanged();bufferingSince=state==Player.STATE_BUFFERING?android.os.SystemClock.elapsedRealtime():0;if(state==Player.STATE_ENDED)retryRadio(player);}
-            @Override public void onIsPlayingChanged(boolean playing){if(playing){hlsReady=true;hlsAttemptSince=0;radioAttempts=0;cancelRadioRetry();}else{AudioDsp.spectrum=new float[24];AudioDsp.spectrumTime=0;}}
+            @Override public void onIsPlayingChanged(boolean playing){phoneStateChanged();if(playing){hlsReady=true;hlsAttemptSince=0;radioAttempts=0;cancelRadioRetry();}else{AudioDsp.spectrum=new float[24];AudioDsp.spectrumTime=0;}}
         });
         player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener(){
             @Override public void onDownstreamFormatChanged(EventTime eventTime,androidx.media3.exoplayer.source.MediaLoadData data){
@@ -325,7 +345,7 @@ public final class PlaybackService extends MediaSessionService {
             try{return (PhoneMasterBroadcast.Encoder)Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder").getDeclaredConstructor(android.content.Context.class).newInstance(this);}
             catch(ReflectiveOperationException|LinkageError unavailable){throw new java.io.IOException("Full phone encoder unavailable",unavailable);}
         },text->{},onAir->{if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())phoneBroadcastAvailability(onAir);else handler.post(()->phoneBroadcastAvailability(onAir));});
-        notePhoneSource();handler.post(fades);handler.post(liveWatchdog);
+        notePhoneSource();LiveJoinPanel.startIfSharing(this);handler.post(fades);handler.post(liveWatchdog);
     }
     private static boolean isRadio(androidx.media3.common.MediaItem item){return item!=null&&item.mediaId.equals("amp-radio");}
     private void cancelRadioRetry(){if(radioRetry!=null){handler.removeCallbacks(radioRetry);radioRetry=null;}}
@@ -411,6 +431,7 @@ public final class PlaybackService extends MediaSessionService {
         return session;
     }
     @Override public void onDestroy() {
+        LiveJoinPanel.playbackClosed();
         PlaylistSync.unlisten(playerPlaylistChanged);getSharedPreferences("phone-playlists",0).unregisterOnSharedPreferenceChangeListener(playerPlaylistDraftChanged);
         notificationGate.close();
         handler.removeCallbacks(fades);handler.removeCallbacks(liveWatchdog);cancelRadioRetry();

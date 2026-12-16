@@ -12,12 +12,14 @@ pub(crate) enum Topic {
     Status,
     Tasks,
     Update,
+    Presence,
 }
 #[derive(Clone, Default, Serialize)]
 pub(crate) struct Changes {
     status: u64,
     tasks: u64,
     update: u64,
+    presence: u64,
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct Revision {
@@ -53,6 +55,7 @@ impl Hub {
                 Topic::Status => &mut r.changes.status,
                 Topic::Tasks => &mut r.changes.tasks,
                 Topic::Update => &mut r.changes.update,
+                Topic::Presence => &mut r.changes.presence,
             };
             *count = count.saturating_add(1);
         });
@@ -391,9 +394,11 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         cast.status_events.publish(Topic::Tasks);
+        cast.status_events.publish(Topic::Presence);
         let changed = frame(&mut body).await;
         assert_eq!(changed["changes"]["tasks"], 1);
         assert_eq!(changed["changes"]["update"], 1);
+        assert_eq!(changed["changes"]["presence"], 1);
         assert!(
             changed.get("status").is_none(),
             "private job/update invalidation must not fabricate a status mutation"
