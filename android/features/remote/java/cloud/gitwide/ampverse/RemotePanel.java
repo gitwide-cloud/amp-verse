@@ -51,7 +51,7 @@ final class RemotePanel extends LinearLayout {
         address=field("http://192.168.1.50:8790",false);address.setText(a.getSharedPreferences("settings",0).getString("remote-server",""));address.setContentDescription("Desktop server address");passwordPrompt=label("",14);passwordPrompt.setVisibility(GONE);addView(passwordPrompt);password=field("Optional control password",true);password.setContentDescription("Desktop control password");
         if(address.getText().toString().equals(rememberedBase))password.setText(rememberedSecret);
         addView(button("Connect / Refresh",this::connect));
-        addView(button("Disconnect remote",this::disconnect));connectionOptions=UiSections.fold(this,colors,"Connection settings",connectionStart);status=label("Choose a nearby computer or open Connection settings. Listen & Cast plays station audio on this phone.",14);addView(status);now=label("Not connected",18);addView(now);
+        addView(button("Disconnect remote",this::disconnect));connectionOptions=UiSections.fold(this,colors,"Connection settings",connectionStart);status=label("Choose a nearby computer or open Connection settings. Use Listen & Cast to stream a playlist on this phone or send audio to a speaker.",14);addView(status);now=label("Not connected",18);addView(now);
         controls=new LinearLayout(a);controls.setOrientation(VERTICAL);addView(controls);controls.setVisibility(GONE);
         row(controls,button("A",()->{deck="a";status.setText("Selected deck A");}),button("B",()->{deck="b";status.setText("Selected deck B");}));
         controls.addView(button("Choose desktop deck · A1–A3 / B1–B3",()->{String[] names={"Live A","Live B","A1","A2","A3","B1","B2","B3"},values={"a","b","a1","a2","a3","b1","b2","b3"};new AlertDialog.Builder(activity).setTitle("Desktop deck").setItems(names,(d,n)->{deck=values[n];status.setText("Selected "+names[n]+" · cue, seek and track loading target this deck");}).setNegativeButton("Close",null).show();}));
@@ -163,7 +163,7 @@ final class RemotePanel extends LinearLayout {
         submit(()->new JSONObject().put("url",CastDiscovery.verifiedWebUiUrl(host)),result->{
             try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(result.optString("url"))));status.setText("Opened server web interface · playback is unchanged. Sign in there only if this server requires it.");}
             catch(android.content.ActivityNotFoundException error){status.setText("No browser is available to open this server.");}
-        },error->{status.setText(error.getMessage()==null?"Disconnected: could not verify this server. Playback is unchanged.":error.getMessage());});
+        },error->{if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText("Could not open this server. Check Wi-Fi and try again.");});
     }
     private void addDiscoveredCard(LinearLayout target,String host,String capabilities,String action,Runnable select){
         boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;
