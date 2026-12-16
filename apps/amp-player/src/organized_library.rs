@@ -2222,6 +2222,7 @@ mod tests {
             restrict_folders: false,
             allowed: vec![],
             restrict_allowed: false,
+            curated_tracks: None,
             excluded: vec![],
             preferred: vec![],
             recognition_song: None,

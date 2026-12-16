@@ -126,12 +126,15 @@ final class PhoneLibraryPanel extends LinearLayout {
     private void startDownload(JSONObject list){try{LibraryOffline.start(activity,list);}catch(Exception e){error(e);}}
     private void cancelDownload(JSONObject list){try{LibraryOffline.cancel(list);}catch(Exception e){error(e);}}
     private void manageOffline(JSONObject list){new AlertDialog.Builder(activity).setTitle(list.optString("name")+" · Offline copy").setItems(new String[]{"Play offline in Player","Play offline in DJ","Update downloaded songs","Remove download from phone"},(d,n)->{try{if(n==0)play(list,0,true);if(n==1)play(list,1,true);if(n==2)LibraryOffline.start(activity,list);if(n==3)new AlertDialog.Builder(activity).setTitle("Remove downloaded copy?").setMessage("The server playlist and original music stay in place.").setPositiveButton("Remove download",(x,y)->{try{LibraryOffline.remove(activity,list);}catch(Exception e){error(e);}}).setNegativeButton("Keep",null).show();}catch(Exception e){error(e);}}).setNegativeButton("Close",null).show();}
-    private void createPrimary(boolean smart){try{if(PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,smart);else create(smart);}catch(Exception error){error(error);}}
+    private void createPrimary(boolean smart){try{if(!smart&&PlaylistSync.enabled(activity))PlaylistSyncUi.create(activity,false);else create(smart);}catch(Exception error){error(error);}}
     private void create(boolean smart){
         PlaylistSyncUi.newPlaylist(activity,smart,(name,visibility)->{
             JSONObject list=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",name)
                 .put("smart",smart).put("songs",new JSONArray()).put("source","").put("visibility",visibility);
-            if(smart)ContentPolicy.apply(list,ContentPolicy.AVOID_EXPLICIT);
+            if (smart) {
+                ContentPolicy.apply(list, ContentPolicy.AVOID_EXPLICIT);
+                list.put("_initial_curation", true);
+            }
             PhonePlaylists.save(activity,list);
             PlaylistSync.wake(activity);
             draw();
@@ -224,10 +227,20 @@ final class PhoneLibraryPanel extends LinearLayout {
         List<MediaItem> offline=LibraryOffline.items(activity,list);
         activity.runOnUiThread(()->{if(!activity.isFinishing()&&request==playEpoch.get())try{LibraryOffline.requireCurrent(activity,offline);if(note!=null)Toast.makeText(activity,note,Toast.LENGTH_SHORT).show();deliver(list,offline,destination);}catch(Exception error){error(error);}});
     }
-    private void edit(JSONObject original){if(original.has("_sync_envelope")){PlaylistSyncUi.edit(activity,original,()->play(original));return;}try{
+    private void edit(JSONObject listToEdit) {
+        JSONObject local = listToEdit.optJSONObject("_phone_local_draft");
+        JSONObject original = local != null && local.optBoolean("smart") ? local : listToEdit;
+        if (original.has("_sync_envelope")) {
+            PlaylistSyncUi.edit(activity, original, () -> play(original));
+            return;
+        }
+        try {
         JSONObject list=new JSONObject(original.toString());LinearLayout body=new LinearLayout(activity);body.setOrientation(VERTICAL);body.addView(label("Phone-only draft. Save changes before publishing a reviewed server copy."));body.addView(action("Publish saved version to server…",()->PlaylistSyncUi.publishLocal(activity,original)));body.setBackgroundColor(colors.surface);body.setPadding(18,12,18,18);ScrollView scroll=new ScrollView(activity);scroll.addView(body);EditText name=new EditText(activity);name.setTextColor(colors.text);name.setHintTextColor(colors.muted);name.setText(list.optString("name"));body.addView(name);
         if(list.optBoolean("smart")){
-            body.addView(label("Music source · every song is automatically included"));TextView source=label(sourceSummary(list));body.addView(source);
+            body.addView(label("Music sources"));TextView source=label(sourceSummary(list));body.addView(source);
+            TextView membership = label(membershipLabel(list));
+            body.addView(membership);
+            body.addView(action("Review song list update", () -> reviewMembership(list, membership)));
             body.addView(action("Choose music sources",()->sources(list,source)));
             body.addView(action("Choose individual songs",()->selectSongs(list,()->{try{JSONArray selected=list.optJSONArray("sources");if(selected==null){selected=new JSONArray();if(!list.optString("source").isEmpty())selected.put(list.optString("source"));}if(!PhoneSmartRules.contains(selected,"selection"))selected.put("selection");list.put("sources",selected).put("source",selected.optString(0));source.setText(sourceSummary(list));}catch(Exception e){error(e);}})));
             body.addView(label("Mixing style"));RadioGroup style=new RadioGroup(activity);style.setOrientation(HORIZONTAL);String[] styles={"Hype","Steady","Chill"};for(int i=0;i<styles.length;i++){RadioButton option=new RadioButton(activity);option.setId(android.view.View.generateViewId());option.setText(styles[i]);option.setTextColor(colors.text);style.addView(option);if(styles[i].equalsIgnoreCase(list.optString("style","Steady")))style.check(option.getId());}body.addView(style);
@@ -239,8 +252,102 @@ final class PhoneLibraryPanel extends LinearLayout {
         }else{
             body.addView(action("Choose songs",()->selectSongs(list,()->{})));body.addView(action("Edit song order",()->order(list)));
         }
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("Edit playlist").setView(scroll).setPositiveButton("Save Playlist",null).setNeutralButton("Play",null).setNegativeButton("Cancel",null).create();dialog.setOnShowListener(v->{dialog.getButton(-1).setOnClickListener(b->{try{String value=name.getText().toString().trim();if(value.isEmpty())throw new IllegalArgumentException("Enter a playlist name");list.put("name",value);if(list.optBoolean("smart")){Object[] fields=(Object[])body.getTag();list.put("style",new String[]{"Hype","Steady","Chill"}[styleIndex((RadioGroup)fields[0])]).put("energy",((Switch)fields[1]).isChecked()?((SeekBar)fields[2]).getProgress()/100.:-1);if(list.optString("source").isEmpty()&&(list.optJSONArray("sources")==null||list.optJSONArray("sources").length()==0))throw new IllegalArgumentException("Choose a music source first");}PhonePlaylists.save(activity,list);dialog.dismiss();draw();Toast.makeText(activity,"Playlist saved. Library sync will share changes when connected.",Toast.LENGTH_LONG).show();}catch(Exception error){error(error);}});dialog.getButton(-3).setOnClickListener(b->{try{if(list.optBoolean("smart")){Object[] fields=(Object[])body.getTag();list.put("style",new String[]{"Hype","Steady","Chill"}[styleIndex((RadioGroup)fields[0])]).put("energy",((Switch)fields[1]).isChecked()?((SeekBar)fields[2]).getProgress()/100.:-1);}play(list);}catch(Exception error){error(error);}});});dialog.show();
+        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("Edit playlist").setView(scroll).setPositiveButton("Save Playlist",null).setNeutralButton("Play",null).setNegativeButton("Cancel",null).create();dialog.setOnShowListener(v->{dialog.getButton(-1).setOnClickListener(b->{try{String value=name.getText().toString().trim();if(value.isEmpty())throw new IllegalArgumentException("Enter a playlist name");list.put("name",value);if(list.optBoolean("smart")){Object[] fields=(Object[])body.getTag();list.put("style",new String[]{"Hype","Steady","Chill"}[styleIndex((RadioGroup)fields[0])]).put("energy",((Switch)fields[1]).isChecked()?((SeekBar)fields[2]).getProgress()/100.:-1);if(list.optString("source").isEmpty()&&(list.optJSONArray("sources")==null||list.optJSONArray("sources").length()==0))throw new IllegalArgumentException("Choose a music source first");}saveEditedPlaylist(list, dialog);}catch(Exception error){error(error);}});dialog.getButton(-3).setOnClickListener(b->{try{if(list.optBoolean("smart")){Object[] fields=(Object[])body.getTag();list.put("style",new String[]{"Hype","Steady","Chill"}[styleIndex((RadioGroup)fields[0])]).put("energy",((Switch)fields[1]).isChecked()?((SeekBar)fields[2]).getProgress()/100.:-1);}play(list);}catch(Exception error){error(error);}});});dialog.show();
     }catch(Exception error){error(error);}}
+    private static String membershipLabel(JSONObject list) {
+        JSONArray saved = list.optJSONArray("curated_tracks");
+        return saved == null ? "No saved song list yet" : saved.length() + " songs in the saved list";
+    }
+
+    private void reviewMembership(JSONObject list, TextView summary) {
+        try {
+            JSONObject current = new JSONObject(list.toString());
+            java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+            worker.execute(() -> {
+                try {
+                    JSONArray proposed = PhonePlaylists.proposeMembership(activity, current);
+                    java.util.Set<String> before = membershipIds(current.optJSONArray("curated_tracks"));
+                    java.util.Set<String> after = membershipIds(proposed);
+                    java.util.Set<String> added = new java.util.LinkedHashSet<>(after);
+                    java.util.Set<String> removed = new java.util.LinkedHashSet<>(before);
+                    added.removeAll(before);
+                    removed.removeAll(after);
+                    StringBuilder changes = new StringBuilder();
+                    for (MediaItem song : LibraryStore.read(activity)) {
+                        String change = added.contains(song.mediaId) ? "Add" : removed.contains(song.mediaId) ? "Remove" : null;
+                        if (change != null) changes.append(change).append(" · ").append(song.mediaMetadata.title).append('\n');
+                    }
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing()) return;
+                        new AlertDialog.Builder(activity)
+                            .setTitle(added.size() + " to add · " + removed.size() + " to remove")
+                            .setMessage(changes.length() == 0 ? "No song list changes." : changes.toString())
+                            .setPositiveButton("Apply", (dialog, which) -> {
+                                try {
+                                    list.put("curated_tracks", proposed);
+                                    list.remove("_initial_curation");
+                                    summary.setText(membershipLabel(list));
+                                } catch (JSONException failure) { error(failure); }
+                            })
+                            .setNegativeButton("Cancel", null).show();
+                    });
+                } catch (Exception failure) {
+                    activity.runOnUiThread(() -> error(failure));
+                } finally {
+                    worker.shutdown();
+                }
+            });
+        } catch (JSONException failure) { error(failure); }
+    }
+
+    private static java.util.Set<String> membershipIds(JSONArray songs) {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        if (songs != null) for (int i = 0; i < songs.length(); i++) ids.add(songs.optString(i));
+        return ids;
+    }
+
+    private void saveEditedPlaylist(JSONObject list, AlertDialog dialog) throws JSONException {
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (!list.optBoolean("_initial_curation")) {
+            PhonePlaylists.save(activity, list);
+            finishPlaylistSave(dialog);
+            return;
+        }
+        JSONObject current = new JSONObject(list.toString());
+        save.setEnabled(false);
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        worker.execute(() -> {
+            try {
+                current.put("curated_tracks", PhonePlaylists.proposeMembership(activity, current));
+                current.remove("_initial_curation");
+                activity.runOnUiThread(() -> {
+                    if (!dialog.isShowing() || activity.isFinishing()) return;
+                    try {
+                        PhonePlaylists.save(activity, current);
+                        finishPlaylistSave(dialog);
+                    } catch (Exception failure) {
+                        save.setEnabled(true);
+                        error(failure);
+                    }
+                });
+            } catch (Exception failure) {
+                activity.runOnUiThread(() -> {
+                    save.setEnabled(true);
+                    error(failure);
+                });
+            } finally {
+                worker.shutdown();
+            }
+        });
+    }
+
+    private void finishPlaylistSave(AlertDialog dialog) {
+        PlaylistSync.wake(activity);
+        dialog.dismiss();
+        draw();
+        Toast.makeText(activity, "Playlist saved", Toast.LENGTH_SHORT).show();
+    }
+
     private void preview(JSONObject draft){try{JSONObject snapshot=new JSONObject(draft.toString());Toast.makeText(activity,"Preparing preview…",Toast.LENGTH_SHORT).show();java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{List<MediaItem> ordered=PhonePlaylists.tracks(activity,snapshot);StringBuilder text=new StringBuilder();for(int i=0;i<Math.min(100,ordered.size());i++)text.append(i+1).append(". ").append(ordered.get(i).mediaMetadata.title).append('\n');activity.runOnUiThread(()->{if(!activity.isFinishing())new AlertDialog.Builder(activity).setTitle("Mix order · "+ordered.size()+" songs").setMessage(text.length()==0?"No songs match. Check sources, downloaded music and filters.":text.toString()).setPositiveButton("Done",null).show();});}catch(Exception e){activity.runOnUiThread(()->error(e));}finally{worker.shutdown();}});}catch(Exception e){error(e);}}
     private static int styleIndex(RadioGroup group){return Math.max(0,group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId())));}
     private String sourceSummary(JSONObject list){JSONArray sources=list.optJSONArray("sources");if(sources==null)return sourceName(list.optString("source"));if(sources.length()==0)return "Choose folders or playlists";StringBuilder text=new StringBuilder();for(int i=0;i<sources.length();i++){if(i>0)text.append("\n");text.append(sourceName(sources.optString(i)));}return text.toString();}
