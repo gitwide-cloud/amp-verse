@@ -52,6 +52,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("AMP_CAST_SMART_SHARING").as_deref() == Ok("1") || config.sharing_enabled,
         std::sync::atomic::Ordering::Relaxed,
     );
+    if let Err(error) = cast.load_pairing_link(&config_dir) {
+        eprintln!("Could not load the server pairing link: {error}");
+    }
     *cast.config_dir.lock().unwrap() = Some(config_dir);
     let enabled = if first_start {
         std::env::var("AMP_ANALYSIS_ENABLED")

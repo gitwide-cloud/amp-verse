@@ -16,6 +16,7 @@ mod library_read;
 mod live;
 mod live_presence;
 mod paired_receiver;
+mod pairing_link;
 mod player_control;
 mod playlist_access;
 mod playlist_sync;
@@ -99,6 +100,7 @@ pub struct Cast {
     music_locations: Vec<String>,
     pub config_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
     devices: Arc<devices::Registry>,
+    pairing_link: Arc<pairing_link::Link>,
     reports: Arc<transition_reports::Reports>,
     station_id: String,
     station_name: String,
@@ -117,6 +119,10 @@ pub struct Cast {
     requests: Arc<status_events::Tracked<song_requests::Queue>>,
 }
 impl Cast {
+    pub fn load_pairing_link(&self, directory: &std::path::Path) -> Result<(), String> {
+        self.pairing_link.load(directory, &self.server_id)
+    }
+
     pub fn new(root: PathBuf, library: Library, password: Option<String>) -> Arc<Self> {
         Self::with_identity(
             root,
@@ -183,6 +189,7 @@ impl Cast {
             library_id,
             config_dir,
             devices: Arc::new(Default::default()),
+            pairing_link: Arc::new(Default::default()),
             reports,
             server_id,
             station_id,
@@ -400,6 +407,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(station_control::routes())
         .merge(song_requests::routes())
         .merge(devices::routes())
+        .merge(pairing_link::routes())
         .route("/api/status", get(status))
         .merge(status_events::routes())
         .route(

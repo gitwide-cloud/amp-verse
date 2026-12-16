@@ -36,12 +36,15 @@ pub(super) fn routes() -> Router<Arc<Cast>> {
 }
 
 pub(super) fn paired<'a>(cast: &Cast, headers: &'a HeaderMap) -> Option<&'a str> {
-    let device = devices::verified(headers)?;
+    let linked = headers
+        .get(devices::LINKED_RECEIVER)
+        .and_then(|value| value.to_str().ok());
+    let device = devices::verified(headers).or(linked)?;
     let dir = cast.config_dir.lock().ok()?.clone()?;
     (cast.request_allowed(headers)
         && headers.get("x-amp-server").and_then(|v| v.to_str().ok())
             == Some(cast.server_id.as_str())
-        && cast.devices.status(&dir, device) == Some(devices::Status::Paired))
+        && (linked.is_some() || cast.devices.status(&dir, device) == Some(devices::Status::Paired)))
     .then_some(device)
 }
 
