@@ -103,6 +103,20 @@ public class CastPathsDeviceTest {
         String address(){return "http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort();}
         public void close()throws Exception{server.close();thread.join(3000);assertFalse("Catalog fixture must stop",thread.isAlive());}
     }
+    @Test public void castEntryPointsDescribePlaylistsAndSpeakers() {
+        assertEquals("Stream playlists, save them for offline use, or cast to speakers.",
+                ModuleManager.description("cast"));
+        try (ActivityScenario<TvActivity> tv = ActivityScenario.launch(TvActivity.class)) {
+            tv.onActivity(activity -> {
+                View root = activity.getWindow().getDecorView();
+                View devices = tagged(root, "tv-nav-Devices");
+                assertNotNull(devices);
+                devices.performClick();
+                assertNotNull(find(root, "Cast and stream playlists"));
+                assertNull(find(root, "Find stations / Cast"));
+            });
+        }
+    }
     @Test public void serverLibraryOutputsStayVisibleAndConnectionDetailsStayAdvanced()throws Exception{
         org.junit.Assume.assumeTrue("Full Cast UI only",BuildConfig.EDITION.equals("full"));
         Context context=ApplicationProvider.getApplicationContext();
