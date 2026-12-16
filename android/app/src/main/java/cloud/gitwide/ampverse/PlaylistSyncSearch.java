@@ -54,7 +54,7 @@ final class PlaylistSyncSearch {
         cancel.check();if(!current.selected())throw new IOException("Selected server changed; reopen search");
         if(query.length()>256)throw new IOException("Refine the search to at most 256 characters");
         PlaylistSyncHttp.Reply reply=privateSource.get("/api/studio/tracks?q="+URLEncoder.encode(query,"UTF-8")+"&offset=0&limit=200");
-        cancel.check();if(reply.code!=200)throw new IOException("Server search failed (HTTP "+reply.code+"); no playlist was published");
+        cancel.check();if(reply.code!=200)throw new IOException("Server search is unavailable (HTTP "+reply.code+")");
         identity(publicSource.get("/api/status"),server,library);
         cancel.check();if(!current.selected())throw new IOException("Selected server changed; search results discarded");
         JSONObject page=reply.body;JSONArray rows=page.getJSONArray("tracks");int total=page.getInt("total");
