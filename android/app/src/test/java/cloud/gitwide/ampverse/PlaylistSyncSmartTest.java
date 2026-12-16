@@ -69,4 +69,22 @@ public class PlaylistSyncSmartTest {
   PlaylistSyncAuto.Result result=PlaylistSyncAuto.queue(state,local,"owner",inventory);assertEquals(1,result.pending);assertEquals(0,state.getJSONObject("documents").length());
   JSONObject cycleState=state();JSONArray cyclic=new JSONArray().put(smart("one","two")).put(smart("two","one"));inventory=PlaylistSyncSmart.build(cyclic,Arrays.asList("a","b"),Collections.emptyMap(),(id,rules)->true);result=PlaylistSyncAuto.queue(cycleState,cyclic,"owner",inventory);assertEquals(2,result.smart);assertEquals(0,cycleState.getJSONObject("documents").length());
  }
+ @Test public void curatedMembershipUsesServerKeysAndIgnoresNewCatalogMatches() throws Exception {
+  JSONObject state=state();
+  JSONObject list=smart("saved","all").put("curated_tracks",new JSONArray().put("a"));
+  JSONArray local=new JSONArray().put(list);
+  PlaylistSyncSmart.Inventory inventory=PlaylistSyncSmart.build(local,List.of("a","b"),Map.of(),(id,rules)->true);
+  assertEquals(0,PlaylistSyncAuto.queue(state,local,"owner",inventory).pending);
+  JSONObject first=document(state,"smart","Phone saved");
+  assertEquals(key("a"),first.getJSONArray("curated_tracks").getString(0));
+  assertEquals(Set.of(key("a")),members(first));
+  assertEquals(1,first.getJSONArray("allowed").length());
+
+  list.put("curated_tracks", new JSONArray().put("a").put("b"));
+  inventory=PlaylistSyncSmart.build(local,List.of("a","b"),Map.of(),(id,rules)->true);
+  assertTrue(PlaylistSyncAuto.queue(state,local,"owner",inventory).queued>0);
+  JSONObject reviewed=document(state,"smart","Phone saved");
+  assertEquals(2,reviewed.getJSONArray("curated_tracks").length());
+  assertEquals(Set.of(key("a"),key("b")),members(reviewed));
+ }
 }

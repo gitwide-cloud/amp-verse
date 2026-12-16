@@ -86,5 +86,18 @@ final class PhoneSmartRules {
     }
     static long entry(MediaItem item,JSONObject rules){return PhoneMixSections.entry(DjEngine.preparation(item),rules,DjEngine.cueIn(item));}
     static boolean contains(JSONArray a,String id){if(a!=null)for(int i=0;i<a.length();i++)if(id.equals(a.optString(i)))return true;return false;}
+    static boolean matchesSavedMembership(MediaItem item, JSONObject list) {
+        if (contains(list.optJSONArray("excluded"), item.mediaId)) return false;
+        JSONArray filters = array(list, "filters");
+        for (int i = 0; i < filters.length(); i++) {
+            JSONObject filter = filters.optJSONObject(i);
+            if (filter == null) return false;
+            String field = filter.optString("field");
+            if ((field.equals("Clean") || field.equals("AvoidExplicit"))
+                && flag(item, field) != filter.optBoolean("value")) return false;
+        }
+        return true;
+    }
+
     static boolean matches(Context c,MediaItem item,JSONObject list){if(contains(list.optJSONArray("excluded"),item.mediaId))return false;JSONArray chosen=list.optJSONArray("genres");if(chosen!=null&&chosen.length()>0){List<String> tags=genres(item);boolean match=false;for(int i=0;i<chosen.length();i++)match|=tags.contains(genre(chosen.optString(i)));if(!match)return false;}JSONArray filters=array(list,"filters");for(int i=0;i<filters.length();i++){JSONObject filter=filters.optJSONObject(i);if(filter==null)return false;String f=filter.optString("field"),type=filter.optString("type");if(!Arrays.asList(FIELDS).contains(f)||!kind(f).equals(type))return false;if(type.equals("Flag")){if(flag(item,f)!=filter.optBoolean("value"))return false;}else if(type.equals("Text")){List<String> values=text(c,item,f);String[] terms=filter.optString("terms").toLowerCase(Locale.ROOT).split(";");boolean match=false;for(String value:values){String v=value.trim().toLowerCase(Locale.ROOT);if(v.isEmpty())continue;boolean hasTerm=false;for(String term:terms)if(!term.trim().isEmpty()){hasTerm=true;if(filter.optBoolean("exact",true)?v.equals(term.trim()):v.contains(term.trim()))match=true;}if(!hasTerm)match=true;}if(!match)return false;}else{double lo=filter.optDouble("min",Double.NaN),hi=filter.optDouble("max",Double.NaN);if(!Double.isFinite(lo)||!Double.isFinite(hi)||lo>hi||lo<min(f)||hi>max(f))return false;boolean match=false;if(f.equals("TempoAlternative")||f.equals("SectionEnergy")){JSONObject prepared=DjEngine.preparation(item);if(f.equals("SectionEnergy")&&!PhoneMixSections.comparableProfile(prepared))return false;JSONObject x=extensions(prepared);JSONArray values=f.equals("TempoAlternative")?array(x,"tempo_alternatives"):array(object(x,"energy_profile"),"sections");for(int j=0;j<values.length();j++){double n=f.equals("TempoAlternative")?values.optDouble(j,Double.NaN):values.optJSONObject(j)==null?Double.NaN:1+9*values.optJSONObject(j).optDouble("energy",Double.NaN);match|=Double.isFinite(n)&&n>=lo&&n<=hi;}}else{double n=number(c,item,f);match=Double.isFinite(n)&&n>=lo&&n<=hi;}if(!match)return false;}}return true;}
 }

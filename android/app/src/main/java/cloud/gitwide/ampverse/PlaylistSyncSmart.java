@@ -32,11 +32,14 @@ final class PlaylistSyncSmart {
    if(visiting.contains(id))throw new JSONException("Phone playlist source cycle");
    if(resolved.containsKey(id))return resolved.get(id);JSONObject list=lists.get(id);if(list==null)throw new JSONException("Phone source playlist is unavailable");
    if(!list.optBoolean("smart"))return selected(list.optJSONArray("songs"));
+   if (list.has("curated_tracks")) return selected(list.optJSONArray("curated_tracks"));
    LinkedHashSet<String> values=new LinkedHashSet<>();for(Group group:groups(list,visiting))values.addAll(group.phones);
    values.removeIf(phone->!matches.test(phone,list));List<String> result=new ArrayList<>(values);resolved.put(id,result);return result;
   }
   List<Group> groups(JSONObject list,Set<String> ancestors)throws JSONException{
    String id=list.getString("id");if(ancestors.contains(id))throw new JSONException("Phone playlist source cycle");Set<String> visiting=new LinkedHashSet<>(ancestors);visiting.add(id);
+   if (list.has("curated_tracks"))
+    return List.of(new Group("curated:" + id, sourceLabel(list, "Phone playlist"), selected(list.optJSONArray("curated_tracks"))));
    JSONArray sources=list.optJSONArray("sources");if(sources==null){sources=new JSONArray();if(!list.optString("source").isEmpty())sources.put(list.optString("source"));}
    if(sources.length()>128)throw new JSONException("Too many phone playlist sources");
    LinkedHashMap<String,Group> result=new LinkedHashMap<>();
@@ -62,7 +65,7 @@ final class PlaylistSyncSmart {
   JSONObject music=state.optJSONObject("phone_music_refs");if(music==null)music=new JSONObject();int queued=0,pending=0,review=0;Set<String> helpers=new HashSet<>();
   JSONObject histories=state.optJSONObject("phone_smart_sources");if(histories==null){histories=new JSONObject();state.put("phone_smart_sources",histories);}
   for(int n=0;n<local.length();n++){
-   JSONObject list=local.getJSONObject(n);if(!list.optBoolean("smart"))continue;String id=list.getString("id");
+   JSONObject list=local.getJSONObject(n);if(!list.optBoolean("smart")||list.optBoolean("_initial_curation"))continue;String id=list.getString("id");
    if(list.has("visibility")&&!state.optBoolean("playlist_visibility")){pending++;continue;}
    if(inventory.review.contains(id)||!inventory.groups.containsKey(id)){review++;continue;}
    if(queued>=16){pending++;continue;}List<Group> groups=inventory.groups.get(id);JSONObject selected=new JSONObject();boolean complete=true;
@@ -86,7 +89,7 @@ final class PlaylistSyncSmart {
     if(!complete){pending++;continue;}
     JSONObject draft=PlaylistSyncModel.copy(list).put("songs",new JSONArray());
     JSONObject envelope=PlaylistSyncDraft.prepare(draft,state,selected,false,PlaylistSyncAuto.id(state,owner,id));
-    JSONObject document=envelope.getJSONObject("document");document.put("phone_sync",PhonePlaylistProjection.tag("playlist",owner,id));document.put("allowed",new JSONArray()).put("restrict_allowed",true).put("folders",new JSONArray()).put("restrict_folders",false).put("playlist_sources",wireSources);
+    JSONObject document=envelope.getJSONObject("document");document.put("phone_sync",PhonePlaylistProjection.tag("playlist",owner,id));document.put("restrict_allowed",true).put("folders",new JSONArray()).put("restrict_folders",false).put("playlist_sources",wireSources);
     int result=PlaylistSyncAuto.copy(state,"@smart/"+id,envelope,document,list);if(result<0){review++;continue;}queued+=result;histories.put(id,new JSONObject().put("local_rules",PlaylistSyncModel.copy(list)).put("membership",history));
    }catch(JSONException unsupported){review++;}
   }
