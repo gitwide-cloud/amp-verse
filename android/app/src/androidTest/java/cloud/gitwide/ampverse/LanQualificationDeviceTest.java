@@ -93,6 +93,79 @@ public class LanQualificationDeviceTest {
         }
     }
 
+    @Test public void phoneBacksUpMusicOutsidePlaylistsAndReusesExistingServerAudio() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String base = args.getString("ampQualifyBase");
+        Assume.assumeNotNull(base);
+        assertEquals("usb", args.getString("ampQualifyTransport"));
+        assertTrue(base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("cloud.gitwide.ampverse.qualification", context.getPackageName());
+        String server = args.getString("ampQualifyServer");
+        String library = args.getString("ampQualifyLibrary");
+        PlaylistSyncHttp sync = new PlaylistSyncHttp(base, "", server, library);
+        JSONObject status = sync.request("/api/status", null).body;
+        assertTrue(LibraryDiscovery.fromStatus(base, status).matches(server, library));
+        DeviceKey.init(context);
+        assertEquals("The isolated phone paired in the main check", 200,
+                sync.request("/api/devices/keys", null).code);
+
+        File audioFolder = new File(context.getFilesDir(), "audio");
+        assertTrue(audioFolder.mkdirs() || audioFolder.isDirectory());
+        File original = File.createTempFile("qa-unlisted-", ".mp3", audioFolder);
+        File duplicate = File.createTempFile("qa-already-backed-up-", ".wav", audioFolder);
+        LibraryStore.Snapshot before = LibraryStore.snapshot(context);
+        assertTrue("The disposable phone starts with an empty Library", before.items.isEmpty());
+        AtomicReference<String> originalPath = new AtomicReference<>(), duplicatePath = new AtomicReference<>();
+        CountDownLatch available = new CountDownLatch(2);
+        try {
+            try (InputStream fixture = InstrumentationRegistry.getInstrumentation().getContext()
+                    .getAssets().open("loudness-probe-tone.mp3")) {
+                Files.write(original.toPath(), fixture.readAllBytes());
+            }
+            try (Response response = fetch(base, server, library, trackUrl(base, library, "audio", false), null)) {
+                assertEquals(200, response.code());
+                Files.write(duplicate.toPath(), response.body().bytes());
+            }
+            byte[] originalBytes = Files.readAllBytes(original.toPath());
+            byte[] duplicateBytes = Files.readAllBytes(duplicate.toPath());
+            JSONObject originalLookup = backupLookup(originalBytes);
+            assertFalse(sync.request("/api/library/ingest/lookup", originalLookup).body.optBoolean("present"));
+
+            LibraryStore.write(context, before, java.util.List.of(
+                    new MediaItem.Builder().setMediaId("qa-original").setUri(Uri.fromFile(original)).build(),
+                    new MediaItem.Builder().setMediaId("qa-duplicate").setUri(Uri.fromFile(duplicate)).build()));
+            JSONObject access = new JSONObject().put("base", base).put("server_id", server)
+                    .put("library_id", library).put("password", "");
+            PlaylistSyncMusic.wake(context, access, () -> true, (relative, id, title) -> {
+                if ("qa-original".equals(id)) originalPath.set(relative);
+                if ("qa-duplicate".equals(id)) duplicatePath.set(relative);
+                available.countDown();
+            });
+            boolean completed = available.await(40, TimeUnit.SECONDS);
+            assertTrue(PlaylistSyncMusic.status, completed);
+            assertNotNull(originalPath.get());
+            assertEquals("fixture.wav", duplicatePath.get());
+            assertEquals(originalPath.get(),
+                    sync.request("/api/library/ingest/lookup", originalLookup).body.getString("relative_path"));
+            assertArrayEquals(originalBytes, Files.readAllBytes(original.toPath()));
+            assertArrayEquals(duplicateBytes, Files.readAllBytes(duplicate.toPath()));
+        } finally {
+            PlaylistSyncMusic.cancel();
+            LibraryStore.write(context, LibraryStore.snapshot(context), before.items);
+            Files.deleteIfExists(original.toPath());
+            Files.deleteIfExists(duplicate.toPath());
+        }
+    }
+
+    private static JSONObject backupLookup(byte[] bytes) throws Exception {
+        StringBuilder hash = new StringBuilder(64);
+        for (byte value : MessageDigest.getInstance("SHA-256").digest(bytes)) {
+            hash.append(Character.forDigit((value >>> 4) & 15, 16));
+            hash.append(Character.forDigit(value & 15, 16));
+        }
+        return new JSONObject().put("sha256", hash.toString()).put("size", bytes.length);
+    }
     private static void verifyServerReceiver(String base, PhoneLiveSession.Identity expected)
             throws Exception {
         byte[] mp3;
