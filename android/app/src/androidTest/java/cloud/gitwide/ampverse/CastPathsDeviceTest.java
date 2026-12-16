@@ -89,6 +89,7 @@ public class CastPathsDeviceTest {
                     requests.add(first);String path=first.split(" ")[1];String body;
                     if(path.equals("/api/status"))body="{\"server_id\":\"paths-fixture\",\"station_id\":\"paths-station\",\"library_id\":\"paths-library\",\"station_name\":\"Generated catalog fixture\",\"password_required\":false,\"running\":false,\"on_air\":false,\"capabilities\":{\"player_queue\":1,\"player_track_refs\":\"library_path_v1\",\"private_audio\":\"library_path_v1\",\"playlist_snapshot\":\"library_path_v1\"}}";
                     else if(path.equals("/api/playlist"))body="{\"tracks\":[]}";
+                    else if(path.equals("/api/sync/v1/playlists"))body="{\"server_id\":\"paths-fixture\",\"library_id\":\"paths-library\",\"documents\":[{\"document_id\":\"generated\",\"revision\":\"test\",\"document\":{\"name\":\"Generated playlist\"}}]}";
                     else if(path.startsWith("/api/studio/tracks?"))body="{\"tracks\":[],\"total\":0,\"offset\":0,\"limit\":50}";
                     else {failure.compareAndSet(null,new AssertionError("Unexpected fixture request: "+first));body="{}";}
                     byte[] bytes=body.getBytes(StandardCharsets.UTF_8);
@@ -142,18 +143,13 @@ public class CastPathsDeviceTest {
                 waitForLibrary(scenario);
                 visible(scenario,root->find(type(root,CastLibraryView.class),"Server playlists"),"Selected server Library");
                 scenario.onActivity(activity->{
-                    View root=activity.getWindow().getDecorView();CastLibraryView library=type(root,CastLibraryView.class);
+                    View root=activity.getWindow().getDecorView();
                     assertFalse("Address hides after selection",described(root,"AMP Cast server address").isShown());assertFalse("Connect hides after selection",find(root,"Connect").isShown());
-                    Spinner output=type(library,Spinner.class);assertNotNull(output);assertEquals("Exactly Phone and Server outputs",2,output.getAdapter().getCount());
-                    assertEquals("This phone · AMP Player",output.getAdapter().getItem(0).toString());assertEquals("Selected server · speakers",output.getAdapter().getItem(1).toString());assertEquals(0,output.getSelectedItemPosition());
                 });
-                visible(scenario,root->type(type(root,CastLibraryView.class),Spinner.class),"Library output selector");
-                visible(scenario,root->find(type(root,CastLibraryView.class),"This phone · AMP Player"),"Selected Phone output");
-                scenario.onActivity(a->type(type(a.getWindow().getDecorView(),CastLibraryView.class),Spinner.class).setSelection(1));
-                visible(scenario,root->find(type(root,CastLibraryView.class),"Selected server · speakers"),"Selected Server output");
-                scenario.onActivity(a->{Spinner output=type(type(a.getWindow().getDecorView(),CastLibraryView.class),Spinner.class);assertEquals(1,output.getSelectedItemPosition());output.setSelection(0);});
-                visible(scenario,root->find(type(root,CastLibraryView.class),"This phone · AMP Player"),"Reselected Phone output");
-                for(String text:new String[]{"Stop","Remote","Search","New playlist","New Smart"})visible(scenario,root->find(type(root,CastLibraryView.class),text),"Library action "+text);
+                visible(scenario,root->described(type(root,CastLibraryView.class),"Stream Generated playlist to Player"),"Playlist Player action");
+                visible(scenario,root->described(type(root,CastLibraryView.class),"Stream Generated playlist to DJ"),"Playlist DJ action");
+                for(String text:new String[]{"Refresh playlists","Manage playlists and downloads in Library"})
+                    visible(scenario,root->find(type(root,CastLibraryView.class),text),"Library action "+text);
                 String more="More · library, host controls & diagnostics";
                 visible(scenario,root->described(root,more),"More controls");
                 scenario.onActivity(a->described(a.getWindow().getDecorView(),more).performClick());
