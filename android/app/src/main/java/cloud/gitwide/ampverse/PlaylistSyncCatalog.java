@@ -39,7 +39,7 @@ final class PlaylistSyncCatalog {
                 String key=PlaylistSyncModel.trackKey(path);
                 if (catalog.has(key)) throw new IOException("Duplicate server catalog reference");
                 catalog.put(key,new JSONObject().put("track_key",key).put("relative_path",path)
-                        .put("library_id",library).put("title",row.optString("title",path)));
+                        .put("library_id",library).put("title",row.optString("title",path)).put("artist",row.optString("artist","")));
             }
             if (offset+rows.length()>=total) return new Result(catalog,false);
         }
