@@ -833,10 +833,16 @@ pub(super) async fn broadcast(cast: Arc<Cast>, owner: u64) -> Result<(), String>
         })
         .transpose()?;
     let mut command = amp_core::command("ffmpeg");
+    // The mixer supplies a known PCM format. Probing a live pipe holds its
+    // first audio for several seconds before any Cast receiver can play it.
     command.args([
         "-nostdin",
         "-v",
         "error",
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
         "-f",
         "f32le",
         "-ar",
