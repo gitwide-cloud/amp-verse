@@ -16,7 +16,7 @@ mdns-sd = "=0.21.7"
 rust_cast = { version = "=0.21.0", features = ["cast"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 protobuf = "=3.7.2"
-amp-core = { workspace = true, features = ["analysis", "playback"] }
+amp-core = { workspace = true, features = ["analysis", "dlna", "playback"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -30,8 +30,6 @@ hmac = "0.12"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
-roxmltree = "=0.21.2"
-url = "2"
 ureq = { version = "3", default-features = false, features = ["json"] }
 tempfile = "3"
 

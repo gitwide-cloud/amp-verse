@@ -81,7 +81,6 @@ dependencies = [
  "notify",
  "protobuf",
  "rcgen",
- "roxmltree",
  "rust_cast",
  "rustls",
  "serde",
@@ -91,7 +90,6 @@ dependencies = [
  "tokio",
  "tower",
  "ureq",
- "url",
 ]
 
 [[package]]
@@ -112,6 +110,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "tokio",
+ "ureq",
  "url",
  "uuid",
 ]

@@ -1,7 +1,7 @@
 //! SSDP discovery and UPnP AVTransport output using the existing MP3 live stream.
-use amp_cast::dlna::{Renderer, discover, soap, transport_playing};
+use amp_core::dlna::{Renderer, discover, soap, transport_playing};
 #[cfg(test)]
-use amp_cast::dlna::{description, escape, receiver_name};
+use amp_core::dlna::{description, escape, receiver_name};
 use eframe::egui;
 use std::{
     sync::{
@@ -13,7 +13,7 @@ use std::{
 };
 fn play(device: &Renderer, address: &str) -> Result<String, String> {
     let url = crate::google_cast::stream_url(address, &device.host)?;
-    amp_cast::dlna::play(device, &url)?;
+    amp_core::dlna::play(device, &url)?;
     Ok(url)
 }
 // A route is bound to the authority and stream actually sent, never the current UI selection.

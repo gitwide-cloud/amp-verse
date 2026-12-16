@@ -5,7 +5,6 @@ pub mod catalog;
 mod catalog_reload;
 pub mod config;
 mod devices;
-pub mod dlna;
 mod dlna_cast;
 mod google_cast;
 mod hls;
