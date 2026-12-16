@@ -52,12 +52,12 @@ final class CastClient {
         try{status=get("/api/status");}
         catch(HostUnavailableException error){throw error;}
         catch(Exception error){throw new HostUnavailableException("Cannot verify host status. Refresh before controlling it.",error);}
-        if(!serverId.equals(status.optString("server_id"))||!stationId.equals(status.optString("station_id")))throw new HostUnavailableException("Server or station changed. Connect again before controlling it.",null);
+        if(!serverId.equals(status.optString("server_id"))||!stationId.equals(status.optString("station_id")))throw new HostUnavailableException("The server changed. Connect again before controlling it.",null);
         return status;
     }
     JSONObject playlist()throws Exception{return get("/api/playlist");}
     void command(boolean start)throws Exception {
-        if(serverId.isEmpty())throw new IOException("Connect to a station first");
+        if(serverId.isEmpty())throw new IOException("Connect to a server first.");
         request(start?"/api/start":"/api/stop",true);
     }
     void playPlaylist(String id)throws Exception { if(id==null||id.isEmpty()||id.length()>512)throw new IOException("Invalid playlist"); request("/api/smart/playlists/"+android.net.Uri.encode(id)+"/play",true); }
@@ -103,7 +103,7 @@ final class CastClient {
             if(code==204)return "";
             try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()) {
                 byte[] chunk=new byte[4096];int count;
-                while((count=input.read(chunk))!=-1){if(output.size()+count>8*1024*1024)throw new IOException("Station response too large");output.write(chunk,0,count);}
+                while((count=input.read(chunk))!=-1){if(output.size()+count>8*1024*1024)throw new IOException("The server sent too much data.");output.write(chunk,0,count);}
                 return output.toString(StandardCharsets.UTF_8.name());
             }
         }catch(java.net.ConnectException e){throw new HostUnavailableException("Cannot reach the selected host. Check its LAN address, listener binding and firewall. A 127.0.0.1-only listener cannot accept this phone. Existing playback was not stopped.",e);
