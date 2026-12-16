@@ -122,10 +122,10 @@ impl Client {
             let mut identity = self
                 .identity
                 .lock()
-                .map_err(|_| "Station identity lock failed")?;
+                .map_err(|_| "Could not check which server is connected")?;
             if let Some((server, station)) = identity.as_ref() {
                 if *server != status.server_id || *station != status.station_id {
-                    return Err("Station changed. Reconnect before controlling it.".into());
+                    return Err("The server changed. Connect again before controlling it.".into());
                 }
             } else {
                 *identity = Some((status.server_id.clone(), status.station_id.clone()));
@@ -202,7 +202,7 @@ impl Client {
         if let Some((server, station)) = self
             .identity
             .lock()
-            .map_err(|_| "Station identity lock failed")?
+            .map_err(|_| "Could not check which server is connected")?
             .as_ref()
         {
             request = request
@@ -313,7 +313,7 @@ fn discover_saved_hosts() -> Result<Vec<amp_core::discovery::Found>, String> {
             .map_err(failure)?;
         let record = crate::saved_servers::library(&client.base, &status)?;
         if record.id != host.info.server_id || record.station_id != host.info.station_id {
-            return Err("Discovered station identity changed".into());
+            return Err("The server changed. Find it again before connecting.".into());
         }
         crate::saved_servers::remember(record)?;
     }
@@ -450,7 +450,7 @@ impl Dashboard {
     }
     pub fn request_live(&mut self, player_only: bool) {
         if self.radio.is_some() || self.join.active() {
-            self.live_status = "Stop receiving the station before sending live audio.".into();
+            self.live_status = "Stop listening here before casting your audio.".into();
             return;
         }
         if self.live_active || self.sending() {
@@ -585,7 +585,7 @@ impl Dashboard {
     }
     fn arm_live_start(&mut self) {
         if self.radio.is_some() || self.join.active() {
-            self.live_status = "Stop receiving the station before sending live audio.".into();
+            self.live_status = "Stop listening here before casting your audio.".into();
             return;
         }
         if !self.sending() {
@@ -930,7 +930,7 @@ impl Dashboard {
                 .with_file_name("cast-host");
             std::fs::create_dir_all(&config).map_err(failure)?;
             let port = std::net::TcpListener::bind("0.0.0.0:8787").map_err(
-                |_| "A station is already using port 8787. Find and connect to it instead.",
+                |_| "Another service is using port 8787. Close it before turning on this receiver.",
             )?;
             drop(port);
             let log = std::fs::File::create(config.join("server.log")).map_err(failure)?;

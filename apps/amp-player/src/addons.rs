@@ -1098,7 +1098,7 @@ impl Manager {
                     "Download AMP Verse builds",
                     "https://github.com/gitwide-cloud/amp-verse/actions",
                 );
-                ui.weak("The server must already be running. Presence does not imply an active station.");
+                ui.weak("Start the server before connecting to it.");
             }
             4 => {
                 if skin::button(ui, "OPEN AMP LAB", GOLD).clicked() {

@@ -1,13 +1,13 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 test('opening directly on DJ connects Requests after initial source authentication and never starts browser audio',async()=>{const p=page(true,false,false,false,'',false,'#dj');await p.settle();assert.equal(p.get('dj-requests-search').disabled,false);assert.match(p.get('dj-requests-status').textContent,/Fixture host/);p.get('dj-requests-search').value='Generated';await p.get('dj-requests-refresh').onclick();await p.settle();assert.match(p.get('dj-requests-status').textContent,/1 match/);const row=p.get('dj-requests-results').children[0];await row.children[1].onclick();assert.match(p.get('dj-requests-status').textContent,/Queued on fixture host/);assert(!p.calls.some(c=>/\/api\/(player\/play|start|stop)/.test(c.url)));assert.equal(p.get('player-audio').played,undefined);});
-function page(initiallySignedIn=false,emptyFile=false,googleCast=false,serverSpeakers=false,search='',serverOutputControl=false,initialHash=''){
+function page(initiallySignedIn=false,emptyFile=false,googleCast=false,serverSpeakers=false,search='',serverOutputControl=false,initialHash='',dlnaCast=false){
  class Element {constructor(id=''){this.id=id;this.children=[];this.value='';this.textContent='';this.dataset={};this.classList={toggle(){}};}addEventListener(name,fn){this[name]=fn;}append(...nodes){this.children.push(...nodes);}replaceChildren(...nodes){this.children=nodes;}setAttribute(){}focus(){this.focused=true;}querySelector(){return null;}pause(){this.pauseCalls=(this.pauseCalls||0)+1;this.paused=true;}async play(){this.played=true;}load(){}click(){this.clicked=true;}remove(){this.removed=true;}removeAttribute(){}get options(){return this.children;}get selectedOptions(){return this.children.filter(option=>option.selected);}}
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);};
  let stream;const snapshot=()=>({server_id:"server",station_id:"station",capabilities:{status_events:1},listeners:0,running:serverPlaying,source:serverPlaying?"player_queue":"",server_output:serverSpeakers});
  let signedIn=initiallySignedIn,failPlaylists=false,serverPlaying=false;
  const calls=[];
  const response=(status,data)=>({blob:async()=>new Blob([JSON.stringify(data)],{type:"application/json"}),status,ok:status>=200&&status<300,text:async()=>typeof data==='string'?data:JSON.stringify(data),json:async()=>data});
- const fetch=async(url,options)=>{calls.push({url,options});assert.equal(options.credentials,'same-origin');if(url==='/api/studio/session'){if(options.headers['x-amp-password']!=='pairing-code')return response(401,'');signedIn=true;return response(200,{signed_in:true});}if(url==='/api/studio/session/logout'){signedIn=false;return response(204,{});}if(url==='/api/status')return response(200,{running:serverPlaying,source:serverPlaying?'player_queue':'',server_output:serverSpeakers,listeners:0,now_playing:serverPlaying?'Generated song':null});if(!signedIn)return response(401,'');if(url==='/api/mix-reports/flag')return response(200,{queued:true});if(url.startsWith('/api/mix-reports/export/'))return response(200,{version:1,records:[]});if(url==='/api/station/requests')return response(200,options.method==='POST'?{ok:true,status:'Queued on fixture host'}:{available:true,session:7,epoch:'process',library_id:'fixture-library',host:'Fixture host',pending:[]});if(url==='/api/studio/bootstrap')return response(200,{capabilities:{status_events:1,library:true,google_cast_server_owned:googleCast,server_output_control:serverOutputControl},library_id:'fixture-library'});if(url==='/api/google-cast/discover')return response(200,{devices:[{id:'speaker-fixture',name:'Generated kitchen speaker'},{id:'office-fixture',name:'Generated office speaker'}]});if(url==='/api/google-cast/start')return response(200,{session:{state:'loading',message:'Waiting for receiver'}});if(url==='/api/google-cast/status')return response(200,{server_owned:true,session:{state:'loading',device:'Generated kitchen speaker',message:'Waiting for receiver playback confirmation'}});if(url==='/api/google-cast/stop/speaker-fixture')return response(200,{session:{state:'stopping'}});if(url==='/api/studio/playlists')return failPlaylists?response(503,{error:'Saved playlists are busy. Wait a moment and retry.'}):response(200,{playlists:[],smart_revision:{playlists:[]}});if(url==='/api/station/playlists')return failPlaylists?response(503,{error:'Saved playlists are busy. Wait a moment and retry.'}):response(200,{playlists:[]});if(url.startsWith('/api/player/audio?')&&options.method==='HEAD')return response(emptyFile?422:200,{});if(url.startsWith('/api/player/playlist?'))return response(200,{library_id:'fixture-library',kind:'playlist',selection_mode:'ordered',tracks:[{path:'artist/song.wav',title:'Generated song'},{path:'artist/song.wav',title:'Generated song'}]});if(url==='/api/player/play'){serverPlaying=true;stream.callbacks.snapshot(snapshot());return response(204,{});}if(url==='/api/player/queue')return response(204,{});if(url==='/api/stop'){serverPlaying=false;stream.callbacks.snapshot(snapshot());return response(204,{});}if(url.startsWith('/api/studio/tracks'))return response(200,{tracks:emptyFile?[{id:0,path:'empty.wav',title:'Empty fixture'}]:[{id:17,path:'artist/song.wav',title:'Generated song'}],total:1});throw Error('Unexpected route '+url);};
+ const fetch=async(url,options)=>{calls.push({url,options});assert.equal(options.credentials,'same-origin');if(url==='/api/studio/session'){if(options.headers['x-amp-password']!=='pairing-code')return response(401,'');signedIn=true;return response(200,{signed_in:true});}if(url==='/api/studio/session/logout'){signedIn=false;return response(204,{});}if(url==='/api/status')return response(200,{running:serverPlaying,source:serverPlaying?'player_queue':'',server_output:serverSpeakers,listeners:0,now_playing:serverPlaying?'Generated song':null});if(!signedIn)return response(401,'');if(url==='/api/mix-reports/flag')return response(200,{queued:true});if(url.startsWith('/api/mix-reports/export/'))return response(200,{version:1,records:[]});if(url==='/api/station/requests')return response(200,options.method==='POST'?{ok:true,status:'Queued on fixture host'}:{available:true,session:7,epoch:'process',library_id:'fixture-library',host:'Fixture host',pending:[]});if(url==='/api/studio/bootstrap')return response(200,{capabilities:{status_events:1,library:true,google_cast_server_owned:googleCast,dlna_cast_server_owned:dlnaCast,server_output_control:serverOutputControl},library_id:'fixture-library'});if(url==='/api/google-cast/discover')return response(200,{devices:[{id:'speaker-fixture',name:'Generated kitchen speaker'},{id:'office-fixture',name:'Generated office speaker'}]});if(url==='/api/dlna/discover')return response(200,{devices:[{id:'dlna-test',name:'Generated den speaker'}]});if(url==='/api/dlna/start/dlna-test')return response(503,{error:'Speaker unavailable'});if(url==='/api/dlna/stop/dlna-test')return response(204,{});if(url==='/api/google-cast/start')return response(200,{session:{state:'loading',message:'Waiting for receiver'}});if(url==='/api/google-cast/status')return response(200,{server_owned:true,session:{state:'loading',device:'Generated kitchen speaker',message:'Waiting for receiver playback confirmation'}});if(url==='/api/google-cast/stop/speaker-fixture')return response(200,{session:{state:'stopping'}});if(url==='/api/studio/playlists')return failPlaylists?response(503,{error:'Saved playlists are busy. Wait a moment and retry.'}):response(200,{playlists:[],smart_revision:{playlists:[]}});if(url==='/api/station/playlists')return failPlaylists?response(503,{error:'Saved playlists are busy. Wait a moment and retry.'}):response(200,{playlists:[]});if(url.startsWith('/api/player/audio?')&&options.method==='HEAD')return response(emptyFile?422:200,{});if(url.startsWith('/api/player/playlist?'))return response(200,{library_id:'fixture-library',kind:'playlist',selection_mode:'ordered',tracks:[{path:'artist/song.wav',title:'Generated song'},{path:'artist/song.wav',title:'Generated song'}]});if(url==='/api/player/play'){serverPlaying=true;stream.callbacks.snapshot(snapshot());return response(204,{});}if(url==='/api/player/queue')return response(204,{});if(url==='/api/stop'){serverPlaying=false;stream.callbacks.snapshot(snapshot());return response(204,{});}if(url.startsWith('/api/studio/tracks'))return response(200,{tracks:emptyFile?[{id:0,path:'empty.wav',title:'Empty fixture'}]:[{id:17,path:'artist/song.wav',title:'Generated song'}],total:1});throw Error('Unexpected route '+url);};
  const downloads=new Element('downloads');const sandbox={document:{body:downloads,getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[]},window:{addEventListener(){},confirm:()=>true},crypto:require('node:crypto').webcrypto,location:{hash:initialHash,search},history:{replaceState(){}},fetch,AbortController,clearTimeout,setTimeout(){},Audio:Element,URL:class extends URL {static createObjectURL(){return 'blob:fixture-report';}static revokeObjectURL(){}},URLSearchParams,console};
  if(search==='?control=source'){get('player-output').value='device';get('remote-output').value='device';get('player-audio').src='existing-browser-track';get('player-audio').paused=false;}
  sandbox.AmpStatusStream=class {constructor(callbacks){stream=this;this.callbacks=callbacks;this.active=false;}close(){this.active=false;}connect(){this.active=true;this.callbacks.snapshot(snapshot());this.callbacks.ready();}};
@@ -52,7 +52,7 @@ test('Google Cast starts selected speakers and stops one without changing the so
  const p=page(true,false,true);await p.settle();assert.equal(p.get('google-cast-panel').hidden,false);
  await p.get('google-cast-find').onclick();
  const [kitchen,office]=p.get('google-cast-device').options;
- assert.equal(kitchen.textContent,'Generated kitchen speaker');
+ assert.equal(kitchen.textContent,'Generated kitchen speaker · Google');
  kitchen.selected=office.selected=true;
  await p.get('google-cast-start').onclick();
  assert.deepEqual(p.calls.filter(c=>c.url==='/api/google-cast/start').map(c=>JSON.parse(c.options.body)),[{device_id:'speaker-fixture'},{device_id:'office-fixture'}]);
@@ -66,6 +66,23 @@ test('Google Cast starts selected speakers and stops one without changing the so
  assert(p.calls.every(c=>!c.url.includes('stream/')&&!c.url.includes('password=')));
 });
 
+test('the server speaker picker can mix Google and DLNA without dropping the first speaker on an error',async()=>{
+ const p=page(true,false,true,false,'',false,'',true);
+ await p.settle();
+ await p.get('google-cast-find').onclick();
+ const [kitchen,office,den]=p.get('google-cast-device').options;
+ assert.equal(den.textContent,'Generated den speaker · DLNA');
+ kitchen.selected=den.selected=true;
+ await p.get('google-cast-start').onclick();
+ assert(p.calls.some(c=>c.url==='/api/dlna/start/dlna-test'));
+ assert(p.calls.some(c=>c.url==='/api/google-cast/start'));
+ assert.match(p.get('message').textContent,/Generated den speaker.*Speaker unavailable/);
+ assert(!p.calls.some(c=>c.url.startsWith('/api/google-cast/stop')));
+ kitchen.selected=false;
+ await p.get('google-cast-stop').onclick();
+ assert(p.calls.some(c=>c.url==='/api/dlna/stop/dlna-test'));
+ assert(!p.calls.some(c=>c.url==='/api/stop'||c.url.startsWith('/api/google-cast/stop')));
+});
 test('Cast Broadcast playlist always targets server even while Player chooses this device',async()=>{
  const p=page(true);await p.settle();p.get('player-output').value='device';p.get('station-playlist').value='smart_RnB';await p.get('station-start').onclick();
  const request=p.calls.find(c=>c.url==='/api/player/play');assert.deepEqual(JSON.parse(request.options.body),{library_id:'fixture-library',playlist_id:'smart_RnB',shuffle:false,server_speakers:false});assert.equal(p.get('player-output').value,'device');assert.equal(p.get('player-audio').played,undefined);assert(!p.calls.some(c=>c.url.startsWith('/api/player/playlist?')));
@@ -137,4 +154,19 @@ test('missing or failed report storage disables report actions instead of choosi
  const p=page(true);await p.settle();p.stream.callbacks.snapshot({});await p.settle();assert.equal(p.get('mix-report-flag').disabled,true);
  const count=p.calls.length;p.stream.callbacks.snapshot({mix_report:{ready:true,last_id:'mix',flagged_count:1,error:'History unavailable'}});await p.settle();
  assert.equal(p.get('mix-report-flag').disabled,true);assert.equal(p.get('mix-report-csv').disabled,true);assert.match(p.get('mix-report-status').textContent,/History unavailable/);assert.equal(p.calls.length,count);
+});
+
+test('pushed playback updates the title without a status request',async()=>{
+ const p=page(true,false,false,false,'?control=source',true);
+ await p.settle();
+ const requests=p.calls.length;
+ p.stream.callbacks.snapshot({
+   server_id:'server',station_id:'station',running:true,source:'player_queue',listeners:1,
+   now_playing:'Generated live song'
+ });
+ await p.settle();
+ assert.equal(p.get('player-title').textContent,'Generated live song');
+ assert.equal(p.calls.length,requests);
+ assert.equal(p.get('player-audio').src,'existing-browser-track');
+ assert.equal(p.get('player-audio').pauseCalls,undefined);
 });

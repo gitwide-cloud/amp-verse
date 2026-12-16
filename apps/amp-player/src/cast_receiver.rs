@@ -84,7 +84,7 @@ impl Dashboard {
         let mut enabled = preferences.enabled;
         let mut start = false;
         if ui
-            .checkbox(&mut enabled, "Enable receiver / listener")
+            .checkbox(&mut enabled, "Receive casts on this computer")
             .changed()
         {
             let old = preferences.enabled;
@@ -113,7 +113,9 @@ impl Dashboard {
             };
         }
         if self.receiver.is_some() {
-            ui.label("On your phone: Cast → AMP Verse receivers → Find receivers.");
+            ui.label(
+                "On your phone, open Cast this phone, then AMP Verse receivers and Find receivers.",
+            );
             ui.weak("If missing, allow AMP Cast on the Windows private network. Connecting alone does not start audio.");
         } else if enabled && ui.button("Retry receiver").clicked() {
             start = true;
