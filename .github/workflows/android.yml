@@ -43,6 +43,9 @@ jobs:
               original = f'android:authorities="cloud.gitwide.ampverse.{suffix}"'
               assert content.count(original) == 1
               content = content.replace(original, f'android:authorities="cloud.gitwide.ampverse.qualification.{suffix}"')
+          activity = '<activity android:name=".MainActivity"'
+          assert content.count(activity) == 1
+          content = content.replace(activity, activity + ' android:showWhenLocked="true" android:turnScreenOn="true"')
           manifest.write_text(content)
 
           for directory in (Path("android/app/src/main/java"), Path("android/features")):
