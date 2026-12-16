@@ -48,7 +48,8 @@ final class QualificationDisplay implements AutoCloseable {
                 buffers.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
             if(display==null)throw new AssertionError("The private test display could not start");
             int id=display.getDisplay().getDisplayId();
-            if(id==Display.DEFAULT_DISPLAY||!ActivityManager.isActivityStartAllowedOnDisplay(context,id,activity))
+            if(id==Display.DEFAULT_DISPLAY||
+                    !context.getSystemService(ActivityManager.class).isActivityStartAllowedOnDisplay(context,id,activity))
                 throw new AssertionError("The test Activity cannot launch on its private display");
             return new QualificationDisplay(display,buffers,consumer);
         }catch(RuntimeException|AssertionError failure){
