@@ -152,12 +152,12 @@ final class PlaylistSync {
                 c.getSharedPreferences("playlist-sync-selection",0).edit().putString("name",verified.name).apply();
             }
             // Paired phones sync their own playlists without the server password.
-            boolean paired=verified.capabilities!=null&&verified.capabilities.optInt("device_pairing")>0&&DeviceKey.ensurePaired(c,sealed.getString("base"),state.getString("server_id"));
-            if(paired)
+            boolean hasPair=verified.capabilities!=null&&verified.capabilities.optInt("device_pairing")>0&&DeviceKey.ensurePaired(c,sealed.getString("base"),state.getString("server_id"));
+            if(hasPair)
                 synchronized(LOCK){state=read(c,key);String device=DeviceKey.id(c);if(!device.equals(state.optString("device_id"))){state.put("device_id",device);write(c,key,state);}}
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
-            if(paired&&verified.capabilities.optInt("signed_device_roster")>0){
+            if(hasPair&&verified.capabilities.optInt("signed_device_roster")>0){
                 PeerControlTrust.refresh(c,http.base,http.server,http.library,()->key.equals(active(c))&&subscriptionReady(key));
             }
             JSONArray sharingRequests=null;

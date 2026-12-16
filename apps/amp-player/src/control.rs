@@ -1,6 +1,6 @@
 //! Local show-control gateway. The GUI owns performance; disconnecting never touches audio.
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Query, State, WebSocketUpgrade, ws::Message},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -344,6 +344,7 @@ struct Shared {
     catalog: Mutex<Value>,
     cache: Mutex<Cache>,
     password: Option<String>,
+    paired_lan: bool,
     ctx: eframe::egui::Context,
     shutdown: Arc<AtomicBool>,
     session: String,
@@ -377,10 +378,9 @@ impl Control {
     ) -> Result<Self, String> {
         let listener = std::net::TcpListener::bind(address).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let address = listener
-            .local_addr()
-            .map_err(|e| e.to_string())?
-            .to_string();
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        let address = bound.to_string();
+        let paired_lan = password.is_none() && !bound.ip().is_loopback();
         let (tx, rx) = mpsc::sync_channel(32);
         let (snapshot, _) =
             watch::channel(json!({"amp":{"connected":true,"playback_state":"stopped"}}));
@@ -395,6 +395,7 @@ impl Control {
                 order: VecDeque::new(),
             }),
             password,
+            paired_lan,
             ctx: ctx.clone(),
             shutdown: shutdown.clone(),
             session: amp_core::coordination::token(),
@@ -486,7 +487,11 @@ impl Control {
                         post(command).layer(axum::extract::DefaultBodyLimit::max(COMMAND_BYTES)),
                     )
                     .route("/api/v1/events", get(events))
-                    .with_state(server)
+                    .with_state(server.clone())
+                    .layer(axum::middleware::from_fn_with_state(
+                        server,
+                        require_paired_lan,
+                    ))
                     .layer(axum::middleware::from_fn(local_host_only));
                 if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
                     let _ = axum::serve(listener, router)
@@ -645,6 +650,93 @@ async fn local_host_only(
     }
     next.run(request).await
 }
+async fn require_paired_lan(
+    State(s): State<Arc<Shared>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path();
+    if !s.paired_lan || !path.starts_with("/api/v1/") || path == "/api/v1/identity" {
+        return next.run(request).await;
+    }
+    if !request
+        .headers()
+        .contains_key(amp_core::device_auth::DEVICE)
+    {
+        return pairing_required();
+    }
+    let session = if path == "/api/v1/info" {
+        String::new()
+    } else if request
+        .headers()
+        .get("x-amp-session")
+        .and_then(|value| value.to_str().ok())
+        == Some(s.session.as_str())
+    {
+        s.session.clone()
+    } else {
+        return pairing_required();
+    };
+    let (mut parts, body) = request.into_parts();
+    let bytes = match tokio::time::timeout(
+        Duration::from_secs(1),
+        axum::body::to_bytes(body, COMMAND_BYTES),
+    )
+    .await
+    {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
+    };
+    let headers = parts.headers.clone();
+    let method = parts.method.clone();
+    let target = parts.uri.clone();
+    let signed_body = bytes.clone();
+    let peer = peer_check(move || {
+        crate::remote_peer_trust::authorize(
+            &headers,
+            method.as_str(),
+            target.path_and_query()?.as_str(),
+            &session,
+            &signed_body,
+        )
+    })
+    .await
+    .flatten();
+    let Some(peer) = peer else {
+        return pairing_required();
+    };
+    parts.extensions.insert(peer);
+    next.run(axum::http::Request::from_parts(
+        parts,
+        axum::body::Body::from(bytes),
+    ))
+    .await
+}
+
+async fn peer_check<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    static CHECKS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    let admission = CHECKS
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)))
+        .clone()
+        .try_acquire_owned()
+        .ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _admission = admission;
+        work()
+    })
+    .await
+    .ok()
+}
+
+fn pairing_required() -> axum::response::Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error":"Pair both devices with the same server to use Remote."})),
+    )
+        .into_response()
+}
+
 fn authorized(s: &Shared, h: &HeaderMap) -> bool {
     if h.get("x-amp-session")
         .is_some_and(|value| value.to_str().ok() != Some(s.session.as_str()))
@@ -843,6 +935,7 @@ async fn send_source_event(
 }
 async fn events(
     State(s): State<Arc<Shared>>,
+    peer: Option<Extension<crate::remote_peer_trust::Peer>>,
     mut h: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
@@ -888,7 +981,16 @@ async fn events(
         loop {
             tokio::select! {
                 _=stopped.changed()=>break,
-                changed=states.changed()=>{if changed.is_err(){break;}let mut value=states.borrow_and_update().clone();value["control"]=protocol(&s);if !send_source_event(&mut socket,Message::Text(value.to_string().into()),&mut stopped).await{break;}},
+                changed=states.changed()=>{
+                    if changed.is_err(){break;}
+                    if let Some(Extension(peer)) = peer.clone()
+                        && peer_check(move || peer.still_allowed()).await != Some(true)
+                    {
+                        break;
+                    }
+                    let mut value=states.borrow_and_update().clone();value["control"]=protocol(&s);
+                    if !send_source_event(&mut socket,Message::Text(value.to_string().into()),&mut stopped).await{break;}
+                },
                 message=socket.recv()=>{match message{Some(Ok(Message::Ping(value)))=>{if !send_source_event(&mut socket,Message::Pong(value),&mut stopped).await{break;}},Some(Ok(Message::Pong(_)))=>(),_=>break}},
             }
         }
@@ -1254,6 +1356,27 @@ mod tests {
         );
         worker.join().unwrap();
     }
+    #[test]
+    fn password_free_lan_listeners_require_pairing_for_control() {
+        let control = Control::start(&eframe::egui::Context::default(), "0.0.0.0:0", None).unwrap();
+        let bound: std::net::SocketAddr = control.address.parse().unwrap();
+        let base = format!("http://127.0.0.1:{}", bound.port());
+        let identity: Value = ureq::get(format!("{base}/api/v1/identity"))
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_json()
+            .unwrap();
+        assert!(identity["session"].is_string());
+        assert!(matches!(
+            ureq::post(format!("{base}/api/v1/command"))
+                .header("x-amp-session", identity["session"].as_str().unwrap())
+                .send_json(json!({"id":"unpaired-test","action":"pause"})),
+            Err(ureq::Error::StatusCode(403))
+        ));
+        assert!(control.commands.try_recv().is_err());
+    }
+
     #[test]
     fn authenticated_protocol_identifies_session_and_rejects_stale_target() {
         let control = Control::start(
