@@ -87,13 +87,15 @@ public class CastPathsDeviceTest {
                     BufferedReader reader=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));
                     String first=reader.readLine(),line;while((line=reader.readLine())!=null&&!line.isEmpty()){}
                     requests.add(first);String path=first.split(" ")[1];String body;
+                    String status="200 OK";
                     if(path.equals("/api/status"))body="{\"server_id\":\"paths-fixture\",\"station_id\":\"paths-station\",\"library_id\":\"paths-library\",\"station_name\":\"Generated catalog fixture\",\"password_required\":false,\"running\":false,\"on_air\":false,\"capabilities\":{\"player_queue\":1,\"player_track_refs\":\"library_path_v1\",\"private_audio\":\"library_path_v1\",\"playlist_snapshot\":\"library_path_v1\"}}";
                     else if(path.equals("/api/playlist"))body="{\"tracks\":[]}";
                     else if(path.equals("/api/sync/v1/playlists"))body="{\"server_id\":\"paths-fixture\",\"library_id\":\"paths-library\",\"documents\":[{\"document_id\":\"generated\",\"revision\":\"test\",\"document\":{\"name\":\"Generated playlist\"}}]}";
+                    else if(path.equals("/api/status/events")){status="404 Not Found";body="{}";}
                     else if(path.startsWith("/api/studio/tracks?"))body="{\"tracks\":[],\"total\":0,\"offset\":0,\"limit\":50}";
                     else {failure.compareAndSet(null,new AssertionError("Unexpected fixture request: "+first));body="{}";}
                     byte[] bytes=body.getBytes(StandardCharsets.UTF_8);
-                    OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+bytes.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(bytes);out.flush();
+                    OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 "+status+"\r\nContent-Type: application/json\r\nContent-Length: "+bytes.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(bytes);out.flush();
                 }catch(Throwable error){if(!server.isClosed())failure.compareAndSet(null,error);}
             },"cast-paths-generated-catalog");
             thread.start();
@@ -113,7 +115,9 @@ public class CastPathsDeviceTest {
         sections.edit().putBoolean(sectionKey,false).putBoolean(moreKey,false).commit();
         try(CatalogFixture fixture=new CatalogFixture()){
             Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP Cast").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent)){
+            try(QualificationDisplay display=QualificationDisplay.prepare(context,intent);
+                ActivityScenario<MainActivity> scenario=ActivityScenario.launch(intent,display.options())){
+                scenario.onActivity(display::verify);
                 scenario.onActivity(activity->{
                     // Explicit foreground navigation also covers a restored Library default tab.
                     View root=activity.getWindow().getDecorView(),devices=tagged(root,"nav-devices");assertNotNull(devices);devices.performClick();
