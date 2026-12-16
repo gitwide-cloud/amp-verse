@@ -27,7 +27,7 @@ public final class ModuleProvider extends ContentProvider {
             return result;
         });
         // Catalog reads, settings and queue construction never occupy the audio/UI thread.
-        if(argument!=null&&argument.startsWith("servers_")||Arrays.asList("hello","library","playlists","module_read","module_write","sync_cast","podcast_download","podcast_downloads","job","offline_lists","sampler_slots","playlist_sync_enable","playlist_sync_save","playlist_sync_create","player_private_prepare","player_private_saved_prepare","player_private_discard","playlist_sync_access","download_private").contains(argument)){task.run();try{return task.get();}catch(Exception error){throw new IllegalStateException(error);}}
+        if(argument!=null&&argument.startsWith("servers_")||Arrays.asList("hello","library","playlists","module_read","module_write","sync_cast","podcast_download","podcast_downloads","job","offline_lists","sampler_slots","playlist_sync_enable","playlist_sync_save","playlist_sync_create","player_private_prepare","player_private_saved_prepare","player_private_discard","playlist_sync_access","download_private","remote_control_headers").contains(argument)){task.run();try{return task.get();}catch(Exception error){throw new IllegalStateException(error);}}
         new Handler(Looper.getMainLooper()).post(task);
         try{return task.get(5,TimeUnit.SECONDS);}catch(Exception error){task.cancel(false);throw new IllegalStateException("AMP Player is busy; retry the command",error);}
     }
@@ -44,6 +44,19 @@ public final class ModuleProvider extends ContentProvider {
         Context context=getContext();
         if(selection!=null)LibraryOffline.requireCurrent(context,selection.items());
         if(action.startsWith("servers_"))return ServerConnections.get(context).command(action,args);
+        if("remote_control_headers".equals(action)){
+            String method=args.getString("method"),path=args.getString("path"),session=args.getString("session");
+            byte[] body=args.getString("body").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            boolean info=method.equals("GET")&&path.equals("/api/v1/info");
+            boolean read=method.equals("GET")&&(info||path.equals("/api/v1/events")||path.equals("/api/v1/state")
+                    ||path.equals("/api/v1/playlists")||path.startsWith("/api/v1/resources?scope=all&limit=25&q="));
+            boolean command=method.equals("POST")&&path.equals("/api/v1/command");
+            if(!(read||command)||path.length()>4096||path.chars().anyMatch(Character::isISOControl)
+                    ||(info?!session.isEmpty():!DeviceSigning.safe(session))||body.length>4096
+                    ||(read&&body.length!=0))throw new IllegalArgumentException("Invalid Remote request");
+            DeviceKey.init(context);
+            return new JSONObject(DeviceKey.headers(method,DeviceSigning.controlTarget(path,session,body)));
+        }
         if("sampler_slots".equals(action))return SamplerStore.slots(context.getSharedPreferences("dj",0));
         if("sampler_import".equals(action)){SamplerStore.Imported sample=selection.sample();SharedPreferences prefs=context.getSharedPreferences("dj",0);SamplerStore.expect(prefs,sample.side(),sample.pad(),sample.expected());DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.assign(sample.side(),sample.pad(),sample.file().toString(),sample.name(),sample.loop());else SamplerStore.save(prefs,sample.side(),sample.pad(),sample.file().toString(),sample.name(),sample.loop());return new JSONObject().put("message","Clip saved to sampler "+(sample.side()==0?"A":"B")+" pad "+(sample.pad()+1));}
         if("sampler_clear".equals(action)){int side=args.getInt("side"),pad=args.getInt("pad");SharedPreferences prefs=context.getSharedPreferences("dj",0);SamplerStore.expect(prefs,side,pad,args.getLong("revision"));DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.clearPad(side,pad);else SamplerStore.clear(prefs,side,pad);return new JSONObject().put("message","Sampler pad cleared; source files retained");}
