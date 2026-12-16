@@ -444,6 +444,7 @@ enum Command {
     SelectLive(usize, LiveTakeoverCleanup),
     Monitor(Option<rtrb::Producer<Frame>>),
     Broadcast(Option<rtrb::Producer<Frame>>),
+    JoinBroadcast(Option<rtrb::Producer<Frame>>),
     SampleLoad(usize, u64, Option<Arc<[Frame]>>),
     SampleTrigger(usize),
     SampleStop(Option<usize>),
@@ -574,6 +575,7 @@ struct Mixer {
     levels: [Option<LevelFade>; 7],
     monitor: Option<rtrb::Producer<Frame>>,
     broadcast: Option<rtrb::Producer<Frame>>,
+    join_broadcast: Option<rtrb::Producer<Frame>>,
 }
 impl Mixer {
     fn new(rate: u32, commands: mpsc::Receiver<Command>, controls: Arc<Controls>) -> Self {
@@ -597,6 +599,7 @@ impl Mixer {
             levels: Default::default(),
             monitor: None,
             broadcast: None,
+            join_broadcast: None,
         }
     }
     fn process_commands(&mut self) {
@@ -712,6 +715,7 @@ impl Mixer {
                 }
                 Command::Monitor(producer) => self.monitor = producer,
                 Command::Broadcast(producer) => self.broadcast = producer,
+                Command::JoinBroadcast(producer) => self.join_broadcast = producer,
                 Command::SampleLoad(pad, generation, frames) => {
                     self.samples[pad] = SampleVoice {
                         frames,
@@ -1857,13 +1861,18 @@ impl Mixer {
             let player_master = self
                 .player_limiter
                 .process(player_mix.map(|v| v * get(&c.master)));
-            if let Some(tap) = &mut self.broadcast {
-                let output = if c.broadcast_player_only.load(Relaxed) {
+            if self.broadcast.is_some() || self.join_broadcast.is_some() {
+                let shared = if c.broadcast_player_only.load(Relaxed) {
                     player_master
                 } else {
                     master
                 };
-                let _ = tap.push(output);
+                if let Some(tap) = &mut self.broadcast {
+                    let _ = tap.push(shared);
+                }
+                if let Some(tap) = &mut self.join_broadcast {
+                    let _ = tap.push(shared);
+                }
             }
             output(i, master);
         }
@@ -2200,6 +2209,15 @@ impl Engine {
     }
     pub fn stop_broadcast_tap(&self) {
         let _ = self.send(Command::Broadcast(None));
+    }
+    pub fn join_broadcast_tap(&self, player_only: bool) -> Result<rtrb::Consumer<Frame>, String> {
+        self.controls.set_broadcast_source(player_only);
+        let (producer, consumer) = RingBuffer::new(self.sample_rate as usize);
+        self.send(Command::JoinBroadcast(Some(producer)))?;
+        Ok(consumer)
+    }
+    pub fn stop_join_broadcast_tap(&self) {
+        let _ = self.send(Command::JoinBroadcast(None));
     }
     /// DJ loads require explicit per-deck live intent. Original mode never consults legacy caches.
     pub fn load(

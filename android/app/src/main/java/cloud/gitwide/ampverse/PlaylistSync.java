@@ -398,6 +398,14 @@ final class PlaylistSync {
         wake(c);
     }
 
+    static PlaylistSyncHttp livePeerConnection(Context c)throws Exception{
+        String key=active(c);
+        synchronized(LOCK){
+            if(key.isEmpty()||!subscriptionReady(key))throw new IOException("Connect to a paired Library server first.");
+            JSONObject state=read(c,key);
+            return new PlaylistSyncHttp(state.getString("base"),"",state.getString("server_id"),state.getString("library_id"));
+        }
+    }
     static boolean supportsSharing(Context c) {
         synchronized(LOCK){
             try{

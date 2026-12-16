@@ -3,7 +3,10 @@ use eframe::egui;
 use serde::Deserialize;
 #[path = "cast_identity.rs"]
 mod identity;
+#[path = "live_join.rs"]
+mod live_join;
 use identity::{RouteProbe, render_cast_route};
+pub(crate) use live_join::HostAction as JoinAction;
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
@@ -275,7 +278,7 @@ pub struct Dashboard {
     station_routes: Vec<RouteProbe>,
     route_watches: std::collections::BTreeMap<String, identity::RouteWatch>,
     receiver_sender_id: String,
-    receiver_publisher: Option<identity::ReceiverPublisher>,
+    receiver_publishers: Vec<identity::ReceiverPublisher>,
     source_contexts: Vec<identity::SourceContext>,
     busy: bool,
     message: String,
@@ -292,6 +295,7 @@ pub struct Dashboard {
     receiver_status: String,
     hosting: String,
     radio: Option<crate::station_receiver::Receiver>,
+    join: live_join::Panel,
     pub local_playback_active: bool,
     pub output_gate: std::sync::Arc<crate::output_admission::Gate>,
 }
@@ -393,13 +397,11 @@ impl Default for Dashboard {
                     .unwrap_or_default()
                     .as_nanos()
             ),
-            receiver_publisher: None,
+            receiver_publishers: Vec::new(),
             source_contexts: Vec::new(),
             busy: false,
             last_poll_error: None,
-            message:
-                "Search LAN or broadcast stations, or host a Smart Station to share your playlists."
-                    .into(),
+            message: "Find a server or choose speakers to cast your music.".into(),
             section: 0,
             discovery: None,
             servers: saved_cast_hosts().unwrap_or_default(),
@@ -412,6 +414,7 @@ impl Default for Dashboard {
             receiver_status: "Receiver off".into(),
             hosting: String::new(),
             radio: None,
+            join: Default::default(),
             local_playback_active: false,
             output_gate: crate::output_admission::current(),
         };
@@ -446,7 +449,7 @@ impl Dashboard {
         }
     }
     pub fn request_live(&mut self, player_only: bool) {
-        if self.radio.is_some() {
+        if self.radio.is_some() || self.join.active() {
             self.live_status = "Stop receiving the station before sending live audio.".into();
             return;
         }
@@ -581,7 +584,7 @@ impl Dashboard {
         self.live_binding.is_some() || self.pending_binding.is_some()
     }
     fn arm_live_start(&mut self) {
-        if self.radio.is_some() {
+        if self.radio.is_some() || self.join.active() {
             self.live_status = "Stop receiving the station before sending live audio.".into();
             return;
         }
@@ -754,7 +757,7 @@ impl Dashboard {
             {
                 let (bound_address, _) = self.endpoint();
                 self.connected_address = bound_address;
-                self.message = "Stop sending live audio before changing stations.".into();
+                self.message = "Stop sending live audio before changing servers.".into();
                 return;
             }
             self.connection_generation = self.connection_generation.wrapping_add(1);
@@ -778,6 +781,19 @@ impl Dashboard {
             }
         }
     }
+    pub(crate) fn join_source(
+        &mut self,
+        song: Option<(String, String)>,
+        ctx: &egui::Context,
+    ) -> Option<JoinAction> {
+        self.join.share_song(song, ctx);
+        self.join.host_action()
+    }
+
+    pub(crate) fn join_result(&mut self, id: String, output: Result<(u16, String), String>) {
+        self.join.host_result(id, output);
+    }
+
     pub fn poll(&mut self) {
         self.report_verified_receiver();
         self.google.poll();
@@ -949,12 +965,13 @@ impl Dashboard {
     }
     fn listen(&mut self, url: &str) {
         if self.sending() {
-            self.message = "Stop sending live audio before receiving a station.".into();
+            self.message = "Stop sending live audio before receiving live audio.".into();
             return;
         }
         if self.local_playback_active {
             self.message =
-                "Pause local Player/DJ, previews and samples before listening to a station.".into();
+                "Pause local Player/DJ, previews and samples before listening to the server."
+                    .into();
             return;
         }
         if let Some(previous) = &self.radio {
@@ -1141,23 +1158,24 @@ impl Dashboard {
                                 true,
                             );
                         }
-                        if let Some((source, receiver)) = self.dlna.active_route()
-                            && source == server.address
-                            && !self.station_routes.iter().any(|route| {
-                                route.address == source
-                                    && route.casting.as_ref().is_some_and(|casting| {
-                                        casting.outputs.iter().any(|output| {
-                                            output.protocol == "dlna"
-                                                && output.receiver_name == receiver
-                                                && output.active()
+                        for (source, receiver) in self.dlna.active_routes() {
+                            if source == server.address
+                                && !self.station_routes.iter().any(|route| {
+                                    route.address == source
+                                        && route.casting.as_ref().is_some_and(|casting| {
+                                            casting.outputs.iter().any(|output| {
+                                                output.protocol == "dlna"
+                                                    && output.receiver_name == receiver
+                                                    && output.active()
+                                            })
                                         })
-                                    })
-                            })
-                        {
-                            ui.horizontal_wrapped(|ui| {
-                                identity::active_protocol(ui, "DLNA");
-                                ui.label(format!("to {receiver}"));
-                            });
+                                })
+                            {
+                                ui.horizontal_wrapped(|ui| {
+                                    identity::active_protocol(ui, "DLNA");
+                                    ui.label(format!("to {receiver}"));
+                                });
+                            }
                         }
                     });
                 }
@@ -1171,7 +1189,7 @@ impl Dashboard {
                         0,
                     ));
                 }
-                egui::CollapsingHeader::new("Connect by address / access code").show(ui, |ui| {
+                egui::CollapsingHeader::new("Connect by address").show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.text_edit_singleline(&mut self.address);
                         ui.add(
@@ -1283,44 +1301,45 @@ impl Dashboard {
                         fresh,
                     );
                 }
-                if let Some((source, receiver)) = self.dlna.active_route()
-                    && source == self.connected_address
-                    && !snapshot.status.casting.as_ref().is_some_and(|casting| {
-                        casting.outputs.iter().any(|output| {
-                            output.protocol == "dlna"
-                                && output.receiver_name == receiver
-                                && output.active()
+                for (source, receiver) in self.dlna.active_routes() {
+                    if source == self.connected_address
+                        && !snapshot.status.casting.as_ref().is_some_and(|casting| {
+                            casting.outputs.iter().any(|output| {
+                                output.protocol == "dlna"
+                                    && output.receiver_name == receiver
+                                    && output.active()
+                            })
                         })
-                    })
-                {
-                    ui.horizontal_wrapped(|ui| {
-                        identity::active_protocol(ui, "DLNA");
-                        let host = snapshot
-                            .status
-                            .casting
-                            .as_ref()
-                            .map(|c| c.host_label.as_str())
-                            .unwrap_or("Connected player");
-                        ui.label(format!("{host} to {receiver}"));
-                        if fresh
-                            && ui.button("Control source").clicked()
-                            && let Some(casting) = &snapshot.status.casting
-                            && let Some(url) = casting.control_url(
-                                &self.connected_address,
-                                &snapshot.status.server_id,
-                                &snapshot.status.station_id,
-                            )
-                        {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    });
+                    {
+                        ui.horizontal_wrapped(|ui| {
+                            identity::active_protocol(ui, "DLNA");
+                            let host = snapshot
+                                .status
+                                .casting
+                                .as_ref()
+                                .map(|c| c.host_label.as_str())
+                                .unwrap_or("Connected player");
+                            ui.label(format!("{host} to {receiver}"));
+                            if fresh
+                                && ui.button("Control source").clicked()
+                                && let Some(casting) = &snapshot.status.casting
+                                && let Some(url) = casting.control_url(
+                                    &self.connected_address,
+                                    &snapshot.status.server_id,
+                                    &snapshot.status.station_id,
+                                )
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            }
+                        });
+                    }
                 }
                 ui.label(format!(
                     "{} songs · {} listeners",
                     snapshot.status.tracks, snapshot.status.listeners
                 ));
                 if snapshot.status.password_required && self.password.is_empty() {
-                    ui.weak("This server needs its access code.");
+                    ui.weak("The server password protects server controls.");
                 }
                 egui::CollapsingHeader::new("Current queue").show(ui, |ui| {
                     for track in &snapshot.queue.tracks {
@@ -1392,6 +1411,21 @@ impl Dashboard {
                 self.dlna.show(ui, &cast_address, running);
             });
         }
+        let join_server = self.snapshot.as_ref().and_then(|snapshot| {
+            let status = &snapshot.status;
+            if self.last_poll_error.is_some() || status.capabilities["live_presence"] != 1 {
+                return None;
+            }
+            Some(live_join::Server {
+                base: format!("http://{}", self.connected_address),
+                id: status.server_id.clone(),
+                station: status.station_id.clone(),
+                library: status.library_id.clone()?,
+            })
+        });
+        self.join.bind(join_server, ui.ctx());
+        let other_audio = self.sending() || self.local_playback_active || self.radio.is_some();
+        self.join.show(ui, other_audio, &self.output_gate);
         if let Some(receiver) = &mut self.radio {
             ui.label(receiver.status().message);
             if ui.button("Stop listening").clicked() {

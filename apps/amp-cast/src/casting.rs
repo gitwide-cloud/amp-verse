@@ -54,7 +54,7 @@ pub(super) fn host_label() -> String {
     safe_label(&host, "AMP Verse host")
 }
 pub(super) fn summary(cast: &Cast, station: &Station) -> Value {
-    let mut outputs: Vec<_> = cast.google_cast.public_output().into_iter().collect();
+    let mut outputs = cast.google_cast.public_outputs();
     outputs.extend(cast.casting_leases.lock().unwrap().outputs(Instant::now()));
     let uploaded = station.source == "live_dj";
     let player = station.source == "player_queue";

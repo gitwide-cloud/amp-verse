@@ -1,4 +1,6 @@
 //! Bounded master-output tap. No network or encoder work runs on the audio callback.
+#[path = "live_direct.rs"]
+mod live_direct;
 use std::{
     io::{Read, Write},
     process::{Child, Stdio},
@@ -10,6 +12,7 @@ use std::{
 pub enum Destination {
     Broadcast { password: String },
     Receiver { server_id: String },
+    Direct,
 }
 
 impl Destination {
@@ -18,8 +21,8 @@ impl Destination {
         agent: &ureq::Agent,
         address: &str,
         operation: &str,
-    ) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
-        match self {
+    ) -> Result<ureq::RequestBuilder<ureq::typestate::WithBody>, String> {
+        Ok(match self {
             Self::Broadcast { password } => agent
                 .post(format!("http://{address}/api/live/{operation}"))
                 .header("x-amp-password", password),
@@ -28,18 +31,21 @@ impl Destination {
                 crate::device_pairing::sign(agent.post(&url), "POST", &url)
                     .header("x-amp-server", server_id)
             }
-        }
+            Self::Direct => return Err("This live output has no relay server.".into()),
+        })
     }
 }
 
 pub struct Broadcast {
     pub player_only: bool,
+    direct_only: bool,
     source_player_only: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     confirmed_audio: Arc<Mutex<Option<std::time::Instant>>>,
     child: Arc<Mutex<Child>>,
+    direct: Arc<Mutex<Option<live_direct::Output>>>,
     pub status: Arc<Mutex<String>>,
 }
 impl Drop for Broadcast {
@@ -51,8 +57,37 @@ impl Drop for Broadcast {
     }
 }
 impl Broadcast {
+    pub fn open_join_output(&self, address: std::net::IpAddr) -> Result<(u16, String), String> {
+        if !self.direct_only {
+            return Err("Start the Listen together output first.".into());
+        }
+        if !self.running() {
+            return Err("The Listen together audio stopped. Try again.".into());
+        }
+        let mut direct = self.direct.lock().unwrap();
+        if direct.is_none() {
+            *direct = Some(live_direct::Output::start(address).map_err(|error| error.to_string())?);
+        }
+        direct.as_ref().unwrap().open()
+    }
+
+    pub fn close_join_output(&self, token: &str) {
+        if let Some(direct) = self.direct.lock().unwrap().as_ref() {
+            direct.close(token);
+        }
+    }
+
+    pub fn has_join_outputs(&self) -> bool {
+        self.direct
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(live_direct::Output::active)
+    }
+
     pub fn confirmed_on_air(&self) -> bool {
-        !self.stop.load(Relaxed)
+        !self.direct_only
+            && !self.stop.load(Relaxed)
             && self
                 .confirmed_audio
                 .lock()
@@ -96,10 +131,19 @@ impl Broadcast {
                 "Sampler and DJ outputs need the same sample rate for live broadcast".into(),
             );
         }
-        let main = audio.broadcast_source_tap(player_only)?;
+        let direct_only = matches!(destination, Destination::Direct);
+        let main = if direct_only {
+            audio.join_broadcast_tap(player_only)?
+        } else {
+            audio.broadcast_source_tap(player_only)?
+        };
         // Keep the sampler subscription warm even in Player mode. Its frames are
         // drained but excluded until the actual playback owner changes to DJ.
-        let samples = Some(aux.broadcast_tap()?);
+        let samples = Some(if direct_only {
+            aux.join_broadcast_tap(false)?
+        } else {
+            aux.broadcast_tap()?
+        });
         let source_player_only = Arc::new(AtomicBool::new(player_only));
         let child = Arc::new(Mutex::new(encoder(audio.sample_rate, normalize)?));
         let level = Arc::new(AtomicU32::new(1f32.to_bits()));
@@ -107,6 +151,7 @@ impl Broadcast {
         let stop = Arc::new(AtomicBool::new(false));
         let confirmed_audio = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new("Connecting live output…".into()));
+        let direct = Arc::new(Mutex::new(None));
         let sender = Sender {
             main: Some(main),
             samples,
@@ -120,18 +165,21 @@ impl Broadcast {
             stop: stop.clone(),
             confirmed_audio: confirmed_audio.clone(),
             child: child.clone(),
+            direct: direct.clone(),
             status: status.clone(),
             session: None,
         };
         std::thread::spawn(move || sender.run());
         Ok(Self {
             player_only,
+            direct_only,
             source_player_only,
             level,
             muted,
             stop,
             confirmed_audio,
             child,
+            direct,
             status,
         })
     }
@@ -236,6 +284,7 @@ struct Sender {
     stop: Arc<AtomicBool>,
     confirmed_audio: Arc<Mutex<Option<std::time::Instant>>>,
     child: Arc<Mutex<Child>>,
+    direct: Arc<Mutex<Option<live_direct::Output>>>,
     status: Arc<Mutex<String>>,
     session: Option<String>,
 }
@@ -260,11 +309,9 @@ impl Sender {
                 .max_redirects(0)
                 .build()
                 .into();
-            let _ = self
-                .destination
-                .post(&agent, &self.address, "stop")
-                .header("x-amp-live-session", session)
-                .send_empty();
+            if let Ok(request) = self.destination.post(&agent, &self.address, "stop") {
+                let _ = request.header("x-amp-live-session", session).send_empty();
+            }
         }
     }
     fn connect(
@@ -276,7 +323,7 @@ impl Sender {
             if self.stop.load(Relaxed) {
                 return Err("Cancelled".into());
             }
-            let mut request = self.destination.post(agent, &self.address, "start");
+            let mut request = self.destination.post(agent, &self.address, "start")?;
             if let Some(previous) = &self.session {
                 request = request.header("x-amp-previous-session", previous);
             }
@@ -326,12 +373,23 @@ impl Sender {
             if last_audio.elapsed() > std::time::Duration::from_secs(60) {
                 return Err("Live audio could not reconnect within 60 seconds".into());
             }
-            let response = self.connect(&agent, last_audio + std::time::Duration::from_secs(60))?;
-            let token = response["session"]
-                .as_str()
-                .ok_or("Server does not support live broadcast")?
-                .to_owned();
-            self.session = Some(token.clone());
+            let direct_only = matches!(self.destination, Destination::Direct);
+            let response = if direct_only {
+                serde_json::Value::Null
+            } else {
+                self.connect(&agent, last_audio + std::time::Duration::from_secs(60))?
+            };
+            let token = if direct_only {
+                None
+            } else {
+                Some(
+                    response["session"]
+                        .as_str()
+                        .ok_or("Server does not support live broadcast")?
+                        .to_owned(),
+                )
+            };
+            self.session = token.clone();
             let sequenced = response["upload_sequence"].as_bool().unwrap_or(false);
             let guarded = response["guarded_resume"].as_bool().unwrap_or(false);
             let mut main = self.main.take().ok_or("Master output tap unavailable")?;
@@ -404,15 +462,20 @@ impl Sender {
                     if n == 0 {
                         return Err("Live encoder ended".into());
                     }
-                    upload(
-                        &agent,
-                        &self.address,
-                        &self.destination,
-                        &token,
-                        sequenced.then_some(sequence),
-                        &bytes[..n],
-                        &self.stop,
-                    )?;
+                    if let Some(direct) = self.direct.lock().unwrap().as_ref() {
+                        direct.publish(&bytes[..n]);
+                    }
+                    if let Some(token) = &token {
+                        upload(
+                            &agent,
+                            &self.address,
+                            &self.destination,
+                            token,
+                            sequenced.then_some(sequence),
+                            &bytes[..n],
+                            &self.stop,
+                        )?;
+                    }
                     last_audio = std::time::Instant::now();
                     *self.confirmed_audio.lock().unwrap() = Some(last_audio);
                     sequence = sequence
@@ -475,7 +538,7 @@ fn upload(
             return Err("Live upload cancelled".into());
         }
         let mut request = destination
-            .post(agent, address, "audio")
+            .post(agent, address, "audio")?
             .header("x-amp-live-session", token);
         if let Some(sequence) = sequence {
             request = request.header("x-amp-live-sequence", sequence.to_string());
@@ -597,6 +660,7 @@ mod tests {
         });
         let child = Arc::new(Mutex::new(encoder(44100, false).unwrap()));
         let status = Arc::new(Mutex::new(String::new()));
+        let direct = Arc::new(Mutex::new(None));
         let sender = Sender {
             main: Some(main),
             samples: None,
@@ -612,6 +676,7 @@ mod tests {
             stop: stop.clone(),
             confirmed_audio: Arc::new(Mutex::new(None)),
             child: child.clone(),
+            direct: direct.clone(),
             status: status.clone(),
             session: None,
         };

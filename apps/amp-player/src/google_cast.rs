@@ -270,7 +270,7 @@ pub enum Operation {
 pub struct Output {
     devices: Vec<Device>,
     scan: Option<mpsc::Receiver<Result<Vec<Device>, String>>>,
-    session: Option<Session>,
+    sessions: Vec<Session>,
     manual: String,
     message: String,
 }
@@ -291,8 +291,12 @@ impl Output {
     }
     pub fn snapshot(&self) -> serde_json::Value {
         use serde_json::json;
-        let session = self.session.as_ref();
-        json!({"receivers":self.devices,"discovering":self.scan.is_some(),"receiver":session.map(|s|&s.device),"playback_state":session.and_then(|s|s.playback.lock().ok()?.clone()),"volume":session.and_then(|s|*s.volume.lock().ok()?),"status":session.and_then(|s|s.status.lock().ok().map(|s|s.clone())).unwrap_or_else(||self.message.clone()),"stopping":session.is_some_and(|s|s.stop.load(Relaxed)&&!s.done.load(Relaxed))})
+        let session = self
+            .sessions
+            .iter()
+            .rfind(|s| !s.done.load(Relaxed))
+            .or_else(|| self.sessions.last());
+        json!({"receivers":self.devices,"discovering":self.scan.is_some(),"active_receivers":self.sessions.iter().filter(|s| !s.done.load(Relaxed)).map(|s| &s.device).collect::<Vec<_>>(),"receiver":session.map(|s|&s.device),"playback_state":session.and_then(|s|s.playback.lock().ok()?.clone()),"volume":session.and_then(|s|*s.volume.lock().ok()?),"status":session.and_then(|s|s.status.lock().ok().map(|s|s.clone())).unwrap_or_else(||self.message.clone()),"stopping":session.is_some_and(|s|s.stop.load(Relaxed)&&!s.done.load(Relaxed))})
     }
     pub fn remote(&mut self, operation: Operation) -> Result<(), String> {
         match operation {
@@ -306,20 +310,16 @@ impl Output {
                 }
             }
             Operation::Start { receiver, address } => {
-                if self.session.as_ref().is_some_and(|s| !s.done.load(Relaxed)) {
-                    return Err("Stop the current receiver session before switching".into());
-                }
                 let device = self
                     .devices
                     .iter()
                     .find(|d| d.id == receiver)
                     .cloned()
                     .ok_or("Receiver unavailable; discover receivers again")?;
-                let url = stream_url(&address, &device.host)?;
-                self.session = Some(cast(device, url));
+                self.start(device, &address)?;
             }
             Operation::Stop => {
-                if let Some(s) = &self.session {
+                for s in &self.sessions {
                     s.stop.store(true, Relaxed);
                 }
             }
@@ -327,9 +327,9 @@ impl Output {
                 if !level.is_finite() || !(0. ..=1.).contains(&level) {
                     return Err("Receiver level must be 0–1".into());
                 }
-                self.session
-                    .as_ref()
-                    .filter(|s| !s.done.load(Relaxed))
+                self.sessions
+                    .iter()
+                    .rfind(|s| !s.done.load(Relaxed))
                     .ok_or("No active Google Cast receiver")?
                     .commands
                     .send((level, muted))
@@ -338,10 +338,34 @@ impl Output {
         }
         Ok(())
     }
+    fn active(&self, device: &Device) -> bool {
+        self.sessions.iter().any(|session| {
+            session.device.host == device.host
+                && session.device.port == device.port
+                && !session.done.load(Relaxed)
+        })
+    }
+
+    fn start(&mut self, device: Device, address: &str) -> Result<(), String> {
+        if self.active(&device) {
+            return Err("This speaker already has a Cast connection.".into());
+        }
+        let url = stream_url(address, &device.host)?;
+        self.install(cast(device, url));
+        Ok(())
+    }
+
+    fn install(&mut self, next: Session) {
+        self.sessions.retain(|session| {
+            session.device.host != next.device.host || session.device.port != next.device.port
+        });
+        self.sessions.push(next);
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, address: &str, running: bool) {
         self.poll();
         ui.heading("Google Home / Chromecast");
-        ui.weak("Play the connected station or live DJ broadcast on a speaker. The speaker must be able to reach this computer over Wi-Fi/LAN.");
+        ui.weak("Choose one or more Google speakers for the same stream.");
         if ui
             .add_enabled(
                 self.scan.is_none(),
@@ -355,13 +379,15 @@ impl Output {
                 let _ = tx.send(discover());
             });
         }
-        let busy = self.session.as_ref().is_some_and(|s| !s.done.load(Relaxed));
         let mut selected = None;
         for device in &self.devices {
             ui.horizontal(|ui| {
                 ui.label(&device.name);
                 if ui
-                    .add_enabled(running && !busy, egui::Button::new("Cast here"))
+                    .add_enabled(
+                        running && !self.active(device),
+                        egui::Button::new("Cast here"),
+                    )
                     .clicked()
                 {
                     selected = Some(device.clone());
@@ -371,7 +397,7 @@ impl Output {
         ui.collapsing("Speaker IP address", |ui| {
             ui.text_edit_singleline(&mut self.manual);
             if ui
-                .add_enabled(running && !busy, egui::Button::new("Cast to this speaker"))
+                .add_enabled(running, egui::Button::new("Cast to this speaker"))
                 .clicked()
             {
                 if self.manual.parse::<std::net::Ipv4Addr>().is_ok() {
@@ -386,20 +412,25 @@ impl Output {
                 }
             }
         });
-        if let Some(device) = selected {
-            match stream_url(address, &device.host) {
-                Ok(url) => self.session = Some(cast(device, url)),
-                Err(e) => self.message = e,
-            }
+        if let Some(device) = selected
+            && let Err(error) = self.start(device, address)
+        {
+            self.message = error;
         }
-        if let Some(session) = &self.session {
-            ui.label(session.status.lock().unwrap().as_str());
-            if busy && ui.button("Stop Google Cast").clicked() {
-                session.stop.store(true, Relaxed);
-            }
-            if busy {
-                ui.ctx().request_repaint_after(Duration::from_millis(200));
-            }
+        for session in &self.sessions {
+            ui.push_id(&session.device.id, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(&session.device.name);
+                    ui.label(session.status.lock().unwrap().as_str());
+                    let active = !session.done.load(Relaxed);
+                    if ui.add_enabled(active, egui::Button::new("Stop")).clicked() {
+                        session.stop.store(true, Relaxed);
+                    }
+                    if active {
+                        ui.ctx().request_repaint_after(Duration::from_millis(200));
+                    }
+                });
+            });
         }
         if self.scan.is_some() {
             ui.spinner();
@@ -407,13 +438,52 @@ impl Output {
         }
         ui.label(&self.message);
         if !running {
-            ui.weak("Start a live DJ broadcast or play a station playlist first.");
+            ui.weak("Play a playlist or start your DJ mix first.");
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn updating_one_google_speaker_keeps_other_speakers_connected() {
+        fn session(host: &str) -> Session {
+            Session {
+                device: Device {
+                    id: host.into(),
+                    host: host.into(),
+                    port: 8009,
+                    name: host.into(),
+                },
+                playback: Arc::default(),
+                volume: Arc::default(),
+                commands: mpsc::channel().0,
+                stop: Arc::new(AtomicBool::new(false)),
+                status: Arc::default(),
+                done: Arc::new(AtomicBool::new(false)),
+            }
+        }
+
+        let mut output = Output::default();
+        let kitchen = session("192.0.2.15");
+        let office = session("192.0.2.16");
+        let kitchen_stop = kitchen.stop.clone();
+        let office_stop = office.stop.clone();
+        output.install(kitchen);
+        output.install(office);
+        assert_eq!(
+            output.snapshot()["active_receivers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        output.install(session("192.0.2.15"));
+        assert_eq!(output.sessions.len(), 2);
+        assert!(kitchen_stop.load(Relaxed));
+        assert!(!office_stop.load(Relaxed));
+    }
+
     #[test]
     fn remote_station_url_is_preserved() {
         assert_eq!(

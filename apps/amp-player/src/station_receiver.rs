@@ -29,8 +29,16 @@ pub(crate) struct Receiver {
 }
 impl Receiver {
     pub fn start(url: &str, gate: Arc<crate::output_admission::Gate>) -> Result<Self, String> {
-        Self::with_owned_decoder(url, gate, || decoder_command(amp_core::command("ffplay")))
+        Self::with_owned_decoder(url, gate, || {
+            decoder_command(amp_core::command("ffplay"), false)
+        })
     }
+    pub fn start_join(url: &str, gate: Arc<crate::output_admission::Gate>) -> Result<Self, String> {
+        Self::with_owned_decoder(url, gate, || {
+            decoder_command(amp_core::command("ffplay"), true)
+        })
+    }
+
     #[cfg(test)]
     fn with_decoder<F>(url: &str, decoder: F) -> Result<Self, String>
     where
@@ -113,7 +121,7 @@ impl Drop for Receiver {
         }
     }
 }
-fn decoder_command(mut command: Command) -> Command {
+fn decoder_command(mut command: Command, direct_join: bool) -> Command {
     command.args([
         "-nodisp",
         "-autoexit",
@@ -122,12 +130,14 @@ fn decoder_command(mut command: Command) -> Command {
         "-protocol_whitelist",
         "file,pipe",
         "-probesize",
-        "32768",
+        if direct_join { "2048" } else { "32768" },
         "-analyzeduration",
         "0",
-        "-i",
-        "pipe:0",
     ]);
+    if direct_join {
+        command.args(["-f", "mp3"]);
+    }
+    command.args(["-i", "pipe:0"]);
     command
 }
 fn message(state: &Mutex<Status>, text: impl Into<String>) {
@@ -319,6 +329,26 @@ fn supervise<F: Fn() -> Command>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_join_decoder_skips_format_detection_for_its_known_mp3_stream() {
+        let args = |direct| {
+            decoder_command(Command::new("ffplay"), direct)
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let direct = args(true);
+        let ordinary = args(false);
+        assert!(direct.windows(2).any(|pair| pair == ["-f", "mp3"]));
+        assert!(direct.windows(2).any(|pair| pair == ["-probesize", "2048"]));
+        assert!(
+            ordinary
+                .windows(2)
+                .any(|pair| pair == ["-probesize", "32768"])
+        );
+        assert!(!ordinary.iter().any(|arg| arg == "-f"));
+    }
+
     use std::net::{TcpListener, TcpStream};
     fn complete_get(socket: &mut TcpStream, stop: &AtomicBool) -> bool {
         const MAX_HEADERS: usize = 16 * 1024;
@@ -680,7 +710,7 @@ mod tests {
             .expect("Supply tested FFplay executable explicitly");
         let mut command = Command::new(executable);
         command.env("SDL_AUDIODRIVER", "dummy");
-        let mut child = decoder_command(command)
+        let mut child = decoder_command(command, false)
             .args(["-loglevel", "info"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

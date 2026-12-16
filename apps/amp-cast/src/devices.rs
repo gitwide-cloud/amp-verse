@@ -894,6 +894,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paired_devices_request_answer_and_leave_live_audio_without_server_password() {
+        use sha2::{Digest, Sha256};
+
+        let f = fixture(Some("fixture-management-code"));
+        let (_host, host) = key("join-host");
+        let (_guest, guest) = key("join-guest");
+        let (_observer, observer) = key("join-observer");
+        for (device, name) in [
+            (&host, "Windows"),
+            (&guest, "Phone"),
+            (&observer, "Observer"),
+        ] {
+            assert_eq!(pair(&f.app, device, name).await.0, StatusCode::OK);
+        }
+        let listen =
+            |device: &DeviceKey, method: &str, path: &str, body: Option<serde_json::Value>| {
+                let path = body.as_ref().map_or_else(
+                    || path.to_owned(),
+                    |body| format!("{path}?sha256={:x}", Sha256::digest(body.to_string())),
+                );
+                let mut request = signed(device, method, &path, body);
+                request
+                    .headers_mut()
+                    .insert("x-amp-server", f.cast.server_id.parse().unwrap());
+                request.extensions_mut().insert(axum::extract::ConnectInfo(
+                    "192.168.1.50:45000"
+                        .parse::<std::net::SocketAddr>()
+                        .unwrap(),
+                ));
+                request
+            };
+        let presence = json!({"now_playing":{"title":"Audio fixture"},"joinable":"ask"});
+        assert_eq!(
+            call(
+                &f.app,
+                listen(&host, "PUT", "/api/presence", Some(presence))
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT,
+        );
+        let (status, peers) = call(&f.app, listen(&guest, "GET", "/api/presence", None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(peers["devices"][0]["name"], "Windows");
+        let (status, request) = call(
+            &f.app,
+            listen(
+                &guest,
+                "POST",
+                "/api/join",
+                Some(json!({"device_id":host.id()})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let resource = format!("/api/join/{}", request["id"].as_str().unwrap());
+        let token = "1513ccdf-8254-4411-936a-a556686785b2";
+        let answer = || Some(json!({"port":9000,"token":token}));
+        assert_eq!(
+            call(&f.app, listen(&observer, "PUT", &resource, answer()))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(&f.app, listen(&host, "PUT", &resource, answer()))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, ready) = call(&f.app, listen(&guest, "GET", "/api/join", None)).await;
+        assert_eq!(
+            ready["requests"][0]["stream"],
+            format!("http://192.168.1.50:9000/live/{token}.mp3")
+        );
+        let (_, hidden) = call(&f.app, listen(&observer, "GET", "/api/join", None)).await;
+        assert_eq!(hidden["requests"], json!([]));
+        assert_eq!(
+            call(&f.app, listen(&guest, "DELETE", &resource, None))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, stopped) = call(&f.app, listen(&host, "GET", "/api/join", None)).await;
+        assert_eq!(stopped["requests"][0]["status"], "left");
+        assert!(stopped["requests"][0]["stream"].is_null());
+        let (_, still_playing) = call(&f.app, listen(&guest, "GET", "/api/presence", None)).await;
+        assert_eq!(
+            still_playing["devices"][0]["now_playing"]["title"],
+            "Audio fixture"
+        );
+    }
+
+    #[tokio::test]
     async fn pending_ban_block_and_unpair_follow_the_server() {
         let f = fixture(Some("secret"));
         let (status, _) = call(
