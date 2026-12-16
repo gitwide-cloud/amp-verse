@@ -109,9 +109,13 @@ public final class PlaybackService extends MediaSessionService {
     static void stopPhoneBroadcast(){if(instance!=null){instance.receiverReady=null;if(instance.phoneBroadcast!=null)instance.phoneBroadcast.stop();if(instance.phoneAudioStream!=null){instance.phoneAudioStream.close();instance.phoneAudioStream=null;}}}
     static void stopPhoneSpeakerStream(String url){
         PlaybackService service=instance;
-        if(service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.owns(url)){
+        if(service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.removeOutput(url)){
             stopPhoneBroadcast();
         }
+    }
+    static boolean phoneSpeakerOutputActive(String url){
+        PlaybackService service=instance;
+        return service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.hasOutput(url);
     }
     static String castToAmpSpeakers(CastClient selected,boolean pairedReceiver,java.util.function.Consumer<String> feedback){
         PlaybackService service=instance;if(service==null)return "Open Player or DJ first.";
@@ -121,19 +125,68 @@ public final class PlaybackService extends MediaSessionService {
         String result=startPhoneBroadcast(selected,pairedReceiver);if(!result.startsWith("Preparing"))service.receiverReady=null;return result;
     }
     static String startPhoneSpeakerStream(String address)throws java.io.IOException{
+        return phoneSpeakerStream(address).openOutput(address);
+    }
+    private static PhoneAudioStream phoneSpeakerStream(String address)throws java.io.IOException{
         PlaybackService service=instance;
         if(!phoneSenderAvailable())throw new java.io.IOException("Enable the phone mixer in Audio settings before casting your mix.");
-        if(service.phoneBroadcast.active())throw new java.io.IOException("Stop the current cast before choosing another output.");
+        if(service.phoneBroadcast.active()){
+            if(service.phoneAudioStream!=null)return service.phoneAudioStream;
+            throw new java.io.IOException("Stop the current cast before choosing another output.");
+        }
         service.phoneTargetBase="";service.notePhoneSource();
         if(!service.phoneSourceAllowed)throw new java.io.IOException("Choose music in Player or DJ before casting this phone's mix.");
         if(!service.ownedOutput.hasOwnedPcm())throw new java.io.IOException("Press Play, then choose your speaker.");
         PhoneAudioStream stream=new PhoneAudioStream(java.net.InetAddress.getByName(address));
-        try{service.phoneBroadcast.start(new PhoneLiveSession(PhoneAudioStream.IDENTITY,stream),()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.hasOwnedPcm(),()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.ready());service.phoneAudioStream=stream;return stream.url(address);}
-        catch(java.io.IOException|RuntimeException error){stream.close();throw error;}
+        try{
+            service.phoneBroadcast.start(new PhoneLiveSession(PhoneAudioStream.IDENTITY,stream),
+                    ()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.hasOwnedPcm(),
+                    ()->instance==service&&service.phoneSourceAllowed&&service.ownedOutput.ready());
+            service.phoneAudioStream=stream;
+            return stream;
+        }catch(java.io.IOException|RuntimeException error){stream.close();throw error;}
+    }
+    static String startPairedAmpOutput(CastClient selected,String address,java.util.function.Consumer<String> feedback){
+        PlaybackService service=instance;
+        if(service==null)return "Open Player or DJ first.";
+        String[] status={"Verifying this AMP receiver…"};
+        selected.withLiveAuthorization((base,password,server,station,library)->{
+            try{
+                if(service.feedsAmpReceiver(base))throw new java.io.IOException("Choose audio that is not playing from this receiver.");
+                PhoneLiveSession.Identity peer=new PhoneLiveSession.Identity(server,station,library);
+                PhoneLiveSession target=new PhoneLiveSession(peer,new PhoneLiveHttpTransport(base,peer));
+                PhoneAudioStream stream=phoneSpeakerStream(address);
+                stream.openRemote(base,target,feedback,()->service.handler.post(()->{
+                    if(instance==service&&service.phoneAudioStream==stream&&stream.idle())stopPhoneBroadcast();
+                }));
+            }catch(java.io.IOException error){
+                status[0]=error.getMessage();
+                if(service.phoneAudioStream!=null&&service.phoneAudioStream.idle())stopPhoneBroadcast();
+            }
+        });
+        return status[0];
+    }
+    static boolean phoneAmpOutputActive(String base){
+        PlaybackService service=instance;
+        return service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.hasRemote(base);
+    }
+    static void stopPairedAmpOutput(String base){
+        PlaybackService service=instance;
+        if(service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.removeRemote(base))stopPhoneBroadcast();
     }
     static void phoneSourceChanged(){if(instance!=null)instance.notePhoneSource();}
+    private boolean feedsAmpReceiver(String base){
+        if(djOwner)return dj!=null&&(readsFrom(dj.decks[0].getCurrentMediaItem(),base)||readsFrom(dj.decks[1].getCurrentMediaItem(),base));
+        return session!=null&&readsFrom(session.getPlayer().getCurrentMediaItem(),base);
+    }
+    private static boolean readsFrom(androidx.media3.common.MediaItem item,String base){
+        return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),base);
+    }
     private static boolean ampReceiver(androidx.media3.common.MediaItem item){
-        return item!=null&&item.localConfiguration!=null&&PhoneSourceIdentity.receiver(item.localConfiguration.uri.toString(),instance==null?"":instance.phoneTargetBase);
+        PlaybackService service=instance;
+        if(readsFrom(item,service==null?"":service.phoneTargetBase))return true;
+        return service!=null&&service.phoneAudioStream!=null&&item!=null&&item.localConfiguration!=null&&
+                service.phoneAudioStream.receivesRemote(item.localConfiguration.uri.toString());
     }
     private void notePhoneSource(){
         phoneSourceVersion++;phoneRemoteIntent++;phoneStateChanged();
