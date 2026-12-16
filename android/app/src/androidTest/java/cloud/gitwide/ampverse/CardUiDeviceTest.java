@@ -38,7 +38,7 @@ public final class CardUiDeviceTest {
         org.junit.Assume.assumeTrue(BuildConfig.EDITION.equals("full"));
         try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(MainActivity.class)){
             awaitService(screen);
-            screen.onActivity(activity->{String owner=PlaybackService.owner();View root=activity.getWindow().getDecorView();tagged(root,"nav-devices").performClick();root=activity.getWindow().getDecorView();tagged(root,"nav-cast").performClick();root=activity.getWindow().getDecorView();for(String title:new String[]{"NOW PLAYING","Stations","Discover","Quick Actions","Nearby AMP servers","Offline","Saved Playlists"})assertNotNull(title,text(root,title));View listen=text(root,"▶ Listen");assertNotNull(listen);assertFalse("Disconnected station cannot start listening",listen.isEnabled());assertEquals(owner,PlaybackService.owner());text(root,"Remote").performClick();root=activity.getWindow().getDecorView();assertNotNull(text(root,"Remote control"));assertNotNull(tagged(root,"nav-devices"));assertEquals(owner,PlaybackService.owner());});
+            screen.onActivity(activity->{String owner=PlaybackService.owner();View root=activity.getWindow().getDecorView();tagged(root,"nav-devices").performClick();root=activity.getWindow().getDecorView();tagged(root,"nav-cast").performClick();root=activity.getWindow().getDecorView();for(String title:new String[]{"NOW PLAYING","Discover","Quick Actions","Nearby AMP servers","Cast this phone","Offline","Saved Playlists"})assertNotNull(title,text(root,title));assertNull(text(root,"Internet radio"));assertNull(text(root,"Stations"));assertNull(text(root,"Start host station"));assertNull(text(root,"Choose independent Smart Radio playlist…"));assertNull(text(root,"Smart Radio · choose playlist  ▶"));View listen=text(root,"▶ Listen");assertNotNull(listen);assertFalse("Disconnected server cannot start listening",listen.isEnabled());assertEquals(owner,PlaybackService.owner());text(root,"Remote").performClick();root=activity.getWindow().getDecorView();assertNotNull(text(root,"Remote control"));assertNotNull(tagged(root,"nav-devices"));assertEquals(owner,PlaybackService.owner());});
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();capture("card-devices-remote.png");
         }
     }
@@ -49,6 +49,18 @@ public final class CardUiDeviceTest {
             androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation());
             for(String label:new String[]{"Cast your audio","Google Cast","DLNA speakers & TVs","AMP Verse receivers"})assertTrue("Missing destination: "+label,device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(label)),2000));
             capture("phone-cast-picker.png");device.pressBack();
+            screen.onActivity(activity->{
+                String owner=PlaybackService.owner();
+                tagged(activity.getWindow().getDecorView(),"nav-devices").performClick();
+                tagged(activity.getWindow().getDecorView(),"nav-cast").performClick();
+                View cast=text(activity.getWindow().getDecorView(),"Cast this phone");
+                assertNotNull(cast);
+                cast.performClick();
+                assertEquals(owner,PlaybackService.owner());
+            });
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(
+                    androidx.test.uiautomator.By.text("Cast your audio")),2000));
+            device.pressBack();
         }
     }
 }

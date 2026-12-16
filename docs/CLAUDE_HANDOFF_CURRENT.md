@@ -1,47 +1,53 @@
 # AMP Verse engine and delivery handoff
 
-Updated 2026-12-15. The owner queue remains
+## Owner correction — 2026-12-15
+
+Read [SYNC_OWNER_CONTRACT.md](SYNC_OWNER_CONTRACT.md) before more sync work.
+The owner clarified backup, visibility/access and client download selection as
+separate concerns. All music/playlists are backed up, including Private lists;
+Private is hidden and direct links grant access immediately. Unlisted names
+are discoverable with owner-approved access; Public is accessible to paired
+devices. Download deselection never edits the owner's playlist or excludes a
+song from streaming. Recipients follow changes and copy a list before editing.
+Smart-list Update requires review. These confirmed answers override conflicting
+earlier T1.1/T1.2/T1.3/visibility assumptions. The default-off flag prototype is
+paused and unmerged; retain it as historical work, not shipping behavior. PR237
+offline-picker work remains unmerged pending qualification and alignment.
+
+Follow-up confirmed that Private links require pairing and phone storage cleanup
+keeps server backups. Servers share pairing trust. Remove Stations as a product
+feature while retaining server discovery, casting, playlist streaming, and
+optional offline downloads. Join carries the actual live mix with minimal
+latency. The contract records the Cast UI dependencies to preserve during removal.
+
+Updated 2026-12-14. The owner queue remains
 `docs/AMP_VERSE_IMPROVEMENT_QUEUE.md`; this note records current delivery evidence.
 Codex owns RC publishing and engine work. Other app/library work stays with its
 existing owner. No owner music, tags, cues, playlists or installed household apps
 were changed by the engine increments below.
 
-## New owner order and current work
+## RC53 published · December 15
 
-See [the current missing list](AMP-Verse-missing.md): RC53 signing/publication,
-then playlist sync, Downloader/Lab, phone screens, devices and remaining review
-work. This supersedes the earlier engine-first order and explicitly assigns the
-listed sync work to this lane. Bigger features and Batches13–16 wait as specified.
-No other open PR overlapped at the start of this increment.
+RC53 is available through the normal updater. The public release contains 49
+verified assets and 15 updater packages. The owner signed all eight Android APKs
+with the existing signing identity. All seven final-source workflows passed at
+`889a02dc`. Public checks confirmed catalog hashes, Windows and Android download
+availability, and update selection from older builds for all four native roles.
+Physical installation and listening on RC53 remain unverified.
 
-PR233 qualified source397135b1 passed full49441607661 and beta49441607675,
-then merged as80306bac. It is after the frozen RC53 cut and not deployed.
-The section counts/layout/drag cases passed; physical Android/Windows acceptance
-is not claimed. RC53 still has no owner signing receipt; the existing terminal
-remains waiting. RC52 is the published update.
+- [RC53 release](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.53)
+- [Five quick checks](RC53_TEST_GUIDE.md)
 
-Current2.2 source increment connects explicit offline addition of known server
-songs to the existing editor, catalog and revision-safe drafts. See the
-[source survey and acceptance plan](PLAYLIST_SYNC_COMPLETION.md). No new parallel
-sync implementation; full Batch2 and physical acceptance remain open.
+RC53 includes fluid keys and harmonic selection at the audio cut. PR233's
+section countdowns merged after the cut. PR239 merged as `2c11868` after all
+five final-source workflows passed. This adds a card in Android Library for
+each paired device and refreshes cards when device names or pairing change.
+Both changes are outside RC53. Physical acceptance remains open.
 
-## RC53 qualified — owner signing pending
-
-PR230 merged as `e9d104e3`; tested source `889a02dc` has the identical file tree.
-All seven release workflows passed: full49422997941, engines49422980434,
-beta49422985173, cardUI49422989655 (92 tests), native49422976867 (25),
-server49422994072 and sections49422972378. Native Windows/Linux update,
-restart, rollback and settings/identity preservation passed. Six actual desktop
-and three emulator captures were inspected; compact/high-scale controls need scrolling.
-
-RC53/Android97 includes fluid keys, the older manual key panel correction, and
-exclusive outgoing-cut key lookup on native/Android. Server decoded exit evidence
-respects the protected cue-out. Eight unsigned APKs and native/server/engine
-packages are staged on the NAS; the existing-key signing window awaits owner input.
-**RC53 is not signed or published yet. RC52 remains the available update.**
-No signing key was created and the agent entered no password. The release helper
-requires the owner-produced eight-package signing receipt before publication.
-See [RC53 notes](RC53_RELEASE_NOTES.md) and [five quick checks](RC53_TEST_GUIDE.md).
+The next RC54 work adds a separate offline song chooser. A regular download
+still selects all songs by default. Skipped downloads are stored per device
+and playlist. They leave the server list and streaming intact. This change
+needs CI and real-device acceptance.
 
 ## Engine development after RC52
 
@@ -51,7 +57,7 @@ The laptop's final Windows artifact processed four existing music test copies wi
 
 Task9 native queued-section/countdown prefix **merged** in PR228 as `6d32deac`. Final source `b89955dc` passed full49430527972, engines49430527919, beta49430527957 and cardUI49430527862. It adds fixed-boundary/Shift-click section jumps, acknowledged intent and queue-independent cancellation, the full-deck section popup, observed odd/fractional bar countdowns and shared bounded timing snapshots. Source reviews passed. Earlier UI API/visibility/texture-cleanup failures were corrected; earlier timing/fixture retries are retained in the private qualification record. This slice is on main **after the frozen RC53 cut**, not in RC53.
 
-Task9 platter/waveform countdown PR233 tested397135b1 passed full49441607661 and beta49441607675 and merged80306bac. Both source reviews cleared the production component; final Linux/Windows layout, fractional-count and repeated-resize fixtures passed. Earlier layout and test-only lint failures were corrected and retained in the qualification record. This is qualified source after the frozen RC53 cut, not deployed or physically accepted. Phrase sync, shared phrase strip, cue proposals, learning and Android Remote parity remain open. Task0 waits for Task32 shared Library. The newer owner missing-list order takes priority over starting another engine increment.
+PR233 added platter and waveform countdowns. Final source `397135b1` passed full49441607661 and beta49441607675 and merged as `80306bac`. It is outside RC53. Phrase sync, the shared phrase strip, cue proposals and phone parity remain open.
 
 PR232 (`fix/lyrics-budget`, tested `d90bd5a3`) **merged** as `28b54d47` after full Windows/Linux49436748401 and Android beta49436748429 passed. Workspace tests, strict lint, release/UI captures, generated-audio and packaging/update/rollback/stems checks passed; both source reviews cleared the same production component. Generated original-parser regression reproduced and the actual new module's standalone5/5 passed. Timed-lyrics input, expanded text and rows are bounded before allocation/persistence; editable cached text and plain-text hints survive rejection. No owner cache/music was used. This merge differs from tested source only in the two status documents, verified locally. It is on main for a later candidate, **not in frozen RC53 and not yet deployed**.
 

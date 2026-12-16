@@ -7,6 +7,31 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
 };
+pub enum Destination {
+    Broadcast { password: String },
+    Receiver { server_id: String },
+}
+
+impl Destination {
+    fn post(
+        &self,
+        agent: &ureq::Agent,
+        address: &str,
+        operation: &str,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+        match self {
+            Self::Broadcast { password } => agent
+                .post(format!("http://{address}/api/live/{operation}"))
+                .header("x-amp-password", password),
+            Self::Receiver { server_id } => {
+                let url = format!("http://{address}/api/receiver/{operation}");
+                crate::device_pairing::sign(agent.post(&url), "POST", &url)
+                    .header("x-amp-server", server_id)
+            }
+        }
+    }
+}
+
 pub struct Broadcast {
     pub player_only: bool,
     source_player_only: Arc<AtomicBool>,
@@ -49,13 +74,20 @@ impl Broadcast {
         password: String,
         player_only: bool,
     ) -> Result<Self, String> {
-        Self::start_source_normalized(audio, aux, address, password, player_only, false)
+        Self::start_source_normalized(
+            audio,
+            aux,
+            address,
+            Destination::Broadcast { password },
+            player_only,
+            false,
+        )
     }
     pub fn start_source_normalized(
         audio: &crate::mixer::Engine,
         aux: &crate::mixer::Engine,
         address: String,
-        password: String,
+        destination: Destination,
         player_only: bool,
         normalize: bool,
     ) -> Result<Self, String> {
@@ -81,7 +113,7 @@ impl Broadcast {
             sample_rate: audio.sample_rate,
             normalize,
             address,
-            password,
+            destination,
             player_only: source_player_only.clone(),
             level: level.clone(),
             muted: muted.clone(),
@@ -197,7 +229,7 @@ struct Sender {
     sample_rate: u32,
     normalize: bool,
     address: String,
-    password: String,
+    destination: Destination,
     player_only: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
@@ -228,9 +260,9 @@ impl Sender {
                 .max_redirects(0)
                 .build()
                 .into();
-            let _ = agent
-                .post(format!("http://{}/api/live/stop", self.address))
-                .header("x-amp-password", &self.password)
+            let _ = self
+                .destination
+                .post(&agent, &self.address, "stop")
                 .header("x-amp-live-session", session)
                 .send_empty();
         }
@@ -244,9 +276,7 @@ impl Sender {
             if self.stop.load(Relaxed) {
                 return Err("Cancelled".into());
             }
-            let mut request = agent
-                .post(format!("http://{}/api/live/start", self.address))
-                .header("x-amp-password", &self.password);
+            let mut request = self.destination.post(agent, &self.address, "start");
             if let Some(previous) = &self.session {
                 request = request.header("x-amp-previous-session", previous);
             }
@@ -276,6 +306,17 @@ impl Sender {
             .max_redirects(0)
             .build()
             .into();
+        if let Destination::Receiver { server_id } = &self.destination {
+            use crate::device_pairing::{Pairing, ensure};
+            match ensure(&agent, &format!("http://{}", self.address), server_id) {
+                Pairing::Paired => {}
+                Pairing::Pending => return Err("Approve this computer on the server first".into()),
+                Pairing::Banned | Pairing::Blocked => {
+                    return Err("This computer cannot cast to these speakers".into());
+                }
+                Pairing::Unavailable => return Err("Could not pair with the server".into()),
+            }
+        }
         let mut first = true;
         let mut last_audio = std::time::Instant::now();
         loop {
@@ -366,7 +407,7 @@ impl Sender {
                     upload(
                         &agent,
                         &self.address,
-                        &self.password,
+                        &self.destination,
                         &token,
                         sequenced.then_some(sequence),
                         &bytes[..n],
@@ -421,7 +462,7 @@ fn wait_or_cancel(stop: &AtomicBool, duration: std::time::Duration) -> bool {
 fn upload(
     agent: &ureq::Agent,
     address: &str,
-    password: &str,
+    destination: &Destination,
     token: &str,
     sequence: Option<u64>,
     bytes: &[u8],
@@ -433,9 +474,8 @@ fn upload(
         if stopped.load(Relaxed) {
             return Err("Live upload cancelled".into());
         }
-        let mut request = agent
-            .post(format!("http://{address}/api/live/audio"))
-            .header("x-amp-password", password)
+        let mut request = destination
+            .post(agent, address, "audio")
             .header("x-amp-live-session", token);
         if let Some(sequence) = sequence {
             request = request.header("x-amp-live-sequence", sequence.to_string());
@@ -563,7 +603,9 @@ mod tests {
             sample_rate: 44100,
             normalize: false,
             address: address.clone(),
-            password: String::new(),
+            destination: Destination::Broadcast {
+                password: String::new(),
+            },
             player_only: Arc::new(AtomicBool::new(true)),
             level: Arc::new(AtomicU32::new(1f32.to_bits())),
             muted: Arc::new(AtomicBool::new(false)),
@@ -757,7 +799,9 @@ mod tests {
             let result = upload(
                 &agent,
                 &address,
-                "password",
+                &Destination::Broadcast {
+                    password: "password".into(),
+                },
                 "session",
                 sequenced.then_some(7),
                 b"immutable audio",
@@ -886,7 +930,9 @@ mod tests {
                 &main,
                 &aux,
                 address.clone(),
-                String::new(),
+                Destination::Broadcast {
+                    password: String::new(),
+                },
                 false,
                 true,
             )

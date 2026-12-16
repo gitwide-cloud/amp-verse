@@ -24,10 +24,15 @@ internal static class Program
             var controller = new ServerController(profile, new ProcessHost());
             if (args[0] == "--status") { Console.WriteLine(JsonSerializer.Serialize(controller.Inspect())); return 0; }
             if (args[0] == "--start") { Console.WriteLine($"Started server PID {controller.Start()}; readiness must be checked in the web UI."); return 0; }
-            using var singleton = new Mutex(true, "Local\\AMPVerseManager-" + profile.Identity, out var created);
-            if (!created) { Console.Error.WriteLine("This installation's manager is already open in the notification area."); return 3; }
+            var name = "Local\\AMPVerseManager-" + profile.Identity;
+            using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Open");
+            using var singleton = new Mutex(true, name, out var created);
+            if (!created) {
+                if (args[0] == "--window") activation.Set();
+                return 0;
+            }
             ApplicationConfiguration.Initialize();
-            using var context = new ManagerContext(path, profile, args[0] == "--window");
+            using var context = new ManagerContext(path, profile, args[0] == "--window", activation);
             Application.Run(context);
             singleton.ReleaseMutex();
             return 0;

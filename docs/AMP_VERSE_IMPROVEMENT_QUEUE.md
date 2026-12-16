@@ -1,16 +1,19 @@
 # AMP Verse — improvement task list
 
-## Active owner order — 2026-12-15
+## Corrected owner contract — 2026-12-15
 
-[AMP-Verse-missing.md](AMP-Verse-missing.md) sets the next delivery order:
-publish frozen RC53 after owner signing, merge qualified233, then complete
-playlist sync → desktop Downloader/Lab → phone screens → devices → review
-follow-through for RC54/55. Bigger features follow those releases; Batches13–16
-start only afterward. This explicitly assigns the listed sync work to this lane;
-check current source/other open PRs before editing shared files. Real Android and
-Windows acceptance is required before calling an item done. Source qualification
-alone is recorded separately. The older engine/PartB sequence below is retained
-for scope and history, subject to this newer order.
+[SYNC_OWNER_CONTRACT.md](SYNC_OWNER_CONTRACT.md) supersedes conflicting earlier
+sync/visibility requirements: back up ALL music/playlists; Private is hidden and
+accessible by direct link, Unlisted exposes only its name and requires approval,
+Public is accessible to paired devices. Per-song checkboxes affect only that
+client's offline downloads. Shared lists follow their owner; editing requires
+an independent copy. Smart lists update only through explicit review. Do not
+ship the earlier default-off backup/upload restriction prototype.
+
+Private links require a paired device. Removing phone audio keeps its server
+backup, and servers share pairing trust without mirroring libraries. Remove
+Stations from the product. Keep casting, playlist streaming and optional offline
+downloads, and make Join play synchronized live audio with minimal latency.
 
 **What AMP Verse is (owner, 2026-12-06):** a self-hosted **media server**
 with a built-in DJ and player. Casting, syncing and downloading are parts of
@@ -46,21 +49,15 @@ every surface.
 
 [The supplemental fix backlog](AMP_VERSE_FIX_BACKLOG.md) adds Batches1–15 and the owner's release-acceptance rules. It supplements this queue. Reported completed items require code/release verification; private audit details stay outside the public repository. Engine Task8 continues; app/library edits must respect current ownership. Future release notes start with **Not in this build yet**.
 
-## Qualified candidate — RC53 (2026-12-14)
+## Current delivery — RC53 (2026-12-15)
 
-PR230 merged (`e9d104e3`), identical to qualified source `889a02dc`.
-All seven final-source release workflows passed, including Windows/Linux
-update/restart/rollback, Android92 UI/25 native tests and optional section packs.
-RC53/Android97 is staged and awaiting owner-only existing-key signing; it is
-**not published**. RC52 remains the available updater release. Task8 fluid-key
-implementation is included, while real-song accuracy stays open. Task9's native
-queued-section/countdown prefix merged after the RC53 cut via PR228 (`6d32deac`)
-with all four final-source workflows passed. Platter/waveform countdown PR233 and
-bounded-lyrics PR232 (merged `28b54d47`, full Windows/Linux and Android checks passed)
-are after the frozen RC53 cut. PR233 is still qualifying. Phrase sync, shared phrase
-strip, cue rules, learning and Remote parity remain open.
+[RC53](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.53) is
+published and publicly verified. Android97, eight owner-signed APKs, 49 assets
+and 15 updater packages. All seven final-source workflows passed. Physical
+acceptance remains open. Fluid keys are included. PR233 and PR232 merged after
+the frozen cut. PR239 remains in qualification for a later release.
 
-## Current delivery — RC52 (2026-12-14)
+## Previous delivery — RC52 (2026-12-14)
 
 [RC52](https://github.com/gitwide-cloud/amp-verse/releases/tag/v1.1.0-rc.52) and Downloader 0.1.5 are published and publicly verified. Host source379c7dff / PR223 integrationbc714b1e have identical file trees. Android 96, 49 assets, 15 updater packages and eight owner-signed APKs; existing signing identity retained. All seven final-source workflows passed, including 92 phone UI cases and 25 native audio/JNI cases. Windows/Linux update, restart, rollback and preservation checks passed. Earlier releases are immutable.
 

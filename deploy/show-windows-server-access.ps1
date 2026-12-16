@@ -37,7 +37,7 @@ function Show-AMPServerAccessCode {
         $plain = $credential.Password
         if (!$plain -or $plain.IndexOf([char]0) -ge 0) { throw 'Invalid saved code' }
         [void][Windows.Forms.MessageBox]::Show(
-            "Enter this in AMP Verse Studio's Sign in screen on your own devices. This is the server access code, not your Windows password. Keep it private." + [Environment]::NewLine + [Environment]::NewLine + $plain,
+            "Use this password to manage AMP Verse Server. Keep it private." + [Environment]::NewLine + [Environment]::NewLine + $plain,
             'AMP Verse Server - existing access code',
             [Windows.Forms.MessageBoxButtons]::OK,
             [Windows.Forms.MessageBoxIcon]::Information)

@@ -77,6 +77,17 @@ fn now() -> u64 {
     amp_core::coordination::now().unwrap_or(0)
 }
 
+const MAX_SKEW_MILLIS: u64 = device_auth::MAX_SKEW_SECONDS * 1000;
+
+fn signature_time_is_current(wire_time: u64, now_millis: u64) -> bool {
+    // Android writes Unix seconds. Existing native clients write milliseconds.
+    // Verify the signature over the original wire value.
+    now_millis.abs_diff(wire_time) <= MAX_SKEW_MILLIS
+        || wire_time
+            .checked_mul(1000)
+            .is_some_and(|millis| now_millis.abs_diff(millis) <= MAX_SKEW_MILLIS)
+}
+
 use device_auth::clean_name;
 
 impl Registry {
@@ -105,12 +116,12 @@ impl Registry {
     }
 
     /// Records a nonce; false when it was already used.
-    fn fresh_nonce(&self, device: &str, nonce: &str, time: u64) -> bool {
+    fn fresh_nonce(&self, device: &str, nonce: &str, received_at: u64) -> bool {
         let Ok(mut guard) = self.nonces.lock() else {
             return false;
         };
         let (order, seen) = &mut *guard;
-        let horizon = now().saturating_sub(device_auth::MAX_SKEW_SECONDS * 2);
+        let horizon = received_at.saturating_sub(MAX_SKEW_MILLIS * 2);
         while order
             .front()
             .is_some_and(|(_, t)| *t < horizon || order.len() >= MAX_NONCES)
@@ -122,7 +133,7 @@ impl Registry {
         if !seen.insert(key.clone()) {
             return false;
         }
-        order.push_back((key, time));
+        order.push_back((key, received_at));
         true
     }
 
@@ -141,9 +152,10 @@ impl Registry {
         let nonce = header(device_auth::NONCE)?;
         let time: u64 = header(device_auth::TIME)?.parse().ok()?;
         let signature = header(device_auth::SIGNATURE)?;
+        let received_at = now();
         if !device_auth::safe_token(device)
             || !device_auth::safe_token(nonce)
-            || now().abs_diff(time) > device_auth::MAX_SKEW_SECONDS
+            || !signature_time_is_current(time, received_at)
         {
             return None;
         }
@@ -161,7 +173,8 @@ impl Registry {
             (None, None) => return None,
         };
         let message = device_auth::message(method, path, device, time, nonce);
-        if !device_auth::verify(&key, &message, signature) || !self.fresh_nonce(device, nonce, time)
+        if !device_auth::verify(&key, &message, signature)
+            || !self.fresh_nonce(device, nonce, received_at)
         {
             return None;
         }
@@ -312,7 +325,7 @@ async fn pair(
                 "This device couldn't prove who it is. Check that its clock is right.",
             ));
         };
-        let status = registry
+        let (status, roster_changed) = registry
             .with(&dir, |s| {
                 let now = now();
                 if known.is_none() && s.devices.len() >= MAX_DEVICES {
@@ -331,13 +344,18 @@ async fn pair(
                     first_seen: now,
                     last_seen: now,
                 });
+                let was_paired = known.is_some() && device.status == Status::Paired;
+                let renamed = device.name != name;
                 device.last_seen = now;
                 // The device proved it holds the key, so it may update its name.
                 device.name = name.clone();
                 if device.status == Status::Pending && auto {
                     device.status = Status::Paired;
                 }
-                Some(device.status)
+                Some((
+                    device.status,
+                    device.status == Status::Paired && (!was_paired || renamed),
+                ))
             })
             .map_err(|_| {
                 (
@@ -360,15 +378,20 @@ async fn pair(
         } else {
             Vec::new()
         };
-        Ok((status, keys))
+        Ok((status, keys, roster_changed))
     })
     .await;
     match result {
-        Ok(Ok((Status::Blocked, _))) => reply(
+        Ok(Ok((Status::Blocked, _, _))) => reply(
             StatusCode::FORBIDDEN,
             "This server has blocked this device.",
         ),
-        Ok(Ok((status, keys))) => Json(json!({"status":status,"devices":keys})).into_response(),
+        Ok(Ok((status, keys, roster_changed))) => {
+            if roster_changed {
+                cast.library_events.publish("playlists");
+            }
+            Json(json!({"status":status,"devices":keys})).into_response()
+        }
         Ok(Err((code, message))) => reply(code, message),
         Err(_) => reply(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -435,7 +458,10 @@ async fn rename(
     })
     .await;
     match saved {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(())) => {
+            cast.library_events.publish("playlists");
+            StatusCode::NO_CONTENT.into_response()
+        }
         _ => reply(
             StatusCode::SERVICE_UNAVAILABLE,
             "The new name couldn't be saved.",
@@ -567,7 +593,10 @@ async fn manage(
     })
     .await;
     match done {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(())) => {
+            cast.library_events.publish("playlists");
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(Err((code, message))) => reply(code, message),
         Err(_) => reply(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -642,6 +671,35 @@ mod tests {
     async fn pair(app: &Router, key: &DeviceKey, name: &str) -> (StatusCode, serde_json::Value) {
         let body = json!({"name":name,"public_key":key.public_key(),"platform":"test"});
         call(app, signed(key, "POST", PAIR_PATH, Some(body))).await
+    }
+
+    #[tokio::test]
+    async fn android_seconds_and_native_milliseconds_work_on_the_same_server() {
+        let f = fixture(Some("secret"));
+        let (_dir, phone) = key("android-seconds");
+        let unix_seconds = now() / 1000;
+        let body = json!({"name":"Phone","public_key":phone.public_key(),"platform":"android"});
+        let request = || {
+            let nonce = "android-test-nonce";
+            let message = device_auth::message("POST", PAIR_PATH, phone.id(), unix_seconds, nonce);
+            Request::builder()
+                .method("POST")
+                .uri(PAIR_PATH)
+                .header("content-type", "application/json")
+                .header(device_auth::DEVICE, phone.id())
+                .header(device_auth::TIME, unix_seconds.to_string())
+                .header(device_auth::NONCE, nonce)
+                .header(device_auth::SIGNATURE, phone.sign(&message))
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let (status, response) = call(&f.app, request()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response["status"], "paired");
+        assert_eq!(call(&f.app, request()).await.0, StatusCode::UNAUTHORIZED);
+        let (_dir, native) = key("native-milliseconds");
+        assert_eq!(pair(&f.app, &native, "Desktop").await.0, StatusCode::OK);
+        assert!(!signature_time_is_current(unix_seconds - 301, now()));
     }
 
     fn admin(method: &str, path: &str, body: Option<serde_json::Value>) -> Request<Body> {

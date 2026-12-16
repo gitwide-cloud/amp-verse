@@ -37,10 +37,69 @@ final class PlaylistSyncUi {
     }
     private static void enableLibrary(Activity a,LibraryDiscovery.Host host,String password,AlertDialog chooser){java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{PlaylistSync.enable(a,host.base,password,host.server,host.library);a.runOnUiThread(()->libraryConnected(a,chooser));}catch(Exception e){a.runOnUiThread(()->error(a,e));}finally{worker.shutdown();}});}
     private static void libraryConnected(Activity a,AlertDialog chooser){if(a.isFinishing())return;chooser.dismiss();Toast.makeText(a,"Library connected · checking saved playlists",Toast.LENGTH_LONG).show();}
-    static void create(Activity a,boolean smart){EditText input=new EditText(a);input.setHint("Saved server playlist name");new AlertDialog.Builder(a).setTitle(smart?"New server Smart Playlist":"New server playlist").setView(input).setPositiveButton("Create",(d,n)->{try{String name=input.getText().toString().trim();if(name.isEmpty())throw new IllegalArgumentException("Enter a playlist name");PlaylistSync.create(a,smart,name);}catch(Exception e){error(a,e);}}).setNegativeButton("Cancel",null).show();}
+    private static final String[] VISIBILITY={"private","unlisted","public"};
+    private static final String[] VISIBILITY_LABELS={"Private · hidden from other devices", "Unlisted · others can see the name", "Public · paired devices can open it"};
+    interface CreatePlaylist {void save(String name,String visibility)throws Exception;}
+
+    static void create(Activity a,boolean smart){
+        newPlaylist(a,smart,(name,visibility)->PlaylistSync.create(a,smart,name,visibility));
+    }
+
+    static void newPlaylist(Activity a,boolean smart,CreatePlaylist create){
+        LinearLayout form=new LinearLayout(a);
+        form.setOrientation(LinearLayout.VERTICAL);
+        EditText name=new EditText(a);
+        name.setHint("Playlist name");
+        name.setSingleLine(true);
+        form.addView(name);
+        Spinner visibility=new Spinner(a);
+        visibility.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,VISIBILITY_LABELS));
+        android.content.SharedPreferences settings=a.getSharedPreferences("phone-playlists",0);
+        int remembered=Arrays.asList(VISIBILITY).indexOf(settings.getString("default_visibility","unlisted"));
+        visibility.setSelection(remembered<0?1:remembered);
+        form.addView(visibility);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(smart?"New Smart Playlist":"New playlist")
+            .setView(form).setPositiveButton("Create",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnShowListener(shown->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            String value=name.getText().toString().trim();
+            if(value.isEmpty()){name.setError("Enter a playlist name");return;}
+            String selected=VISIBILITY[visibility.getSelectedItemPosition()];
+            try{
+                create.save(value,selected);
+                settings.edit().putString("default_visibility",selected).apply();
+                dialog.dismiss();
+            }catch(Exception failure){error(a,failure);}
+        }));
+        dialog.show();
+    }
     static void publishLocal(Activity a,JSONObject list){PlaylistSyncPublishUi.show(a,list);}
+    static void changeVisibility(Activity a, JSONObject list) {
+        JSONObject envelope=list.optJSONObject("_sync_envelope");
+        int current=envelope==null?2:Math.max(0,Arrays.asList(VISIBILITY).indexOf(envelope.optString("visibility","public")));
+        new AlertDialog.Builder(a).setTitle("Who can see this playlist?")
+            .setSingleChoiceItems(VISIBILITY_LABELS,current,(dialog,choice)->{
+                dialog.dismiss();
+                if(choice==current)return;
+                java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+                worker.execute(()->{
+                    try{
+                        PlaylistSync.changeVisibility(a.getApplicationContext(),list,VISIBILITY[choice]);
+                        a.runOnUiThread(()->Toast.makeText(a,"Playlist visibility saved",Toast.LENGTH_SHORT).show());
+                    }catch(Exception failure){a.runOnUiThread(()->error(a,failure));}
+                    finally{worker.shutdown();}
+                });
+            }).setNegativeButton("Cancel",null).show();
+    }
+    static void copyToMyPlaylists(Activity a,JSONObject list,Runnable done){
+        try{
+            String name=PlaylistSync.copyToMine(a,list);
+            Toast.makeText(a,"Copied as “"+name+"”",Toast.LENGTH_SHORT).show();
+            done.run();
+        }catch(Exception error){error(a,error);}
+    }
     static void edit(Activity a,JSONObject list,Runnable play){
-        try{JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
+        try{PlaylistSync.requireEditable(a,list);
+            JSONObject original=PlaylistSyncModel.copy(list),envelope=original.getJSONObject("_sync_envelope"),document=PlaylistSyncModel.copy(envelope.getJSONObject("document"));
             LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(20,10,20,10);ScrollView scroll=new ScrollView(a);scroll.addView(form);EditText name=new EditText(a);name.setText(document.getString("name"));form.addView(name);
             TextView note=new TextView(a);note.setText("Saved server playlist · changes use its captured revision. Missing references remain saved. Current audio is unchanged.");form.addView(note);Button listen=new Button(a);listen.setText("Play saved playlist");listen.setOnClickListener(v->play.run());form.addView(listen);
             if(envelope.getString("kind").equals("normal")){
@@ -66,5 +125,8 @@ final class PlaylistSyncUi {
         PlaylistSyncSongPicker.show(a,state,"Add an exact server song",reference->document.getJSONArray("tracks").put(reference));
     }catch(Exception e){error(a,e);}}
     private static void map(Activity a,JSONObject list){try{JSONObject state=PlaylistSync.stateFor(a,list),catalog=state.getJSONObject("catalog");JSONObject all=PlaylistSyncModel.copy(catalog);JSONObject v=list.getJSONObject("_sync_envelope");if(v.getString("kind").equals("normal")){JSONArray refs=v.getJSONObject("document").getJSONArray("tracks");for(int i=0;i<refs.length();i++){JSONObject ref=refs.getJSONObject(i);all.put(ref.getString("track_key"),ref);}}List<String> ids=new ArrayList<>();Iterator<String> keys=all.keys();while(keys.hasNext())ids.add(keys.next());String[] names=new String[ids.size()];for(int i=0;i<names.length;i++)names[i]=all.getJSONObject(ids.get(i)).getString("relative_path");new AlertDialog.Builder(a).setTitle("Choose a server reference").setItems(names,(d,n)->{List<MediaItem> media=PlaylistSync.media(a);String[] titles=new String[media.size()];for(int i=0;i<titles.length;i++)titles[i]=String.valueOf(media.get(i).mediaMetadata.title);new AlertDialog.Builder(a).setTitle("Explicitly match its phone file").setItems(titles,(x,j)->{try{PlaylistSync.map(a,list,ids.get(n),media.get(j).mediaId);Toast.makeText(a,"Phone mapping saved; source files unchanged",Toast.LENGTH_SHORT).show();}catch(Exception e){error(a,e);}}).setNegativeButton("Cancel",null).show();}).setNegativeButton("Cancel",null).show();}catch(Exception e){error(a,e);}}
-    private static void review(Activity a,JSONObject list){try{JSONObject s=PlaylistSync.stateFor(a,list),entry=s.getJSONObject("documents").getJSONObject(list.getJSONObject("_sync_envelope").getString("document_id"));if(!entry.has("blocked")){Toast.makeText(a,"No saved conflict for this playlist",Toast.LENGTH_LONG).show();return;}String current=entry.has("current")?entry.getJSONObject("current").getJSONObject("document").toString():"Unavailable";String desired=entry.has("desired")?entry.getJSONObject("desired").getJSONObject("document").toString():"Unavailable";new AlertDialog.Builder(a).setTitle("Review retained playlist versions").setMessage("Server:\n"+current+"\n\nSaved phone draft:\n"+desired+(entry.has("other_local_draft")?"\n\nOther retained phone draft:\n"+entry.getJSONObject("other_local_draft").getJSONObject("document").toString():"")+"\n\nKeeping the phone draft starts a NEW operation against this reviewed server revision. It does not retry an uncertain publication silently.").setPositiveButton("Use server",(d,n)->{try{PlaylistSync.review(a,list,true,entry.getJSONObject("current"));}catch(Exception e){error(a,e);}}).setNeutralButton("Keep reviewed phone draft",(d,n)->{try{PlaylistSync.review(a,list,false,entry.getJSONObject("current"));}catch(Exception e){error(a,e);}}).setNegativeButton("Later",null).show();}catch(Exception e){error(a,e);}}
+    static void review(Activity activity,JSONObject list){
+        try{PlaylistConflictReviewUi.show(activity,list);}
+        catch(Exception failure){error(activity,failure);}
+    }
 }

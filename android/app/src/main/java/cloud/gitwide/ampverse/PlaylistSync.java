@@ -156,16 +156,28 @@ final class PlaylistSync {
                 synchronized(LOCK){state=read(c,key);String device=DeviceKey.id(c);if(!device.equals(state.optString("device_id"))){state.put("device_id",device);write(c,key,state);}}
             PlaylistSyncHttp http=new PlaylistSyncHttp(sealed.getString("base"),sealed.getString("password"),state.getString("server_id"),state.getString("library_id"));
             JSONObject snapshot=http.snapshot();
+            JSONArray sharingRequests=null;
+            if(snapshot.optBoolean("playlist_access"))try{
+                PlaylistSyncHttp paired=new PlaylistSyncHttp(http.base,"",http.server,http.library);
+                PlaylistSyncHttp.Reply reply=paired.request("/api/requests",null);
+                if(reply.code==200)sharingRequests=reply.body.optJSONArray("requests");
+            }catch(Exception ignored){/* Keep the last request status while syncing playlists. */}
             JSONArray phoneLists=PhonePlaylists.local(c);
             PlaylistSyncSmart.Inventory phoneSources=phoneSources(c,phoneLists);
+            JSONArray previousRequests=null;
             synchronized(LOCK){
                 state=read(c,key);if(!deliveryCurrent(c,key,state))return;PlaylistSyncModel.pull(state,snapshot);
+                if(sharingRequests!=null){
+                    previousRequests=state.optJSONArray("playlist_share_requests");
+                    state.put("playlist_share_requests",sharingRequests);
+                }
                 android.content.SharedPreferences phone=c.getSharedPreferences("phone-music-sync",0);String owner=phone.getString("owner","");
                 if(owner.isEmpty()){owner=UUID.randomUUID().toString();if(!phone.edit().putString("owner",owner).commit())throw new IOException("Cannot save phone sync identity");}
                 PlaylistSyncAuto.Result copies=PlaylistSyncAuto.queue(state,phoneLists,owner,phoneSources);
                 state.put("phone_backup_pending",copies.pending).put("phone_backup_smart_review",copies.smart);
                 write(c,key,state);
             }
+            if(sharingRequests!=null)PlaylistSharingUi.notifyIncoming(c,state.optString("device_id"),previousRequests,sharingRequests);
             // Pause/selection are checked again before assigning a durable pending operation.
             JSONObject operation;
             synchronized(LOCK){state=read(c,key);if(!deliveryCurrent(c,key,state))return;operation=PlaylistSyncModel.next(state);if(operation!=null)write(c,key,state);}
@@ -208,12 +220,13 @@ final class PlaylistSync {
     }
     /** Makes an editable copy of another device's playlist, owned by this phone. */
     static String copyToMine(Context c,JSONObject list)throws Exception{
-        String key=list.getString("_sync_binding");JSONObject source=list.getJSONObject("_sync_envelope");
-        String from=source.isNull("owner_name")?"another device":source.optString("owner_name","another device");
-        boolean smart="smart".equals(source.getString("kind"));String id=UUID.randomUUID().toString();
+        String key=list.getString("_sync_binding");
         synchronized(LOCK){JSONObject s=read(c,key);if(!selected(c,key,s))throw new IOException("Turn on playlist sync with this server first");
-            JSONObject entry=s.getJSONObject("documents").optJSONObject(source.getString("document_id"));if(entry==null)throw new IOException("This playlist is not on the server");
-            JSONObject d=PlaylistSyncModel.copy(PlaylistSyncModel.visible(entry).getJSONObject("document"));String name=d.optString("name")+" (copied from "+from+")";d.put("name",name);if(smart)d.put("id",id);
+            JSONObject visible=current(c,list).getJSONObject("_sync_envelope");
+            String from=visible.optString("owner_name","").trim();
+            if(from.isEmpty()||visible.isNull("owner_name"))from="another device";
+            boolean smart="smart".equals(visible.getString("kind"));String id=UUID.randomUUID().toString();
+            JSONObject d=PlaylistSyncModel.copy(visible.getJSONObject("document"));String name=d.optString("name")+" (copied from "+from+")";d.put("name",name);if(smart)d.put("id",id);
             JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id).put("kind",smart?"smart":"normal").put("document_version",smart?Math.max(2,PhoneSmartRules.requiredVersion(d)):1).put("new_document",true).put("revision",smart?s.opt("smart_revision"):JSONObject.NULL).put("document",d);
             PlaylistSyncModel.save(s,envelope,d);write(c,key,s);
             changed();wake(c);return name;}
@@ -221,7 +234,7 @@ final class PlaylistSync {
     /** Deletes a synced playlist from the server and every device. Songs stay in the library. */
     static void deleteFromServer(Context c,JSONObject list)throws Exception{
         String key=list.getString("_sync_binding");String id=list.getJSONObject("_sync_envelope").getString("document_id");
-        synchronized(LOCK){JSONObject state=read(c,key);PlaylistSyncModel.requestDelete(state,id);write(c,key,state);}
+        synchronized(LOCK){requireEditable(c,current(c,list));JSONObject state=read(c,key);PlaylistSyncModel.requestDelete(state,id);write(c,key,state);}
         changed();wake(c);
     }
     /** Removes phone downloads of playlists that are gone from the server. */
@@ -234,18 +247,61 @@ final class PlaylistSync {
         changed();
     }
     static JSONArray lists(Context c){return lists(c,active(c));}
-    static JSONArray lists(Context c,String key){JSONArray out=new JSONArray();if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired")||e.optBoolean("delete"))continue;out.put(projectRow(state,key,id,e));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}
+    static JSONArray pairedDevices(Context c) {
+        synchronized (LOCK) {
+            String key = active(c);
+            if (!key.isEmpty()) try {
+                JSONArray devices = read(c,key).optJSONArray("paired_devices");
+                if (devices != null) return devices;
+            } catch (Exception error) {
+                android.util.Log.w("AMPPlaylists","Could not read saved device names",error);
+            }
+            return new JSONArray();
+        }
+    }
+    static void addUnlistedCards(Context c, JSONArray cards) throws Exception {
+        synchronized(LOCK){
+            String key=active(c);
+            if(key.isEmpty())return;
+            JSONObject state=read(c,key);
+            JSONArray names=state.optJSONArray("locked_playlists"),requests=state.optJSONArray("playlist_share_requests");
+            if(names==null)return;
+            Set<String> pending=new HashSet<>();
+            if(requests!=null)for(int i=0;i<requests.length();i++){
+                JSONObject row=requests.optJSONObject(i);
+                if(row!=null&&row.isNull("accepted")&&state.optString("device_id").equals(row.optString("from")))
+                    pending.add(row.optString("document_id"));
+            }
+            for(int i=0;i<names.length();i++){
+                JSONObject row=names.getJSONObject(i);
+                cards.put(new JSONObject().put("name",row.getString("name")).put("_unlisted",true)
+                    .put("_request_pending",pending.contains(row.getString("document_id")))
+                    .put("_sync_binding",key)
+                    .put("_sync_envelope",PlaylistSyncModel.copy(row)));
+            }
+        }
+    }
+    static JSONArray lists(Context c,String key){JSONArray out=new JSONArray();if(key.isEmpty())return out;try{synchronized(LOCK){JSONObject state=read(c,key),entries=state.getJSONObject("documents");Iterator<String> ids=entries.keys();while(ids.hasNext()){String id=ids.next();JSONObject e=entries.getJSONObject(id);if(!e.has("baseline")&&!e.has("desired")||e.optBoolean("delete")||e.optBoolean("hidden_by_server"))continue;out.put(projectRow(state,key,id,e));}}}catch(Exception e){status="Saved server playlists unavailable; retained state was not replaced.";}return out;}
     private static JSONObject projectRow(JSONObject state,String key,String id,JSONObject e)throws JSONException {
-        JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}return row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_pending",e.has("desired")||e.has("pending"));
+        JSONObject v=PlaylistSyncModel.visible(e);JSONObject row=v.getString("kind").equals("smart")?PlaylistSyncModel.copy(v.getJSONObject("document")):new JSONObject();if(v.getString("kind").equals("smart")){row.put("energy",row.isNull("target_energy")?-1:(row.optDouble("target_energy",5.5)-1)/9);JSONObject plan=row.optJSONObject("energy_progression");if(plan!=null)plan.put("target",(plan.optDouble("target",7.3)-1)/9);for(String field:new String[]{"excluded","preferred"}){JSONArray normalized=new JSONArray(),refs=row.optJSONArray(field);if(refs!=null)for(int r=0;r<refs.length();r++){String mapped=state.getJSONObject("mappings").optString(refs.getString(r));if(!mapped.isEmpty())normalized.put(mapped);}row.put(field,normalized);}String recognition=state.getJSONObject("mappings").optString(row.optString("recognition_song"));row.put("recognition_song",recognition);}return row.put("id","server-"+key.substring(0,12)+"-"+id).put("name",v.getJSONObject("document").optString("name",id)).put("smart",v.getString("kind").equals("smart")).put("_sync_binding",key).put("_sync_envelope",v).put("_sync_blocked",e.has("blocked")).put("_sync_review",PlaylistSyncModel.canReview(e)).put("_sync_pending",e.has("desired")||e.has("pending"));
     }
     static final class PlaylistMissingException extends IOException {PlaylistMissingException(){super("This playlist is no longer saved; reopen Library");}}
     static JSONObject current(Context c,JSONObject list)throws Exception {
         synchronized(LOCK){String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");JSONObject state=read(c,key),entry=state.getJSONObject("documents").optJSONObject(id);
-            if(entry==null||!entry.has("baseline")&&!entry.has("desired")||entry.optBoolean("delete"))throw new PlaylistMissingException();
+            if(entry==null||!entry.has("baseline")&&!entry.has("desired")||entry.optBoolean("delete")||entry.optBoolean("hidden_by_server"))throw new PlaylistMissingException();
             // The UI may use a local-draft alias; binding and document ID own the saved identity.
             return projectRow(state,key,id,entry);}
     }
-    static void saved(Context c,JSONObject list,JSONObject document)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject state=read(c,key);PlaylistSyncModel.save(state,list.getJSONObject("_sync_envelope"),document);write(c,key,state);}phase=Phase.WAITING;status="Saved phone edit queued; waiting for server acknowledgment.";wake(c);changed();}
+    static boolean ownedByAnotherDevice(Context c,JSONObject list) {
+        JSONObject envelope=list.optJSONObject("_sync_envelope");
+        if(envelope==null||envelope.isNull("owner_device"))return false;
+        String owner=envelope.optString("owner_device");
+        return !owner.isEmpty()&&!owner.equals(DeviceKey.id(c));
+    }
+    static void requireEditable(Context c,JSONObject list)throws IOException {
+        if(ownedByAnotherDevice(c,list))throw new IOException("Use Copy to my playlists to make changes.");
+    }
+    static void saved(Context c,JSONObject list,JSONObject document)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){requireEditable(c,current(c,list));JSONObject state=read(c,key);PlaylistSyncModel.save(state,list.getJSONObject("_sync_envelope"),document);write(c,key,state);}phase=Phase.WAITING;status="Saved phone edit queued; waiting for server acknowledgment.";wake(c);changed();}
     static JSONObject stateFor(Context c,JSONObject list)throws Exception {synchronized(LOCK){return read(c,list.getString("_sync_binding")).put("_publication_generation",selectionGeneration).put("_asset_generation",bindingGeneration);}}
     static void map(Context c,JSONObject list,String track,String mediaId)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject s=read(c,key);s.getJSONObject("mappings").put(track,mediaId);write(c,key,s);}changed();}
     static List<MediaItem> media(Context c){List<MediaItem> all=new ArrayList<>(LibraryStore.read(c));all.addAll(RadioOffline.all(c));return all;}
@@ -319,10 +375,63 @@ final class PlaylistSync {
     static void playStream(Context c,StreamedPlaylist prepared,Runnable play)throws Exception {
         synchronized(LOCK){if(!assetCurrent(c,prepared.captured))throw new IOException("Selected server changed; current playback was kept");play.run();}
     }
-    static void review(Context c,JSONObject list,boolean useServer,JSONObject reviewed)throws Exception {String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");synchronized(LOCK){JSONObject s=read(c,key);if(useServer)PlaylistSyncModel.useServer(s,id,reviewed);else PlaylistSyncModel.reviewKeepDraft(s,id,reviewed);write(c,key,s);}wake(c);changed();}
+    static boolean canChangeVisibility(Context c, JSONObject list) throws Exception {
+        JSONObject envelope=list.optJSONObject("_sync_envelope");
+        return envelope!=null && DeviceKey.id(c).equals(envelope.optString("owner_device"))
+            && !list.optBoolean("_sync_pending") && !list.optBoolean("_sync_blocked")
+            && stateFor(c,list).optBoolean("playlist_visibility");
+    }
+
+    static void changeVisibility(Context c, JSONObject list, String visibility) throws Exception {
+        if(!canChangeVisibility(c,list))throw new IOException("Only the owner can change who sees this playlist");
+        JSONObject captured=stateFor(c,list), envelope=list.getJSONObject("_sync_envelope");
+        JSONObject access=assetAccess(c,captured,()->true);
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),"",captured.getString("server_id"),captured.getString("library_id"));
+        String id=android.net.Uri.encode(envelope.getString("document_id"));
+        JSONObject change=new JSONObject().put("visibility",visibility).put("expected_revision",envelope.get("revision"));
+        PlaylistSyncHttp.Reply reply=http.put("/api/sync/v1/playlists/"+id+"/visibility",change);
+        if(reply.code!=204)throw new IOException(reply.code==409?"This playlist changed. Open it again to set visibility.":"Could not change who sees this playlist. Try again when the server is online.");
+        wake(c);
+    }
+
+    static boolean supportsSharing(Context c) {
+        synchronized(LOCK){
+            try{
+                String key=active(c);
+                return !key.isEmpty()&&read(c,key).optBoolean("playlist_access");
+            }catch(Exception ignored){return false;}
+        }
+    }
+
+    static JSONObject shareRequest(Context c, JSONObject list, String path, JSONObject body) throws Exception {
+        JSONObject captured;
+        synchronized(LOCK){
+            String key=active(c);
+            if(key.isEmpty()||list!=null&&!key.equals(list.optString("_sync_binding")))
+                throw new IOException("Choose the server for this playlist first");
+            captured=read(c,key).put("_asset_generation",bindingGeneration);
+            if(!captured.optBoolean("playlist_access"))throw new IOException("Update this server to share playlists");
+        }
+        JSONObject access=assetAccess(c,captured,()->true);
+        PlaylistSyncHttp http=new PlaylistSyncHttp(access.getString("base"),"",captured.getString("server_id"),captured.getString("library_id"));
+        PlaylistSyncHttp.Reply reply=http.request(path,body);
+        if(reply.code!=200)throw new IOException(reply.body.optString("error","Could not reach this playlist. Check that the server is online."));
+        if(body!=null)wake(c);
+        return reply.body;
+    }
+    static void review(Context c,JSONObject list,String choice,JSONObject reviewed)throws Exception {
+        String key=list.getString("_sync_binding"),id=list.getJSONObject("_sync_envelope").getString("document_id");
+        synchronized(LOCK){
+            JSONObject state=read(c,key);
+            PlaylistSyncModel.resolveReviewedConflict(state,id,reviewed,choice);
+            write(c,key,state);
+        }
+        wake(c);
+        changed();
+    }
     static JSONObject rememberedAccess(Context c,String base,String server,String library)throws Exception {synchronized(LOCK){String key=hash(server+"\n"+library);JSONObject saved=credential(c,key);if(!base.equals(saved.getString("base"))||!server.equals(saved.getString("server_id"))||!library.equals(saved.getString("library_id")))throw new IOException("No remembered access for this selected authority");return new JSONObject().put("password",saved.getString("password"));}}
     static void requireBinding(Context c,String server,String library)throws Exception {synchronized(LOCK){String key=hash(server+"\n"+library);JSONObject state=read(c,key);if(!selected(c,key,state)||!server.equals(state.getString("server_id"))||!library.equals(state.getString("library_id")))throw new IOException("Enable sync for this exact selected server/library first");}}
-    static void createBound(Context c,String server,String library,boolean smart,String name)throws Exception {synchronized(LOCK){requireBinding(c,server,library);create(c,smart,name);}}
+    static void createBound(Context c,String server,String library,boolean smart,String name)throws Exception {synchronized(LOCK){requireBinding(c,server,library);create(c,smart,name,null);}}
     static void saveBound(Context c,String server,String library,JSONObject envelope,JSONObject document)throws Exception {synchronized(LOCK){requireBinding(c,server,library);String key=hash(server+"\n"+library);JSONObject state=read(c,key);PlaylistSyncModel.save(state,envelope,document);write(c,key,state);}wake(c);changed();}
     static boolean enabled(Context c)throws Exception {synchronized(LOCK){String key=active(c);return !key.isEmpty()&&selected(c,key,read(c,key));}}
     static JSONObject publicationState(Context c)throws Exception {synchronized(LOCK){String key=active(c);JSONObject state=read(c,key);if(!selected(c,key,state))throw new IOException("Enable sync with your chosen server first");return PlaylistSyncModel.copy(state).put("_publication_generation",selectionGeneration);}}
@@ -368,5 +477,36 @@ final class PlaylistSync {
             PlaylistSyncModel.save(state,envelope,envelope.getJSONObject("document"));write(c,key,state);
         }phase=Phase.WAITING;status="Phone draft retained; publication queued for server acknowledgment.";wake(c);changed();
     }
-    static void create(Context c,boolean smart,String name)throws Exception {String key=active(c);synchronized(LOCK){JSONObject s=read(c,key);if(!selected(c,key,s))throw new IOException("Enable sync with this server before creating a shared playlist");String id=UUID.randomUUID().toString();JSONObject d=new JSONObject().put("name",name).put("companion_available",false);if(smart)d.put("id",id).put("style","steady").put("folders",new JSONArray()).put("playlist_sources",new JSONArray()).put("allowed",new JSONArray()).put("excluded",new JSONArray()).put("preferred",new JSONArray()).put("restrict_allowed",false).put("restrict_folders",false).put("fallback","relax_recent").put("recent_repeat",5).put("use_manual_cues",true);else d.put("version",1).put("tracks",new JSONArray());if(smart)ContentPolicy.apply(d,ContentPolicy.AVOID_EXPLICIT);JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id).put("kind",smart?"smart":"normal").put("document_version",smart?Math.max(2,PhoneSmartRules.requiredVersion(d)):1).put("new_document",true).put("revision",smart?s.opt("smart_revision"):JSONObject.NULL).put("document",d);PlaylistSyncModel.save(s,envelope,d);write(c,key,s);}phase=Phase.WAITING;status="Saved phone draft queued; waiting for server acknowledgment.";wake(c);changed();}
+    static void create(Context c, boolean smart, String name, String visibility) throws Exception {
+        String key=active(c);
+        boolean visibilitySupported;
+        synchronized(LOCK){
+            JSONObject state=read(c,key);
+            if(!selected(c,key,state))throw new IOException("Enable sync with this server before creating a shared playlist");
+            String id=UUID.randomUUID().toString();
+            JSONObject document=new JSONObject().put("name",name).put("companion_available",false);
+            if(smart){
+                document.put("id",id).put("style","steady").put("folders",new JSONArray()).put("playlist_sources",new JSONArray())
+                    .put("allowed",new JSONArray()).put("excluded",new JSONArray()).put("preferred",new JSONArray())
+                    .put("restrict_allowed",false).put("restrict_folders",false).put("fallback","relax_recent")
+                    .put("recent_repeat",5).put("use_manual_cues",true);
+                ContentPolicy.apply(document,ContentPolicy.AVOID_EXPLICIT);
+            }else{
+                document.put("version",1).put("tracks",new JSONArray());
+            }
+            JSONObject envelope=new JSONObject().put("document_id",(smart?"smart_":"normal_")+id)
+                .put("kind",smart?"smart":"normal").put("document_version",smart?Math.max(2,PhoneSmartRules.requiredVersion(document)):1)
+                .put("new_document",true).put("revision",smart?state.opt("smart_revision"):JSONObject.NULL).put("document",document);
+            if(visibility!=null)envelope.put("creation_visibility",visibility);
+            PlaylistSyncModel.save(state,envelope,document);
+            write(c,key,state);
+            visibilitySupported=state.optBoolean("playlist_visibility");
+        }
+        phase=Phase.WAITING;
+        status=visibility!=null&&!visibilitySupported
+            ?"Playlist saved on this phone. Backing it up with this visibility needs a server update."
+            :"Playlist saved on this phone. Waiting to sync.";
+        wake(c);
+        changed();
+    }
 }

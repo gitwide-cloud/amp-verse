@@ -1748,7 +1748,7 @@ impl Player {
                     self.audio.as_ref().unwrap(),
                     self.right_sample_audio.as_ref().unwrap(),
                     address,
-                    password,
+                    crate::live_mix::Destination::Broadcast { password },
                     player_only,
                     self.cast.normalize,
                 )?);

@@ -67,7 +67,8 @@ public final class MainActivity extends Activity {
     private final Runnable tick = new Runnable() { public void run() { AppUpdate.installPending(MainActivity.this);refresh(); handler.postDelayed(this, 500); } };
     @Override public void onCreate(Bundle state) {DeviceKey.init(this);
         super.onCreate(state);
-        if(!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
+        String sharingLink = PlaylistSharingUi.incomingLink(getIntent());
+        if(sharingLink==null&&!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
         try{CatalogStore.migrate(this);}catch(Exception error){message=PlainError.message(error);}
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");libraryFolder=state.getString("libraryFolder","");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
@@ -79,7 +80,9 @@ public final class MainActivity extends Activity {
         if(state==null)pendingExternalAudio=ExternalAudio.accepts(getIntent())?getIntent():null;
         else pendingExternalAudio=state.getParcelable("external-audio");
         draw();if(openLab)handler.post(()->selectModule("AMP Lab"));
-        if(getIntent().getBooleanExtra("music-setup",false))handler.post(()->showSetup(false));
+        if(sharingLink!=null && state==null)handler.post(()->showSharingLink(sharingLink));
+        else if(getIntent().getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false))handler.post(()->PlaylistSharingUi.requests(this));
+        else if(getIntent().getBooleanExtra("music-setup",false))handler.post(()->showSetup(false));
         else if(state==null&&pendingExternalAudio==null&&FirstRunSetup.needed(this)&&!alreadySetUp())handler.post(()->showSetup(true));
     }
     /** Existing installs that already use a server skip the first-run questions. */
@@ -92,7 +95,13 @@ public final class MainActivity extends Activity {
             public void openOffline(){libraryTab="Offline";selectModule("AMP Library");}
         },firstRun);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
+    private void showSharingLink(String link) {
+        if (isFinishing() || isDestroyed()) return;
+        libraryTab = "Playlists";
+        selectModule("AMP Library");
+        PlaylistSharingUi.openLink(this, link);
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String link=PlaylistSharingUi.incomingLink(intent);if(link!=null){handler.post(()->showSharingLink(link));return;}if(intent.getBooleanExtra(PlaylistSharingUi.OPEN_REQUESTS,false)){libraryTab="Playlists";selectModule("AMP Library");handler.post(()->PlaylistSharingUi.requests(this));return;}if(intent.getBooleanExtra("music-setup",false)){handler.post(()->showSetup(false));return;}if(ExternalAudio.accepts(intent)){pendingExternalAudio=intent;playExternalAudio();}else if(intent.hasExtra("module")){String requested=intent.getStringExtra("library_tab");if(Arrays.asList("Songs","Folders","Playlists","Offline").contains(requested))libraryTab=requested;selectModule(intent.getStringExtra("module"));}}
     @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);if(pendingExternalAudio!=null)state.putParcelable("external-audio",pendingExternalAudio);saveScroll();Bundle positions=new Bundle();for(Map.Entry<String,Integer> value:scrollPositions.entrySet())positions.putInt(value.getKey(),value.getValue());state.putBundle("scroll-positions",positions); state.putString("module", module);state.putString("libraryTab",libraryTab);state.putString("libraryFolder",libraryFolder);state.putInt("effectSide",effectSide);state.putInt("effectPad",effectPad); }
     @Override public void onStart() {
         super.onStart();
@@ -226,9 +235,9 @@ public final class MainActivity extends Activity {
     private void showModules(){String[] choices={"AMP Player","AMP Library","AMP DJ","AMP Lab","AMP Cast","AMP Podcasts","AMP Remote","Add-ons and updates","Settings"};new android.app.AlertDialog.Builder(this).setTitle("AMP Verse · "+BuildConfig.EDITION).setItems(choices,(d,n)->{if(n==7)Modules.show(this);else if(n==8)openSettings();else selectModule(choices[n]);}).setNegativeButton("Close",null).show();}
     @Override protected void onResume(){super.onResume();SharedPreferences updates=getSharedPreferences("updates",0);if(updates.getBoolean("permission_pending",false)&&getPackageManager().canRequestPackageInstalls())updates.edit().putBoolean("permission_pending",false).putBoolean("install",true).apply();AppUpdate.installPending(this);if(castPanel!=null)castPanel.resumeConnection();PlaylistSync.onForeground(this);Modules.installPending(this);Modules.resumeQueuedUpdates(this);}
     private void castPhoneMaster(){try{Class.forName("cloud.gitwide.ampverse.PhoneCastPicker").getMethod("show",android.app.Activity.class).invoke(null,this);}catch(ReflectiveOperationException error){new android.app.AlertDialog.Builder(this).setTitle("Cast your audio").setMessage("Install AMP Verse Full for live Google Cast, DLNA and AMP Verse output.").setPositiveButton("Add-ons and updates",(d,n)->Modules.show(this)).setNegativeButton("Close",null).show();}}
-    private void audioOptions(){new android.app.AlertDialog.Builder(this).setTitle("Audio & devices").setMessage("Phone playback follows Android’s selected audio output. Casting station audio and controlling a computer are separate actions.").setItems(new String[]{"Bluetooth / phone audio settings","Listen & Cast · stations and speakers","Remote Control · another computer","Audio settings · playback and casting"},(d,n)->{if(n==0)startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));else if(n==3)openSettings();else selectModule(n==1?"AMP Cast":"AMP Remote");}).setNegativeButton("Close",null).show();}
+    private void audioOptions(){new android.app.AlertDialog.Builder(this).setTitle("Audio & devices").setMessage("Phone playback follows Android’s selected audio output. Cast sends audio from this phone to a speaker. Remote Control controls another device.").setItems(new String[]{"Bluetooth / phone audio settings","Listen & Cast · speakers and playlists","Remote Control · another computer","Audio settings · playback and casting"},(d,n)->{if(n==0)startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));else if(n==3)openSettings();else selectModule(n==1?"AMP Cast":"AMP Remote");}).setNegativeButton("Close",null).show();}
     private void navigation(){LinearLayout navigation=new LinearLayout(this);navigation.setPadding(0,dp(4),0,dp(2));String[] names={"Player","Library","DJ","Devices"};for(String name:names){String destination=name.equals("Devices")?deviceMode:"AMP "+name;boolean selected=name.equals("Devices")?(module.equals("AMP Cast")||module.equals("AMP Remote")):module.equals(destination);Button tab=button(name,()->selectModule(destination));tab.setTextSize(12);tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tab.setContentDescription("Open "+name);tab.setTag("nav-"+name.toLowerCase(Locale.ROOT));boolean shortWindow=getResources().getConfiguration().screenHeightDp<520;NavIcon icon=new NavIcon(this,name,selected?Color.BLACK:text);tab.setCompoundDrawablesWithIntrinsicBounds(shortWindow?icon:null,shortWindow?null:icon,null,null);tab.setCompoundDrawablePadding(dp(4));tab.setMinHeight(dp(shortWindow?48:62));LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.setMargins(dp(2),0,dp(2),0);navigation.addView(tab,params);}root.addView(navigation);}
-    private void playerOptions(){boolean shuffle=player!=null&&player.getShuffleModeEnabled(),repeat=player!=null&&player.getRepeatMode()==Player.REPEAT_MODE_ALL;new android.app.AlertDialog.Builder(this).setTitle("Player options").setItems(new String[]{"Add music","Shuffle · "+(shuffle?"On":"Off"),"Repeat queue · "+(repeat?"On":"Off"),"Open stream URL"},(d,n)->{if(n==0)addMusic();else if(n==3)radio();else if(player!=null){if(n==1){player.setShuffleModeEnabled(!shuffle);prefs.edit().putBoolean("shuffle",!shuffle).apply();}else{player.setRepeatMode(repeat?Player.REPEAT_MODE_OFF:Player.REPEAT_MODE_ALL);prefs.edit().putBoolean("repeat",!repeat).apply();}refresh();}}).setNegativeButton("Close",null).show();}
+    private void playerOptions(){boolean shuffle=player!=null&&player.getShuffleModeEnabled(),repeat=player!=null&&player.getRepeatMode()==Player.REPEAT_MODE_ALL;new android.app.AlertDialog.Builder(this).setTitle("Player options").setItems(new String[]{"Add music","Shuffle · "+(shuffle?"On":"Off"),"Repeat queue · "+(repeat?"On":"Off")},(d,n)->{if(n==0)addMusic();else if(player!=null){if(n==1){player.setShuffleModeEnabled(!shuffle);prefs.edit().putBoolean("shuffle",!shuffle).apply();}else{player.setRepeatMode(repeat?Player.REPEAT_MODE_OFF:Player.REPEAT_MODE_ALL);prefs.edit().putBoolean("repeat",!repeat).apply();}refresh();}}).setNegativeButton("Close",null).show();}
     private void drawPlayer(){
         boolean shortScreen=getResources().getConfiguration().screenHeightDp<520;int coverSize=shortScreen?64:112;
         if(shortScreen)page.setOrientation(LinearLayout.HORIZONTAL);
@@ -406,13 +415,6 @@ public final class MainActivity extends Activity {
         } catch (Exception error) { message = "Cannot load saved library: " + PlainError.message(error); }
     }
     private boolean isRadio(){return player!=null&&player.getCurrentMediaItem()!=null&&player.getCurrentMediaItem().mediaId.equals("amp-radio");}
-    private void radio(){
-        EditText url=new EditText(this);url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setSingleLine(true);url.setHint("https://station.example/stream.mp3");url.setText(prefs.getString("radio-url",""));
-        new android.app.AlertDialog.Builder(this).setTitle("Internet radio / AMP Cast stream").setMessage("Live radio uses your network connection. For offline music and cues, open AMP Cast, connect to a Smart Station and save a playlist.").setView(url).setNegativeButton("Cancel",null).setPositiveButton("Play stream",(dialog,which)->{
-            Uri uri=Uri.parse(url.getText().toString().trim());if(!("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))||uri.getHost()==null){message="Enter a valid HTTP or HTTPS stream URL.";refresh();return;}
-            if(player==null)return;prefs.edit().putString("radio-url",uri.toString()).apply();player.setMediaItem(new MediaItem.Builder().setMediaId("amp-radio").setUri(uri).setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle("Radio · "+uri.getHost()).build()).build());player.prepare();player.play();draw();
-        }).show();
-    }
     private void equalizer(){
         ScrollView scroll=new ScrollView(this);LinearLayout content=new LinearLayout(this);content.setPadding(dp(18),dp(8),dp(18),dp(8));content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
         CheckBox enabled=new CheckBox(this);enabled.setText("Equalizer enabled");enabled.setChecked(prefs.getBoolean("eq-enabled",false));enabled.setOnCheckedChangeListener((v,value)->prefs.edit().putBoolean("eq-enabled",value).apply());content.addView(enabled);

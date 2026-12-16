@@ -5,6 +5,9 @@ import org.json.*;
 /** Full edition stores downloads locally; companion delegates them to AMP Player. */
 final class FullCastPanel extends CastPanel {
     FullCastPanel(Activity activity,Appearance colors,Listener listener){super(activity,colors,listener);}
+    @Override Button phoneCastAction(){
+        return action("Cast this phone",()->PhoneCastPicker.show(activity));
+    }
     @Override void downloadPlaylist(CastClient selected,JSONObject manifest,JSONObject playlist){
         if(!selected(selected))return;
         java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();

@@ -15,6 +15,7 @@ final class OfflineFreshness {
         JSONObject document = envelope == null ? null : envelope.optJSONObject("document");
         if (document == null || saved == null
                 || canonical(envelope.opt("revision")).equals(canonical(saved.opt("revision")))) return 0;
+        if (saved.optBoolean("selected_songs_only")) return -1;
         JSONArray tracks = document.optJSONArray("tracks"), have = saved.optJSONArray("track_keys");
         // Smart playlists and downloads saved before this version can't be counted.
         if (tracks == null || have == null) return -1;

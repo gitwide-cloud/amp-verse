@@ -235,6 +235,7 @@ mod compatibility_tests {
             kind: Kind::Smart,
             document_version: 4,
             action: Action::Create,
+            creation_visibility: None,
             base_revision: None,
             document: Some(serde_json::to_value(&settings.playlists[0]).unwrap()),
         };

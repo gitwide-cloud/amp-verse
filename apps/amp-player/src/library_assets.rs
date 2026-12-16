@@ -50,6 +50,79 @@ impl Http {
     pub(crate) fn with_agent(agent: ureq::Agent) -> Self {
         Self { agent }
     }
+
+    pub(crate) fn share(
+        &self,
+        a: &Authority,
+        path: &str,
+        request: &Value,
+    ) -> Result<Value, String> {
+        self.sharing_write(a, "POST", path, request)
+    }
+
+    pub(crate) fn set_playlist_visibility(
+        &self,
+        a: &Authority,
+        id: &str,
+        visibility: &str,
+        revision: &Value,
+    ) -> Result<Value, String> {
+        let id = url::form_urlencoded::byte_serialize(id.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        let path = format!("/api/sync/v1/playlists/{id}/visibility");
+        self.sharing_write(
+            a,
+            "PUT",
+            &path,
+            &serde_json::json!({"visibility":visibility,"expected_revision":revision}),
+        )
+    }
+
+    fn sharing_write(
+        &self,
+        a: &Authority,
+        method: &str,
+        path: &str,
+        request: &Value,
+    ) -> Result<Value, String> {
+        verify(self, a)?;
+        let url = format!("{}{}", a.base.trim_end_matches('/'), path);
+        let builder = if method == "PUT" {
+            self.agent.put(&url)
+        } else {
+            self.agent.post(&url)
+        };
+        let mut response = crate::device_pairing::sign(builder, method, &url)
+            .header("x-amp-server", &a.server)
+            .header("x-amp-library", &a.library)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(request)
+            .map_err(error)?;
+        let status = response.status();
+        if status == ureq::http::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
+        let value = read_json_response(&mut response)?;
+        if !status.is_success() {
+            return Err(value["error"]
+                .as_str()
+                .unwrap_or("Could not share this playlist")
+                .into());
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn sharing_requests(&self, a: &Authority) -> Result<Vec<Value>, String> {
+        verify(self, a)?;
+        let response = self.json(a, "/api/requests", true)?;
+        response["requests"]
+            .as_array()
+            .cloned()
+            .ok_or("Playlist requests are unavailable".into())
+    }
 }
 impl Default for Http {
     fn default() -> Self {
@@ -98,9 +171,10 @@ impl Source for Http {
         } else {
             self.agent.clone()
         };
-        let request = agent.get(format!("{}{}", a.base.trim_end_matches('/'), path));
+        let url = format!("{}{}", a.base.trim_end_matches('/'), path);
+        let request = agent.get(&url);
         let mut response = if private {
-            request
+            crate::device_pairing::sign(request, "GET", &url)
                 .header("x-amp-server", &a.server)
                 .header("x-amp-library", &a.library)
                 .call()
@@ -108,17 +182,7 @@ impl Source for Http {
             request.call()
         }
         .map_err(error)?;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(error)?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err("Library response exceeds limit".into());
-        }
-        serde_json::from_slice(&bytes).map_err(error)
+        read_json_response(&mut response)
     }
     fn audio(
         &self,
@@ -141,6 +205,20 @@ impl Source for Http {
         }
         Ok(())
     }
+}
+
+fn read_json_response(response: &mut ureq::http::Response<ureq::Body>) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("Library response exceeds limit".into());
+    }
+    serde_json::from_slice(&bytes).map_err(error)
 }
 fn valid_path(path: &str) -> bool {
     !path.is_empty()
@@ -340,8 +418,15 @@ impl Cache {
         id: &str,
         name: &str,
         destination: &Path,
+        selected: &std::collections::BTreeSet<String>,
     ) -> Result<PathBuf, String> {
-        let items = Self::playlist(source, a, id)?;
+        let items = Self::playlist(source, a, id)?
+            .into_iter()
+            .filter(|item| selected.contains(&item.path))
+            .collect::<Vec<_>>();
+        if items.is_empty() {
+            return Err("Choose at least one song to download".into());
+        }
         let stage = tempfile::Builder::new()
             .prefix(".amp-library-offline-")
             .tempdir_in(destination)
@@ -654,6 +739,7 @@ mod tests {
         calls: Mutex<Vec<(String, bool)>>,
         wrong: bool,
         corrupt: bool,
+        extra_playlist_song: bool,
         preparation: Mutex<amp_core::Preparation>,
     }
     impl Fixture {
@@ -662,6 +748,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 wrong: false,
                 corrupt: false,
+                extra_playlist_song: false,
                 preparation: Mutex::new(amp_core::Preparation::default()),
             }
         }
@@ -672,7 +759,14 @@ mod tests {
             Ok(if path == "/api/status" {
                 serde_json::json!({"server_id":if self.wrong{"other"}else{"s"},"library_id":"l"})
             } else if path.starts_with("/api/player/playlist?") {
-                serde_json::json!({"library_id":"l","playlist_id":"normal_x","selection_mode":"ordered","tracks":[{"path":"song.mp3","title":"Song"},{"path":"song.mp3","title":"Song"}]})
+                let mut tracks = vec![
+                    serde_json::json!({"path":"song.mp3","title":"Song"}),
+                    serde_json::json!({"path":"song.mp3","title":"Song"}),
+                ];
+                if self.extra_playlist_song {
+                    tracks.insert(1, serde_json::json!({"path":"other.mp3","title":"Other"}));
+                }
+                serde_json::json!({"library_id":"l","playlist_id":"normal_x","selection_mode":"ordered","tracks":tracks})
             } else {
                 serde_json::json!({"server_id":"s","library_id":"l","path":if path.contains("other.mp3"){"other.mp3"}else{"song.mp3"},"bytes":5,"sha256":format!("{:x}",Sha256::digest(b"audio")),"preparation":self.preparation.lock().unwrap().clone()})
             })
@@ -789,7 +883,10 @@ mod tests {
     }
     #[test]
     fn explicit_offline_copy_preserves_duplicates_and_excludes_credentials() {
-        let source = Fixture::new();
+        let source = Fixture {
+            extra_playlist_song: true,
+            ..Fixture::new()
+        };
         let destination = tempfile::tempdir().unwrap();
         let saved = Cache::save_offline(
             &source,
@@ -797,6 +894,7 @@ mod tests {
             "normal_x",
             "Saved mix",
             destination.path(),
+            &["song.mp3".to_owned()].into(),
         )
         .unwrap();
         let json = std::fs::read_to_string(saved.join("playlist.json")).unwrap();
@@ -804,6 +902,22 @@ mod tests {
         let list = amp_core::Playlist::load(&saved.join("playlist.json"), &saved).unwrap();
         assert_eq!(list.tracks.len(), 2);
         assert_eq!(list.tracks[0], list.tracks[1]);
+        assert!(
+            source
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(path, _)| !path.contains("other.mp3"))
+        );
+        let online = Cache::playlist(&source, &authority(), "normal_x").unwrap();
+        assert_eq!(
+            online
+                .iter()
+                .map(|item| item.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["song.mp3", "other.mp3", "song.mp3"]
+        );
         assert_eq!(
             std::fs::read(saved.join(&list.tracks[0])).unwrap(),
             b"audio"

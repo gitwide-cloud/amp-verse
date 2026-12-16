@@ -3,7 +3,9 @@ using System.Diagnostics;
 
 // A disposable real-process fixture, never an installed server.
 if (args.Length == 1 && Directory.Exists(args[0]) && File.Exists(Path.Combine(args[0], "fixture-child"))) {
-    File.WriteAllText(Path.Combine(args[0], "child.pid"), Environment.ProcessId.ToString());
+    var pending = Path.Combine(args[0], "child.pid.pending");
+    File.WriteAllText(pending, Environment.ProcessId.ToString());
+    File.Move(pending, Path.Combine(args[0], "child.pid"));
     var deadline = DateTime.UtcNow.AddSeconds(30);
     while (!File.Exists(Path.Combine(args[0], "stop-child")) && DateTime.UtcNow < deadline) Thread.Sleep(50);
     return;
@@ -29,6 +31,10 @@ try {
     Check(host.Info!.ArgumentList.Single() == root, "music argument is not shell expanded");
     Check(host.Info.Environment["AMP_CAST_CONFIG_DIR"] == root && host.Info.Environment["AMP_DEVICE_CONFIG_DIR"] == root, "original config/identity paths passed");
     Check(!host.Info.UseShellExecute && !host.Info.RedirectStandardOutput, "independent child, no shell or parent output pipe");
+    var namedProfile = profile with { ServerName = "Room audio" };
+    Check(namedProfile.StartInfo().Environment["AMP_CAST_SERVER_NAME"] == "Room audio" &&
+        namedProfile.Identity == profile.Identity, "server name reaches the child without changing its identity");
+    Reject(() => (profile with { ServerName = " " }).Validate(false), "blank server name refused");
     host.Servers = [new(123, exe)];
     Check(!controller.Inspect().CanStart, "existing server detected");
     Reject(() => controller.Start(), "duplicate start");
@@ -46,18 +52,33 @@ try {
     if (OperatingSystem.IsWindows()) {
         var launcher = Path.Combine(root, "Start AMP Verse Server.ps1");
         File.WriteAllText(launcher, "synthetic, never executed");
-        var launchProfile = profile with { UseInstalledLauncher = true };
+        var launchProfile = namedProfile with { UseInstalledLauncher = true };
         var launchHost = new FakeHost { LauncherServer = new ServerProcess(456, exe) };
         Check(new ServerController(launchProfile, launchHost).Start() == 456 && launchHost.Starts == 0,
             "existing launcher owns startup and returns the actual server PID");
         Check(launchHost.Info!.ArgumentList.Last() == launcher &&
             launchHost.Info.ArgumentList.Contains("-NonInteractive"), "exact existing script is invoked headlessly");
+        Check(launchHost.Info.Environment["AMP_CAST_SERVER_NAME"] == "Room audio", "installed launcher inherits the name");
     }
     var settings = Path.Combine(root, "manager.json");
     var state = Path.Combine(root, "server.json");
     File.WriteAllText(state, "existing profile sentinel");
-    profile.Save(settings);
-    Check(ServerProfile.Load(settings) == profile, "manager preferences round trip");
+    namedProfile.Save(settings);
+    Check(ServerProfile.Load(settings) == namedProfile, "manager preferences and server name round trip");
+    if (OperatingSystem.IsWindows() && args.Length == 2 && args[0] == "--manager-exe") {
+        var name = "Local\\AMPVerseManager-" + profile.Identity;
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Open");
+        using var existingManager = new Mutex(true, name, out var created);
+        Check(created, "isolated manager fixture owns its instance name");
+        try {
+            var open = new ProcessStartInfo(Path.GetFullPath(args[1])) { UseShellExecute = false, CreateNoWindow = true };
+            open.ArgumentList.Add("--window");
+            open.ArgumentList.Add(settings);
+            using var second = Process.Start(open)!;
+            Check(second.WaitForExit(10000) && second.ExitCode == 0, "second launch exits successfully");
+            Check(activation.WaitOne(1000), "second launch signals the running manager to open its window");
+        } finally { existingManager.ReleaseMutex(); }
+    }
     Check(File.ReadAllText(state) == "existing profile sentinel", "server config untouched");
     // Manager launcher exits, while a genuine child keeps running. No network or music.
     var sourceDirectory = AppContext.BaseDirectory;
@@ -73,9 +94,19 @@ try {
     }
     var pidPath = Path.Combine(root, "child.pid");
     var until = DateTime.UtcNow.AddSeconds(10);
-    while (!File.Exists(pidPath) && DateTime.UtcNow < until) Thread.Sleep(50);
-    Check(File.Exists(pidPath), "independent child ready after manager exit");
-    using (var child = Process.GetProcessById(int.Parse(File.ReadAllText(pidPath)))) {
+    var childPid = 0;
+    while (childPid <= 0 && DateTime.UtcNow < until) {
+        try {
+            using var stream = File.Open(pidPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            int.TryParse(reader.ReadToEnd(), out childPid);
+        } catch (IOException) {
+            // On a network share, a reader may briefly race the published file.
+        }
+        if (childPid <= 0) Thread.Sleep(50);
+    }
+    Check(childPid > 0, "independent child ready after manager exit");
+    using (var child = Process.GetProcessById(childPid)) {
         try {
             Thread.Sleep(200);
             Check(!child.HasExited, "child survives manager exit");

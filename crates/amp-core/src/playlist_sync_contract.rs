@@ -22,6 +22,14 @@ pub enum Action {
     Delete,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    Private,
+    Unlisted,
+    Public,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
@@ -34,6 +42,8 @@ pub struct Operation {
     pub kind: Kind,
     pub document_version: u32,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_visibility: Option<Visibility>,
     pub base_revision: Option<Value>,
     pub document: Option<Value>,
 }
@@ -176,6 +186,9 @@ impl Operation {
                 }
             })
             .ok_or("Invalid document ID")?;
+        if self.action != Action::Create && self.creation_visibility.is_some() {
+            return Err("Initial visibility is only valid when creating a playlist".into());
+        }
         if self.action == Action::Update && self.base_revision.is_none() {
             return Err("Update requires a baseline".into());
         }
@@ -294,6 +307,61 @@ pub enum Receipt {
 /// The device that made a playlist. Only it may change or delete the
 /// playlist. Playlists without an owner are server playlists.
 pub const OWNER: &str = "_amp_owner";
+pub const VISIBILITY: &str = "_amp_visibility";
+pub const SHARE_GENERATION: &str = "_amp_share_generation";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistRead {
+    Hidden,
+    NameOnly,
+    Full,
+}
+
+/// Access before applying a direct-link or owner-approved grant. The caller
+/// supplies the verified device ID and current pairing status.
+pub fn playlist_read(document: &Value, viewer: Option<&str>, paired: bool) -> PlaylistRead {
+    if viewer.is_some() && viewer == owner(document) {
+        return PlaylistRead::Full;
+    }
+    match document.get(VISIBILITY) {
+        None => PlaylistRead::Full, // Preserve the existing read policy for legacy playlists.
+        Some(value) => match (value.as_str(), paired) {
+            (Some("public"), true) => PlaylistRead::Full,
+            (Some("unlisted"), true) => PlaylistRead::NameOnly,
+            _ => PlaylistRead::Hidden,
+        },
+    }
+}
+
+/// A legacy writer can omit the sharing setting while updating other fields.
+pub(crate) fn retain_visibility(current: &Value, next: &mut Value) {
+    use std::collections::HashMap;
+
+    let retain = |old: &Value, next: &mut Value| {
+        if let Some(fields) = next.as_object_mut() {
+            for key in [VISIBILITY, SHARE_GENERATION] {
+                if let Some(value) = old.get(key) {
+                    fields.entry(key).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    };
+    retain(current, next);
+    if let (Some(old), Some(updated)) = (
+        current.get("playlists").and_then(Value::as_array),
+        next.get_mut("playlists").and_then(Value::as_array_mut),
+    ) {
+        let old_by_id: HashMap<_, _> = old
+            .iter()
+            .filter_map(|playlist| Some((playlist.get("id")?.as_str()?, playlist)))
+            .collect();
+        for playlist in updated {
+            if let Some(previous) = playlist["id"].as_str().and_then(|id| old_by_id.get(id)) {
+                retain(previous, playlist);
+            }
+        }
+    }
+}
 /// Marks a deleted playlist. The record stays so every device learns of the
 /// delete and removes its own copy instead of putting it back.
 pub const DELETED: &str = "_amp_deleted";
@@ -344,12 +412,70 @@ mod tests {
             kind: Kind::Normal,
             document_version: 1,
             action: Action::Create,
+            creation_visibility: None,
             base_revision: None,
             document: Some(
                 json!({"version":1,"name":"Ordered","companion_available":true,"tracks":[track("missing/song.mp3"),track("another.flac"),track("missing/song.mp3")],"future_extension":{"preserve":true}}),
             ),
         }
     }
+    #[test]
+    fn creation_visibility_is_optional_and_changes_the_request_digest() {
+        let mut op = operation();
+        let legacy = serde_json::to_value(&op).unwrap();
+        assert!(legacy.get("creation_visibility").is_none());
+        let legacy_digest = op.request_digest().unwrap();
+
+        op.creation_visibility = Some(Visibility::Private);
+        assert!(op.validate("server", "library").is_ok());
+        assert_ne!(op.request_digest().unwrap(), legacy_digest);
+
+        op.action = Action::Update;
+        op.base_revision = Some(json!({"revision": 1}));
+        assert!(op.validate("server", "library").is_err());
+        op.creation_visibility = None;
+        assert!(op.validate("server", "library").is_ok());
+    }
+
+    #[test]
+    fn older_saves_keep_visibility_by_stable_playlist_id() {
+        let current = json!({"playlists":[
+            {"id":"a", "_amp_visibility":"private"},
+            {"id":"b", "_amp_visibility":"public"}
+        ]});
+        let mut next = json!({"playlists":[
+            {"id":"b", "_amp_visibility":"unlisted"},
+            {"id":"new"},
+            {"id":"a", "name":"Edited"}
+        ]});
+        retain_visibility(&current, &mut next);
+        assert_eq!(next["playlists"][0][VISIBILITY], "unlisted");
+        assert!(next["playlists"][1].get(VISIBILITY).is_none());
+        assert_eq!(next["playlists"][2][VISIBILITY], "private");
+        assert_eq!(next["playlists"][2]["name"], "Edited");
+    }
+
+    #[test]
+    fn sharing_checks_explicit_visibility_and_keeps_legacy_reads() {
+        let mut document = json!({"_amp_owner": "owner", "name": "Road trip"});
+        assert_eq!(playlist_read(&document, None, false), PlaylistRead::Full);
+        for (visibility, paired_access) in [
+            (json!("public"), PlaylistRead::Full),
+            (json!("unlisted"), PlaylistRead::NameOnly),
+            (json!("private"), PlaylistRead::Hidden),
+            (json!("future"), PlaylistRead::Hidden),
+            (Value::Null, PlaylistRead::Hidden),
+        ] {
+            document[VISIBILITY] = visibility;
+            assert_eq!(
+                playlist_read(&document, Some("owner"), true),
+                PlaylistRead::Full
+            );
+            assert_eq!(playlist_read(&document, Some("other"), true), paired_access);
+            assert_eq!(playlist_read(&document, None, false), PlaylistRead::Hidden);
+        }
+    }
+
     #[test]
     fn only_typed_source_helpers_are_hidden_from_user_menus() {
         let mut value = serde_json::json!({"name":"[Phone source] User playlist"});

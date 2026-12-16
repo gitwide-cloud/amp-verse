@@ -4,6 +4,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.*;
 import org.w3c.dom.*;
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -47,6 +48,29 @@ final class DlnaOutput {
         command(receiver,"SetAVTransportURI","<CurrentURI>"+escape(url)+"</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>");
         command(receiver,"Play","<Speed>1</Speed>");
     }
+    record Result(Receiver receiver,String error) {}
+    interface Starter {void start(Receiver receiver,String url)throws Exception;}
+
+    static List<Result> playGroup(List<Receiver> receivers,String url,Starter starter)throws InterruptedException{
+        ExecutorService starts=Executors.newFixedThreadPool(Math.max(1,Math.min(receivers.size(),4)));
+        try{
+            List<Callable<Result>> actions=new ArrayList<>();
+            for(Receiver receiver:receivers)actions.add(()->{
+                try{starter.start(receiver,url);return new Result(receiver,null);}
+                catch(Exception error){
+                    String message=error.getMessage();
+                    return new Result(receiver,message==null||message.isBlank()?"Receiver did not respond":message);
+                }
+            });
+            List<Result> results=new ArrayList<>();
+            for(Future<Result> result:starts.invokeAll(actions)){
+                try{results.add(result.get());}
+                catch(ExecutionException failure){throw new IllegalStateException("Could not start the receiver",failure.getCause());}
+            }
+            return results;
+        }finally{starts.shutdownNow();}
+    }
+
     static void stop(Receiver receiver)throws Exception{command(receiver,"Stop","");}
     private static String escape(String text){return text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
     private static void command(Receiver receiver,String action,String arguments)throws Exception{

@@ -1,4 +1,5 @@
 using Amp.ServerManager;
+using System.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -9,21 +10,30 @@ internal sealed class ManagerContext : ApplicationContext
     private readonly NotifyIcon tray;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
     private readonly ToolStripMenuItem status = new("Checking server…") { Enabled = false };
+    private readonly Control windowDispatcher = new();
+    private readonly RegisteredWaitHandle activationWait;
+    private readonly Icon? appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     private Form? window;
 
-    public ManagerContext(string path, ServerProfile initial, bool open)
+    public ManagerContext(string path, ServerProfile initial, bool open, EventWaitHandle activation)
     {
         profilePath = path;
         profile = initial;
         var menu = new ContextMenuStrip();
         menu.Items.Add(status);
         menu.Items.Add("Open server window", null, (_, _) => OpenWindow());
+        menu.Items.Add("Open in browser", null, (_, _) => OpenBrowser());
         menu.Items.Add("Manager settings…", null, (_, _) => Settings());
         menu.Items.Add("Start existing installation", null, (_, _) => Start());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit manager (server keeps running)", null, (_, _) => ExitThread());
-        tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "AMP Verse Server", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "AMP Verse Server", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => OpenWindow();
+        _ = windowDispatcher.Handle;
+        activationWait = ThreadPool.RegisterWaitForSingleObject(activation, (_, _) => {
+            try { windowDispatcher.BeginInvoke(OpenWindow); }
+            catch (InvalidOperationException) { }
+        }, null, Timeout.Infinite, executeOnlyOnce: false);
         timer.Tick += (_, _) => RefreshStatus();
         timer.Start();
         RefreshStatus();
@@ -56,10 +66,20 @@ internal sealed class ManagerContext : ApplicationContext
             RefreshStatus();
         } catch (Exception e) { MessageBox.Show(e.Message, "Settings not saved"); }
     }
+    private void OpenBrowser()
+    {
+        try { Process.Start(new ProcessStartInfo(profile.WebUrl) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) { MessageBox.Show(e.Message, "Could not open the server in your browser"); }
+    }
     private async void OpenWindow()
     {
-        if (window is not null) { window.Show(); window.Activate(); return; }
-        var form = new Form { Text = "AMP Verse Server — server playback continues after closing", Width = 1150, Height = 800, MinimumSize = new Size(640, 480) };
+        if (window is not null) {
+            if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+            window.Show();
+            window.Activate();
+            return;
+        }
+        var form = new Form { Text = "AMP Verse Server — server playback continues after closing", Width = 1150, Height = 800, MinimumSize = new Size(640, 480), ShowInTaskbar = true, Icon = appIcon ?? SystemIcons.Application };
         var browser = new WebView2 { Dock = DockStyle.Fill };
         form.Controls.Add(browser);
         window = form;
@@ -101,7 +121,14 @@ internal sealed class ManagerContext : ApplicationContext
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); tray.Dispose(); window?.Dispose(); }
+        if (disposing) {
+            activationWait.Unregister(null);
+            windowDispatcher.Dispose();
+            timer.Dispose();
+            tray.Dispose();
+            window?.Dispose();
+            appIcon?.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -110,23 +137,27 @@ internal sealed class SettingsForm : Form
 {
     private readonly TextBox[] fields;
     private readonly CheckBox useInstalledLauncher = new() { Text = "Use the existing Windows server launcher", AutoSize = true };
-    public ServerProfile Profile => new(fields[0].Text, fields[1].Text, fields[2].Text, fields[3].Text, fields[4].Text, fields[5].Text, useInstalledLauncher.Checked);
+    public ServerProfile Profile => new(fields[0].Text, fields[1].Text, fields[2].Text, fields[3].Text,
+        fields[4].Text, fields[5].Text, useInstalledLauncher.Checked, fields[6].Text.Trim());
     public SettingsForm(ServerProfile profile)
     {
         Text = "Manager settings — existing server configuration is preserved";
         Width = 760; Height = 440;
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 9, Padding = new Padding(12) };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 10, Padding = new Padding(12), AutoScroll = true };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        fields = new[] { profile.Executable, profile.MusicDirectory, profile.ConfigDirectory, profile.DeviceDirectory, profile.Bind, profile.WebUrl }.Select(v => new TextBox { Text = v, Dock = DockStyle.Fill }).ToArray();
-        var names = new[] { "Installed executable", "Existing music folder", "Server config directory", "Device identity directory", "Listen IP:port", "Local server web URL" };
+        fields = new[] { profile.Executable, profile.MusicDirectory, profile.ConfigDirectory, profile.DeviceDirectory,
+            profile.Bind, profile.WebUrl, profile.ServerName ?? Environment.MachineName }
+            .Select(v => new TextBox { Text = v, Dock = DockStyle.Fill }).ToArray();
+        var names = new[] { "Installed executable", "Existing music folder", "Server config directory",
+            "Device identity directory", "Listen IP:port", "Local server web URL", "Server name" };
         for (var i = 0; i < fields.Length; i++) { panel.Controls.Add(new Label { Text = names[i], AutoSize = true }, 0, i); panel.Controls.Add(fields[i], 1, i); }
         var note = new Label { Text = "These preferences affect only a future explicit Start. Saving never restarts the server, edits server.json, changes the firewall or stops playback.", AutoSize = true, MaximumSize = new Size(690, 0) };
         useInstalledLauncher.Checked = profile.UseInstalledLauncher;
-        panel.Controls.Add(useInstalledLauncher, 1, 6);
-        panel.Controls.Add(note, 0, 7); panel.SetColumnSpan(note, 2);
+        panel.Controls.Add(useInstalledLauncher, 1, fields.Length);
+        panel.Controls.Add(note, 0, fields.Length + 1); panel.SetColumnSpan(note, 2);
         var save = new Button { Text = "Save preferences", AutoSize = true, DialogResult = DialogResult.OK };
-        panel.Controls.Add(save, 1, 8);
+        panel.Controls.Add(save, 1, fields.Length + 2);
         Controls.Add(panel); AcceptButton = save;
     }
 }

@@ -22,6 +22,21 @@ public class PlaylistSyncAutoTest {
   PlaylistSyncAuto.Result result=PlaylistSyncAuto.queue(s,new JSONArray().put(local()).put(smart),"owner");
   assertEquals(0,result.queued);assertEquals(1,result.pending);assertEquals(1,result.smart);assertEquals(0,s.getJSONObject("documents").length());
  }
+ @Test public void privateBackupWaitsForServerSupportAndKeepsItsOriginalIdentity()throws Exception{
+  JSONObject s=state("one");JSONObject phone=local().put("visibility","private");
+  String id="normal_"+PlaylistSyncAuto.id(s,"owner",phone.getString("id"));
+  assertEquals(1,PlaylistSyncAuto.queue(s,new JSONArray().put(phone),"owner").queued);
+  assertNull(PlaylistSyncModel.next(s));
+  s.put("playlist_visibility",true);
+  JSONObject create=PlaylistSyncModel.next(s);
+  assertEquals(id,create.getString("document_id"));
+  assertEquals("private",create.getString("creation_visibility"));
+  assertFalse(create.getJSONObject("document").has("visibility"));
+  s.put("playlist_visibility",false);
+  assertNull(PlaylistSyncModel.next(s));
+  s.put("playlist_visibility",true);
+  assertTrue(PlaylistSyncModel.equal(create,PlaylistSyncModel.next(s)));
+ }
  @Test public void identicalSharedServerCopyIsAdoptedAndRemoteChangesKeepOldRevisionForConflict()throws Exception{
   JSONObject first=state("one");JSONObject phone=local();PlaylistSyncAuto.queue(first,new JSONArray().put(phone),"owner");JSONObject canonical=PlaylistSyncModel.copy(desired(first));canonical.remove("new_document");canonical.put("revision",new JSONObject().put("library_id","shared-library").put("revision",1));
   JSONObject second=state("two");String id=canonical.getString("document_id");second.getJSONObject("documents").put(id,new JSONObject().put("current",canonical).put("baseline",canonical));
