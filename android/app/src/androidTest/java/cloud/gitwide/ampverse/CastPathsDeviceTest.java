@@ -106,7 +106,7 @@ public class CastPathsDeviceTest {
         SharedPreferences settings=context.getSharedPreferences("settings",Context.MODE_PRIVATE),sections=context.getSharedPreferences("ui-sections",Context.MODE_PRIVATE);
         String[] keys={"cast-server","cast-server-id","cast-station-id"};Map<String,String> saved=new HashMap<>();
         for(String key:keys)saved.put(key,settings.getString(key,null));
-        String sectionKey="MainActivity:Advanced · station source and diagnostics";boolean hadSection=sections.contains(sectionKey),expanded=sections.getBoolean(sectionKey,false);
+        String sectionKey="MainActivity:Advanced playback controls";boolean hadSection=sections.contains(sectionKey),expanded=sections.getBoolean(sectionKey,false);
         sections.edit().putBoolean(sectionKey,false).commit();
         try(CatalogFixture fixture=new CatalogFixture()){
             Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP Cast").putExtra("phone-ui",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -116,13 +116,13 @@ public class CastPathsDeviceTest {
                     View root=activity.getWindow().getDecorView(),devices=tagged(root,"nav-devices");assertNotNull(devices);devices.performClick();
                     root=activity.getWindow().getDecorView();View cast=tagged(root,"nav-cast");assertNotNull(cast);if(!cast.isSelected())cast.performClick();
                 });
-                visible(scenario,root->find(root,"AMP Radio · choose a server"),"Named server selection");
+                visible(scenario,root->find(root,"Nearby AMP servers"),"Server discovery");
                 scenario.onActivity(activity->{
                     View root=activity.getWindow().getDecorView();
                     CastLibraryView library=type(root,CastLibraryView.class);assertNotNull(library);assertFalse("Unselected server Library must stay hidden",library.isShown());
                     TextView connect=find(root,"Connect");assertNotNull(connect);assertFalse("Manual Connect starts in Advanced",connect.isShown());
                     View address=described(root,"AMP Cast server address"),password=described(root,"AMP Cast admin password");assertNotNull(address);assertNotNull(password);assertFalse(address.isShown());assertFalse(password.isShown());
-                    for(String text:new String[]{"Listen to host on this phone","Send host stream to Chromecast","Request playback on server speakers","Start host station","Request desktop host Player/DJ master…"}){
+                    for(String text:new String[]{"Send host stream to Chromecast","Play on server speakers","Request desktop host Player/DJ master…"}){
                         TextView action=find(root,text);assertNotNull(text,action);assertFalse("Disconnected host action "+text,action.isEnabled());assertFalse("Legacy host action stays in Advanced "+text,action.isShown());
                     }
                     assertFriendlyVisibleLabels(root);
@@ -152,12 +152,12 @@ public class CastPathsDeviceTest {
                 scenario.onActivity(a->{Spinner output=type(type(a.getWindow().getDecorView(),CastLibraryView.class),Spinner.class);assertEquals(1,output.getSelectedItemPosition());output.setSelection(0);});
                 visible(scenario,root->find(type(root,CastLibraryView.class),"This phone · AMP Player"),"Reselected Phone output");
                 for(String text:new String[]{"Stop","Remote","Search","New playlist","New Smart"})visible(scenario,root->find(type(root,CastLibraryView.class),text),"Library action "+text);
-                visible(scenario,root->described(root,"Advanced · station source and diagnostics"),"Advanced station disclosure");
-                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertFalse(find(root,"Start host station").isShown());described(root,"Advanced · station source and diagnostics").performClick();});
-                visible(scenario,root->find(root,"Start host station"),"Advanced station controls");
-                scenario.onActivity(a->described(a.getWindow().getDecorView(),"Advanced · station source and diagnostics").performClick());
+                visible(scenario,root->described(root,"Advanced playback controls"),"Advanced playback disclosure");
+                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));described(root,"Advanced playback controls").performClick();});
+                visible(scenario,root->find(root,"Refresh host status"),"Advanced playback controls");
+                scenario.onActivity(a->described(a.getWindow().getDecorView(),"Advanced playback controls").performClick());
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertFalse(find(root,"Start host station").isShown());assertFriendlyVisibleLabels(root);});
+                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));assertFriendlyVisibleLabels(root);});
             }
             assertNull("Generated fixture had no unexpected requests",fixture.failure.get());
             synchronized(fixture.requests){assertFalse(fixture.requests.isEmpty());for(String request:fixture.requests)assertTrue("Browsing/output selection must not send playback or download commands: "+request,request.startsWith("GET "));}

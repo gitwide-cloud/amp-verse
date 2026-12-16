@@ -59,17 +59,17 @@ public class CastDeviceTest {
                 text(device,"Connect").click();
                 assertTrue(device.wait(Until.hasObject(By.textStartsWith("Host connected.")),12000));
                 scenario.onActivity(a->((android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(a.getWindow().getDecorView().getWindowToken(),0));
-                text(device,"Advanced · station source and diagnostics").click();
-                text(device,"Start host station").click();
+                text(device,"Advanced playback controls").click();
+                client.command(true);
                 awaitOnAir(client,true);
-                text(device,"Listen to host on this phone");
-                assertTrue(device.wait(Until.hasObject(By.text("Listen to host on this phone").enabled(true)),12000));
-                device.findObject(By.text("Listen to host on this phone")).click();
+                text(device,"▶ Listen");
+                assertTrue(device.wait(Until.hasObject(By.text("▶ Listen").enabled(true)),12000));
+                device.findObject(By.text("▶ Listen")).click();
                 long until=System.currentTimeMillis()+12000;boolean[] active={false};
                 while(System.currentTimeMillis()<until){main(()->active[0]=player[0].isPlaying());if(active[0])break;Thread.sleep(100);}
                 assertTrue("Real server MP3 must play through phone service",active[0]);
-                text(device,"Stop phone playback").click();assertTrue(client.status().getBoolean("on_air"));
-                text(device,"Stop host program for all listeners").click();awaitOnAir(client,false);
+                text(device,"■ Stop Listening").click();assertTrue(client.status().getBoolean("on_air"));
+                client.command(false);awaitOnAir(client,false);
             }
         }finally {
             client.command(false);
