@@ -74,7 +74,7 @@ class CastPanel extends LinearLayout {
         setOrientation(VERTICAL);setPadding(dp(10),dp(10),dp(10),dp(10));setBackground(Chrome.panel(colors,false));
         addView(label("Choose a server",20));
         addView(label("Finding devices won't change what's playing.",14));
-        find=action("Find nearby stations",this::findServers);addView(find);
+        find=action("Nearby AMP servers",this::findServers);addView(find);
         serverList=new LinearLayout(activity);serverList.setOrientation(VERTICAL);addView(serverList);
         connectionFields=new LinearLayout(activity);connectionFields.setOrientation(VERTICAL);
         Button manual=action("Advanced connection settings",()->connectionFields.setVisibility(connectionFields.getVisibility()==VISIBLE?GONE:VISIBLE));addView(manual);
