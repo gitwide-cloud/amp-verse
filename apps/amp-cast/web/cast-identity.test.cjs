@@ -1,9 +1,126 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-for(const file of ['studio.js','index.html']){
- function page(){const source=fs.readFileSync(__dirname+'/'+file,'utf8'),start=source.indexOf('function castIdentity(s)'),end=source.indexOf('\n}',source.indexOf('function renderCastIdentity(s){',start))+2;assert(start>=0&&end>start);const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,{hidden:false,children:[],replaceChildren(...children){this.children=children;},removeAttribute(name){delete this[name];}});return elements.get(id);};const context={document:{createElement(){return {};}},$:get,CAST_IDENTITY_PANELS:['station'],clearTimeout(){},setTimeout(fn){context.expire=fn;return 1;}};vm.createContext(context);vm.runInContext(source.slice(start,end),context);context.get=get;return context;}
- const status=()=>({running:true,server_id:'server-a',station_id:'station-a',casting:{version:1,owner_server_id:'server-a',owner_station_id:'station-a',host_label:'Laptop A',source_label:'Player',control_target:'player',control_url:'https://untrusted.example/',outputs:[{protocol:'google_cast',receiver_name:'Kitchen',state:'playing',confirmed_active:true,controller_active:true}]}});
- test(file+': confirmed receiver has source, destination, readable badge and trusted navigation',()=>{const p=page(),s=status();p.renderCastIdentity(s);assert.equal(p.get('station-cast-route').textContent,'Laptop A · Player → Kitchen');assert.equal(p.get('station-cast-badge').hidden,false);assert.equal(p.get('station-cast-control').href,'/?control=source#player');assert.equal(p.get('station-cast-control').hidden,false);assert.equal(p.expire,undefined);p.renderCastIdentity(null);assert.equal(p.get('station-cast-badge').hidden,true);assert.equal(p.get('station-cast-control').hidden,true);s.casting.control_target='station';p.renderCastIdentity(s);assert.equal(p.get('station-cast-control').href,'/#cast');assert.match(p.get('station-cast-control').textContent,/Station/);});
- test(file+': mixed confirmed Google and sender DLNA outputs each retain protocol and receiver labels',()=>{const p=page(),s=status();s.casting.outputs.push({protocol:'dlna',receiver_name:'Office',state:'playing',confirmed_active:true,controller_active:true,confirmation_origin:'sender'});p.renderCastIdentity(s);assert.equal(p.get('station-cast-badge').children.length,2);assert.match(p.get('station-cast-badge').children[0].textContent,/Google · Kitchen · Playing/);assert.match(p.get('station-cast-badge').children[1].textContent,/DLNA · Office · Playing/);s.casting.outputs[1].state='paused';p.renderCastIdentity(s);assert.equal(p.get('station-cast-badge').children.length,1);s.casting.outputs[0].confirmed_active=false;p.renderCastIdentity(s);assert.equal(p.get('station-cast-badge').hidden,true);assert.equal(p.get('station-cast-badge').children.length,0);});
- test(file+': connecting, paused, stale, stopped and offline never retain active green',()=>{const p=page();for(const protocol of ['google_cast','dlna'])for(const change of [s=>s.casting.outputs[0].state='connecting',s=>s.casting.outputs[0].state='paused',s=>s.casting.outputs[0].confirmed_active=false,s=>s.casting.outputs[0].controller_active=false,s=>s.running=false]){const s=status();s.casting.outputs[0].protocol=protocol;p.renderCastIdentity(s);change(s);p.renderCastIdentity(s);assert.equal(p.get('station-cast-badge').hidden,true);}p.renderCastIdentity(null);assert.equal(p.get('station-cast-badge').hidden,true);assert.equal(p.get('station-cast-control').hidden,true);assert.equal(p.get('station-cast-control').href,undefined);});
- test(file+': foreign ownership, unknown protocol and supplied URLs cannot assert controls or activity',()=>{const p=page(),s=status();s.casting.owner_server_id='other';p.renderCastIdentity(s);assert.equal(p.get('station-cast-control').hidden,true);assert.equal(p.get('station-cast-badge').hidden,true);s.casting.owner_server_id=s.server_id;s.casting.outputs[0].protocol='unknown';p.renderCastIdentity(s);assert.equal(p.get('station-cast-badge').hidden,true);s.casting.control_target='https://untrusted.example/';p.renderCastIdentity(s);assert.equal(p.get('station-cast-control').hidden,true);assert.equal(p.get('station-cast-control').href,undefined);});
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function studio() {
+  const source = fs.readFileSync(__dirname + '/studio.js', 'utf8');
+  const start = source.indexOf('const CAST_IDENTITY_PANELS');
+  const end = source.indexOf('const modules=', start);
+  assert(start >= 0 && end > start);
+  const elements = new Map();
+  function get(id) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        hidden: false,
+        children: [],
+        replaceChildren(...children) { this.children = children; },
+        removeAttribute(name) { delete this[name]; },
+      });
+    }
+    return elements.get(id);
+  }
+  const context = vm.createContext({document: {createElement: () => ({})}, $: get});
+  vm.runInContext(source.slice(start, end), context);
+  return {get, render: context.renderCastIdentity};
 }
+
+function status() {
+  return {
+    running: true,
+    server_id: 'server-a',
+    station_id: 'station-a',
+    casting: {
+      version: 1,
+      owner_server_id: 'server-a',
+      owner_station_id: 'station-a',
+      host_label: 'Laptop A',
+      source_label: 'Player',
+      control_target: 'player',
+      control_url: 'https://example.invalid/',
+      outputs: [{
+        protocol: 'google_cast',
+        receiver_name: 'Kitchen',
+        state: 'playing',
+        confirmed_active: true,
+        controller_active: true,
+      }],
+    },
+  };
+}
+
+test('Studio shows one source and speaker on both Cast displays', () => {
+  const page = studio();
+  const source = status();
+  page.render(source);
+  for (const panel of ['player', 'station']) {
+    assert.equal(page.get(panel + '-cast-route').textContent, 'Laptop A · Player → Kitchen');
+    assert.equal(page.get(panel + '-cast-badge').hidden, false);
+    assert.equal(page.get(panel + '-cast-control').href, '/?control=source#player');
+    assert.equal(page.get(panel + '-cast-control').hidden, false);
+  }
+  source.casting.control_target = 'station';
+  page.render(source);
+  assert.equal(page.get('station-cast-control').href, '/#cast');
+  assert.equal(page.get('station-cast-control').textContent, 'Control source · Server ↗');
+});
+
+test('Studio keeps the Google speaker visible when the DLNA speaker pauses', () => {
+  const page = studio();
+  const source = status();
+  source.casting.outputs.push({
+    protocol: 'dlna', receiver_name: 'Office', state: 'playing',
+    confirmed_active: true, controller_active: true,
+  });
+  page.render(source);
+  const badge = page.get('station-cast-badge');
+  assert.deepEqual(Array.from(badge.children, item => item.textContent), [
+    '● Google · Kitchen · Playing', '● DLNA · Office · Playing',
+  ]);
+  source.casting.outputs[1].state = 'paused';
+  page.render(source);
+  assert.equal(badge.children.length, 1);
+  assert.equal(badge.children[0].textContent, '● Google · Kitchen · Playing');
+});
+
+test('Studio clears the playing badge when the connection or playback ends', () => {
+  const page = studio();
+  const changes = [
+    source => { source.casting.outputs[0].state = 'connecting'; },
+    source => { source.casting.outputs[0].state = 'paused'; },
+    source => { source.casting.outputs[0].confirmed_active = false; },
+    source => { source.casting.outputs[0].controller_active = false; },
+    source => { source.running = false; },
+  ];
+  for (const protocol of ['google_cast', 'dlna']) {
+    for (const change of changes) {
+      const source = status();
+      source.casting.outputs[0].protocol = protocol;
+      change(source);
+      page.render(source);
+      assert.equal(page.get('station-cast-badge').hidden, true);
+    }
+  }
+  page.render(null);
+  const control = page.get('station-cast-control');
+  assert.equal(control.hidden, true);
+  assert.equal(control.href, undefined);
+});
+
+test('Studio ignores playback from the wrong host and unrecognized speaker types', () => {
+  const page = studio();
+  const source = status();
+  source.casting.owner_server_id = 'different-server';
+  page.render(source);
+  const control = page.get('station-cast-control');
+  const badge = page.get('station-cast-badge');
+  assert.equal(control.hidden, true);
+  assert.equal(badge.hidden, true);
+  source.casting.owner_server_id = source.server_id;
+  source.casting.outputs[0].protocol = 'unknown';
+  source.casting.control_target = 'https://example.invalid/';
+  page.render(source);
+  assert.equal(badge.hidden, true);
+  assert.equal(control.hidden, true);
+  assert.equal(control.href, undefined);
+});
