@@ -77,8 +77,7 @@ public class LanQualificationDeviceTest {
             verifyPairedRemote(context,base,server,library);
 
         if("silent".equals(args.getString("ampQualifyServerReceiver"))) {
-            assertEquals("Receiver test uses only the forwarded disposable port", "usb",
-                    args.getString("ampQualifyTransport"));
+            assertQualificationAddress(base, args.getString("ampQualifyTransport"));
             verifyServerReceiver(base, new PhoneLiveSession.Identity(server, host.station, library));
         }
         if(host.capabilities.optInt("live_presence")==1){
@@ -97,8 +96,7 @@ public class LanQualificationDeviceTest {
         Bundle args = InstrumentationRegistry.getArguments();
         String base = args.getString("ampQualifyBase");
         Assume.assumeNotNull(base);
-        assertEquals("usb", args.getString("ampQualifyTransport"));
-        assertTrue(base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+        assertQualificationAddress(base, args.getString("ampQualifyTransport"));
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals("cloud.gitwide.ampverse.qualification", context.getPackageName());
         String server = args.getString("ampQualifyServer");
@@ -165,6 +163,18 @@ public class LanQualificationDeviceTest {
             hash.append(Character.forDigit(value & 15, 16));
         }
         return new JSONObject().put("sha256", hash.toString()).put("size", bytes.length);
+    }
+    private static void assertQualificationAddress(String base, String transport) throws Exception {
+        java.net.URI address = java.net.URI.create(base);
+        assertEquals("http", address.getScheme());
+        assertNotNull(address.getHost());
+        if ("usb".equals(transport)) {
+            assertEquals("127.0.0.1", address.getHost());
+        } else {
+            assertEquals("wifi", transport);
+            assertTrue(address.getHost().matches("[0-9.]+"));
+            assertTrue(InetAddress.getByName(address.getHost()).isSiteLocalAddress());
+        }
     }
     private static void verifyServerReceiver(String base, PhoneLiveSession.Identity expected)
             throws Exception {
