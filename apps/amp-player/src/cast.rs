@@ -32,6 +32,10 @@ struct Status {
 struct Track {
     title: String,
 }
+fn supports_paired_receiver(capabilities: &serde_json::Value) -> bool {
+    let claim = &capabilities["paired_receiver"];
+    claim.as_bool() == Some(true) || claim.as_u64().is_some_and(|version| version > 0)
+}
 #[derive(Default, Deserialize)]
 struct Queue {
     tracks: Vec<Track>,
@@ -216,46 +220,10 @@ impl Client {
 fn failure(error: impl std::fmt::Display) -> String {
     format!("Cast request failed: {error}")
 }
-#[derive(Deserialize)]
-struct Radio {
-    name: String,
-    country: String,
-    url_resolved: String,
-}
-fn search_radio(query: &str) -> Result<Vec<Radio>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .max_redirects(0)
-        .build()
-        .into();
-    let mut last = String::new();
-    for server in ["de1.api.radio-browser.info", "nl1.api.radio-browser.info"] {
-        match agent
-            .get(format!("https://{server}/json/stations/search"))
-            .query("name", query)
-            .query("limit", "40")
-            .query("hidebroken", "true")
-            .header("User-Agent", "AMPVerse/0.1")
-            .call()
-        {
-            Ok(mut response) => {
-                let mut stations: Vec<Radio> = response.body_mut().read_json().map_err(failure)?;
-                stations.retain(|r| {
-                    r.url_resolved.starts_with("https://") || r.url_resolved.starts_with("http://")
-                });
-                return Ok(stations);
-            }
-            Err(e) => last = e.to_string(),
-        }
-    }
-    Err(format!("Radio search unavailable: {last}"))
-}
 enum Command {
     Connect(String, String, u64),
     Start,
     Stop,
-    Play(String),
-    Share,
     Pushed(
         u64,
         Arc<crate::cast_events::Latest<(serde_json::Value, bool)>>,
@@ -313,7 +281,6 @@ pub struct Dashboard {
     message: String,
     last_poll_error: Option<String>,
     section: usize,
-    search: String,
     discovery: Option<mpsc::Receiver<Result<Vec<amp_core::discovery::Found>, String>>>,
     servers: Vec<amp_core::discovery::Found>,
     host: Option<std::process::Child>,
@@ -324,8 +291,6 @@ pub struct Dashboard {
     receiver_attempted: bool,
     receiver_status: String,
     hosting: String,
-    radio_job: Option<mpsc::Receiver<Result<Vec<Radio>, String>>>,
-    radio_results: Vec<Radio>,
     radio: Option<crate::station_receiver::Receiver>,
     pub local_playback_active: bool,
     pub output_gate: std::sync::Arc<crate::output_admission::Gate>,
@@ -436,7 +401,6 @@ impl Default for Dashboard {
                 "Search LAN or broadcast stations, or host a Smart Station to share your playlists."
                     .into(),
             section: 0,
-            search: String::new(),
             discovery: None,
             servers: saved_cast_hosts().unwrap_or_default(),
             host: None,
@@ -447,8 +411,6 @@ impl Default for Dashboard {
             receiver_attempted: false,
             receiver_status: "Receiver off".into(),
             hosting: String::new(),
-            radio_job: None,
-            radio_results: Vec::new(),
             radio: None,
             local_playback_active: false,
             output_gate: crate::output_admission::current(),
@@ -597,7 +559,7 @@ impl Dashboard {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        if snapshot.status.capabilities["paired_receiver"] == true
+        if supports_paired_receiver(&snapshot.status.capabilities)
             && !snapshot.status.server_id.is_empty()
             && ui
                 .add_enabled(
@@ -723,20 +685,6 @@ impl Dashboard {
                             control_error = match action {
                                 Command::Start => client.control("start"),
                                 Command::Stop => client.control("stop"),
-                                Command::Play(id) => {
-                                    let id = id
-                                        .bytes()
-                                        .map(|b| {
-                                            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
-                                                (b as char).to_string()
-                                            } else {
-                                                format!("%{b:02X}")
-                                            }
-                                        })
-                                        .collect::<String>();
-                                    client.control(&format!("smart/playlists/{id}/play"))
-                                }
-                                Command::Share => client.control("smart/enable"),
                                 _ => Ok(()),
                             }
                             .err();
@@ -917,7 +865,7 @@ impl Dashboard {
         if self.live_binding.is_some()
             || (self.pending_binding.is_some() && (smart || self.endpoint().0 != "127.0.0.1:8787"))
         {
-            self.message = "Stop sending live audio before hosting another station.".into();
+            self.message = "Stop sending live audio before starting the local Cast server.".into();
             return;
         }
         let host_password = self.host_password();
@@ -928,7 +876,7 @@ impl Dashboard {
                 self.host = Some(child);
                 self.host_broadcast = !smart;
                 self.hosting = if smart {
-                    "Smart Station · shared station playlists"
+                    "Local Cast server · playlist sharing"
                 } else {
                     "Live broadcast"
                 }
@@ -936,7 +884,7 @@ impl Dashboard {
                 self.address = "127.0.0.1:8787".into();
                 self.connected_address = self.address.clone();
                 self.send(Command::Connect(self.address.clone(), host_password, 0));
-                self.message = "Starting your station. Reading the library…".into();
+                self.message = "Starting the Cast server. Reading the library…".into();
             }
             Err(e) => self.message = e,
         }
@@ -1055,9 +1003,8 @@ impl Dashboard {
                     ui.heading("AMP Cast");
                     ui.add_space(14.);
                     for (index, label, icon) in [
-                        (0, "Find Stations", crate::icons::Icon::Search),
+                        (0, "Find servers", crate::icons::Icon::Search),
                         (1, "Broadcast", crate::icons::Icon::Cast),
-                        (2, "Host Smart Station", crate::icons::Icon::Layers),
                     ] {
                         if crate::icons::button(
                             ui,
@@ -1082,7 +1029,7 @@ impl Dashboard {
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 ui.heading("AMP Cast");
-                ui.weak("Broadcast your mix, listen to stations, and cast to speakers and TVs.");
+                ui.weak("Send your mix, listen to live playback, or cast to a speaker or TV.");
                 ui.add_space(12.);
                 egui::ScrollArea::vertical()
                     .id_salt("cast-card-workspace")
@@ -1108,7 +1055,7 @@ impl Dashboard {
             self.hosting.clear();
             self.host_broadcast = false;
             self.message = format!(
-                "Station could not stay running ({code}). Check cast-host/server.log or whether port 8787 is already in use."
+                "Cast server could not stay running ({code}). Check cast-host/server.log or whether port 8787 is already in use."
             );
         }
         if self.host.is_some()
@@ -1121,7 +1068,7 @@ impl Dashboard {
                 .and_then(|v| v["server_id"].as_str().map(str::to_owned));
             if expected.as_deref() != self.snapshot.as_ref().map(|s| s.status.server_id.as_str()) {
                 self.snapshot = None;
-                self.message = "Waiting for your selected station to start…".into();
+                self.message = "Waiting for the local Cast server to start…".into();
             }
         }
         if self.host_broadcast
@@ -1131,24 +1078,9 @@ impl Dashboard {
             self.host_broadcast = false;
             self.send(Command::Start);
         }
-        if let Some(rx) = &self.radio_job
-            && let Ok(result) = rx.try_recv()
-        {
-            match result {
-                Ok(stations) => {
-                    self.radio_results = stations;
-                    self.message = format!("{} broadcast stations found", self.radio_results.len());
-                }
-                Err(e) => self.message = e,
-            }
-            self.radio_job = None;
-        }
         if !sidebar {
             ui.horizontal_wrapped(|ui| {
-                for (index, title) in ["Find Stations", "Broadcast", "Host Smart Station"]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (index, title) in ["Find servers", "Broadcast"].into_iter().enumerate() {
                     ui.selectable_value(&mut self.section, index, title);
                 }
             });
@@ -1161,7 +1093,7 @@ impl Dashboard {
                     if ui
                         .add_enabled(
                             self.discovery.is_none(),
-                            egui::Button::new("Search LAN stations"),
+                            egui::Button::new("Find servers on this network"),
                         )
                         .clicked()
                     {
@@ -1169,25 +1101,6 @@ impl Dashboard {
                         self.discovery = Some(rx);
                         std::thread::spawn(move || {
                             let _ = tx.send(discover_saved_hosts());
-                        });
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search)
-                            .hint_text("Find a broadcast station by name")
-                            .desired_width(280.),
-                    );
-                    if ui
-                        .add_enabled(
-                            self.radio_job.is_none() && !self.search.trim().is_empty(),
-                            egui::Button::new("Search radio"),
-                        )
-                        .clicked()
-                    {
-                        let query = self.search.clone();
-                        let (tx, rx) = mpsc::channel();
-                        self.radio_job = Some(rx);
-                        std::thread::spawn(move || {
-                            let _ = tx.send(search_radio(&query));
                         });
                     }
                 });
@@ -1257,18 +1170,6 @@ impl Dashboard {
                         self.password.clone(),
                         0,
                     ));
-                }
-                let mut play = None;
-                for station in &self.radio_results {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} · {}", station.name, station.country));
-                        if ui.button("Listen").clicked() {
-                            play = Some(station.url_resolved.clone());
-                        }
-                    });
-                }
-                if let Some(url) = play {
-                    self.listen(&url);
                 }
                 egui::CollapsingHeader::new("Connect by address / access code").show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -1347,66 +1248,28 @@ impl Dashboard {
                         self.host(root, true);
                     }
                 }
-            } else {
-                ui.heading(if self.section == 1 {
-                    "Broadcast live audio"
-                } else {
-                    "Share playlists from this computer"
-                });
-                ui.label(if self.section==1 {"Other devices listen to the same live stream."}else{"Share saved normal and Smart Playlists on your LAN. Listeners can save original songs with your cues for offline listening."});
-                ui.label(format!("Music library: {}", root.display()));
-                if self.snapshot.is_some() {
-                    if ui.button("Share playlists on connected station").clicked() {
-                        self.send(Command::Share);
-                    }
-                    ui.weak(
-                        "Enables shared station playlists on the selected server. Library manages music assets and offline downloads.",
-                    );
-                }
-                if self.host.is_none() {
-                    if ui
-                        .add_enabled(
-                            ready,
-                            egui::Button::new(if self.section == 1 {
-                                "Start broadcast"
-                            } else {
-                                "Host Smart Station"
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.host(root, self.section == 2);
-                    }
-                    if !ready {
-                        ui.weak("Add a music folder in Library first, then return here.");
-                    }
-                } else {
+                if self.host.is_some() {
                     ui.label(&self.hosting);
                     if ui
-                        .add_enabled(!self.sending(), egui::Button::new("Stop my station"))
+                        .add_enabled(!self.sending(), egui::Button::new("Stop local Cast server"))
                         .clicked()
+                        && let Some(mut child) = self.host.take()
                     {
-                        if let Some(mut child) = self.host.take() {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                        }
+                        let _ = child.kill();
+                        let _ = child.wait();
                         self.hosting.clear();
                         self.host_broadcast = false;
                         self.snapshot = None;
                     }
                 }
-                egui::CollapsingHeader::new("Access code (optional)").show(ui, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
-                });
             }
         });
         ui.separator();
         let mut listen_url = None;
         let mut stop_remote = false;
-        let mut play_remote = None;
         crate::skin::panel(ui, false, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.heading("Station Status");
+            ui.heading("Server playback");
             if let Some(snapshot) = &self.snapshot {
                 let fresh = self.last_poll_error.is_none();
                 if let Some(casting) = &snapshot.status.casting {
@@ -1457,9 +1320,9 @@ impl Dashboard {
                     snapshot.status.tracks, snapshot.status.listeners
                 ));
                 if snapshot.status.password_required && self.password.is_empty() {
-                    ui.weak("This station needs its access code.");
+                    ui.weak("This server needs its access code.");
                 }
-                egui::CollapsingHeader::new("Songs in live station").show(ui, |ui| {
+                egui::CollapsingHeader::new("Current queue").show(ui, |ui| {
                     for track in &snapshot.queue.tracks {
                         ui.label(&track.title);
                     }
@@ -1476,9 +1339,9 @@ impl Dashboard {
                         .status
                         .now_playing
                         .as_deref()
-                        .unwrap_or("Station connected"),
+                        .unwrap_or("Server connected"),
                 );
-                if snapshot.status.running && ui.button("Listen to live station").clicked() {
+                if snapshot.status.running && ui.button("Listen to live playback").clicked() {
                     listen_url = Some(format!("http://{}/listen.mp3", self.connected_address));
                 }
                 if ui
@@ -1487,40 +1350,18 @@ impl Dashboard {
                 {
                     self.open_library = true;
                 }
-                if let Some(manifest) = &snapshot.manifest {
-                    ui.weak("Station playlist actions below replace this host’s broadcast for all listeners.");
-                    if let Some(lists) = manifest["playlists"].as_array() {
-                        for playlist in lists {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(format!(
-                                    "{} · {} songs",
-                                    playlist["name"].as_str().unwrap_or("Playlist"),
-                                    playlist["tracks"].as_array().map_or(0, Vec::len)
-                                ));
-                                if ui.button("Broadcast station playlist").clicked() {
-                                    play_remote = playlist["id"].as_str().map(str::to_owned);
-                                }
-                            });
-                        }
-                    }
-                } else if snapshot.status.capabilities["smart_sharing"].as_bool() != Some(true) {
-                    ui.weak("Saved music and offline downloads are available in Library.");
-                }
             } else if self.busy {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Connecting to station…");
+                    ui.label("Connecting to server…");
                 });
             } else {
-                ui.strong("No station connected");
-                ui.weak("Find a station on your LAN, or start a broadcast.");
+                ui.strong("No server connected");
+                ui.weak("Find a server on your network, or start a broadcast.");
             }
         });
         if stop_remote {
             self.send(Command::Stop);
-        }
-        if let Some(id) = play_remote {
-            self.send(Command::Play(id));
         }
         if let Some(url) = listen_url {
             self.listen(&url);
@@ -1557,7 +1398,7 @@ impl Dashboard {
                 receiver.stop();
             }
         }
-        if self.busy || self.discovery.is_some() || self.radio_job.is_some() {
+        if self.busy || self.discovery.is_some() {
             ui.spinner();
         }
         if !self.message.is_empty() {
@@ -1569,6 +1410,23 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paired_receiver_capability_accepts_the_servers_version_number() {
+        assert!(supports_paired_receiver(
+            &serde_json::json!({"paired_receiver": 1})
+        ));
+        assert!(supports_paired_receiver(
+            &serde_json::json!({"paired_receiver": true})
+        ));
+        for absent in [
+            serde_json::json!({}),
+            serde_json::json!({"paired_receiver": false}),
+            serde_json::json!({"paired_receiver": 0}),
+            serde_json::json!({"paired_receiver": "1"}),
+        ] {
+            assert!(!supports_paired_receiver(&absent));
+        }
+    }
     fn mock_dashboard() -> (Dashboard, mpsc::Receiver<Command>, mpsc::Sender<Update>) {
         let (tx, commands) = mpsc::channel();
         let (updates, rx) = mpsc::channel();
@@ -1705,7 +1563,7 @@ mod tests {
             commands.try_recv().is_err(),
             "no reconnect/restart may reach the sender or station"
         );
-        dashboard.send(Command::Play("unrelated".into()));
+        dashboard.send(Command::Stop);
         assert!(
             commands.try_recv().is_err(),
             "a sending app cannot switch into receiver control"
@@ -1781,14 +1639,6 @@ mod tests {
         dashboard.prepare_live(temp.path());
         assert!(dashboard.pending_live.is_none());
         assert!(dashboard.live_status.contains("retry"));
-    }
-    #[test]
-    #[ignore = "uses the public Radio Browser directory"]
-    fn radio_directory_returns_listenable_results() {
-        let results = search_radio("BBC").unwrap();
-        assert!(!results.is_empty());
-        assert!(results.iter().all(|r| !r.name.is_empty()
-            && (r.url_resolved.starts_with("https://") || r.url_resolved.starts_with("http://"))));
     }
     #[test]
     fn native_client_controls_real_cast_and_reports_failures() {
