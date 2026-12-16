@@ -154,6 +154,9 @@ public class CastPathsDeviceTest {
                 scenario.onActivity(a->{Spinner output=type(type(a.getWindow().getDecorView(),CastLibraryView.class),Spinner.class);assertEquals(1,output.getSelectedItemPosition());output.setSelection(0);});
                 visible(scenario,root->find(type(root,CastLibraryView.class),"This phone · AMP Player"),"Reselected Phone output");
                 for(String text:new String[]{"Stop","Remote","Search","New playlist","New Smart"})visible(scenario,root->find(type(root,CastLibraryView.class),text),"Library action "+text);
+                String more="More · library, host controls & diagnostics";
+                visible(scenario,root->described(root,more),"More controls");
+                scenario.onActivity(a->described(a.getWindow().getDecorView(),more).performClick());
                 visible(scenario,root->described(root,"Advanced playback controls"),"Advanced playback disclosure");
                 scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));described(root,"Advanced playback controls").performClick();});
                 visible(scenario,root->find(root,"Refresh host status"),"Advanced playback controls");
