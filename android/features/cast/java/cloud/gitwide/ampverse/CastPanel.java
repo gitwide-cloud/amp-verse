@@ -34,16 +34,13 @@ class CastPanel extends LinearLayout {
     private Button controlSource;
     private TextView castPath;
     private CastBadgeView castBadge;
-    private LinearLayout sourceControlsCard;
-    private TextView sourceControlsTitle;
-    private Button sourceStart,sourceStop,sourcePlaylist;
     private CastIdentity casting;
 
 
-    private Button chromecast,hostBroadcast,serverPlay,serverStop,stationPlaylist,phoneSend,phoneStop;
+    private Button chromecast,hostBroadcast,serverPlay,serverStop,phoneSend,phoneStop;
     private TextView phoneSendNote;
     private volatile boolean verified;
-    private boolean hostLaunchSupported,serverOutputSupported,playlistSupported,serverOutputRunning;
+    private boolean hostLaunchSupported,serverOutputSupported,serverOutputRunning;
     final EditText address,password,search;
     private final java.util.ArrayList<android.app.AlertDialog> remoteDialogs=new java.util.ArrayList<>();
     private Switch allowPhoneRemote;private boolean updatingRemoteSwitch;
@@ -52,7 +49,7 @@ class CastPanel extends LinearLayout {
     private CastLibraryView libraryView;
     private org.json.JSONArray tracks=new org.json.JSONArray();
     private Button find;
-    private final Button connect,start,stop,listen,refresh;
+    private final Button connect,listen,refresh;
     volatile CastClient client;
     boolean closed,busy,polling,running,preparing,passwordRequired,authRejected,sharingVisible,pollFailed;
     private long operationVersion;
@@ -75,7 +72,7 @@ class CastPanel extends LinearLayout {
     CastPanel(Activity activity,Appearance colors,Listener listener) {
         super(activity);this.activity=activity;this.colors=colors;this.listener=listener;this.hostSession=CastHostSession.get(activity);
         setOrientation(VERTICAL);setPadding(dp(10),dp(10),dp(10),dp(10));setBackground(Chrome.panel(colors,false));
-        addView(label("AMP Radio · choose a server",20));
+        addView(label("Choose a server",20));
         addView(label("Finding devices won't change what's playing.",14));
         find=action("Find nearby stations",this::findServers);addView(find);
         serverList=new LinearLayout(activity);serverList.setOrientation(VERTICAL);addView(serverList);
@@ -94,17 +91,13 @@ class CastPanel extends LinearLayout {
         listen=action("Listen to host on this phone",()->{if(listener.phoneSending()){report("Stop this phone’s broadcast before switching it to station listening.");return;}if(client!=null)listener.listen(client.phoneStream(),stationName);});stationControls.addView(listen);
         stationControls.addView(action("Stop phone playback",listener::stopListening));
         castNote=path("Google Cast · host → Google speaker");
-        chromecast=action("Send host stream to Chromecast",()->{if(client==null||!running){status.setText("Connect and start a station or live DJ broadcast first.");return;}activity.startActivity(new android.content.Intent(activity,GoogleCastActivity.class).putExtra("stream",client.stream()).putExtra("title",stationName));});stationControls.addView(chromecast);
+        chromecast=action("Send host stream to Chromecast",()->{if(client==null||!running){status.setText("Start a playlist or live mix on the server first.");return;}activity.startActivity(new android.content.Intent(activity,GoogleCastActivity.class).putExtra("stream",client.stream()).putExtra("title",stationName));});stationControls.addView(chromecast);
         outputNote=path("Server speakers · host → its audio output");
         serverPlay=action("Play on server speakers",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/start",null);return "Server output requested. Audio device availability and audibility are not confirmed.";});});stationControls.addView(serverPlay);
-        serverStop=action("Stop server speaker only",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/stop",null);return "Server speaker stop requested; station continues.";});});stationControls.addView(serverStop);
-        sourceNote=path("Station source · change the host’s program");
+        serverStop=action("Stop server speaker only",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/stop",null);return "Server speaker stop requested; server playback continues.";});});stationControls.addView(serverStop);
+        sourceNote=path("Server playback");
         stationControls.addView(label("Source controls affect everyone listening to this host. Choosing a destination above does not change its source.",14));
-        LinearLayout controls=new LinearLayout(activity);start=action("Start host station",()->command(true));stop=action("Stop host program for all listeners",()->command(false));controls.addView(start,new LinearLayout.LayoutParams(0,dp(60),1));controls.addView(stop,new LinearLayout.LayoutParams(0,dp(60),1));stationControls.addView(controls);
         refresh=action("Refresh host status",()->refresh());stationControls.addView(refresh);
-        int stationAdvanced=stationControls.getChildCount();
-        stationPlaylist=action("Choose independent Smart Radio playlist…",this::chooseStationPlaylist);stationControls.addView(stationPlaylist);
-        UiSections.fold(stationControls,colors,"Station controls",stationAdvanced);
         desktopNote=path("Remote desktop broadcast · desktop master → host");
         hostBroadcast=action("Request desktop host Player/DJ master…",()->{final CastClient selected=client;if(selected==null||!verified||!hostLaunchSupported)return;EditText secret=new EditText(activity);secret.setHint("Desktop Player/DJ control password, if configured");secret.setInputType(129);new android.app.AlertDialog.Builder(activity).setTitle("Change host source to desktop master?").setMessage("This requests the Player/DJ on the host machine. It does not send phone audio. The desktop must be running with its control endpoint enabled; command support does not confirm it is reachable. Existing station listeners will hear the new program.").setView(secret).setPositiveButton("Request host master",(d,n)->{if(!selected(selected))return;final String value=secret.getText().toString();work(()->{postAndRefresh(selected,"/api/live/launch",new JSONObject().put("source_password",value));return "Host sender requested. Check Source and ON AIR status for readiness. Phone audio was not sent.";});}).setNegativeButton("Cancel",null).show();});stationControls.addView(hostBroadcast);
         phoneSend=action("Send this phone’s current playback",()->{
@@ -114,16 +107,16 @@ class CastPanel extends LinearLayout {
         phoneStop=action("Stop only this phone’s sender",()->{listener.stopPhoneBroadcast();report("Stopping this phone’s sender; unrelated host programs are not stopped.");});stationControls.addView(phoneStop);
         phoneSendNote=label(listener.phoneBroadcastStatus(),14);stationControls.addView(phoneSendNote);
         capabilityNote=label("Host capabilities have not been checked.",14);stationControls.addView(capabilityNote);
-        UiSections.fold(this,colors,"Advanced · station source and diagnostics",getChildCount()-1);
+        UiSections.fold(this,colors,"Advanced playback controls",getChildCount()-1);
         feedbackForActions=null;
         sharedLists=new LinearLayout(activity);sharedLists.setOrientation(VERTICAL);addView(sharedLists);
         sharedFeedback=label("",14);addView(sharedFeedback);
         addView(action("Offline playlists",this::offline));
 
-        search=new EditText(activity);search.setSingleLine(true);search.setTextColor(colors.text);search.setHintTextColor(colors.muted);search.setHint("Search songs in this station");search.setContentDescription("Search station songs");addView(search);
+        search=new EditText(activity);search.setSingleLine(true);search.setTextColor(colors.text);search.setHintTextColor(colors.muted);search.setHint("Search the server queue");search.setContentDescription("Search server queue");addView(search);
         queue=label("Find a server to see its music.",14);addView(queue);
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int d){}public void onTextChanged(CharSequence t,int a,int b,int c){renderQueue();}public void afterTextChanged(android.text.Editable t){}});
-        addView(action("Help",()->new android.app.AlertDialog.Builder(activity).setTitle("Radio help").setMessage("Station access selects a host without changing playback. Local listening plays its stream here. Server speakers play it on the host audio output. Remote desktop broadcast changes the host source to its desktop Player/DJ master. Google Cast asks a Google speaker to fetch the host stream. Full Player/DJ can send this phone’s master to the selected host. Server speakers are a separate explicit output action. Internet radio and offline playlists are separate listening choices.").setPositiveButton("Done",null).show()));enabled(false);
+        addView(action("Help",()->new android.app.AlertDialog.Builder(activity).setTitle("Listen & Cast help").setMessage("Find a server to see its playlists. Listen plays the current server stream on this phone. Cast this phone sends the Player or DJ mix. Download a playlist in Library to use it offline.").setPositiveButton("Done",null).show()));enabled(false);
 
         buildDeviceCards();
         renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));
@@ -148,10 +141,6 @@ class CastPanel extends LinearLayout {
         removeAllViews();setBackgroundColor(android.graphics.Color.TRANSPARENT);setPadding(0,dp(4),0,0);
         LinearLayout program=card(true);stationSummary=label("No server selected",18);stationSummary.setTypeface(null,android.graphics.Typeface.BOLD);stationSummary.setCompoundDrawablesWithIntrinsicBounds(new CardIcon(activity,"server",colors.accent),null,new CardIcon(activity,"spectrum",colors.accent),null);stationSummary.setCompoundDrawablePadding(dp(8));program.addView(stationSummary);stationSummary.setContentDescription("Server playback");
         castPath=label("Connect to a host to see its source and receiver.",14);program.addView(castPath);controlSource=action("Control source",this::controlSource);program.addView(controlSource);
-        sourceControlsCard=new LinearLayout(activity);sourceControlsCard.setOrientation(VERTICAL);sourceControlsCard.setTag("cast-source-controls");sourceControlsCard.setVisibility(GONE);program.addView(sourceControlsCard);
-        sourceControlsTitle=label("Selected station controls",15);sourceControlsCard.addView(sourceControlsTitle);
-        sourceStart=action("Start station",()->start.performClick());sourceStop=action("Stop station",()->stop.performClick());sourcePlaylist=action("Choose station playlist…",()->stationPlaylist.performClick());
-        tiles(sourceControlsCard,sourceStart,sourceStop);sourceControlsCard.addView(sourcePlaylist);sourceControlsCard.addView(action("Refresh station status",()->refresh()));
 
         LinearLayout playing=card(false);TextView heading=label("NOW PLAYING",11);heading.setTextColor(colors.accent);playing.addView(heading);now.setTextSize(16);now.setPadding(0,0,0,dp(4));playing.addView(now);
         stationControls.removeView(listen);listen.setTextColor(android.graphics.Color.BLACK);listen.setBackground(Chrome.button(colors,true));listen.setOnClickListener(v->{if(listener.phoneListening())listener.stopListening();else if(client!=null&&verified&&running)listener.listen(client.phoneStream(),stationName);refreshAvailability();});
@@ -181,12 +170,8 @@ class CastPanel extends LinearLayout {
     Button phoneCastAction(){return null;}
     private void controlSource(){
         final CastClient selected=client;if(!selected(selected)||casting==null)return;
-        if(!casting.player){
-            sourceControlsTitle.setText("Station controls · "+casting.source);sourceControlsCard.setVisibility(VISIBLE);
-            sourceControlsCard.announceForAccessibility("Station source controls opened. Playback unchanged.");return;
-        }
         // Use the currently verified selection, never a URL from status or a guessed control port.
-        try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(CastIdentity.playerControls(selected.base))));}
+        try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(casting.player?CastIdentity.playerControls(selected.base):selected.base+"/#cast")));}
         catch(android.content.ActivityNotFoundException missing){report("Install or enable a browser to open this host's Player controls.");}
     }
     private void icon(Button button,android.graphics.drawable.Drawable drawable){button.setCompoundDrawablesWithIntrinsicBounds(drawable,null,null,null);button.setCompoundDrawablePadding(dp(4));}
@@ -216,23 +201,22 @@ class CastPanel extends LinearLayout {
         if(castBadge!=null){boolean active=connected&&verified&&casting!=null&&!casting.badge.isEmpty();castBadge.showCasting(active?casting:null);}
         if(serverSummary!=null)serverSummary.setText(connected?(verified?"Server · connected\n":"Server · disconnected\n")+stationName:"Server\nNot connected");
         if(stationSummary!=null)stationSummary.setText(stationName+" · "+(!connected?"Not connected":!verified?"Disconnected":preparing?"Preparing":running?"ON AIR":"Stopped"));
-        if(!connected)capabilityNote.setText("Connect to an AMP host to enable station, listening, speaker and desktop controls. Connecting does not start playback.");
+        if(!connected)capabilityNote.setText("Connect to an AMP server to enable listening and speaker controls. Connecting keeps current playback.");
         else if(!verified)capabilityNote.setText("Host status is unverified. Refresh or reconnect before using host controls. Stop phone playback remains available.");
         boolean control=ready&&(!passwordRequired||client.hasPassword())&&!authRejected;
-        start.setEnabled(control&&playlistSupported&&!running&&!preparing);stop.setEnabled(control&&(running||preparing));listen.setText(listener.phoneListening()?"■ Stop Listening":"▶ Listen");listen.setTextColor(listener.phoneListening()||ready&&running?android.graphics.Color.BLACK:colors.text);listen.setEnabled(listener.phoneListening()||ready&&running&&listener.phoneAvailable());chromecast.setEnabled(ready&&running);
+        listen.setText(listener.phoneListening()?"■ Stop Listening":"▶ Listen");listen.setTextColor(listener.phoneListening()||ready&&running?android.graphics.Color.BLACK:colors.text);listen.setEnabled(listener.phoneListening()||ready&&running&&listener.phoneAvailable());chromecast.setEnabled(ready&&running);
         phoneSend.setEnabled(control&&listener.phoneSenderAvailable()&&!listener.phoneSending());phoneStop.setEnabled(listener.phoneSending());phoneSendNote.setText(listener.phoneBroadcastStatus());
-        hostBroadcast.setEnabled(control&&hostLaunchSupported);serverPlay.setEnabled(control&&serverOutputSupported&&running&&!serverOutputRunning);serverStop.setEnabled(control&&serverOutputSupported&&serverOutputRunning);stationPlaylist.setEnabled(control&&playlistSupported);
-        if(sourceControlsCard!=null){sourceStart.setEnabled(start.isEnabled());sourceStop.setEnabled(stop.isEnabled());sourcePlaylist.setEnabled(stationPlaylist.isEnabled());if(!connected||casting==null||casting.player)sourceControlsCard.setVisibility(GONE);}
+        hostBroadcast.setEnabled(control&&hostLaunchSupported);serverPlay.setEnabled(control&&serverOutputSupported&&running&&!serverOutputRunning);serverStop.setEnabled(control&&serverOutputSupported&&serverOutputRunning);
 
         setChildrenEnabled(sharedLists,control);
         String prerequisite=!connected?"Connect to a host first.":!verified?"Refresh or reconnect to verify this host.":preparing?"Host is preparing audio; listening becomes available when on air.":!running?"Host is stopped; start a source first.":"Host stream is on air.";
         localNote.setText(prerequisite);castNote.setText(prerequisite+" The Google speaker must reach the host LAN address.");
         String access=!connected||!verified?"Connect and verify the host first.":!control&&!busy?"Enter the admin password in Advanced connection settings and reconnect.":"";
-        sourceNote.setText(access.isEmpty()?(playlistSupported?(preparing?"Preparing · Stop cancels this host program.":running?"Program active · controls affect all listeners.":"Choose a playlist or start the host station."):"Playlist controls are not advertised by this host."):access);
+        sourceNote.setText("Open Saved Playlists to choose what plays.");
         outputNote.setText(access.isEmpty()?(serverOutputSupported?"Server speakers: "+(serverOutputRunning?"process active; audibility unverified": "off")+". "+prerequisite:"Server speaker controls are not advertised by this host."):access);
         desktopNote.setText(access.isEmpty()?(hostLaunchSupported?"Requests the remote desktop master, not phone audio. Desktop readiness is checked on request.":"Desktop broadcast is not advertised by this host."):access);
         refresh.setEnabled(connected&&!busy);connect.setEnabled(!busy);find.setEnabled(!busy);address.setEnabled(!busy);password.setEnabled(!busy);
-        for(Button button:new Button[]{start,stop,listen,refresh,chromecast,hostBroadcast,serverPlay,serverStop,stationPlaylist,connect,find})button.setAlpha(button.isEnabled()?1f:.35f);
+        for(Button button:new Button[]{listen,refresh,chromecast,hostBroadcast,serverPlay,serverStop,connect,find})button.setAlpha(button.isEnabled()?1f:.35f);
     }
     private void setChildrenEnabled(android.view.View view,boolean value){
         view.setEnabled(value);if(view instanceof Button)view.setAlpha(value?1f:.35f);
@@ -284,7 +268,7 @@ class CastPanel extends LinearLayout {
     private void connect(){connect(null);}
     private void connect(String expectedIdentity){
         if(busy||closed)return;
-        closeStatusEvents();restoredOnce=true;final long selectionGeneration=hostSession.selection.generation();final String url=address.getText().toString(),secret=password.getText().toString();client=null;casting=null;verified=false;running=false;preparing=false;passwordRequired=false;authRejected=false;sharingVisible=false;pollFailed=false;recoveryFeedback=null;sharedFeedback.setText("");hostError="";sharedFingerprint="";serverOutputRunning=false;stationName="AMP Cast";tracks=new JSONArray();sharedLists.removeAllViews();now.setText("No server selected");for(TextView feedback:feedbackViews)feedback.setText("");hostLaunchSupported=false;serverOutputSupported=false;playlistSupported=false;enabled(false);
+        closeStatusEvents();restoredOnce=true;final long selectionGeneration=hostSession.selection.generation();final String url=address.getText().toString(),secret=password.getText().toString();client=null;casting=null;verified=false;running=false;preparing=false;passwordRequired=false;authRejected=false;sharingVisible=false;pollFailed=false;recoveryFeedback=null;sharedFeedback.setText("");hostError="";sharedFingerprint="";serverOutputRunning=false;stationName="AMP Cast";tracks=new JSONArray();sharedLists.removeAllViews();now.setText("No server selected");for(TextView feedback:feedbackViews)feedback.setText("");hostLaunchSupported=false;serverOutputSupported=false;enabled(false);
         work(()->{CastClient initial=new CastClient(url,secret);JSONObject first=initial.connect();verifyIdentity(first,expectedIdentity);String restored=secret;
             if(restored.isEmpty())try{restored=ModuleRpc.call(activity,"playlist_sync_access",new JSONObject().put("base",initial.base).put("server_id",first.getString("server_id")).put("library_id",first.getString("library_id"))).getString("password");}catch(Exception unavailable){}
             final CastClient candidate=restored.equals(secret)?initial:new CastClient(url,restored);final JSONObject snapshot=candidate==initial?first:candidate.connect();verifyIdentity(snapshot,expectedIdentity);JSONObject list=candidate.playlist(),manifest=sharedManifest(candidate,snapshot);
@@ -297,7 +281,6 @@ class CastPanel extends LinearLayout {
     private void postAndRefresh(CastClient selected,String path,JSONObject body)throws Exception {selected.post(path,body);}
     void refresh(){refresh(true);}
     private void refresh(boolean foreground){final CastClient selected=client;if(selected==null){restoredOnce=false;resumeConnection();return;}work(()->{readStatus(selected);return "Host reconnected to live updates.";});}
-    private void command(boolean launch){final CastClient selected=client;if(selected==null||!verified||(launch&&!playlistSupported))return;work(()->{selected.command(launch);return launch?"Start requested; awaiting host event.":"Stop requested; awaiting host event.";});}
     private void render(JSONObject snapshot,JSONObject list){
         try{ServerRegistryClient.get(activity).command("servers_observed",new JSONObject().put("status",snapshot));}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share casting status",invalid);}
 
@@ -306,7 +289,6 @@ class CastPanel extends LinearLayout {
         JSONObject capabilities=snapshot.optJSONObject("capabilities");
         hostLaunchSupported=capabilities!=null&&capabilities.optBoolean("host_master_launch",false);
         serverOutputSupported=capabilities!=null&&capabilities.optBoolean("server_output_control",false);
-        playlistSupported=capabilities!=null&&capabilities.optBoolean("playlist_playback",false);
         boolean outputWasRunning=serverOutputRunning;
         serverOutputRunning=snapshot.optBoolean("server_output",false);
         if(outputWasRunning&&!serverOutputRunning)reportTo("Server speaker output is now off. If this was unexpected, check FFplay and the host audio device.",feedbackViews.get(2));
@@ -314,10 +296,10 @@ class CastPanel extends LinearLayout {
         String nextError=snapshot.isNull("error")?"":snapshot.optString("error","");
         if(!nextError.equals(hostError)){String message=nextError.isEmpty()?"Host program error cleared; see current source status.":"Host reported an error; see Advanced diagnostics.";reportTo(message,feedbackViews.get(3));feedbackViews.get(4).setText(message);}
         hostError=nextError;if(!nextError.isEmpty())diagnostics.setText(nextError);
-        capabilityNote.setText((snapshot.optBoolean("preparing")?"Host is preparing audio":snapshot.optBoolean("on_air",snapshot.optBoolean("running"))?"Host stream is on air":"Host is stopped")+"\nStation source: "+(playlistSupported?"playlist controls available":"playlist controls not advertised by this host")+"\nDesktop host broadcast: "+(hostLaunchSupported?"command supported; desktop readiness checked when requested":"not advertised; update/check selected host")+"\nServer speakers: "+(serverOutputSupported?"command supported; physical output unverified":"not advertised; update/check selected host"));
+        capabilityNote.setText((snapshot.optBoolean("preparing")?"Host is preparing audio":snapshot.optBoolean("on_air",snapshot.optBoolean("running"))?"Host stream is on air":"Host is stopped")+"\nDesktop host broadcast: "+(hostLaunchSupported?"command supported; desktop readiness checked when requested":"not advertised; update/check selected host")+"\nServer speakers: "+(serverOutputSupported?"command supported; physical output unverified":"not advertised; update/check selected host"));
         running=snapshot.optBoolean("on_air",snapshot.optBoolean("running"));preparing=snapshot.optBoolean("preparing");
         stationName=snapshot.optString("station_name","AMP Cast");
-        now.setText(snapshot.isNull("now_playing")?(running?"Live station broadcast":"Nothing playing · choose a station"):snapshot.optString("now_playing"));
+        now.setText(snapshot.isNull("now_playing")?(running?"Live playback":"Nothing playing · choose a playlist"):snapshot.optString("now_playing"));
         now.setContentDescription(now.getText()+". Source: "+snapshot.optString("source","unknown")+". Listeners: "+snapshot.optInt("listeners"));
 
         tracks=list.optJSONArray("tracks");if(tracks==null)tracks=new JSONArray();renderQueue();
@@ -336,14 +318,13 @@ class CastPanel extends LinearLayout {
     private void downloadSaved(String id){final CastClient owner=client;if(!selected(owner))return;final JSONObject[] found=new JSONObject[2];work(()->{owner.post("/api/smart/enable",null);JSONObject manifest=owner.get("/api/smart/manifest");JSONArray lists=manifest.getJSONArray("playlists");for(int i=0;i<lists.length();i++)if(id.equals(lists.getJSONObject(i).optString("id")))found[1]=lists.getJSONObject(i);if(found[1]==null)throw new java.io.IOException("Enable sharing for this saved playlist on the server before downloading. Streaming remains separate.");found[0]=manifest;activity.runOnUiThread(()->finishDownloadSelection(owner,found));return "Download selected saved playlist";});}
     private void finishDownloadSelection(CastClient owner,JSONObject[] found){if(closed||client!=owner)return;if(busy){handler.postDelayed(()->finishDownloadSelection(owner,found),30);return;}downloadPlaylist(owner,found[0],found[1]);}
     void downloadPlaylist(CastClient selected,JSONObject manifest,JSONObject playlist){}
-    private void chooseStationPlaylist(){final CastClient selected=client;if(selected==null){status.setText("Connect to a station first");return;}work(()->{JSONArray lists=selected.get("/api/station/playlists").getJSONArray("playlists");if(lists.length()==0)return "This host has no saved station playlists. Create one on the host first.";activity.runOnUiThread(()->{if(closed||client!=selected)return;String[] names=new String[lists.length()];for(int i=0;i<names.length;i++)names[i]=lists.optJSONObject(i).optString("name");new android.app.AlertDialog.Builder(activity).setTitle("Launch independent Smart Radio").setItems(names,(d,i)->{if(!selected(selected))return;work(()->{postAndRefresh(selected,"/api/station/play/"+android.net.Uri.encode(lists.optJSONObject(i).optString("id")),null);return "Smart Radio requested; see current host state.";});}).setNegativeButton("Cancel",null).show();});return "Choose a saved playlist";});}
     void offline(){}
     void refreshAvailability(){enabled(client!=null);}
     private void renderQueue(){
         String query=search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);StringBuilder text=new StringBuilder();int total=0,shown=0;
         for(int i=0;i<tracks.length();i++){JSONObject track=tracks.optJSONObject(i);if(track==null)continue;String title=track.optString("title","Track");if(!title.toLowerCase(java.util.Locale.ROOT).contains(query))continue;total++;if(shown++<200)text.append(i+1).append(". ").append(title).append('\n');}
         if(total>200)text.append("Showing 200 of ").append(total).append(" matches. Refine your search.");
-        queue.setText(text.length()==0?(client==null?"Find a server to see its music.":query.isEmpty()?"No songs in this station yet.":"No songs match your search."):text.toString());
+        queue.setText(text.length()==0?(client==null?"Find a server to see its music.":query.isEmpty()?"The server queue is empty.":"No songs match your search."):text.toString());
     }
     private static void verifyIdentity(JSONObject snapshot,String expected)throws java.io.IOException {
         CastHostReconnect.verify(snapshot,expected);
