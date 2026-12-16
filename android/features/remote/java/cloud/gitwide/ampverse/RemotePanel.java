@@ -162,7 +162,7 @@ final class RemotePanel extends LinearLayout {
         submit(()->new JSONObject().put("url",CastDiscovery.verifiedWebUiUrl(host)),result->{
             try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(result.optString("url"))));status.setText("Opened server web interface · playback is unchanged. Sign in there only if this server requires it.");}
             catch(android.content.ActivityNotFoundException error){status.setText("No browser is available to open this server.");}
-        },error->{status.setText(error.getMessage()==null?"Disconnected: could not verify this server. Playback is unchanged.":error.getMessage());});
+        },error->{if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText("Could not open this server. Check Wi-Fi and try again.");});
     }
     private void addDiscoveredCard(LinearLayout target,String host,String capabilities,String action,Runnable select){
         boolean stack=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;
