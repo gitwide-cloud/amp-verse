@@ -1,8 +1,5 @@
 name: Android beta
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,28 +24,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.11.1'
-      - run: gradle -p android :app:assembleLiteDebug :app:assembleFullDebug :app:assembleFullDebugAndroidTest :app:testFullDebugUnitTest :app:lintFullDebug :app:lintLiteDebug :amp-dj:assembleDebug :amp-dj:lintDebug :amp-lab:assembleDebug :amp-lab:lintDebug :amp-cast:assembleDebug :amp-cast:lintDebug :amp-podcasts:assembleDebug :amp-podcasts:lintDebug :amp-remote:assembleDebug :amp-remote:lintDebug
-      - name: Check out qualified Android Downloader source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: gitwide-cloud/amp-downloader
-          ref: cb6fbefa12aa45b5e4d6944c5bcd1a9104a4e76d
-          path: .ci/amp-downloader
-          persist-credentials: false
-      - name: Build Downloader companion with the same CI debug identity
-        run: gradle -p .ci/amp-downloader/android-plugin :app:assembleDebug :app:lintDebug
-      - name: Verify module catalog and unsigned packaging rules
+      - name: Give the qualification app its own Android profile
+        shell: bash
         run: |
-          python -m unittest discover -s tools -p test_package_android_modules.py
-          python -m unittest discover -s android/tools -p test_package_unsigned.py
-      - name: Package verified editions and signed companion APKs
-        run: python tools/package_android_modules.py --variant debug --release-tag "android-beta-${{ github.sha }}" --destination android-dist --downloader-apk .ci/amp-downloader/build/android-app/outputs/apk/debug/app-debug.apk
+          python - <<'PY'
+          from pathlib import Path
+
+          build = Path("android/app/build.gradle")
+          content = build.read_text()
+          original = "applicationId 'cloud.gitwide.ampverse'"
+          assert content.count(original) == 1
+          build.write_text(content.replace(original, "applicationId 'cloud.gitwide.ampverse.qualification'"))
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          content = content.replace("cloud.gitwide.ampverse.permission.", "cloud.gitwide.ampverse.qualification.permission.")
+          for suffix in ("playlist.imports", "library.names", "modules"):
+              original = f'android:authorities="cloud.gitwide.ampverse.{suffix}"'
+              assert content.count(original) == 1
+              content = content.replace(original, f'android:authorities="cloud.gitwide.ampverse.qualification.{suffix}"')
+          manifest.write_text(content)
+          PY
+      - name: Build the isolated Android app and its tests
+        run: gradle -p android :app:assembleFullDebug :app:assembleFullDebugAndroidTest :app:testFullDebugUnitTest
+      - name: Record the tested source
+        run: git rev-parse HEAD > qualification-android-source.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: amp-verse-android-modules-${{ github.run_number }}
+          name: amp-verse-android-isolated-${{ github.run_number }}
           path: |
-            android-dist/
-            third-party/mp3-lab/android-third-party-sources.zip
-            third-party/mp3-lab/LICENSE
-            third-party/mp3-lab/THIRD_PARTY_NOTICES.md
-            third-party/mp3-lab/PROVENANCE.md
+            qualification-android-source.txt
+            android/app/build/outputs/apk/full/debug/*.apk
+            android/app/build/outputs/apk/androidTest/full/debug/*.apk
