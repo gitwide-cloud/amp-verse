@@ -164,6 +164,61 @@ public class LanQualificationDeviceTest {
         }
         return new JSONObject().put("sha256", hash.toString()).put("size", bytes.length);
     }
+    @Test public void reviewedSmartMembershipIsStableOnPhoneAndServer() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String base = args.getString("ampQualifyBase");
+        Assume.assumeNotNull(base);
+        assertQualificationAddress(base, args.getString("ampQualifyTransport"));
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("cloud.gitwide.ampverse.qualification", context.getPackageName());
+        DeviceKey.init(context);
+        String server = args.getString("ampQualifyServer");
+        String library = args.getString("ampQualifyLibrary");
+        assertTrue(DeviceKey.ensurePaired(context, base, server));
+        PlaylistSyncHttp sync = new PlaylistSyncHttp(base, "", server, library);
+        String id = args.getString("ampQualifyCurated");
+        boolean matched = false;
+        JSONArray documents = sync.snapshot().getJSONArray("documents");
+        for (int n = 0; n < documents.length(); n++) {
+            JSONObject envelope = documents.getJSONObject(n);
+            if (!id.equals(envelope.optString("document_id"))) continue;
+            JSONArray saved = envelope.getJSONObject("document").getJSONArray("curated_tracks");
+            assertEquals(1, saved.length());
+            assertEquals(PlaylistSyncModel.trackKey("fixture.wav"), saved.getString(0));
+            matched = true;
+        }
+        assertTrue("The paired phone can see the reviewed server membership", matched);
+
+        LibraryStore.Snapshot original = LibraryStore.snapshot(context);
+        File first = File.createTempFile("curated-first-", ".mp3", context.getCacheDir());
+        File second = File.createTempFile("curated-new-", ".mp3", context.getCacheDir());
+        MediaItem existing = new MediaItem.Builder().setMediaId("curated-first").setUri(Uri.fromFile(first)).build();
+        MediaItem added = new MediaItem.Builder().setMediaId("curated-new").setUri(Uri.fromFile(second)).build();
+        try {
+            try (InputStream fixture = InstrumentationRegistry.getInstrumentation().getContext()
+                    .getAssets().open("loudness-probe-tone.mp3")) {
+                byte[] audio = fixture.readAllBytes();
+                Files.write(first.toPath(), audio);
+                Files.write(second.toPath(), audio);
+            }
+            JSONObject phone = new JSONObject().put("id", "curated-qa").put("name", "Generated Smart Playlist")
+                    .put("smart", true).put("source", "all");
+            LibraryStore.write(context, original, java.util.List.of(existing));
+            phone.put("curated_tracks", PhonePlaylists.proposeMembership(context, phone));
+            LibraryStore.write(context, LibraryStore.snapshot(context), java.util.List.of(existing, added));
+            assertEquals(1, PhonePlaylists.tracks(context, phone).size());
+            JSONArray reviewed = PhonePlaylists.proposeMembership(context, phone);
+            assertEquals(2, reviewed.length());
+            assertEquals(1, PhonePlaylists.tracks(context, phone).size());
+            phone.put("curated_tracks", reviewed);
+            assertEquals(2, PhonePlaylists.tracks(context, phone).size());
+        } finally {
+            LibraryStore.write(context, LibraryStore.snapshot(context), original.items);
+            Files.deleteIfExists(first.toPath());
+            Files.deleteIfExists(second.toPath());
+        }
+    }
+
     private static void assertQualificationAddress(String base, String transport) throws Exception {
         java.net.URI address = java.net.URI.create(base);
         assertEquals("http", address.getScheme());
