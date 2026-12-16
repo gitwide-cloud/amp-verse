@@ -107,6 +107,12 @@ public final class PlaybackService extends MediaSessionService {
     static boolean phoneSenderAvailable(){return instance!=null&&instance.phoneBroadcast!=null&&instance.ownedOutput!=null&&phoneEncoderAvailable();}
     private static boolean phoneEncoderAvailable(){if(android.os.Build.VERSION.SDK_INT<30)return false;try{Class.forName("cloud.gitwide.ampverse.FullPhoneMp3Encoder",false,PlaybackService.class.getClassLoader());return true;}catch(ClassNotFoundException unavailable){return false;}}
     static void stopPhoneBroadcast(){if(instance!=null){instance.receiverReady=null;if(instance.phoneBroadcast!=null)instance.phoneBroadcast.stop();if(instance.phoneAudioStream!=null){instance.phoneAudioStream.close();instance.phoneAudioStream=null;}}}
+    static void stopPhoneSpeakerStream(String url){
+        PlaybackService service=instance;
+        if(service!=null&&service.phoneAudioStream!=null&&service.phoneAudioStream.owns(url)){
+            stopPhoneBroadcast();
+        }
+    }
     static String castToAmpSpeakers(CastClient selected,boolean pairedReceiver,java.util.function.Consumer<String> feedback){
         PlaybackService service=instance;if(service==null)return "Open Player or DJ first.";
         if(phoneSending())return "Stop this phone's current cast before choosing another receiver.";
