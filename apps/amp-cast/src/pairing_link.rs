@@ -500,7 +500,7 @@ mod tests {
             )
             .await
             .status(),
-            StatusCode::OK
+            StatusCode::NO_CONTENT
         );
         receiver.pairing_link.inner.lock().unwrap().1.checked = None;
         assert_eq!(audio().await.status(), StatusCode::FORBIDDEN);
