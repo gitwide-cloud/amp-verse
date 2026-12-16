@@ -70,13 +70,13 @@ pub(super) fn summary(cast: &Cast, station: &Station) -> Value {
                 .as_ref()
                 .and_then(|value| value["name"].as_str())
                 .unwrap_or(""),
-            "Station",
+            "Server playlist",
         )
     };
     json!({
         "version":1,"owner_server_id":cast.server_id,"owner_station_id":cast.station_id,
         "host_label":host_label(),
-        "station_label":safe_label(station.name.as_deref().unwrap_or(&cast.station_name), "AMP Radio"),
+        "station_label":safe_label(station.name.as_deref().unwrap_or(&cast.station_name), "AMP Verse server"),
         "source_kind":if player {"player"} else {station.source.as_str()},
         "source_label":source_label,"control_target":if player {"player"} else {"station"},
         "outputs":outputs
