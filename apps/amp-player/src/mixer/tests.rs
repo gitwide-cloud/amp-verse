@@ -1785,7 +1785,7 @@ fn join_and_server_cast_keep_reading_when_the_other_output_is_busy_or_stopped() 
     assert_eq!(join.slots(), 1000);
     assert!(relay.pop().is_err());
 
-    let (relay_tap, mut relay) = RingBuffer::new(1000);
+    let (relay_tap, relay) = RingBuffer::new(1000);
     tx.send(Command::Broadcast(Some(relay_tap))).unwrap();
     tx.send(Command::JoinBroadcast(None)).unwrap();
     mixer.render(1000, |_, _| {});
