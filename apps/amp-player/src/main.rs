@@ -3879,7 +3879,77 @@ impl Player {
             audio.stop_broadcast_tap();
         }
     }
-    fn update_live_broadcast(&mut self) {
+    fn update_join_source(&mut self, ctx: &egui::Context) {
+        let player_only = self.current_cast_player_only();
+        let deck = if player_only { 0 } else { self.active_deck() };
+        let text = |raw: &str| {
+            raw.chars()
+                .filter(|ch| !ch.is_control())
+                .take(256)
+                .collect::<String>()
+        };
+        let song = self
+            .audio
+            .as_ref()
+            .filter(|audio| audio.load_current(deck) && audio.playing(deck))
+            .and_then(|_| self.loaded_track(deck))
+            .map(|track| {
+                (
+                    text(&track.title),
+                    text(
+                        track
+                            .preparation
+                            .extensions
+                            .get("artist")
+                            .and_then(|artist| artist.as_str())
+                            .unwrap_or_default(),
+                    ),
+                )
+            })
+            .filter(|(title, _)| !title.trim().is_empty());
+
+        let usable = song.is_some();
+        let action = self
+            .cast
+            .get_mut()
+            .and_then(|cast| cast.join_source(song, ctx));
+        match action {
+            Some(cast::JoinAction::Open(id, address)) => {
+                let result = (|| {
+                    if !usable {
+                        return Err("Play a song or a DJ mix before allowing a listener.".into());
+                    }
+                    if self.live_mix.is_none() {
+                        self.ensure_audio()?;
+                        self.ensure_right_samples()?;
+                        self.live_mix = Some(live_mix::Broadcast::start_source_normalized(
+                            self.audio.as_ref().unwrap(),
+                            self.right_sample_audio.as_ref().unwrap(),
+                            String::new(),
+                            live_mix::Destination::Direct,
+                            player_only,
+                            false,
+                        )?);
+                    }
+                    self.live_mix.as_ref().unwrap().open_join_output(address)
+                })();
+                self.cast.join_result(id, result);
+            }
+            Some(cast::JoinAction::Close(token)) => {
+                if let Some(output) = &self.live_mix {
+                    output.close_join_output(&token);
+                }
+            }
+            None => {}
+        }
+        if self.live_mix.as_ref().is_some_and(|output| {
+            output.direct_only() && (!output.has_join_outputs() || !output.running())
+        }) {
+            self.clear_live_broadcast();
+        }
+    }
+
+    fn update_live_broadcast(&mut self, ctx: &egui::Context) {
         if self.cast.get().is_none() {
             return;
         }
@@ -3890,6 +3960,7 @@ impl Player {
                 self.clear_live_broadcast();
             }
         }
+        self.update_join_source(ctx);
         self.follow_live_broadcast_owner();
         self.cast.live_active = self.live_mix.as_ref().is_some_and(|b| b.running());
         if let Some(broadcast) = &self.live_mix {
@@ -4526,12 +4597,15 @@ impl eframe::App for Player {
         if let Some(cast) = self.cast.get_mut() {
             cast.poll();
         }
-        self.update_live_broadcast();
+        self.update_live_broadcast(ui.ctx());
         if !self.cast_open || !self.cast_remote {
             self.remote_devices.deactivate();
         }
         let on_air = std::env::var_os("AMP_CONTROL_DISABLE").is_none()
-            && self.live_mix.as_ref().is_some_and(|b| b.confirmed_on_air());
+            && self
+                .live_mix
+                .as_ref()
+                .is_some_and(|b| !b.direct_only() && b.confirmed_on_air());
         let occupied = self.control.is_some()
             || self.control_start.is_some()
             || self.control_restart.is_some();

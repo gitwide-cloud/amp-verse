@@ -107,10 +107,20 @@ impl Subscription {
         station: String,
         receive: impl Fn(Result<(Value, bool), String>) + Send + 'static,
     ) -> Self {
+        Self::start_with_presence(base, server, station, receive, |_| {})
+    }
+
+    pub fn start_with_presence(
+        base: String,
+        server: String,
+        station: String,
+        receive: impl Fn(Result<(Value, bool), String>) + Send + 'static,
+        presence: impl Fn(u64) + Send + 'static,
+    ) -> Self {
         let cancel = Cancellation::default();
         let pending = cancel.clone();
         std::thread::spawn(move || {
-            let result = stream(&base, &server, &station, &pending, &receive);
+            let result = stream(&base, &server, &station, &pending, &receive, &presence);
             if !pending.is_cancelled()
                 && let Err(error) = result
             {
@@ -126,6 +136,7 @@ fn stream(
     station: &str,
     cancel: &Cancellation,
     receive: &impl Fn(Result<(Value, bool), String>),
+    presence: &impl Fn(u64),
 ) -> Result<(), String> {
     if cancel.is_cancelled() {
         return Ok(());
@@ -155,6 +166,7 @@ fn stream(
         revision: 0,
         status_revision: None,
     };
+    let mut presence_revision = None;
     loop {
         if cancel.is_cancelled() {
             return Ok(());
@@ -174,14 +186,25 @@ fn stream(
         }
         let text = line.trim_end_matches(['\r', '\n']);
         if text.is_empty() {
-            if !data.is_empty()
-                && let Some(value) = cursor.accept(
-                    &event,
-                    serde_json::from_str(&data).map_err(|e| e.to_string())?,
-                )?
-                && !cancel.is_cancelled()
-            {
-                receive(Ok(value));
+            if !data.is_empty() {
+                let frame: Value =
+                    serde_json::from_str(&data).map_err(|error| error.to_string())?;
+                let next_presence = frame["changes"]["presence"].as_u64();
+                let previous = cursor.revision;
+                let initial = cursor.epoch.is_none();
+                let status = cursor.accept(&event, frame)?;
+                if !cancel.is_cancelled() {
+                    if let Some(status) = status {
+                        receive(Ok(status));
+                    }
+                    if (initial || cursor.revision != previous)
+                        && next_presence != presence_revision
+                        && let Some(revision) = next_presence
+                    {
+                        presence_revision = next_presence;
+                        presence(revision);
+                    }
+                }
             }
             event.clear();
             data.clear();
