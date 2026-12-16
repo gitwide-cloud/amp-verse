@@ -1481,6 +1481,51 @@ mod api_tests {
             .unwrap()
     }
     #[tokio::test]
+    async fn studio_smart_review_only_changes_membership_after_save() {
+        let (_root, cast, app) = fixture();
+        let revision =
+            value(read(&app, "/api/studio/playlists").await).await["smart_revision"].clone();
+        let mut rules = revision["playlists"][0].clone();
+        rules["curated_tracks"] = json!([]);
+        let created = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"name":"Curated","rules":rules,"revision":revision}),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let id = value(created).await["id"].clone();
+        let revision =
+            value(read(&app, "/api/studio/playlists").await).await["smart_revision"].clone();
+        let mut saved_rules = revision["playlists"][1].clone();
+        let before = raw_smart_settings(&cast).unwrap();
+
+        let response = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"id":id,"name":"Curated","rules":saved_rules,"revision":revision,"review_membership":true}),
+        ).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let preview = value(response).await;
+        assert_eq!(preview["added"], cast.tracks.len());
+        assert_eq!(preview["removed"], 0);
+        assert_eq!(raw_smart_settings(&cast).unwrap(), before);
+
+        saved_rules["curated_tracks"] = preview["curated_tracks"].clone();
+        let response = write(
+            &app,
+            "/api/studio/playlists",
+            json!({"id":id,"name":"Curated","rules":saved_rules,"revision":revision}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            raw_smart_settings(&cast).unwrap()["playlists"][1]["curated_tracks"],
+            preview["curated_tracks"],
+        );
+    }
+
+    #[tokio::test]
     async fn smart_creation_preserves_opaque_container_rules_hints_version_and_rejects_stale_revision()
      {
         let (root, _cast, app) = fixture();
