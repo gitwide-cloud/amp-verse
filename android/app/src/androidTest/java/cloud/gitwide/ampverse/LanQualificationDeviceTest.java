@@ -198,6 +198,46 @@ public class LanQualificationDeviceTest {
             transport.stop(next.token);
         }
     }
+    @Test public void windowsPeerCanSendAPairedRemoteCommand() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String base = args.getString("ampQualifyBase");
+        String testId = args.getString("ampQualifyRemoteTest");
+        Assume.assumeNotNull(base, testId);
+        assertTrue(testId.matches("[a-f0-9]{32}"));
+        assertTrue(base.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"));
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("cloud.gitwide.ampverse.qualification", context.getPackageName());
+        String server = args.getString("ampQualifyServer");
+        String library = args.getString("ampQualifyLibrary");
+        PlaylistSyncHttp sync = new PlaylistSyncHttp(base, "", server, library);
+        JSONObject status = sync.request("/api/status", null).body;
+        LibraryDiscovery.Host host = LibraryDiscovery.fromStatus(base, status);
+        assertTrue(host.matches(server, library));
+        assertEquals(1, host.capabilities.optInt("signed_device_roster"));
+        DeviceKey.init(context);
+        assertEquals("The phone paired during the main qualification check", 200,
+                sync.request("/api/devices/keys", null).code);
+        CountDownLatch command = new CountDownLatch(1);
+        AtomicReference<JSONObject> received = new AtomicReference<>();
+        PhoneRemoteServer.Backend simulatedPlayback = new PhoneRemoteServer.Backend() {
+            public JSONObject state() { return new JSONObject(); }
+            public JSONArray playlists() { return new JSONArray(); }
+            public void command(JSONObject value) {
+                received.set(value);
+                command.countDown();
+            }
+        };
+        PeerControlTrust.refresh(context, base, server, library, () -> true);
+        try (PhoneRemoteServer receiver = new PhoneRemoteServer(InetAddress.getByName("0.0.0.0"), 0, 0,
+                "Generated phone player", "", simulatedPlayback)) {
+            android.util.Log.i("AMP-LAN-QUALIFICATION", "remote=" + testId + " port=" + receiver.port());
+            assertTrue("The Windows peer did not send the verified command", command.await(25, TimeUnit.SECONDS));
+            assertEquals(testId, received.get().getString("id"));
+            assertEquals("player_next", received.get().getString("action"));
+        } finally {
+            PeerControlTrust.clear();
+        }
+    }
     private static void verifyPairedRemote(Context context,String base,String server,String library) throws Exception {
         AtomicInteger commands=new AtomicInteger();
         PhoneRemoteServer.Backend playback=new PhoneRemoteServer.Backend(){
