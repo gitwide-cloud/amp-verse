@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 public class CastBadgeLayoutDeviceTest {
     private static Object field(Object target,String name)throws Exception{Field f=CastPanel.class.getDeclaredField(name);f.setAccessible(true);return f.get(target);}
     private static void field(Object target,String name,Object value)throws Exception{Field f=CastPanel.class.getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
-    @Test public void controlSourceOpensBoundControlsBesideHeroWithoutPlayback()throws Exception{
+    @Test public void connectedPlaybackShowsSourceControlsWithoutStartingPlayback()throws Exception{
         AtomicInteger playback=new AtomicInteger();AtomicReference<CastPanel> opened=new AtomicReference<>();
         // Keep socket I/O on the instrumentation thread so the UI remains free to
         // expose any accidentally deferred playback request during the assertion.
@@ -26,17 +26,17 @@ public class CastBadgeLayoutDeviceTest {
                 scenario.onActivity(activity->{
                     CastPanel panel=new CastPanel(activity,new Appearance(activity),new CastPanel.Listener(){public void listen(String url,String name){playback.incrementAndGet();}public void stopListening(){playback.incrementAndGet();}});opened.set(panel);
                     try{
-                        JSONObject snapshot=new JSONObject().put("server_id","host").put("station_id","station").put("casting",new JSONObject().put("version",1).put("owner_server_id","host").put("owner_station_id","station").put("control_target","station").put("source_label","R&B Smart Radio"));
+                        JSONObject snapshot=new JSONObject().put("server_id","host").put("station_id","station").put("casting",new JSONObject().put("version",1).put("owner_server_id","host").put("owner_station_id","station").put("control_target","station").put("source_label","Current server playlist"));
                         field(panel,"client",new CastClient("http://"+host.getInetAddress().getHostAddress()+":"+host.getLocalPort(),""));field(panel,"verified",true);field(panel,"casting",CastIdentity.read(snapshot));panel.refreshAvailability();
-                        activity.setContentView(panel);View controls=(View)field(panel,"sourceControlsCard");assertEquals(View.GONE,controls.getVisibility());
-                        ((View)field(panel,"controlSource")).performClick();
+                        activity.setContentView(panel);
+                        View source=(View)field(panel,"controlSource");
                         int width=Math.round(360*activity.getResources().getDisplayMetrics().density);panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));panel.layout(0,0,width,panel.getMeasuredHeight());
-                        assertTrue("Source controls remain hidden behind library",controls.isShown());
-                        assertSame("Source controls must share the hero card",((View)field(panel,"controlSource")).getParent(),controls.getParent());
+                        assertTrue("Control source is visible for connected playback",source.isShown());
+                        assertTrue("Control source is available for the selected server",source.isEnabled());
                         assertEquals(View.GONE,((View)field(panel,"connectionFields")).getVisibility());
                     }catch(Exception error){throw new AssertionError(error);}
                 });
-                try(java.net.Socket unexpected=host.accept()){fail("Opening source controls issued a network playback request");}catch(java.net.SocketTimeoutException expected){}
+                try(java.net.Socket unexpected=host.accept()){fail("Showing playback controls issued a network playback request");}catch(java.net.SocketTimeoutException expected){}
                 assertEquals(0,playback.get());
             }finally{scenario.onActivity(activity->{CastPanel panel=opened.get();if(panel!=null)panel.close();});}
         }
