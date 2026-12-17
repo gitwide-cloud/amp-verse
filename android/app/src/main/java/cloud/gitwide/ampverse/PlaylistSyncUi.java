@@ -28,20 +28,14 @@ final class PlaylistSyncUi {
             worker.execute(()->{try{LibraryDiscovery.Host host=LibraryDiscovery.paired(record.getString("base"),record.getString("id"),record.getString("library_id"),LibraryDiscovery::probe);a.runOnUiThread(()->{if(chooser.isShowing())connectLibrary(a,host,chooser);});}catch(Exception failure){a.runOnUiThread(()->error(a,failure));}finally{worker.shutdown();}});
         }));chooser.setOnShowListener(d->chooser.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false));chooser.show();
     }
-    private static void connectLibrary(Activity a, LibraryDiscovery.Host host, AlertDialog chooser) {
-        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
-        worker.execute(() -> {
-            try {
-                if (!PlaylistSync.reconnectPaired(a, host))
-                    PlaylistSync.enable(a, host.base, "", host.server, host.library);
-                a.runOnUiThread(() -> libraryConnected(a, chooser));
-            } catch (Exception failure) {
-                a.runOnUiThread(() -> error(a, failure));
-            } finally {
-                worker.shutdown();
-            }
-        });
+    private static void connectLibrary(Activity a,LibraryDiscovery.Host host,AlertDialog chooser){
+        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{
+            if(PlaylistSync.reconnectPaired(a,host)){a.runOnUiThread(()->libraryConnected(a,chooser));return;}
+            if(!host.passwordRequired){PlaylistSync.enable(a,host.base,"",host.server,host.library);a.runOnUiThread(()->libraryConnected(a,chooser));return;}
+            a.runOnUiThread(()->{if(!chooser.isShowing()||a.isFinishing())return;EditText password=new EditText(a);password.setSingleLine(true);password.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);password.setHint("Configured server password");new AlertDialog.Builder(a).setTitle("Connect Library · "+host.name).setMessage("This Library server requires its configured password.").setView(password).setPositiveButton("Connect Library",(d,n)->enableLibrary(a,host,password.getText().toString(),chooser)).setNegativeButton("Cancel",null).show();});
+        }catch(Exception e){a.runOnUiThread(()->error(a,e));}finally{worker.shutdown();}});
     }
+    private static void enableLibrary(Activity a,LibraryDiscovery.Host host,String password,AlertDialog chooser){java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();worker.execute(()->{try{PlaylistSync.enable(a,host.base,password,host.server,host.library);a.runOnUiThread(()->libraryConnected(a,chooser));}catch(Exception e){a.runOnUiThread(()->error(a,e));}finally{worker.shutdown();}});}
     private static void libraryConnected(Activity a,AlertDialog chooser){if(a.isFinishing())return;chooser.dismiss();Toast.makeText(a,"Library connected · checking saved playlists",Toast.LENGTH_LONG).show();}
     private static final String[] VISIBILITY={"private","unlisted","public"};
     private static final String[] VISIBILITY_LABELS={"Private · hidden from other devices", "Unlisted · others can see the name", "Public · paired devices can open it"};
