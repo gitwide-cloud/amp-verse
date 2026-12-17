@@ -182,6 +182,7 @@ public class CatalogDeviceTest {
             JSONObject finished=RadioOffline.album(folder),preparation=finished.getJSONArray("items").getJSONObject(0).getJSONObject("preparation");assertEquals("Clean",preparation.getString("content_advisory"));assertEquals(6,preparation.getInt("cue_in"));assertEquals(0,finished.getJSONArray("pending_removals").length());assertEquals(1,new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath()),java.nio.charset.StandardCharsets.UTF_8)).getInt("count"));
             JSONObject summary = new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath()),
                     java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(removeKey, summary.getJSONArray("removed_keys").getString(0));
             assertEquals("Cleanup must leave additions visible until they download", 1,
                     LibraryOffline.newOnServer(new JSONObject().put("_sync_envelope", envelope), summary));
         }finally{release.countDown();work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
