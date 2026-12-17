@@ -44,8 +44,7 @@ pub(super) struct Editor {
     preview_path: Option<PathBuf>,
     started: Option<std::time::Instant>,
     offset: f64,
-    preview_start: f64,
-    preview_end: f64,
+    preview_edit: Option<EditState>,
     paused: bool,
     repeat: bool,
     volume: f32,
@@ -63,6 +62,10 @@ impl Editor {
     }
     pub(super) fn stop(&mut self) {
         self.sample.stop();
+        self.stop_audio_preview();
+    }
+    fn stop_audio_preview(&mut self) {
+        self.preview_edit = None;
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -130,18 +133,26 @@ impl Editor {
             Err(e) => self.status = format!("Playback unavailable: {e}"),
         }
     }
-    fn seek_preview(&mut self, delta: f64) {
-        if self.preview_path.is_some() {
-            let playing = self.player.is_some();
-            self.offset = (self.elapsed() + delta)
-                .clamp(0.0, (self.preview_end - self.preview_start - 0.01).max(0.0));
-            self.started = None;
+    fn seek_to(&mut self, seconds: f64) {
+        let playing = self.player.is_some();
+        self.offset = (seconds - self.start).clamp(0., (self.length() - 0.01).max(0.));
+        self.started = None;
+        if playing {
             self.kill_player();
-            if playing {
-                self.resume();
-            }
+            self.resume();
         }
     }
+
+    fn discard_outdated_preview(&mut self) {
+        if self
+            .preview_edit
+            .is_some_and(|edit| edit != self.edit_state())
+        {
+            self.stop_audio_preview();
+            self.status = "Press Play to hear your changes.".into();
+        }
+    }
+
     fn length(&self) -> f64 {
         (self.end - self.start).max(0.0)
     }
@@ -252,33 +263,23 @@ impl Editor {
         f.push("alimiter=limit=0.95:attack=5:release=50:level=0".into());
         f.join(",")
     }
-    fn play(&mut self, edited: bool) {
-        self.stop();
+    fn play(&mut self) {
         let Some(p) = self.input.clone() else { return };
         if self.length() <= 0.0 {
             return;
         }
-        let filter = if edited {
-            self.filter()
-        } else {
-            "anull".into()
-        };
-        self.preview_start = self.start;
-        self.preview_end = self.end;
+        self.discard_outdated_preview();
+        let offset = self.offset;
+        self.stop();
+        self.offset = offset.clamp(0., (self.length() - 0.01).max(0.));
+        self.preview_edit = Some(self.edit_state());
+        let filter = self.filter();
         let start = self.start;
         let length = self.length();
         let (tx, rx) = mpsc::channel();
         self.preview_job = Some(rx);
-        self.status = if edited {
-            "Preparing edited preview…".into()
-        } else {
-            "Preparing original preview…".into()
-        };
-        let processing = if edited {
-            self.processing
-        } else {
-            Default::default()
-        };
+        self.status = "Preparing edited preview…".into();
+        let processing = self.processing;
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.preview_cancel = Some(cancel.clone());
         thread::spawn(move || {
@@ -536,7 +537,6 @@ impl Editor {
                     match result {
                         Ok(p) => {
                             self.preview_path = Some(p);
-                            self.offset = 0.0;
                             self.resume();
                         }
                         Err(e) => self.status = format!("Preview failed: {e}"),
@@ -644,30 +644,37 @@ impl Editor {
         crate::skin::panel(ui, false, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.strong("Preview");
-                ui.add_enabled_ui(
-                    self.input.is_some() && self.length() > 0. && self.preview_job.is_none(),
-                    |ui| {
-                        if ui.button("Original").clicked() {
-                            self.play(false);
-                        }
-                        if ui.button("Processed").clicked() {
-                            self.play(true);
-                        }
-                    },
-                );
+                let enabled =
+                    self.input.is_some() && self.length() > 0. && self.preview_job.is_none();
+                let label = if self.player.is_some() {
+                    "Pause"
+                } else {
+                    "Play"
+                };
                 if ui
-                    .add_enabled(
-                        self.player.is_some() || self.paused,
-                        egui::Button::new(if self.paused { "Resume" } else { "Pause" }),
-                    )
+                    .add_enabled(enabled, egui::Button::new(label))
+                    .on_hover_text("Play or pause the current edit")
                     .clicked()
                 {
-                    self.pause();
+                    if self.player.is_some() || self.paused {
+                        self.pause();
+                    } else {
+                        self.play();
+                    }
                 }
-                if ui.button("Stop").clicked() {
+                if ui
+                    .button("Stop")
+                    .on_hover_text("Return to the start of the selection")
+                    .clicked()
+                {
                     self.stop();
+                    self.status = "Stopped".into();
                 }
+                ui.monospace(format!(
+                    "{} / {}",
+                    clock((self.start + self.elapsed()).min(self.end)),
+                    clock(self.duration)
+                ));
                 ui.checkbox(&mut self.repeat, "Repeat");
                 ui.spacing_mut().slider_width = 100.;
                 ui.add(egui::Slider::new(&mut self.volume, 0. ..=100.).text("Volume"));
@@ -677,7 +684,7 @@ impl Editor {
         ui.add_space(6.);
         self.waveform_ui(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Duration {}", clock(self.duration)));
+            ui.weak("Click the waveform to move the playhead.");
             ui.label(format!("Selection {}", clock(self.length())));
             if let Some(peak) = self.peak_db {
                 ui.weak(format!("Peak {peak:.1} dBFS"));
@@ -751,6 +758,7 @@ impl Editor {
         });
         self.clamp();
         crate::lab_audio::controls(ui, &mut self.processing);
+        self.discard_outdated_preview();
         ui.separator();
         self.sample.show(
             ui,
@@ -788,9 +796,9 @@ impl Editor {
             );
             return;
         }
-        let x = |seconds: f64| {
-            rect.left() + rect.width() * (seconds / self.duration).clamp(0., 1.) as f32
-        };
+        let duration = self.duration;
+        let x =
+            |seconds: f64| rect.left() + rect.width() * (seconds / duration).clamp(0., 1.) as f32;
         let selection = egui::Rect::from_min_max(
             egui::pos2(x(self.start), rect.top()),
             egui::pos2(x(self.end), rect.bottom()),
@@ -873,25 +881,47 @@ impl Editor {
                 palette.accent,
             );
         }
-        if self.preview_path.is_some() {
-            let at = x(self.preview_start + self.elapsed());
-            ui.painter().line_segment(
-                [egui::pos2(at, rect.top()), egui::pos2(at, rect.bottom())],
-                egui::Stroke::new(1.5, egui::Color32::LIGHT_RED),
-            );
-            if response.clicked()
-                && let Some(pointer) = response.interact_pointer_pos()
-            {
-                let target = ((pointer.x - rect.left()) / rect.width()) as f64 * self.duration;
-                self.seek_preview(target - self.preview_start - self.elapsed());
-            }
+        if response.clicked()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let target = ((pointer.x - rect.left()) / rect.width()) as f64 * self.duration;
+            self.seek_to(target);
         }
+        let at = x((self.start + self.elapsed()).min(self.end));
+        ui.painter().line_segment(
+            [egui::pos2(at, rect.top()), egui::pos2(at, rect.bottom())],
+            egui::Stroke::new(1.5, egui::Color32::LIGHT_RED),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playhead_respects_selection_and_changes_invalidate_paused_audio() {
+        let mut editor = Editor::default();
+        editor.duration = 20.;
+        editor.start = 4.;
+        editor.end = 12.;
+        editor.seek_to(1.);
+        assert_eq!(editor.offset, 0.);
+        editor.seek_to(19.);
+        assert!((editor.offset - 7.99).abs() < 0.001);
+        editor.seek_to(7.);
+        assert_eq!(editor.offset, 3.);
+        editor.paused = true;
+        editor.preview_edit = Some(editor.edit_state());
+        editor.seek_to(9.);
+        assert!(editor.paused);
+        assert_eq!(editor.offset, 5.);
+        editor.gain = 3.;
+        editor.discard_outdated_preview();
+        assert!(!editor.paused);
+        assert!(editor.preview_edit.is_none());
+        assert_eq!(editor.offset, 0.);
+    }
+
     #[test]
     fn declined_replacement_and_active_export_keep_unsaved_work() {
         let mut editor = Editor::default();
@@ -988,6 +1018,28 @@ mod tests {
             editor.start
         );
         assert_eq!(editor.end, 9.);
+        let pos = rect.center();
+        for pressed in [true, false] {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| editor.waveform_ui(ui),
+            );
+            frame.textures_delta.clear();
+        }
+        assert!((editor.start + editor.offset - 5.).abs() < 0.02);
+        assert!(editor.player.is_none());
     }
     #[test]
     fn selection_keeps_fades_inside_clip() {
@@ -1078,7 +1130,9 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "mp3,256000");
         let source_before = std::fs::read(&input).unwrap();
         e.input = Some(input.clone());
-        e.play(true);
+        e.seek_to(3.);
+        e.play();
+        assert_eq!(e.offset, 1.);
         let preview = e
             .preview_job
             .take()
