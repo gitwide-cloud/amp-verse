@@ -188,7 +188,7 @@ impl Player {
             }
         });
     }
-    fn music_browser(&mut self, ui: &mut egui::Ui, height: f32, editing: bool) {
+    fn ensure_library_builder(&mut self, editing: bool) {
         if self.library_builder.root != self.root {
             self.library_builder = LibraryBuilder {
                 root: self.root.clone(),
@@ -196,6 +196,10 @@ impl Player {
                 ..Default::default()
             };
         }
+    }
+
+    fn music_browser(&mut self, ui: &mut egui::Ui, height: f32, editing: bool) {
+        self.ensure_library_builder(editing);
         ui.horizontal(|ui| {
             ui.label("Search library");
             ui.add(
@@ -403,7 +407,13 @@ impl Player {
                         let order=crate::track_sort::rows(ui.ctx(),"library-picker",self.library_generation,lib,&filtered);
                         filtered=order.iter().map(|row|filtered[*row]).collect();
                     }
-                    egui::ScrollArea::vertical().id_salt(("builder-rows",editing)).max_height((height-195.).max(80.)).show_rows(ui, 50., filtered.len(), |ui, range| {
+                    let mut rows = egui::ScrollArea::vertical().id_salt(("builder-rows",editing)).max_height((height-195.).max(80.));
+                    if !editing && std::mem::take(&mut self.library_builder.scroll_to_download)
+                        && let Some(position) = filtered.iter().position(|&i| Some(i) == self.selected)
+                    {
+                        rows = rows.vertical_scroll_offset(position as f32 * (50. + ui.spacing().item_spacing.y));
+                    }
+                    rows.show_rows(ui, 50., filtered.len(), |ui, range| {
                         if let Some(lib) = &self.library { for position in range {
                             let index=filtered[position]; let track=&lib.tracks[index];
                             ui.horizontal(|ui| {
