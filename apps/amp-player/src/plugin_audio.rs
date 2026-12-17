@@ -112,6 +112,45 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Requires captured replies from the Windows downloader fixture"]
+    fn actual_downloader_replies_reach_both_audio_paths() {
+        use amp_plugin::{Call, Capability, Reply};
+        let capture = PathBuf::from(std::env::var_os("AMP_DOWNLOAD_FIXTURE").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let mut p = Player { root: root.path().to_owned(), volume: 0, ..Default::default() };
+        for name in ["preview_play", "preview_stop", "player_play_file"] {
+            let bytes = std::fs::read(capture.join(format!("{name}.json"))).unwrap();
+            let reply: Reply = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply.calls.len(), 1);
+            amp_plugin::validate_reply(&reply,reply.request_id,&[Capability::PreviewPlay,Capability::PlayerPlayFile]).unwrap();
+            assert!(amp_plugin::validate_reply(&reply,reply.request_id,&[]).is_err());
+            match &reply.calls[0] {
+                Call::PreviewStop => {
+                    p.smart_preview.stop_download();
+                    assert!(!p.smart_preview.active());
+                }
+                Call::PreviewPlay{path} | Call::PlayerPlayFile{path} => {
+                    let fixture = capture.join(Path::new(path).file_name().unwrap());
+                    let before = std::fs::read(&fixture).unwrap();
+                    let preview = name == "preview_play";
+                    p.play_download(fixture.to_str().unwrap(), preview).unwrap();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                    loop {
+                        let pos = if preview { p.smart_preview.test_position() } else { p.audio.as_ref().unwrap().position(0) };
+                        if pos > 0.05 {break;}
+                        assert!(std::time::Instant::now() < deadline, "{name} audio did not advance");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    assert_eq!(std::fs::read(fixture).unwrap(),before);
+                }
+                _ => panic!("Unexpected call"),
+            }
+        }
+        p.stop_player();
+        assert!(p.queue.is_empty());
+    }
+
+    #[test]
     fn downloads_must_be_existing_audio_files() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("clip.wav");
