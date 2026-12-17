@@ -18,4 +18,4 @@ The desktop Library has Player controls and a temporary queue. The server can sh
 
 Analysis checks available memory when choosing how many songs to work on together. The memory reading covers the app itself and excludes separate model workers. Live stems default to two decks. Saved choices still apply on qualified hardware.
 
-Hype now takes two breathers before its highest target. Balanced uses the existing Steady setting with a mid-to-high target. Existing playlist files keep their original setting names.
+Hype builds, eases off, then climbs higher before the finish. Balanced is the new name for the Steady setting in the desktop playlist editor. Existing playlist files keep their original setting names.
