@@ -62,6 +62,15 @@ public class LanQualificationDeviceTest {
         assertTrue("The fixture protects server management",host.passwordRequired);
         assertEquals(1,host.capabilities.optInt("paired_receiver"));
 
+        if (!"usb".equals(args.getString("ampQualifyTransport"))) {
+            try {
+                PlaylistSync.enable(context, host.base, "", server, library);
+                assertEquals("", PlaylistSync.rememberedAccess(context, host.base, server, library).getString("password"));
+                assertEquals(1, PlaylistSync.lists(context).length());
+            } finally {
+                PlaylistSync.pause(context);
+            }
+        }
         assertTrue("Pairing does not require the management password",DeviceKey.ensurePaired(context,host.base,host.server));
         PlaylistSyncHttp sync=new PlaylistSyncHttp(host.base,"",host.server,host.library);
         JSONObject snapshot=sync.snapshot();
