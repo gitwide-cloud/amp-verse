@@ -9,6 +9,17 @@ import org.json.JSONObject;
 final class OfflineFreshness {
     private OfflineFreshness() {}
 
+    /** Positive for new songs, negative for other changes, zero for no update. */
+    static int cardChange(JSONObject list, JSONObject saved, Set<String> skipped) {
+        JSONObject envelope = list == null ? null : list.optJSONObject("_sync_envelope");
+        if (saved == null || envelope == null || envelope.isNull("revision")
+                || envelope.optJSONObject("document") == null || envelope.optBoolean("locked")
+                || list.optBoolean("_sync_pending") || list.optBoolean("_sync_blocked")
+                || list.optBoolean("_unlisted")) return 0;
+        int added = newOnServer(list, saved, skipped);
+        if (added != 0) return added;
+        return canonical(envelope.opt("revision")).equals(canonical(saved.opt("revision"))) ? 0 : -1;
+    }
     /** Songs on the server that the download doesn't have: 0 when up to date, -1 when changed but uncountable. */
     static int newOnServer(JSONObject list, JSONObject saved) {
         return newOnServer(list, saved, java.util.Collections.emptySet());

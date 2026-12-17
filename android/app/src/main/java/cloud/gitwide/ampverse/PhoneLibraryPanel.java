@@ -118,8 +118,8 @@ final class PhoneLibraryPanel extends LinearLayout {
             TextView state=label(job.cancel.get()?"Cancelling…":job.total==0?"Preparing download…":"Downloading · "+job.completed+" of "+job.total+" songs");state.setTextSize(14);state.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);footer.addView(state);return;
         }
         JSONObject saved=LibraryOffline.saved(activity,list),partial=LibraryOffline.partial(activity,list);
-        int fresh = saved == null ? 0 : OfflineFreshness.newOnServer(
-                list, saved, saved.optBoolean("selected_songs_only") ? LibraryOffline.skippedSongs(activity, list) : Collections.emptySet());
+        int fresh = saved == null ? 0 : OfflineFreshness.cardChange(
+                list, saved, LibraryOffline.skippedSongs(activity, list));
         if(saved!=null){TextView ready=label(fresh>0?"✓ Downloaded · server has "+fresh+" new song"+(fresh==1?"":"s"):fresh<0?"✓ Downloaded · changed on the server":saved.optBoolean("selected_songs_only")?"✓ Selected songs downloaded":"✓ Downloaded · plays anywhere");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));Button manage=action("Manage",()->manageOffline(list));manage.setContentDescription("Manage offline "+list.optString("name"));row.addView(manage);footer.addView(row);
             int waiting = saved.optInt("count") - saved.optInt("analysis_count");
             JSONArray removed = saved.optJSONArray("removed_keys");
@@ -131,7 +131,7 @@ final class PhoneLibraryPanel extends LinearLayout {
                 footer.addView(label("Last update · " + last));
             }
             if(waiting>0||fresh!=0){
-            String message = "Update to get the latest songs.";
+            String message = fresh < 0 ? "Update to get the latest playlist." : "Update to get the latest songs.";
             if (waiting > 0) {
                 message = "Analysis missing for " + waiting + (waiting == 1 ? " downloaded song." : " downloaded songs.");
                 message += OfflineAnalysis.changed(saved, PlaylistSync.analysisStamp(list))
