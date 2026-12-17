@@ -401,6 +401,36 @@ public class LibrarySyncCardsDeviceTest {
             }
         }finally{PlaylistSync.pause(c);InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{if(PlaybackService.player()!=null){PlaybackService.player().pause();PlaybackService.player().clearMediaItems();}});if(downloaded!=null)LibraryOffline.remove(c,downloaded);selection.edit().putString("active",previous).commit();}
     }
+    @Test public void localPlaylistSavesReachTheSelectedLibraryWithoutAnotherPush() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        SharedPreferences prefs = c.getSharedPreferences("phone-playlists", 0);
+        String original = prefs.getString("lists", null);
+        assertTrue(prefs.edit().putString("lists", "[]").commit());
+        try (Fixture fixture = new Fixture()) {
+            PlaylistSync.enable(c, fixture.base(), "fixture-secret", fixture.identity, fixture.library);
+            await(() -> PlaylistSync.summary(c).contains("Last sync complete"));
+            String id = UUID.randomUUID().toString();
+            JSONObject local = new JSONObject().put("id", id).put("smart", false)
+                    .put("name", "First name").put("songs", new JSONArray());
+            PhonePlaylists.save(c, local);
+            await(() -> fixture.published.values().stream().anyMatch(row ->
+                    "First name".equals(row.optJSONObject("document").optString("name"))));
+            String copy = fixture.published.keySet().iterator().next();
+            PhonePlaylists.save(c, local.put("name", "Second name"));
+            await(() -> "Second name".equals(fixture.published.get(copy).getJSONObject("document").getString("name")));
+            assertEquals(1, fixture.published.size());
+
+            PlaylistSync.pause(c);
+            PhonePlaylists.save(c, local.put("name", "Edited offline"));
+            assertEquals("Second name", fixture.published.get(copy).getJSONObject("document").getString("name"));
+            PlaylistSync.resume(c);
+            await(() -> "Edited offline".equals(fixture.published.get(copy).getJSONObject("document").getString("name")));
+            assertEquals(1, fixture.published.size());
+        } finally {
+            if (PlaylistSync.hasBinding(c)) PlaylistSync.pause(c);
+            prefs.edit().putString("lists", original).commit();
+        }
+    }
     @Test public void selectedDownloadSkipsAudioAndKeepsTheCompleteServerPlaylist() throws Exception {
         Context c=ApplicationProvider.getApplicationContext();
         SharedPreferences selection=c.getSharedPreferences("playlist-sync-selection",0);
