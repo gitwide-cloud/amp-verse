@@ -452,7 +452,7 @@ public class LibrarySyncCardsDeviceTest {
             assertEquals(2, LibraryOffline.items(c, edm).size());
             LibraryOffline.remove(c, edm);
         } finally {
-            PlaylistSync.pause(c);
+            if (PlaylistSync.hasBinding(c)) PlaylistSync.pause(c);
         }
     }
     @Test public void offlineAnalysisChangeIsAHintUntilExplicitRefresh() throws Exception {
