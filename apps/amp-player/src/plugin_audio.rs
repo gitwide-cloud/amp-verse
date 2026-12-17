@@ -75,7 +75,12 @@ mod tests {
         let mut p = Player { root: root.path().to_owned(), volume: 0, ..Default::default() };
         p.play_download(&source, true).unwrap();
         assert!(p.smart_preview.active());
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let deadline = std::time::Instant::now() + Duration::from_secs(12);
+        while p.smart_preview.test_position() < 0.1 {
+            p.smart_preview.poll();
+            assert!(p.smart_preview.active() && std::time::Instant::now() < deadline, "preview stalled: {}",p.smart_preview.status);
+            std::thread::sleep(Duration::from_millis(25));
+        }
         p.smart_preview.poll();
         assert!(p.smart_preview.active(), "{}", p.smart_preview.status);
         p.smart_preview.stop_download();
@@ -85,7 +90,14 @@ mod tests {
         assert!(p.external_player_file());
         assert_eq!(p.loaded_track(0).unwrap().title, "test-tone");
         p.smart_preview.stop_download();
-        std::thread::sleep(std::time::Duration::from_millis(650));
+        let engine = p.audio.as_ref().unwrap();
+        let started = std::time::Instant::now();
+        while engine.position(0) < 0.1 {
+            if let Some(err) = engine.take_error() { panic!("Player: {err}"); }
+            assert!(started.elapsed() < Duration::from_secs(12), "Player stalled, loaded {} playing {} errors {:?}",engine.loaded(0),engine.playing(0),engine.take_decode_errors());
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        println!("Player advanced after {:?}",started.elapsed());
         let audio = p.audio.as_ref().unwrap();
         assert!(audio.playing(0));
         assert!(audio.controls.ready[0].load(std::sync::atomic::Ordering::Relaxed));

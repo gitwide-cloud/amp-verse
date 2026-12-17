@@ -29,6 +29,7 @@ fn excerpt(mut track: Track) -> Track {
     track
 }
 impl Preview {
+    #[cfg(test)] pub fn test_position(&self)->f64 {self.audio.as_ref().map(|a|a.position(0)).unwrap_or(0.)} 
     pub fn active(&self) -> bool {
         self.audio.is_some()
     }
