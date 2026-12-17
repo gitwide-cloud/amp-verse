@@ -9,7 +9,28 @@ import org.json.*;
 final class PhonePlaylists {
     static JSONArray local(Context context){try{return new JSONArray(context.getSharedPreferences("phone-playlists",0).getString("lists","[{\"id\":\"demo\",\"name\":\"Demo\",\"smart\":false,\"songs\":[]}]"));}catch(JSONException error){throw new IllegalStateException("Saved playlists could not be read",error);}}
     static JSONArray read(Context context){try{return PhonePlaylistProjection.merge(local(context),PlaylistSync.lists(context),context.getSharedPreferences("phone-music-sync",0).getString("owner",""));}catch(JSONException error){throw new IllegalStateException("Saved playlist projection is invalid",error);}}
-    static synchronized void save(Context context,JSONObject list)throws JSONException {if(list.has("_sync_envelope"))throw new IllegalArgumentException("Use the synchronized playlist editor");list=PhonePlaylistProjection.draft(list);JSONArray all=local(context),next=new JSONArray();boolean found=false;for(int i=0;i<all.length();i++){JSONObject old=all.getJSONObject(i);if(old.getString("id").equals(list.getString("id"))){next.put(list);found=true;}else next.put(old);}if(!found)next.put(list);if(!context.getSharedPreferences("phone-playlists",0).edit().putString("lists",next.toString()).commit())throw new IllegalStateException("Playlist could not be saved");}
+    static void save(Context context, JSONObject list) throws JSONException {
+        if (list.has("_sync_envelope")) throw new IllegalArgumentException("Use the synchronized playlist editor");
+        JSONObject local = PhonePlaylistProjection.draft(list);
+        synchronized (PhonePlaylists.class) {
+            JSONArray all = local(context), next = new JSONArray();
+            boolean found = false;
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject old = all.getJSONObject(i);
+                if (old.getString("id").equals(local.getString("id"))) {
+                    next.put(local);
+                    found = true;
+                } else {
+                    next.put(old);
+                }
+            }
+            if (!found) next.put(local);
+            if (!context.getSharedPreferences("phone-playlists", 0).edit().putString("lists", next.toString()).commit())
+                throw new IllegalStateException("Playlist could not be saved");
+        }
+        // All editors, including song checkboxes and DJ Dislike, share this commit point.
+        PlaylistSync.localPlaylistSaved(context);
+    }
     static synchronized void remove(Context context,String id)throws JSONException{JSONArray next=new JSONArray(),all=local(context);for(int i=0;i<all.length();i++)if(!all.getJSONObject(i).getString("id").equals(id))next.put(all.getJSONObject(i));if(!context.getSharedPreferences("phone-playlists",0).edit().putString("lists",next.toString()).commit())throw new IllegalStateException("Playlist could not be removed");}
     static double bpm(Context context,MediaItem item){return context.getSharedPreferences("phone-track-details",0).getFloat(item.mediaId+":bpm",(float)DjEngine.preparation(item).optDouble("bpm",0));}
     static double energy(Context context,MediaItem item){double e=knownEnergy(context,item);return Double.isFinite(e)?Math.max(0,Math.min(1,e)):.5;}

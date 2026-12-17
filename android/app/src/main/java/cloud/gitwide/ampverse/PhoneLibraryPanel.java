@@ -157,7 +157,6 @@ final class PhoneLibraryPanel extends LinearLayout {
                 list.put("_initial_curation", true);
             }
             PhonePlaylists.save(activity,list);
-            PlaylistSync.wake(activity);
             draw();
             edit(list);
         });
@@ -363,7 +362,6 @@ final class PhoneLibraryPanel extends LinearLayout {
     }
 
     private void finishPlaylistSave(AlertDialog dialog) {
-        PlaylistSync.wake(activity);
         dialog.dismiss();
         draw();
         Toast.makeText(activity, "Playlist saved", Toast.LENGTH_SHORT).show();
