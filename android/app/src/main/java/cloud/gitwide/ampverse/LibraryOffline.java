@@ -194,6 +194,7 @@ final class LibraryOffline {
         try{
             File base=root(c);if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Cannot create phone download folder");
             if(!stagesCleaned){OfflineDownloadCheckpoint.cleanAbandoned(base,new File(c.getFilesDir(),"library-offline-resume"));stagesCleaned=true;}
+            JSONObject analysisStamp = PlaylistSync.analysisStamp(list);
             recover(c,key);PlaylistSync.DownloadPlan plan=PlaylistSync.downloadPlan(c,list,()->!job.cancel.get());check(c,plan,job);
             JSONObject old=saved(c,list),oldItems=new JSONObject();previous=old;if(old!=null){JSONArray items=RadioOffline.album(folder(c,old)).getJSONArray("items");for(int n=0;n<items.length();n++){JSONObject item=items.getJSONObject(n);oldItems.put(item.optString("track_key"),item);}}
             String server=plan.captured.getString("server_id"),library=plan.captured.getString("library_id"),address=plan.access.getString("base"),password=plan.access.getString("password");
@@ -244,7 +245,7 @@ final class LibraryOffline {
                     boolean unchanged=prior!=null&&transfer.sha256.equals(OfflineSongMetadata.checksum(prior));String mediaId=unchanged?prior.getString("media_id"):"library-"+key+"-"+trackKey+"-"+transfer.sha256.substring(0,12);
                     item=new JSONObject().put("file",filename).put("title",title==null?plan.snapshot.titles.optString(path,path.substring(path.lastIndexOf('/')+1)):title).put("track_key",trackKey).put("media_id",mediaId).put("bytes",transfer.bytes).put("tags",new JSONObject().put("artist",artist==null?"":artist).put("album",album==null?"":album)).put("preparation",unchanged?prior.optJSONObject("preparation"):new JSONObject().put("source_sha256",transfer.sha256));
                     OfflineSongMetadata.mergePreparation(item,unchanged?prior:null,metadata,transfer.sha256,trackKey,conflicts);
-                    item.put("analysis_available",metadata.optBoolean("preparation_available")&&metadata.optBoolean("preparation_current"));
+                    item.put("analysis_available",OfflineAnalysis.ready(metadata));
                     copied.put(path,item);bytes+=transfer.bytes;
                     checkpoint.record(path,item,conflicts);
                 }
@@ -256,7 +257,7 @@ final class LibraryOffline {
             JSONObject album=new JSONObject().put("version",2).put("name",list.getString("name")).put("source",source).put("playlist",new JSONObject().put("id",envelope.getString("document_id")).put("name",list.getString("name")).put("tracks",plan.snapshot.paths)).put("items",entries).put("conflicts",conflicts).put("offline_changes","local_only");
             CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());
             publishedFolder=new File(base,"library-"+key+"-"+UUID.randomUUID());write(pending(c,key),new JSONObject().put("stage",stage.getName()).put("next",new JSONObject().put("folder",publishedFolder.getName())).put("previous",old==null?JSONObject.NULL:old));journalOwned=true;Files.move(stage.toPath(),publishedFolder.toPath(),StandardCopyOption.ATOMIC_MOVE);
-            JSONObject record=new JSONObject().put("folder",publishedFolder.getName()).put("count",job.total).put("bytes",bytes).put("analysis_count",analyzed).put("revision",envelope.opt("revision")).put("track_keys",trackKeys(entries)).put("selected_songs_only",job.total!=plan.snapshot.paths.length());
+            JSONObject record=new JSONObject().put("folder",publishedFolder.getName()).put("count",job.total).put("bytes",bytes).put("analysis_count",analyzed).put("analysis_at_download",analysisStamp).put("revision",envelope.opt("revision")).put("track_keys",trackKeys(entries)).put("selected_songs_only",job.total!=plan.snapshot.paths.length());
             onMain(()->{check(c,plan,job);if(old!=null&&inUse(c,folder(c,old)))throw new IOException("Offline copy is loaded in Player or DJ. Clear it before updating; previous copy kept.");PlaylistSync.commitDownload(c,plan,()->write(index(c,key),record));for(Runnable migration:cueMigrations)migration.run();return null;});
             committed=true;job.message="Available offline";try{checkpoint.finish(publishedFolder);}catch(Exception cleanup){job.error="Download complete; some temporary records could not be removed yet.";}
         }catch(Exception error){job.error=job.cancel.get()?"Download cancelled. Previous offline copy kept.":friendly(error);job.message="Download stopped";}

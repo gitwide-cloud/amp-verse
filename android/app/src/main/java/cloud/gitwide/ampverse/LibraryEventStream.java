@@ -47,6 +47,8 @@ final class LibraryEventStream implements AutoCloseable {
     private final String base,server,library;
     private volatile Call call;
     private volatile boolean ready;
+    private volatile JSONObject analysisStamp;
+    JSONObject analysisStamp() { return ready() ? analysisStamp : null; }
     LibraryEventStream(String base,String password,String server,String library,Listener listener){this(base,password,server,library,listener,LibraryDiscovery::probe);}
     LibraryEventStream(String base,String password,String server,String library,Listener listener,LibraryDiscovery.Probe probe){this.base=base;this.server=server;this.library=library;this.listener=listener;this.probe=probe;}
     boolean active(){return !closed.get();}
@@ -70,6 +72,7 @@ final class LibraryEventStream implements AutoCloseable {
                                 if(!data.isEmpty()){
                                     if(!event.equals("ready")&&!event.equals("changed"))throw new IOException("Unsupported Library event type");
                                     JSONObject state=new JSONObject(data);boolean first=!ready;int effect=cursor.accept(event,state);
+                                    if (effect != 0) analysisStamp = OfflineAnalysis.stamp(state);
                                     if(first){ready=true;listener.ready(state);}else if(effect!=0)listener.changed(state,effect==2);
                                 }
                                 event="";data="";

@@ -50,6 +50,11 @@ final class PlaylistSync {
     private static volatile String pushKey="";
     private static final LibraryConnectionLifecycle.Requests CONNECTIONS=new LibraryConnectionLifecycle.Requests();
     private static final java.util.concurrent.atomic.AtomicBoolean cycleQueued=new java.util.concurrent.atomic.AtomicBoolean();
+    static JSONObject analysisStamp(JSONObject list) {
+        synchronized (LOCK) {
+            return push != null && pushKey.equals(list.optString("_sync_binding")) ? push.analysisStamp() : null;
+        }
+    }
     private static boolean subscriptionReady(String key){LibraryEventStream source=push;return key.equals(pushKey)&&source!=null&&source.ready();}
     static String connectionLabel(Context c){try{if(!hasBinding(c))return "No server";if(!enabled(c))return "Paused";}catch(Exception error){return "Disconnected";}return subscriptionReady(active(c))?"Connected":phase==Phase.CONNECTING?"Connecting":phase==Phase.UNSUPPORTED?"Update server":"Disconnected";}
     private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";PeerControlTrust.clear();if(previous!=null)previous.close();}
