@@ -60,6 +60,7 @@ mod playlist_oauth;
 mod playlist_service;
 mod playlist_service_ui;
 mod playlist_stem_prep;
+mod plugin_audio;
 mod plugin_import;
 mod plugin_playlist_names;
 mod prepared_stem_cache;
@@ -1970,7 +1971,7 @@ impl Player {
                                 }
                             }
                             1 => {
-                                if self.podcasts.is_active() {
+                                if self.podcasts.is_active() || self.external_player_file() {
                                     self.toggle_player();
                                 } else if let Some(i) =
                                     self.selected.filter(|i| Some(*i) != self.loaded[0])
@@ -2255,7 +2256,7 @@ impl Player {
                         }
                     }
                     1 => {
-                        if self.podcasts.is_active() {
+                        if self.podcasts.is_active() || self.external_player_file() {
                             self.toggle_player();
                         } else if self.loaded[0].is_none() && !self.queue.is_empty() {
                             let index = self.queue.remove(0);
@@ -2575,7 +2576,7 @@ impl Player {
                                     }
                                 }
                                 1 => {
-                                    if self.loaded[0].is_none() {
+                                    if self.loaded[0].is_none() && !self.external_player_file() {
                                         if let Some(i) =
                                             self.selected.or_else(|| self.queue.first().copied())
                                         {
@@ -4129,6 +4130,24 @@ impl Player {
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {
                 match &call {
+                    amp_plugin::Call::PreviewPlay { path } => {
+                        self.addons.plugins.status = self
+                            .play_download(path, true)
+                            .map_or_else(|error| error, |()| "Playing a short preview".into());
+                        continue;
+                    }
+                    amp_plugin::Call::PreviewStop => {
+                        self.smart_preview.stop_download();
+                        self.addons.plugins.status = "Preview stopped".into();
+                        continue;
+                    }
+                    amp_plugin::Call::PlayerPlayFile { path } => {
+                        match self.play_download(path, false) {
+                            Ok(()) => self.activate(ui, Some(skin::Module::Verse)),
+                            Err(error) => self.addons.plugins.status = error,
+                        }
+                        continue;
+                    }
                     amp_plugin::Call::LabOpen { path } => {
                         if self.lab.open_download(path.into()) {
                             self.activate(ui, Some(skin::Module::LabSetup));
@@ -4234,7 +4253,10 @@ impl Player {
                     }
                     amp_plugin::Call::PlayerStop => self.stop_player(),
                     amp_plugin::Call::PlayerNext => self.next(),
-                    amp_plugin::Call::LabOpen { .. }
+                    amp_plugin::Call::PreviewPlay { .. }
+                    | amp_plugin::Call::PreviewStop
+                    | amp_plugin::Call::PlayerPlayFile { .. }
+                    | amp_plugin::Call::LabOpen { .. }
                     | amp_plugin::Call::LibraryAddReference { .. }
                     | amp_plugin::Call::LibraryAddReferences { .. }
                     | amp_plugin::Call::LibraryPlaylistImport { .. }
