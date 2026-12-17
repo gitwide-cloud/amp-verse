@@ -472,7 +472,7 @@ impl Editor {
                 ui.strong("Mixing style");
                 ui.horizontal(|ui| {
                     let width = ((ui.available_width()-12.)/3.).max(45.);
-                    for (style,label,tip) in [(Style::Hype,"Hype","Prioritize builds and drops"),(Style::Steady,"Steady","Keep energy consistent"),(Style::Chill,"Chill","Gentle transitions and natural structure")] {
+                    for (style,label,tip) in [(Style::Hype,"Hype","Build up, take a breather, then climb higher"),(Style::Steady,"Balanced","Keep energy in the middle to high range"),(Style::Chill,"Chill","Gentle transitions and natural structure")] {
                         if ui.add_sized([width,36.],egui::Button::selectable(p.style==style,label)).on_hover_text(tip).clicked() { p.style=style; }
                     }
                 });
@@ -2085,7 +2085,7 @@ fn learning_panel(ui: &mut egui::Ui, root: &std::path::Path, id: &str) {
             if learning.has_learned() {
                 ui.label(format!("Learned from {} moments.", learning.events));
             } else {
-                ui.weak("Nothing yet. While this playlist plays, skips, Dislike, \"Flag last mix · Energy jump\" and Hype/Steady/Chill presses teach it the energy you want.");
+                ui.weak("Nothing yet. While this playlist plays, skips, Dislike, \"Flag last mix · Energy jump\" and Hype/Balanced/Chill presses teach it the energy you want.");
             }
             // Learned shift per 15-minute slot: up = more energy than planned.
             let curve = learning.curve();

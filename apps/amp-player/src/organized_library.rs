@@ -120,6 +120,7 @@ impl Player {
             theme::current(ui.ctx()).palette().background,
         );
         self.header(ui, "AMP Library", false);
+        self.library_transport(ui);
         if self.library_page == 2 {
             // Playlist actions live beside its heading; source management remains in Library / Sources.
         } else if self.workspace.enabled {

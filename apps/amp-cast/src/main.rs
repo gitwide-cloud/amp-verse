@@ -99,6 +99,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(listener.local_addr()?.port());
         let ips = advertised_addresses(address);
         _web_address = web_address::announce(&ips, advertised_port);
+        if let Some(address) = &_web_address {
+            address.browse(cast.web_pages.clone());
+        }
         match tokio::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, discovery_port)).await {
             Ok(socket) => {
                 let reply = serde_json::to_vec(&amp_core::discovery::Advertisement {
