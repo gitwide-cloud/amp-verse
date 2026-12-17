@@ -545,3 +545,24 @@ jobs:
             packages/*.json.sig
             packages/amp-engine-*
             packages/*.ampplugin*
+
+  windows-library-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.android_only && !inputs.android_preview
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build the Windows test application for an isolated profile
+        shell: pwsh
+        run: |
+          cargo test --locked -p amp-player --bin amp-player --no-run --message-format=json > test-build.jsonl
+          if ($LASTEXITCODE) { Get-Content test-build.jsonl | Select-String 'compiler-message'; throw 'Build failed' }
+          $files = @(Get-Content test-build.jsonl | ForEach-Object { ConvertFrom-Json $_ } | Where-Object { $_.executable -and $_.target.name -eq 'amp-player' -and $_.profile.test })
+          if ($files.Count -ne 1) { throw 'Expected one test application' }
+          Copy-Item -LiteralPath $files[0].executable -Destination library-check.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-library-check
+          path: library-check.exe
+          retention-days: 1

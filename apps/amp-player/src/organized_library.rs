@@ -2054,6 +2054,33 @@ mod tests {
         (dir, player)
     }
     #[test]
+    fn downloaded_file_in_an_external_folder_reaches_the_library() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let file = downloads.path().join("New song.mp3");
+        std::fs::write(&file, b"fixture").unwrap();
+        let mut player = Player { root: root.path().into(), ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut imports = crate::plugin_import::Manager::default();
+        imports.start(player.root.clone(), vec![file.clone()], ctx.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let result = loop {
+            if let Some(result) = imports.take() { break result.unwrap(); }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        player.pending_download = Some(result.tracks[0].path.clone());
+        player.accept_scan(crate::library_cache::scan(&player.root).unwrap());
+        player.reveal_download();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| player.organized_music(ui, 720.));
+        let track = &player.library.as_ref().unwrap().tracks[player.selected.unwrap()];
+        assert_eq!(track.title, "New song");
+        assert!(!player.library_builder.scroll_to_download);
+        assert!(player.library_builder.added.unwrap().1.contains("Added to Library"));
+        assert_eq!(std::fs::read(file).unwrap(), b"fixture");
+    }
+
+    #[test]
     fn downloader_reveals_the_exact_file_once_without_changing_playback() {
         let (_dir, mut player) = card_fixture();
         player.library_page = 0;
