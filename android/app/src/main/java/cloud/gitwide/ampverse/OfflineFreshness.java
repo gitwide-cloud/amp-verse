@@ -11,20 +11,26 @@ final class OfflineFreshness {
 
     /** Songs on the server that the download doesn't have: 0 when up to date, -1 when changed but uncountable. */
     static int newOnServer(JSONObject list, JSONObject saved) {
+        return newOnServer(list, saved, java.util.Collections.emptySet());
+    }
+
+    static int newOnServer(JSONObject list, JSONObject saved, Set<String> skipped) {
         JSONObject envelope = list == null ? null : list.optJSONObject("_sync_envelope");
         JSONObject document = envelope == null ? null : envelope.optJSONObject("document");
         if (document == null || saved == null
                 || canonical(envelope.opt("revision")).equals(canonical(saved.opt("revision")))) return 0;
-        if (saved.optBoolean("selected_songs_only")) return -1;
+        if (saved.optBoolean("selected_songs_only") && skipped.isEmpty()) return -1;
         JSONArray tracks = document.optJSONArray("tracks"), have = saved.optJSONArray("track_keys");
         // Smart playlists and downloads saved before this version can't be counted.
         if (tracks == null || have == null) return -1;
-        Set<String> kept = new HashSet<>();
-        for (int n = 0; n < have.length(); n++) kept.add(have.optString(n));
+        Set<String> accountedFor = new HashSet<>();
+        for (int n = 0; n < have.length(); n++) accountedFor.add(have.optString(n));
+        accountedFor.addAll(skipped);
         int missing = 0;
         for (int n = 0; n < tracks.length(); n++) {
             JSONObject ref = tracks.optJSONObject(n);
-            if (ref != null && !kept.contains(ref.optString("track_key"))) missing++;
+            if (ref == null || ref.optString("track_key").isEmpty()) return -1;
+            if (accountedFor.add(ref.optString("track_key"))) missing++;
         }
         return missing;
     }

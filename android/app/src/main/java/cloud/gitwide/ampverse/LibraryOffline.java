@@ -56,7 +56,9 @@ final class LibraryOffline {
                     for(int n=0;n<pending.length();n++){JSONObject item=pending.getJSONObject(n);File audio=files.get(item.getString("file"));if(busy.contains(android.net.Uri.fromFile(audio).toString())||audio.exists()&&!audio.delete())remaining.put(item);}
                     next.put("pending_removals",remaining);JSONArray kept=next.getJSONArray("items");long bytes=0;int analyzed=0;Set<String> counted=new HashSet<>();
                     for(int n=0;n<kept.length();n++){JSONObject item=kept.getJSONObject(n);if(counted.add(item.getString("file")))bytes+=item.getLong("bytes");if(item.optBoolean("analysis_available"))analyzed++;}
-                    record.put("count",kept.length()).put("bytes",bytes).put("analysis_count",analyzed).put("revision",confirmed.opt("revision")).put("track_keys",trackKeys(kept));
+                    // Removing files cannot confirm that additions in the same edit were downloaded.
+                    record.put("count", kept.length()).put("bytes", bytes)
+                            .put("analysis_count", analyzed).put("track_keys", trackKeys(kept));
                     synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;write(index(c,key),record);/* Keep the durable pending list until the summary is committed. */if(!CatalogStore.putIfUnchanged(catalog,"offline-playlist",plannedDocument,next.toString()))throw new IOException("Offline markings or cues changed during cleanup; newer edits and pending cleanup were kept");}
                     REVISION.incrementAndGet();changed(key);
                 }

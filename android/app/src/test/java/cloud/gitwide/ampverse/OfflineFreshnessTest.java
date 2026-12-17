@@ -41,4 +41,14 @@ public class OfflineFreshnessTest {
         assertEquals(0, OfflineFreshness.newOnServer(list("r1","a","b"), partial));
         assertEquals(-1, OfflineFreshness.newOnServer(list("r2","a","b","c"), partial));
     }
+    @Test public void countOnlyNewSongsAfterOfflineSelection() throws Exception {
+        JSONObject partial = saved("r1", "a").put("selected_songs_only", true);
+        java.util.Set<String> skipped = java.util.Collections.singleton("b");
+        assertEquals(1, OfflineFreshness.newOnServer(list("r2", "a", "b", "c"), partial, skipped));
+        assertEquals(0, OfflineFreshness.newOnServer(list("r3", "b", "a"), partial, skipped));
+    }
+
+    @Test public void repeatedSongNeedsOnlyOneDownload() throws Exception {
+        assertEquals(1, OfflineFreshness.newOnServer(list("r2", "a", "b", "b"), saved("r1", "a")));
+    }
 }
