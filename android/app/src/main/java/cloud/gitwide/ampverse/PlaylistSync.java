@@ -116,7 +116,11 @@ final class PlaylistSync {
         Context c=context.getApplicationContext();
         LibraryDiscovery.Host verified=LibraryDiscovery.probe(base);String normalized=verified.base;
         if(!verified.matches(expectedServer,expectedLibrary))throw new IOException("Selected library identity changed; choose the server again");
-        if(verified.passwordRequired&&password.isEmpty())throw new IOException("This library server requires its configured password");
+        // The management password protects edits. Use the phone identity for the first
+        // read as well as later refreshes, so shared playlists have the same viewer.
+        DeviceKey.init(c);
+        if (verified.capabilities.optInt("device_pairing") > 0)
+            DeviceKey.ensurePaired(c, normalized, verified.server);
         String server=verified.server,library=verified.library;
         PlaylistSyncHttp http=new PlaylistSyncHttp(normalized,password,server,library);JSONObject snapshot=http.snapshot();String key=hash(server+"\n"+library);
         boolean committed=PUBLICATION.select(()->{synchronized(LOCK){if(initialOnly&&!active(c).isEmpty())return false;File stored=file(c,key,".json");boolean evidence=stored.exists()||new File(stored.getPath()+".bak").exists()||new File(stored.getPath()+".new").exists();JSONObject state=evidence?read(c,key):PlaylistSyncModel.state(server,library,DeviceKey.id(c));PlaylistSyncModel.pull(state,snapshot);state.put("base",normalized).put("server_name",verified.name).put("enabled",true);selectionGeneration++;bindingGeneration++;write(c,key,state);credential(c,key,new JSONObject().put("base",normalized).put("password",password).put("server_id",server).put("library_id",library));ServerConnections connections=ServerConnections.get(c);connections.remember(verified);connections.registry.select("library",server);if(!c.getSharedPreferences("server-registry",0).edit().putBoolean("initial-selection-disabled",false).commit())throw new IOException("Could not save Library selection");}return true;});
