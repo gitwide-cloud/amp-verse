@@ -11,13 +11,15 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Explicit playlist audio downloads. Sync itself never starts a download or changes audio ownership. */
+/** Playlist audio downloads. Only previously downloaded playlists can refresh automatically. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class LibraryOffline {
     static final class Job {
         final AtomicBoolean cancel=new AtomicBoolean();
         volatile boolean done;volatile int completed,total;volatile String message="Preparing download…",error="";
         volatile okhttp3.Call call;
+        android.net.Network wifi;
+        volatile boolean interrupted;
     }
     private static final Map<String,Job> JOBS=new ConcurrentHashMap<>();
     private static final Set<Runnable> LISTENERS=new CopyOnWriteArraySet<>();
@@ -66,6 +68,79 @@ final class LibraryOffline {
             }catch(Exception error){android.util.Log.w("AMPOffline","Downloaded song cleanup retained its pending work",error);}
         });
     }
+    static boolean wifiUpdates(Context c) {
+        return c.getSharedPreferences("library-offline-selection", 0).getBoolean("wifi-updates", false);
+    }
+
+    static void setWifiUpdates(Context c, boolean enabled) {
+        c.getSharedPreferences("library-offline-selection", 0).edit().putBoolean("wifi-updates", enabled).apply();
+        if (enabled) PlaylistSync.refreshIfConnected(c);
+        else stopAutomaticUpdates();
+    }
+
+    static android.net.Network wifi(Context c) {
+        android.net.ConnectivityManager manager = c.getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network network = manager == null ? null : manager.getActiveNetwork();
+        if (network == null) return null;
+        android.net.NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+        return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ? network : null;
+    }
+
+    static void stopAutomaticUpdates() {
+        for (Job job : JOBS.values()) {
+            if (job.wifi == null || job.done) continue;
+            job.interrupted = true;
+            job.cancel.set(true);
+            okhttp3.Call call = job.call;
+            if (call != null) call.cancel();
+        }
+    }
+
+    // Called after an accepted sync, on the same serial worker as cleanup and manual transfers.
+    static void refreshDownloads(Context c, String binding) {
+        if (!wifiUpdates(c)) return;
+        WORK.execute(() -> {
+            android.net.Network network = wifi(c);
+            if (network == null || !wifiUpdates(c) || !PlaylistSync.connectedTo(binding)) return;
+            JSONArray lists = PlaylistSync.lists(c, binding);
+            for (int n = 0; n < lists.length(); n++) {
+                if (!wifiUpdates(c) || !network.equals(wifi(c)) || !PlaylistSync.connectedTo(binding)) return;
+                try {
+                    JSONObject list = lists.getJSONObject(n);
+                    String key = key(list);
+                    JSONObject saved = saved(c, list);
+                    if (saved == null || partial(c, list) != null || read(pending(c, key)) != null) continue;
+                    Set<String> choice = skippedSongs(c, list);
+                    if (!OfflineFreshness.needsRefresh(list, saved, choice)) continue;
+                    JSONObject album = RadioOffline.album(folder(c, saved));
+                    JSONArray conflicts = album.optJSONArray("conflicts");
+                    if (conflicts != null && conflicts.length() > 0) continue;
+                    Job job = onMain(() -> {
+                        Job previous = JOBS.get(key);
+                        if (previous != null && !previous.interrupted && (previous.cancel.get() || !previous.error.isEmpty())) return null;
+                        if (!wifiUpdates(c) || !network.equals(wifi(c)) || !PlaylistSync.connectedTo(binding)
+                                || !choice.equals(skippedSongs(c, list)) || !stillSaved(c, list, saved)) return null;
+                        return begin(c, list, key, choice, false, network);
+                    });
+                    if (job != null) {
+                        download(c, list, key, job, choice);
+                        if (job.cancel.get()) return;
+                    }
+                } catch (Exception unavailable) {
+                    // A busy playlist, insufficient space or a missing drive must not block another playlist.
+                    android.util.Log.i("AMPOffline", "Automatic update deferred. The saved copy was kept.");
+                }
+            }
+        });
+    }
+
+    private static boolean stillSaved(Context c, JSONObject list, JSONObject before) throws Exception {
+        JSONObject current = saved(c, list);
+        return current != null && before.getString("folder").equals(current.optString("folder"));
+    }
+
     static void listen(Runnable r){LISTENERS.add(r);}static void unlisten(Runnable r){LISTENERS.remove(r);}
     private static final Set<String> DIRTY=new HashSet<>();private static boolean posted;private static volatile Set<String> changedKeys=Collections.emptySet();
     static Set<String> changedKeys(){return changedKeys;}
@@ -181,15 +256,30 @@ final class LibraryOffline {
     }
     private static void start(Context context,JSONObject original,Set<String> skipped,boolean saveChoice)throws Exception{
         Context c=context.getApplicationContext();JSONObject list=new JSONObject(original.toString());String key=key(list);
+        Set<String> choice = new HashSet<>(skipped);
+        Job job = begin(c, list, key, choice, saveChoice, null);
+        WORK.execute(() -> download(c, list, key, job, choice));
+    }
+
+    private static synchronized Job begin(Context c, JSONObject list, String key, Set<String> choice,
+                                          boolean saveChoice, android.net.Network network) throws Exception {
         if(JOBS.values().stream().anyMatch(j->!j.done))throw new IOException("Another playlist is downloading. Wait or cancel it first.");
         OfflineStorage.requireRoom(c);JSONObject previous=saved(c,list);if(previous!=null&&inUse(c,folder(c,previous)))throw new IOException("Clear this offline copy from Player and DJ before updating it. Your current music is kept.");
-        Set<String> choice=new HashSet<>(skipped);
         if(saveChoice&&!c.getSharedPreferences("library-offline-selection",0).edit().putStringSet(key,choice).commit())
             throw new IOException("Could not save the songs you chose. Try again.");
-        Job job=new Job();JOBS.put(key,job);changed(key);WORK.execute(()->download(c,list,key,job,choice));
+        Job job = new Job();
+        job.wifi = network;
+        JOBS.put(key, job);
+        changed(key);
+        return job;
     }
     static void cancel(JSONObject list)throws Exception{String key=key(list);Job job=job(list);if(job!=null&&!job.done){job.cancel.set(true);job.message="Cancelling…";okhttp3.Call call=job.call;if(call!=null)call.cancel();changed(key);}}
-    private static void check(Context c,PlaylistSync.DownloadPlan plan,Job job)throws Exception{if(job.cancel.get())throw new IOException("Download cancelled");if(!PlaylistSync.downloadCurrent(c,plan))throw new IOException("Selected server changed. Previous offline copy kept.");}
+    private static void check(Context c,PlaylistSync.DownloadPlan plan,Job job)throws Exception{
+        if (job.wifi != null && (!wifiUpdates(c) || !job.wifi.equals(wifi(c)))) {
+            job.interrupted = true;
+            job.cancel.set(true);
+        }
+        if(job.cancel.get())throw new IOException("Download cancelled");if(!PlaylistSync.downloadCurrent(c,plan))throw new IOException("Selected server changed. Previous offline copy kept.");}
     private static void download(Context c,JSONObject list,String key,Job job,Set<String> skipped){
         File stage=null,publishedFolder=null;OfflineDownloadCheckpoint checkpoint=null;boolean committed=false,journalOwned=false;JSONObject previous=null;
         try{
@@ -199,6 +289,8 @@ final class LibraryOffline {
             recover(c,key);PlaylistSync.DownloadPlan plan=PlaylistSync.downloadPlan(c,list,()->!job.cancel.get());check(c,plan,job);
             JSONObject old=saved(c,list),oldItems=new JSONObject();previous=old;if(old!=null){JSONArray items=RadioOffline.album(folder(c,old)).getJSONArray("items");for(int n=0;n<items.length();n++){JSONObject item=items.getJSONObject(n);oldItems.put(item.optString("track_key"),item);}}
             String server=plan.captured.getString("server_id"),library=plan.captured.getString("library_id"),address=plan.access.getString("base"),password=plan.access.getString("password");
+            if (job.wifi != null && (old == null || plan.snapshot.unavailable > 0))
+                throw new IOException("Some songs are unavailable. Your previous download was kept.");
             JSONArray paths=OfflineSongSelection.downloadPaths(plan.snapshot.paths,skipped);
             job.total=paths.length();
             if(job.total==0)throw new IOException("Choose at least one available song to download.");
@@ -276,6 +368,16 @@ final class LibraryOffline {
                 if(item.optBoolean("analysis_available"))analyzed++;entries.put(item);job.completed=Math.max(job.completed,n+1);checkpoint.progress(job.completed);changed(key);
             }
             check(c,plan,job);
+            if (job.wifi != null) {
+                JSONObject current = PlaylistSync.current(c, list);
+                if (current.optBoolean("_sync_pending") || current.optBoolean("_sync_blocked")
+                        || !PlaylistSyncModel.equal(current.getJSONObject("_sync_envelope").opt("revision"),
+                                list.getJSONObject("_sync_envelope").opt("revision"))) {
+                    job.interrupted = true;
+                    job.cancel.set(true);
+                    throw new IOException("The playlist changed during the update.");
+                }
+            }
             JSONObject envelope=list.getJSONObject("_sync_envelope"),source=new JSONObject().put("server_id",server).put("library_id",library);
             JSONObject album=new JSONObject().put("version",2).put("name",list.getString("name")).put("source",source).put("playlist",new JSONObject().put("id",envelope.getString("document_id")).put("name",list.getString("name")).put("tracks",plan.snapshot.paths)).put("items",entries).put("conflicts",conflicts).put("offline_changes","local_only");
             CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());

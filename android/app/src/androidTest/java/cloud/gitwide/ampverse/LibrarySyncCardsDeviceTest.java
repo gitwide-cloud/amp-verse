@@ -104,7 +104,14 @@ public class LibrarySyncCardsDeviceTest {
                 for(String name:new String[]{"a","b"})rows.put(new JSONObject().put("reference",ref(name+".wav")).put("title","Generated "+name.toUpperCase(Locale.ROOT)).put("artist","Fixture artist").put("duration",1).put("included",true));
                 body=new JSONObject().put("contents_version",1).put("selection_mode","playlist_contents").put("server_id",identity).put("library_id",library).put("playlist_id",id).put("kind",smart?"smart":"normal").put("unavailable",0).put("tracks",rows);
             }
-            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_offline_selection")){for(int n=2;n<141;n++)ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
+            else if(path.startsWith("/api/player/playlist?")){String id=android.net.Uri.parse(base()+path).getQueryParameter("playlist_id");JSONArray ordered=new JSONArray().put(new JSONObject().put("path","a.wav").put("title","Generated A")).put(new JSONObject().put("path","b.wav").put("title","Generated B"));if(id.equals("normal_wifi")){
+                    ordered = new JSONArray();
+                    JSONArray refs = published.get(id).getJSONObject("document").getJSONArray("tracks");
+                    for (int i = 0; i < refs.length(); i++) {
+                        String name = refs.getJSONObject(i).getString("relative_path");
+                        ordered.put(new JSONObject().put("path", name).put("title", name));
+                    }
+                }else if(id.equals("smart_dislike")){ordered=new JSONArray();for(String name:new String[]{"live","reject","far","fit"})ordered.put(new JSONObject().put("path","unseen-"+name+".wav").put("title",name).put("preparation",new JSONObject().put("bpm",name.equals("far")?90:128).put("harmonic_key",name.equals("far")?"1B":"8A").put("energy",name.equals("far")?.1:.7)));}else if(id.equals("normal_offline_selection")){for(int n=2;n<141;n++)ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));}else if(id.equals("normal_six")){ordered=new JSONArray();for(int n=0;n<6;n++)ordered.put(new JSONObject().put("path","song"+n+".wav").put("title","Generated "+n));}else if(id.startsWith("normal_"))ordered.put(new JSONObject().put("path","a.wav").put("title","Generated A repeated"));body=new JSONObject().put("library_id",library).put("playlist_id",id).put("selection_mode",id.startsWith("smart_")?"eligible_snapshot":"ordered").put("unavailable",0).put("tracks",ordered);}
             else if(path.startsWith("/api/player/metadata?")){
                 assertEquals(identity,headers.get("x-amp-server"));assertEquals(library,headers.get("x-amp-library"));assertNull("Reads never send the password",headers.get("x-amp-password"));
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
@@ -853,6 +860,53 @@ public class LibrarySyncCardsDeviceTest {
             });
         } finally {
             prefs.edit().putString("lists", original).commit();
+        }
+    }
+    @Test public void wifiRefreshOnlyUpdatesSavedPlaylistsAndKeepsSkippedSongs() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        org.junit.Assume.assumeNotNull(LibraryOffline.wifi(c));
+        boolean previous = LibraryOffline.wifiUpdates(c);
+        LibraryOffline.setWifiUpdates(c, false);
+        try (Fixture fixture = new Fixture()) {
+            String id = "normal_wifi";
+            JSONObject original = fixture.envelope(id, false, "Wi-Fi fixture");
+            original.getJSONObject("document").put("tracks", new JSONArray().put(fixture.ref("a.wav")).put(fixture.ref("b.wav")));
+            fixture.published.put(id, original);
+            PlaylistSync.enable(c, fixture.base(), "", fixture.identity, fixture.library);
+            await(() -> PlaylistSync.connectedTo(list(c, "Wi-Fi fixture").getString("_sync_binding")));
+            JSONObject row = list(c, "Wi-Fi fixture");
+            Set<String> skipped = Collections.singleton(PlaylistSyncModel.trackKey("b.wav"));
+            LibraryOffline.startSelected(c, row, skipped);
+            finish(c, row);
+            assertEquals("", LibraryOffline.job(row).error);
+            assertEquals(1, LibraryOffline.items(c, row).size());
+            JSONObject updated = new JSONObject(original.toString()).put("revision", "revision-2");
+            updated.getJSONObject("document").getJSONArray("tracks").put(fixture.ref("c.wav"));
+            fixture.published.put(id, updated);
+            fixture.changed();
+            await(() -> "revision-2".equals(list(c, "Wi-Fi fixture").getJSONObject("_sync_envelope").optString("revision")));
+            assertEquals("revision-1", LibraryOffline.saved(c, row).getString("revision"));
+            LibraryOffline.setWifiUpdates(c, true);
+            await(() -> "revision-2".equals(LibraryOffline.saved(c, row).optString("revision")));
+            finish(c, row);
+            assertEquals(2, LibraryOffline.items(c, row).size());
+            assertEquals(skipped, LibraryOffline.skippedSongs(c, row));
+            assertNull(LibraryOffline.saved(c, list(c, "edm")));
+            assertEquals(2, fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count());
+            assertFalse(fixture.requests.stream().anyMatch(x -> x.startsWith("GET /api/player/audio?") && x.contains("b.wav")));
+
+            JSONObject third = new JSONObject(updated.toString()).put("revision", "revision-3");
+            third.getJSONObject("document").getJSONArray("tracks").put(fixture.ref("d.wav"));
+            fixture.published.put(id, third);
+            fixture.changed();
+            await(() -> "revision-3".equals(LibraryOffline.saved(c, row).optString("revision")));
+            finish(c, row);
+            assertEquals(3, LibraryOffline.items(c, row).size());
+            assertEquals(3, fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count());
+            LibraryOffline.remove(c, row);
+        } finally {
+            if (PlaylistSync.hasBinding(c)) PlaylistSync.pause(c);
+            LibraryOffline.setWifiUpdates(c, previous);
         }
     }
 }

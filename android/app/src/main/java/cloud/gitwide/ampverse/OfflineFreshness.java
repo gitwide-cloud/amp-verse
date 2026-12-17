@@ -35,6 +35,17 @@ final class OfflineFreshness {
         return missing;
     }
 
+    static boolean needsRefresh(JSONObject list, JSONObject saved, Set<String> skipped) {
+        if (saved == null || list.optBoolean("_sync_pending") || list.optBoolean("_sync_blocked")
+                || list.optBoolean("_unlisted")) return false;
+        JSONObject envelope = list.optJSONObject("_sync_envelope");
+        if (envelope == null || envelope.isNull("revision") || envelope.optBoolean("locked")
+                || envelope.optJSONObject("document") == null) return false;
+        // An old selective download without its saved choices needs an explicit decision.
+        if (saved.optBoolean("selected_songs_only") && skipped.isEmpty()) return false;
+        return !canonical(envelope.opt("revision")).equals(canonical(saved.opt("revision")));
+    }
+
     /** Same value regardless of the order its fields were saved in. */
     static String canonical(Object value) {
         if (value instanceof JSONObject) {

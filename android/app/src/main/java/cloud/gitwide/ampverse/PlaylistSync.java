@@ -57,13 +57,18 @@ final class PlaylistSync {
     }
     private static boolean subscriptionReady(String key){LibraryEventStream source=push;return key.equals(pushKey)&&source!=null&&source.ready();}
     static String connectionLabel(Context c){try{if(!hasBinding(c))return "No server";if(!enabled(c))return "Paused";}catch(Exception error){return "Disconnected";}return subscriptionReady(active(c))?"Connected":phase==Phase.CONNECTING?"Connecting":phase==Phase.UNSUPPORTED?"Update server":"Disconnected";}
-    private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";PeerControlTrust.clear();if(previous!=null)previous.close();}
+    static boolean connectedTo(String key) { return !key.isEmpty() && subscriptionReady(key); }
+    private static void closePush(){LibraryEventStream previous=push;push=null;pushKey="";LibraryOffline.stopAutomaticUpdates();PeerControlTrust.clear();if(previous!=null)previous.close();}
     static void start(Context context){
         Context c=context.getApplicationContext();if(!STARTUP.begin())return;
         android.net.ConnectivityManager network=c.getSystemService(android.net.ConnectivityManager.class);
         if(network!=null){LibraryConnectionLifecycle.Networks<android.net.Network> networks=new LibraryConnectionLifecycle.Networks<>(network.getActiveNetwork());
             network.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
                 @Override public void onAvailable(android.net.Network available){if(networks.available(available))requestConnection(c,true);}
+                @Override public void onCapabilitiesChanged(android.net.Network changed, android.net.NetworkCapabilities caps) {
+                    if (changed.equals(network.getActiveNetwork()) && LibraryOffline.wifiUpdates(c)
+                            && LibraryOffline.wifi(c) == null) LibraryOffline.stopAutomaticUpdates();
+                }
                 @Override public void onLost(android.net.Network lost){if(!networks.lost(lost))return;WORK.execute(()->{closePush();try{ServerConnections.get(c).offline();}catch(Exception failure){android.util.Log.w("AMPServers","Server status unavailable",failure);}phase=Phase.DISCONNECTED;status="Library network disconnected. Saved data and current audio were kept.";PlaylistSyncMusic.cancel();changed();});}
             });
         }
@@ -71,7 +76,7 @@ final class PlaylistSync {
     }
     static void onForeground(Context c){start(c);try{ServerConnections.get(c).reconnectOffline();}catch(Exception error){android.util.Log.w("AMPServers","Could not resume saved connections",error);}registryChanged(c);}
     static void registryChanged(Context context){Context c=context.getApplicationContext();WORK.execute(()->{try{JSONObject saved=ServerConnections.get(c).registry.selected("library");if(phase==Phase.DISCONNECTED&&saved!=null&&"online".equals(saved.optString("status"))&&enabled(c))requestConnection(c,false);}catch(Exception error){android.util.Log.w("AMPServers","Saved Library could not reconnect",error);}});}
-    static void localPlaylistSaved(Context context) {
+    static void refreshIfConnected(Context context) {
         // Reconnect already reads all local playlists. An edit alone must not start discovery.
         String key = pushKey;
         if (!key.isEmpty() && subscriptionReady(key)) queueCycle(context.getApplicationContext());
@@ -224,6 +229,7 @@ final class PlaylistSync {
             // Only acknowledged server documents retire downloaded playlist copies.
             JSONObject offlineState;synchronized(LOCK){offlineState=PlaylistSyncModel.copy(read(c,key));}
             LibraryOffline.synchronize(c,key,offlineState);
+            LibraryOffline.refreshDownloads(c, key);
             removeDeletedCopies(c,key);
             // Server references are learned from canonical documents, explicit search and verified content receipts. No whole-catalog refresh loop.
             final JSONObject musicCapture; final JSONObject musicAccess=sealed;
