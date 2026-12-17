@@ -110,7 +110,7 @@ public class LibrarySyncCardsDeviceTest {
                 String song=android.net.Uri.parse(base()+path).getQueryParameter("path");
                 body=new JSONObject().put("server_id",identity).put("library_id",library).put("path",song).put("track_key",PlaylistSyncModel.trackKey(song))
                     .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(audio(song))))
-                    .put("preparation_available",true).put("preparation_current",true).put("revision","fixture-analysis")
+                    .put("preparation_available",failAfter < 0).put("preparation_current",true).put("revision","fixture-analysis")
                     .put("preparation",new JSONObject().put("bpm",128).put("key","8A").put("cues",new JSONArray()));
                 // Simulate a replacement that really requires a fresh transfer during the failure test.
                 if (failSecond && "b.wav".equals(song)) {
@@ -446,7 +446,16 @@ public class LibrarySyncCardsDeviceTest {
             LibraryOffline.start(c,list);finish(c,list);assertEquals(4,LibraryOffline.job(list).completed);assertFalse(LibraryOffline.job(list).error.isEmpty());assertNull("A partial playlist must not appear fully downloaded",LibraryOffline.saved(c,list));
             fixture.failAfter=-1;LibraryOffline.start(c,list);finish(c,list);assertTrue(LibraryOffline.job(list).error,LibraryOffline.job(list).error.isEmpty());assertEquals(6,LibraryOffline.saved(c,list).getInt("count"));
             for(int n=0;n<4;n++){final String path="song"+n+".wav";assertEquals("Resume must reuse the verified completed song "+path,1,fixture.requests.stream().filter(x->x.startsWith("GET /api/player/audio?")&&path.equals(android.net.Uri.parse(fixture.base()+x.split(" ")[1]).getQueryParameter("path"))).count());}
-            assertEquals(6,LibraryOffline.items(c,list).size());LibraryOffline.remove(c,list);
+            assertEquals(6,LibraryOffline.items(c,list).size());
+            assertEquals("Analysis finished during the interruption", 6,
+                    LibraryOffline.saved(c, list).getInt("analysis_count"));
+            long reads = fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count();
+            LibraryOffline.start(c, list);
+            finish(c, list);
+            assertEquals("", LibraryOffline.job(list).error);
+            assertEquals("Refreshing the saved playlist should only fetch metadata", reads,
+                    fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count());
+            LibraryOffline.remove(c,list);
         }finally{PlaylistSync.pause(c);selection.edit().putString("active",previous).commit();}
     }
     @Test public void castPlaylistCanBeSentOnlyToDjAndPrivateDeckAudioActuallyAdvances()throws Exception{
