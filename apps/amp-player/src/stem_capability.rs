@@ -586,6 +586,8 @@ mod tests {
     fn maximum_persists_and_invalid_write_preserves_previous() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("maximum");
+        assert_eq!(read(&p), 2);
+        write(&p, 4).unwrap();
         assert_eq!(read(&p), 4);
         write(&p, 6).unwrap();
         assert_eq!(read(&p), 6);
