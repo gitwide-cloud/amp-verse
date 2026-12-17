@@ -132,9 +132,11 @@ mod tests {
 
     #[test]
     fn selected_download_takes_priority_before_the_audio_callback() {
-        let mut player = Player::default();
-        player.selected = Some(0);
-        player.queue.push(1);
+        let mut player = Player {
+            selected: Some(0),
+            queue: vec![1],
+            ..Default::default()
+        };
         assert!(!player.external_player_file());
         player.loaded_origin[0] = Some("Downloads".into());
         player.loaded_snapshot[0] = Some(amp_core::Track {
