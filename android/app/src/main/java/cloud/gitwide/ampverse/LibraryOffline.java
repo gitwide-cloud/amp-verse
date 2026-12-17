@@ -58,7 +58,8 @@ final class LibraryOffline {
                     for(int n=0;n<kept.length();n++){JSONObject item=kept.getJSONObject(n);if(counted.add(item.getString("file")))bytes+=item.getLong("bytes");if(item.optBoolean("analysis_available"))analyzed++;}
                     // Removing files cannot confirm that additions in the same edit were downloaded.
                     record.put("count", kept.length()).put("bytes", bytes)
-                            .put("analysis_count", analyzed).put("track_keys", trackKeys(kept));
+                            .put("analysis_count", analyzed);
+                    OfflineChangeCounts.afterCleanup(record, pending, trackKeys(kept));
                     synchronized(INDEX){JSONObject current=read(index(c,key));if(current==null||!current.getString("folder").equals(record.getString("folder")))continue;write(index(c,key),record);/* Keep the durable pending list until the summary is committed. */if(!CatalogStore.putIfUnchanged(catalog,"offline-playlist",plannedDocument,next.toString()))throw new IOException("Offline markings or cues changed during cleanup; newer edits and pending cleanup were kept");}
                     REVISION.incrementAndGet();changed(key);
                 }
@@ -258,6 +259,7 @@ final class LibraryOffline {
             CatalogStore.put(new File(stage,"ampdj/catalog.ampdb"),"offline-playlist",album.toString());
             publishedFolder=new File(base,"library-"+key+"-"+UUID.randomUUID());write(pending(c,key),new JSONObject().put("stage",stage.getName()).put("next",new JSONObject().put("folder",publishedFolder.getName())).put("previous",old==null?JSONObject.NULL:old));journalOwned=true;Files.move(stage.toPath(),publishedFolder.toPath(),StandardCopyOption.ATOMIC_MOVE);
             JSONObject record=new JSONObject().put("folder",publishedFolder.getName()).put("count",job.total).put("bytes",bytes).put("analysis_count",analyzed).put("analysis_at_download",analysisStamp).put("revision",envelope.opt("revision")).put("track_keys",trackKeys(entries)).put("selected_songs_only",job.total!=plan.snapshot.paths.length());
+            OfflineChangeCounts.afterDownload(old, record);
             onMain(()->{check(c,plan,job);if(old!=null&&inUse(c,folder(c,old)))throw new IOException("Offline copy is loaded in Player or DJ. Clear it before updating; previous copy kept.");PlaylistSync.commitDownload(c,plan,()->write(index(c,key),record));for(Runnable migration:cueMigrations)migration.run();return null;});
             committed=true;job.message="Available offline";try{checkpoint.finish(publishedFolder);}catch(Exception cleanup){job.error="Download complete; some temporary records could not be removed yet.";}
         }catch(Exception error){job.error=job.cancel.get()?"Download cancelled. Previous offline copy kept.":friendly(error);job.message="Download stopped";}
