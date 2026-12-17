@@ -6,6 +6,19 @@ import java.util.function.*;
 /** Writes only a new staged file; failures remove it and cannot replace existing audio. */
 final class PrivateFileTransfer {
  static final class Result {final long bytes;final String sha256;Result(long b,String s){bytes=b;sha256=s;}}
+ /** Stage a separate, verified copy so a failed update leaves the playing file intact. */
+ static Result reuse(File previous, File target, long expected, String sha256, long maximum,
+                     BooleanSupplier cancelled) throws Exception {
+     if (expected <= 0 || !java.nio.file.Files.isRegularFile(previous.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+             || previous.length() != expected) return null;
+     Result staged;
+     try (InputStream input = new FileInputStream(previous)) {
+         staged = copy(input, target, expected, maximum, cancelled, count -> {});
+     }
+     if (staged.sha256.equalsIgnoreCase(sha256)) return staged;
+     java.nio.file.Files.delete(target.toPath());
+     return null;
+ }
  static Result copy(InputStream in,File target,long expected,long maximum,BooleanSupplier cancelled,LongConsumer progress)throws Exception {
   if(expected>maximum||maximum<=0)throw new IOException("Song exceeds download limit");
   if(!target.createNewFile())throw new IOException("Existing audio was retained");
