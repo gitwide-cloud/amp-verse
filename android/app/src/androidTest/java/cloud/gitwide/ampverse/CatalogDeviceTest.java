@@ -167,6 +167,8 @@ public class CatalogDeviceTest {
             JSONObject album=new JSONObject().put("source",new JSONObject().put("server_id","server-race").put("library_id","library-race")).put("playlist",new JSONObject().put("id",id).put("tracks",new JSONArray().put("remove.mp3").put("keep.mp3"))).put("items",items);
             CatalogStore.put(catalog,"offline-playlist",album.toString());File index=new File(sandbox,"library-offline-index/"+key+".json");assertTrue(index.getParentFile().mkdirs());java.nio.file.Files.write(index.toPath(),new JSONObject().put("folder",folder.getName()).put("count",2).put("bytes",2).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             JSONObject envelope=new JSONObject().put("kind","normal").put("revision","revision-2").put("document",new JSONObject().put("tracks",new JSONArray().put(new JSONObject().put("track_key",keepKey))));
+            envelope.getJSONObject("document").getJSONArray("tracks")
+                    .put(new JSONObject().put("track_key", PlaylistSyncModel.trackKey("added.mp3")));
             JSONObject state=new JSONObject().put("server_id","server-race").put("library_id","library-race").put("documents",new JSONObject().put(id,new JSONObject().put("baseline",envelope)));
             new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{entered.countDown();try{release.await(10,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException error){Thread.currentThread().interrupt();}});
             assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));LibraryOffline.synchronize(isolated,binding,state);
@@ -178,6 +180,10 @@ public class CatalogDeviceTest {
             assertFalse("Only the confirmed excluded downloaded copy is retired",removed.exists());assertTrue(kept.isFile());assertEquals("Finishing cleanup must not erase the later field review",reviewed,CatalogStore.get(catalog,"offline-playlist"));
             LibraryOffline.synchronize(isolated,binding,state);work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
             JSONObject finished=RadioOffline.album(folder),preparation=finished.getJSONArray("items").getJSONObject(0).getJSONObject("preparation");assertEquals("Clean",preparation.getString("content_advisory"));assertEquals(6,preparation.getInt("cue_in"));assertEquals(0,finished.getJSONArray("pending_removals").length());assertEquals(1,new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath()),java.nio.charset.StandardCharsets.UTF_8)).getInt("count"));
+            JSONObject summary = new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals("Cleanup must leave additions visible until they download", 1,
+                    LibraryOffline.newOnServer(new JSONObject().put("_sync_envelope", envelope), summary));
         }finally{release.countDown();work.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(sandbox.toPath())){paths.sorted(java.util.Comparator.reverseOrder()).forEach(path->path.toFile().delete());}}
     }
     @Test public void concurrentCatalogEditsHaveOneWinnerAndNeverOverwriteAFreshRecord()throws Exception{
