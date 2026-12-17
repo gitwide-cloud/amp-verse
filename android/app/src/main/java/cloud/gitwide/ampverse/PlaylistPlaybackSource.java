@@ -25,6 +25,36 @@ final class PlaylistPlaybackSource {
         if(bound.isEmpty())throw new java.io.IOException("No available songs are included in this playlist; current playback was kept");
         return bound;
     }
+    /** Only a playlist started through Play in Player has this identity. */
+    static JSONObject editableSource(Context context, MediaItem item) throws Exception {
+        if (item == null || item.mediaMetadata.extras == null) return null;
+        String identity = item.mediaMetadata.extras.getString(EXTRA, "");
+        if (identity.isEmpty() || identity.length() > 4096) return null;
+        JSONObject source = new JSONObject(identity);
+        if (source.optString("id").isEmpty()) return null;
+        if (source.has("_sync_envelope")) {
+            JSONObject current = PlaylistSync.current(context, source);
+            JSONObject envelope = current.getJSONObject("_sync_envelope");
+            if (!DeviceKey.id(context).equals(envelope.optString("owner_device"))
+                    || !source.getJSONObject("_sync_envelope").getString("document_id")
+                            .equals(envelope.getString("document_id"))) return null;
+        }
+        Resolved resolved = membership(context, source);
+        if (!resolved.policy.allows(item.mediaId, PhonePlaylistDislike.serverKey(item))) return null;
+        return source.put("name", resolved.document.optString("name", "this playlist"));
+    }
+
+    static boolean dislikeCurrent(Context context, Player queue, MediaItem song, JSONObject source) throws Exception {
+        if (queue == null || song == null || source == null || !song.equals(queue.getCurrentMediaItem())
+                || !PlaylistSyncModel.equal(source, editableSource(context, queue.getCurrentMediaItem())))
+            return false;
+        PhonePlaylistDislike.save(context, source, song);
+        // Remove other occurrences before advancing, including when Repeat is on.
+        changed(context, queue);
+        if (song.equals(queue.getCurrentMediaItem())) queue.removeMediaItem(queue.getCurrentMediaItemIndex());
+        return true;
+    }
+
     static JSONObject offlineList(Context context,java.io.File folder)throws Exception {
         JSONObject album=RadioOffline.album(folder),source=album.optJSONObject("source"),playlist=album.optJSONObject("playlist");
         if(!folder.getName().startsWith("library-"))return null;
