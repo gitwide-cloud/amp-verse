@@ -159,4 +159,41 @@ public class RemoteTaskCardsDeviceTest {
    }finally{screen.onActivity(activity->{if(original[0]!=null)activity.getResources().updateConfiguration(original[0],activity.getResources().getDisplayMetrics());});}
   }
  }
+ @Test public void isolatedWebShortcut()throws Exception{
+  android.app.Instrumentation runner=InstrumentationRegistry.getInstrumentation();
+  android.content.Context context=runner.getTargetContext();
+  assertEquals("cloud.gitwide.ampverse.qualification",context.getPackageName());
+  String base=InstrumentationRegistry.getArguments().getString("ampQualifyBase");
+  String expected=InstrumentationRegistry.getArguments().getString("ampQualifyServer");
+  LibraryDiscovery.Host host=LibraryDiscovery.probe(base);
+  assertEquals(expected,host.server);
+  ServerConnections connections=ServerConnections.get(context);
+  connections.remember(host);
+  java.util.concurrent.ArrayBlockingQueue<Intent> opened=new java.util.concurrent.ArrayBlockingQueue<>(1);
+  android.app.Instrumentation.ActivityMonitor monitor=new android.app.Instrumentation.ActivityMonitor(){
+    @Override public android.app.Instrumentation.ActivityResult onStartActivity(Intent intent){
+      if(!Intent.ACTION_VIEW.equals(intent.getAction()))return null;
+      opened.offer(intent);
+      return new android.app.Instrumentation.ActivityResult(0,null);
+    }
+  };
+  runner.addMonitor(monitor);
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+    JSONObject snapshot=connections.registry.snapshot();
+    String selected=snapshot.optString("selected");
+    JSONObject saved=connections.registry.server(expected);
+    assertTrue(RemotePanel.hasWebUi(saved));
+    screen.onActivity(activity->{try{
+       RemotePanel panel=populate(activity);
+       Method changed=RemotePanel.class.getDeclaredMethod("registryChanged",JSONObject.class,String.class);
+       changed.setAccessible(true);
+       changed.invoke(panel,new JSONObject().put("servers",new JSONArray().put(saved)),"");
+       text(panel,"Web UI").performClick();
+    }catch(Exception error){throw new AssertionError(error);}});
+    Intent view=opened.poll(8,java.util.concurrent.TimeUnit.SECONDS);
+    assertNotNull("No verified browser handoff",view);
+    assertEquals(base,view.getDataString());
+    assertEquals(selected,connections.registry.snapshot().optString("selected"));
+  }finally{runner.removeMonitor(monitor);connections.registry.remove(expected);}
+ }
 }
