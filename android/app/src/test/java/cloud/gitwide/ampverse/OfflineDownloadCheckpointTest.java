@@ -9,7 +9,7 @@ import java.util.*;
 public class OfflineDownloadCheckpointTest {
  private static final String SELECTION="a".repeat(64);
  private static String hex(byte[] bytes){StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}
- private static void add(OfflineDownloadCheckpoint saved,int n)throws Exception{String path="song"+n+".wav",name="track-"+OfflineDownloadCheckpoint.hash(path)+".wav";byte[] bytes=new byte[1024];Arrays.fill(bytes,(byte)n);Files.write(new File(saved.stage,name).toPath(),bytes);JSONObject item=new JSONObject().put("file",name).put("bytes",bytes.length).put("sha256",hex(MessageDigest.getInstance("SHA-256").digest(bytes)));saved.record(path,item,new JSONArray());saved.progress(n+1);}
+ private static void add(OfflineDownloadCheckpoint saved,int n)throws Exception{String path="song"+n+".wav",name="track-"+OfflineDownloadCheckpoint.hash(path)+".wav";byte[] bytes=new byte[1024];Arrays.fill(bytes,(byte)n);Files.write(new File(saved.stage,name).toPath(),bytes);JSONObject item=new JSONObject().put("file",name).put("bytes",bytes.length).put("sha256",hex(MessageDigest.getInstance("SHA-256").digest(bytes)));saved.record(path,item);saved.progress(n+1);}
  @Test public void fourCompletedFilesSurviveReopeningAndOnlyUnverifiedAudioIsDiscarded()throws Exception{
   File root=Files.createTempDirectory("offline-resume-").toFile(),pointer=new File(root,"index/list.json");OfflineDownloadCheckpoint first=OfflineDownloadCheckpoint.open(root,pointer,SELECTION,6);for(int n=0;n<4;n++)add(first,n);
   File unfinished=new File(first.stage,"track-"+OfflineDownloadCheckpoint.hash("unfinished.wav")+".wav");Files.write(unfinished.toPath(),new byte[]{1,2});
