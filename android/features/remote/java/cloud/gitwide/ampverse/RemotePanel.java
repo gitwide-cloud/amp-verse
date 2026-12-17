@@ -90,10 +90,20 @@ final class RemotePanel extends LinearLayout {
     }
     private void buildCards(){
         removeAllViews();setBackgroundColor(android.graphics.Color.TRANSPARENT);setPadding(dp(6),dp(6),dp(6),dp(6));
-        addView(label("Remote control",22));addView(label("Choose a computer to control. Audio stays there.",14));
+        addView(label("Remote control",22));
+        connectedHost=label("Not connected",16);
+        connectedHost.setTag("remote-connection-status");
+        connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);
+        addView(connectedHost);
+        addView(status);
+        LinearLayout host=new LinearLayout(activity);
+        host.setOrientation(VERTICAL);
+        connectedCard=host;
+        host.setVisibility(GONE);
+        addView(host,new LayoutParams(-1,-2));
         LinearLayout discovery=card("Available to control","remote-discovery-card");discoverButton.setText("Refresh");TextView discoveryHeading=(TextView)discovery.getChildAt(0);discovery.removeView(discoveryHeading);LinearLayout header=new LinearLayout(activity);boolean stackHeader=getResources().getConfiguration().fontScale>1.25f||getResources().getConfiguration().screenWidthDp<340;header.setOrientation(stackHeader?VERTICAL:HORIZONTAL);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.addView(discoveryHeading,stackHeader?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));header.addView(discoverButton,new LayoutParams(stackHeader?-1:-2,-2));discovery.addView(header);discovery.addView(discoveryStatus);discovery.addView(nearbyDevices);
         stationDevices=new LinearLayout(activity);stationDevices.setOrientation(VERTICAL);stationDevices.setTag("remote-stations-list");discovery.addView(stationDevices);
-        LinearLayout host=card("Connected host","remote-host-card");connectedCard=host;host.setVisibility(GONE);connectedHost=label("No host connected",18);connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);host.addView(connectedHost);
+
         outputRoute=label("Choose a computer above. Audio stays on that computer.",14);host.addView(outputRoute);host.addView(now);host.addView(button("Host settings",this::openConnectionSettings));
         java.util.List<android.view.View> dj=new ArrayList<>();while(controls.getChildCount()>0){android.view.View child=controls.getChildAt(0);controls.removeViewAt(0);dj.add(child);}
         controls.setPadding(dp(8),dp(8),dp(8),dp(8));controls.setBackground(Chrome.panel(colors,false));controls.setTag("remote-controls-card");controls.addView(label("Remote controls",18));controls.addView(transport);
@@ -108,8 +118,8 @@ final class RemotePanel extends LinearLayout {
         libraryCard=card("Requests · host library","remote-library-card");libraryCard.addView(label("Search the host's whole library. Request a song for its DJ; audio stays on the host. Its saved playlist rules still apply.",14));libraryCard.addView(search);libraryCard.addView(songs);libraryCard.setVisibility(GONE);
         diagnosticDetails=label("No connection problems reported.",14);connectionOptions.addView(diagnosticDetails);connectionOptions.setVisibility(GONE);
         LinearLayout connection=new LinearLayout(activity);connection.setOrientation(VERTICAL);connection.setBackground(Chrome.panel(colors,false));connection.setTag("remote-address-card");addView(connection,new LayoutParams(-1,-2));connection.addView(button("Add manually ▾",()->{if(connectionOptions.getVisibility()==VISIBLE)connectionOptions.setVisibility(GONE);else openConnectionSettings();}));connection.addView(connectionOptions);
-        LinearLayout selection=card("Selection","remote-selection-card");selection.addView(status);
-        status.setText("Choose a nearby host to connect.");status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+
+        status.setText("Choose a computer to control. Audio stays there.");status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
     private LinearLayout card(String title,String tag){LinearLayout card=new LinearLayout(activity);card.setOrientation(VERTICAL);card.setTag(tag);card.setPadding(dp(8),dp(6),dp(8),dp(6));card.setBackground(Chrome.panel(colors,false));LayoutParams params=new LayoutParams(-1,-2);params.setMargins(0,0,0,dp(8));addView(card,params);TextView heading=label(title,17);heading.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(heading);return card;}
     private void openConnectionSettings(){
@@ -123,7 +133,7 @@ final class RemotePanel extends LinearLayout {
         connectionOptions.setVisibility(VISIBLE);connectionOptions.requestLayout();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private void problem(String action,Throwable error){registryRestoreInFlight=false;if(error.getMessage()!=null&&error.getMessage().startsWith("Unsupported source")){connected=false;pendingConnection("Unsupported source");status.setText(error.getMessage());return;}if(!connected&&connectedCard!=null)pendingConnection("Not connected");if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the host password in Host settings.":" Check the host connection in Host settings."));}
+    private void problem(String action,Throwable error){registryRestoreInFlight=false;if(error.getMessage()!=null&&error.getMessage().startsWith("Unsupported source")){connected=false;pendingConnection("Unsupported source");status.setText(error.getMessage());return;}if(!connected&&connectedCard!=null)pendingConnection("Not connected");if(diagnosticDetails!=null)diagnosticDetails.setText(describe(error));status.setText(action+(error.getMessage()!=null&&(error.getMessage().contains("401")||error.getMessage().contains("403"))?" Check the password under Add manually.":" Check the address under Add manually."));}
     private TextView label(String text,int size){TextView v=new TextView(activity);v.setText(text);v.setTextSize(size);v.setTextColor(colors.text);v.setPadding(6,10,6,10);return v;}
     private EditText field(String hint,boolean secret){EditText v=new EditText(activity);v.setSingleLine(true);v.setMinHeight(dp(48));v.setHint(hint);v.setTextColor(colors.text);v.setHintTextColor(colors.muted);v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_VARIATION_URI));addView(v);return v;}
     private Button button(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);b.setTextSize(14);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setPadding(4,8,4,8);b.setTextColor(text.equals("A")||text.endsWith("→ A")?0xffffbf24:text.equals("B")||text.endsWith("→ B")?0xff22d4ed:Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setOnClickListener(v->action.run());return b;}
@@ -135,9 +145,9 @@ final class RemotePanel extends LinearLayout {
     private void submitOn(ExecutorService executor,Work work,java.util.function.Consumer<JSONObject> done,java.util.function.Consumer<Exception> failed){if(closed)return;final int expected=generation;executor.execute(()->{if(closed||expected!=generation)return;try{JSONObject value=work.run();activity.runOnUiThread(()->{if(!closed&&expected==generation)done.accept(value);});}catch(Exception error){activity.runOnUiThread(()->{if(!closed&&expected==generation)failed.accept(error);});}});}
 
     private void pendingConnection(String label){
-        connectedCard.setVisibility(VISIBLE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
+        connectedCard.setVisibility(GONE);connectedHost.setText(label);outputRoute.setText("Host playback is unchanged.");now.setText("Playback status unavailable");latestState=new JSONObject();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);
     }
-    private void disconnect(){autoReconnect=false;generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected · host playback continues independently.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("No host connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
+    private void disconnect(){autoReconnect=false;generation++;connected=false;session="";rememberedBase="";rememberedSecret="";if(socket!=null)socket.cancel();controls.setVisibility(GONE);if(basicControls!=null)basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);latestState=new JSONObject();status.setText("Disconnected. Playback continues on the other device.");now.setText("Host playback continues independently.");connectedCard.setVisibility(GONE);connectedHost.setText("Not connected");outputRoute.setText("Choose a computer above. Audio stays on that computer.");libraryCard.setVisibility(GONE);}
     private void discover(){
         if(closed)return;
         ServerRegistryClient.get(activity).command("servers_refresh",null);
@@ -212,16 +222,16 @@ final class RemotePanel extends LinearLayout {
     private void connect(){connect(false);}
     private void connect(boolean automatic){try{
         if(!automatic)reconnectAttempts=0;
-        generation++;connected=false;pendingConnection("Connecting to host…");if(socket!=null){socket.cancel();socket=null;}
+        generation++;connected=false;pendingConnection("Connecting…");if(socket!=null){socket.cancel();socket=null;}
         CastClient validated=new CastClient(address.getText().toString(),"");base=validated.base;URI hostUri=new URI(base);if(hostUri.getPort()==-1)base=new URI(hostUri.getScheme(),null,hostUri.getHost(),8790,null,null,null).toString();secret=password.getText().toString();session="";
-        String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting to host…");
+        String endpoint=base,credential=secret;controls.setVisibility(GONE);status.setText("Connecting…");
         submit(()->handshake(endpoint,credential),value->{
             registryRestoreInFlight=false;JSONObject info=value.optJSONObject("control");remoteStableId=info.optString("source_id");String advertised=hostSessions.get(endpoint);if(advertised!=null&&!advertised.equals(info.optString("session"))){problem("Host identity changed. Discover again.",new IOException("Host session changed"));return;}basicRemote="phone".equals(info.optString("role"))&&info.optJSONObject("capabilities")!=null&&info.optJSONObject("capabilities").optBoolean("basic_remote");
             requestSupport=!basicRemote||info.optJSONObject("capabilities").optBoolean("song_requests");basicRequests.setVisibility(requestSupport?VISIBLE:GONE);
-            session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));connectedCard.setVisibility(VISIBLE);connectedHost.setText(connectedName);outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
+            session=value.optJSONObject("control").optString("session");connectedName=ControlDiscovery.verifiedHostName(value.optJSONObject("control"),hostSessions.get(endpoint),hostNames.get(endpoint));outputRoute.setText("Audio plays on "+connectedName);connected=true;reconnectAttempts=0;rememberedBase=endpoint;rememberedSecret=credential;
             if(!info.optString("source_id").isEmpty())worker.execute(()->{try{ModuleRpc.call(activity,"servers_control",new JSONObject().put("base",endpoint).put("id",info.getString("source_id")).put("password",credential).put("select",true));}catch(Exception failure){activity.runOnUiThread(()->{if(!closed)status.setText("Connected, but server could not be saved. Open AMP Verse to save it.");});}});
             catalog=new JSONArray();playlists=new JSONArray();
-            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);songs.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);libraryCard.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);if(basicRemote)outputRoute.setText("Controls this phone’s Player/DJ source. Its live cast destinations are unchanged.");status.setText("Connected to "+connectedName);showState(value.optJSONObject("state"));renderSongs();connected=false;controls.setVisibility(GONE);basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);status.setText("Subscribing to source events…");openEvents(generation,endpoint,credential,session);
+            activity.getSharedPreferences("settings",0).edit().putString("remote-server",endpoint).apply();controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);songs.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);libraryCard.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);if(basicRemote)outputRoute.setText("Controls this phone’s Player/DJ source. Its live cast destinations are unchanged.");showState(value.optJSONObject("state"));renderSongs();connected=false;controls.setVisibility(GONE);basicControls.setVisibility(GONE);search.setVisibility(GONE);songs.setVisibility(GONE);libraryCard.setVisibility(GONE);status.setText("Waiting for playback details…");openEvents(generation,endpoint,credential,session);
         },error->{if(automatic&&retryable(error))lost(generation,error);else problem("Could not connect.",error);});
     }catch(Exception error){problem("Could not connect.",error);}}
     private void openEvents(final int expected,String endpoint,String credential,String identity){
@@ -237,7 +247,7 @@ final class RemotePanel extends LinearLayout {
         signing.forEach(subscription::header);
         okhttp3.Request request=subscription.build();
         socket=socketClient.newWebSocket(request,new okhttp3.WebSocketListener(){
-            @Override public void onMessage(okhttp3.WebSocket ws,String text){if(text.length()>1024*1024){ws.cancel();return;}try{JSONObject state=new JSONObject(text);RemoteEventProtocol.requireSession(state,identity);activity.runOnUiThread(()->{if(!closed&&expected==generation){connected=true;controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);songs.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);libraryCard.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);showState(state);status.setText("Connected to "+connectedName+" · source events");}});}catch(Exception e){ws.cancel();}}
+            @Override public void onMessage(okhttp3.WebSocket ws,String text){if(text.length()>1024*1024){ws.cancel();return;}try{JSONObject state=new JSONObject(text);RemoteEventProtocol.requireSession(state,identity);activity.runOnUiThread(()->{if(!closed&&expected==generation){if(!connected){connectedCard.setVisibility(VISIBLE);connectedHost.setText("Connected to "+connectedName);status.setText("Controls are ready.");}connected=true;controls.setVisibility(basicRemote?GONE:VISIBLE);basicControls.setVisibility(basicRemote?VISIBLE:GONE);search.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);songs.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);libraryCard.setVisibility(basicRemote&&!requestSupport?GONE:VISIBLE);showState(state);}});}catch(Exception e){ws.cancel();}}
             @Override public void onFailure(okhttp3.WebSocket ws,Throwable error,okhttp3.Response response){activity.runOnUiThread(()->lost(expected,error));}
             @Override public void onClosed(okhttp3.WebSocket ws,int code,String reason){activity.runOnUiThread(()->lost(expected,new IOException("Connection lost")));}
         });
