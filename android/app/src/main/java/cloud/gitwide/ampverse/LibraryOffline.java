@@ -211,16 +211,37 @@ final class LibraryOffline {
                     String extension=path.substring(path.lastIndexOf('.')+1);if(!extension.matches("[A-Za-z0-9]{1,8}"))extension="audio";
                     String filename="track-"+OfflineDownloadCheckpoint.hash(path)+"."+extension;File audio=new File(stage,filename);
                     JSONObject metadata=metadata(address,password,server,library,path,job);
-                    String url=android.net.Uri.parse(address).buildUpon().path("/api/player/audio").appendQueryParameter("library_id",library).appendQueryParameter("path",path).appendQueryParameter("download","true").build().toString();
-                    okhttp3.Call call=PrivateLibraryHttp.create(address,password,server,library,url).newCall(new okhttp3.Request.Builder().url(url).build());job.call=call;if(job.cancel.get())call.cancel();PrivateFileTransfer.Result transfer;
-                    try(okhttp3.Response response=call.execute()){
-                        if(response.code()!=200||response.body()==null)throw new IOException("Server could not send a song. Retry when connected.");
-                        long maximum=Math.min(536870912L,stage.getUsableSpace()-67108864L);if(maximum<=0||response.body().contentLength()>maximum)throw new IOException("Not enough free storage on this phone");try(InputStream input=response.body().byteStream()){transfer=PrivateFileTransfer.copy(input,audio,response.body().contentLength(),maximum,job.cancel::get,count->{});}
-                    }finally{job.call=null;}
+                    JSONObject prior = oldItems.optJSONObject(trackKey);
+                    long maximum = Math.min(536870912L, stage.getUsableSpace() - 67108864L);
+                    if (maximum < metadata.getLong("bytes")) throw new IOException("Not enough free storage on this phone");
+                    PrivateFileTransfer.Result transfer = null;
+                    if (old != null && prior != null && filename.equals(prior.optString("file"))) {
+                        transfer = PrivateFileTransfer.reuse(new File(folder(c, old), filename), audio,
+                                metadata.getLong("bytes"), metadata.getString("sha256"), maximum, job.cancel::get);
+                    }
+                    if (transfer == null) {
+                        String url = android.net.Uri.parse(address).buildUpon().path("/api/player/audio")
+                                .appendQueryParameter("library_id", library).appendQueryParameter("path", path)
+                                .appendQueryParameter("download", "true").build().toString();
+                        okhttp3.Call call = PrivateLibraryHttp.create(address, password, server, library, url)
+                                .newCall(new okhttp3.Request.Builder().url(url).build());
+                        job.call = call;
+                        if (job.cancel.get()) call.cancel();
+                        try (okhttp3.Response response = call.execute()) {
+                            if (response.code() != 200 || response.body() == null)
+                                throw new IOException("Server could not send a song. Retry when connected.");
+                            try (InputStream input = response.body().byteStream()) {
+                                transfer = PrivateFileTransfer.copy(input, audio, response.body().contentLength(),
+                                        maximum, job.cancel::get, count -> {});
+                            }
+                        } finally {
+                            job.call = null;
+                        }
+                    }
                     android.media.MediaMetadataRetriever verify=new android.media.MediaMetadataRetriever();String title,artist,album;
                     try{verify.setDataSource(audio.toString());String duration=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);if(duration==null||Long.parseLong(duration)<=0)throw new IOException("A downloaded song is not playable");title=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE);artist=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST);album=verify.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM);}finally{verify.release();}
                     if(!transfer.sha256.equalsIgnoreCase(metadata.getString("sha256"))||transfer.bytes!=metadata.getLong("bytes"))throw new IOException("Song changed while downloading; previous copy kept. Retry.");
-                    JSONObject prior=oldItems.optJSONObject(trackKey);boolean unchanged=prior!=null&&transfer.sha256.equals(OfflineSongMetadata.checksum(prior));String mediaId=unchanged?prior.getString("media_id"):"library-"+key+"-"+trackKey+"-"+transfer.sha256.substring(0,12);
+                    boolean unchanged=prior!=null&&transfer.sha256.equals(OfflineSongMetadata.checksum(prior));String mediaId=unchanged?prior.getString("media_id"):"library-"+key+"-"+trackKey+"-"+transfer.sha256.substring(0,12);
                     item=new JSONObject().put("file",filename).put("title",title==null?plan.snapshot.titles.optString(path,path.substring(path.lastIndexOf('/')+1)):title).put("track_key",trackKey).put("media_id",mediaId).put("bytes",transfer.bytes).put("tags",new JSONObject().put("artist",artist==null?"":artist).put("album",album==null?"":album)).put("preparation",unchanged?prior.optJSONObject("preparation"):new JSONObject().put("source_sha256",transfer.sha256));
                     OfflineSongMetadata.mergePreparation(item,unchanged?prior:null,metadata,transfer.sha256,trackKey,conflicts);
                     item.put("analysis_available",metadata.optBoolean("preparation_available")&&metadata.optBoolean("preparation_current"));

@@ -13,4 +13,20 @@ public class PrivateFileTransferTest {
    try{PrivateFileTransfer.copy(in,f,mode==1?4:-1,mode==2?2:100,()->selected==3,n->{});fail("mode "+mode);}catch(Exception expected){}assertFalse(f.exists());}
  }
  @Test public void repeatedDownloadCannotOverwriteAnExistingAudioFile()throws Exception {File f=temp.newFile("old.audio");Files.write(f.toPath(),"old cues/audio kept".getBytes(java.nio.charset.StandardCharsets.UTF_8));try{PrivateFileTransfer.copy(new ByteArrayInputStream(new byte[]{1}),f,1,10,()->false,n->{});fail();}catch(IOException expected){}assertEquals("old cues/audio kept",new String(Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8));}
+ @Test public void refreshChecksTheActualLocalBytesAndKeepsTheOriginal() throws Exception {
+     File original = temp.newFile("old.wav");
+     File staged = new File(temp.getRoot(), "stage.wav");
+     byte[] audio = new byte[]{97, 98, 99};
+     Files.write(original.toPath(), audio);
+     String sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+     assertEquals(sha, PrivateFileTransfer.reuse(original, staged, 3, sha, 100, () -> false).sha256);
+     assertArrayEquals(audio, Files.readAllBytes(staged.toPath()));
+     Files.delete(staged.toPath());
+     assertNull(PrivateFileTransfer.reuse(original, staged, 4, sha, 100, () -> false));
+     assertNull(PrivateFileTransfer.reuse(original, staged, 3, "different", 100, () -> false));
+     assertFalse(staged.exists());
+     assertThrows(IOException.class, () -> PrivateFileTransfer.reuse(original, staged, 3, sha, 100, () -> true));
+     assertFalse(staged.exists());
+     assertArrayEquals(audio, Files.readAllBytes(original.toPath()));
+ }
 }
