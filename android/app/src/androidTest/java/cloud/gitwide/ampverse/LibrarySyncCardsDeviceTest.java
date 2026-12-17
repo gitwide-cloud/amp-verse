@@ -812,4 +812,47 @@ public class LibrarySyncCardsDeviceTest {
             ModuleRpc.call(context,"servers_remove",new JSONObject().put("id",fixture.identity));
         }
     }
+    @Test public void playerDislikeOnlyChangesThePlaylistThatStartedTheSong() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        SharedPreferences prefs = c.getSharedPreferences("phone-playlists", 0);
+        String original = prefs.getString("lists", null);
+        MediaItem a = new MediaItem.Builder().setMediaId("qa-a").setUri("content://fixture/a").build();
+        MediaItem b = new MediaItem.Builder().setMediaId("qa-b").setUri("content://fixture/b").build();
+        JSONObject list = new JSONObject().put("id", UUID.randomUUID().toString()).put("name", "One")
+                .put("smart", false).put("songs", new JSONArray().put("qa-a").put("qa-b").put("qa-a"));
+        JSONObject other = new JSONObject(list.toString()).put("id", UUID.randomUUID().toString())
+                .put("name", "Two").put("smart", true);
+        try {
+            assertTrue(prefs.edit().putString("lists", new JSONArray().put(list).put(other).toString()).commit());
+            assertNull(PlaylistPlaybackSource.editableSource(c, a));
+            List<MediaItem> regular = PlaylistPlaybackSource.bind(c, Arrays.asList(a, b, a), list);
+            List<MediaItem> smart = PlaylistPlaybackSource.bind(c, Arrays.asList(a, b), other);
+            JSONObject first = PlaylistPlaybackSource.editableSource(c, regular.get(0));
+            JSONObject second = PlaylistPlaybackSource.editableSource(c, smart.get(0));
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(c).build();
+                try {
+                    player.setMediaItems(regular);
+                    assertFalse(PlaylistPlaybackSource.dislikeCurrent(c, player, regular.get(0), second));
+                    assertEquals(3, player.getMediaItemCount());
+                    assertTrue(PlaylistPlaybackSource.dislikeCurrent(c, player, regular.get(0), first));
+                    assertEquals(1, player.getMediaItemCount());
+                    assertEquals("qa-b", player.getCurrentMediaItem().mediaId);
+                    assertFalse(PlaylistPlaybackSource.dislikeCurrent(c, player, regular.get(0), first));
+                    assertFalse(PhonePlaylists.local(c).getJSONObject(1).has("excluded"));
+                    player.setMediaItems(smart);
+                    assertTrue(PlaylistPlaybackSource.dislikeCurrent(c, player, smart.get(0), second));
+                    assertEquals("qa-b", player.getCurrentMediaItem().mediaId);
+                    assertEquals("qa-a", PhonePlaylists.local(c).getJSONObject(1).getJSONArray("excluded").getString(0));
+                    assertEquals(1, PhonePlaylists.local(c).getJSONObject(0).getJSONArray("songs").length());
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                } finally {
+                    player.release();
+                }
+            });
+        } finally {
+            prefs.edit().putString("lists", original).commit();
+        }
+    }
 }
