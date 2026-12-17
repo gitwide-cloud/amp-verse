@@ -15,6 +15,7 @@ final class RemotePanel extends LinearLayout {
     private final ExecutorService browsingWorker=Executors.newSingleThreadExecutor();
     private final ExecutorService discoveryWorkers=Executors.newFixedThreadPool(2);
     private final Button discoverButton;
+    private final List<JSONObject> webServers = new ArrayList<>();
     private final TextView discoveryStatus;
     private final LinearLayout nearbyDevices;
     private LinearLayout stationDevices,connectedCard;
@@ -95,6 +96,7 @@ final class RemotePanel extends LinearLayout {
         connectedHost.setTag("remote-connection-status");
         connectedHost.setTypeface(null,android.graphics.Typeface.BOLD);
         addView(connectedHost);
+        addView(button("Web UI",this::chooseWebServer),new LayoutParams(-1,-2));
         addView(status);
         LinearLayout host=new LinearLayout(activity);
         host.setOrientation(VERTICAL);
@@ -195,23 +197,77 @@ final class RemotePanel extends LinearLayout {
     }
     private static String describe(Throwable error){if(error instanceof java.net.ConnectException)return "Connection refused. Check desktop control is running on port 8790.";if(error instanceof java.net.UnknownHostException)return "Device unavailable: hostname not found.";if(error instanceof java.net.SocketTimeoutException)return "Device unavailable or connection lost (timeout).";return error.getMessage()==null?error.toString():error.getMessage();}
     private void registryChanged(JSONObject snapshot,String error){
-        if(closed||snapshot==null||!autoReconnect)return;
+        if(closed)return;
+        webServers.clear();
+        JSONArray available=snapshot==null?null:snapshot.optJSONArray("servers");
+        if(available==null)return;
+        for(int i=0;i<available.length();i++){
+            JSONObject server=available.optJSONObject(i);
+            if(hasWebUi(server))webServers.add(server);
+        }
+        if(!autoReconnect)return;
         String id=snapshot.optJSONObject("selected")==null?"":snapshot.optJSONObject("selected").optString("remote");
-        JSONArray servers=snapshot.optJSONArray("servers");if(servers==null)return;
+        JSONArray servers=available;
         for(int i=0;i<servers.length();i++){
             JSONObject server=servers.optJSONObject(i);if(server==null||!id.equals(server.optString("id"))||!"control".equals(server.optString("kind")))continue;
             boolean online="online".equals(server.optString("status"));boolean reconnect=!registryRestoreInFlight&&(restorePending||online&&!registryWasOnline&&!connected);
             restorePending=false;registryWasOnline=online;if(reconnect)chooseSaved(server);return;
         }
     }
+    static boolean hasWebUi(JSONObject server){
+        if(server==null||!"library".equals(server.optString("kind"))||server.optString("id").isEmpty())return false;
+        JSONObject features=server.optJSONObject("capabilities");
+        return features!=null&&features.optInt("full_web_ui")==1;
+    }
+
+    private void chooseWebServer(){
+        List<JSONObject> choices=new ArrayList<>(webServers);
+        if(choices.isEmpty()){
+            status.setText("No server web pages found. Tap Refresh or add a server manually.");
+            return;
+        }
+        if(choices.size()==1){
+            openSavedWebServer(choices.get(0));
+            return;
+        }
+        String[] labels=new String[choices.size()];
+        for(int i=0;i<choices.size();i++){
+            JSONObject server=choices.get(i);
+            labels[i]=server.optString("alias",server.optString("name","AMP Verse"))+"\n"
+                    +server.optString("base").replaceFirst("^https?://","");
+        }
+        new AlertDialog.Builder(activity).setTitle("Open a server web page")
+                .setItems(labels,(dialog,index)->openSavedWebServer(choices.get(index)))
+                .setNegativeButton("Cancel",null).show();
+    }
+
+    private void openSavedWebServer(JSONObject server){
+        // Recheck the saved identity without changing which player Remote controls.
+        String id=server.optString("id");
+        status.setText("Checking the server…");
+        submit(()->ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",id)),access->{
+            JSONObject verified=access.optJSONObject("server");
+            if(!hasWebUi(verified)||!id.equals(verified.optString("id"))){
+                status.setText("This server’s web page is unavailable. Tap Refresh and try again.");
+                return;
+            }
+            try{
+                activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(verified.optString("base"))));
+                status.setText("Opened the server in your browser.");
+            }catch(android.content.ActivityNotFoundException | SecurityException unavailable){
+                status.setText("Could not open your browser.");
+            }
+        },error->status.setText("Could not reach the server. Check Wi-Fi and tap Refresh."));
+    }
+
     private void chooseSaved(JSONObject server){
+        if("library".equals(server.optString("kind"))){
+            openSavedWebServer(server);
+            return;
+        }
         autoReconnect=true;registryRestoreInFlight=true;
         try{
-            if("library".equals(server.optString("kind"))){
-                submit(()->{ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));},access->{
-                    try{JSONObject verified=access.getJSONObject("server");if(verified.optJSONObject("capabilities")==null||verified.getJSONObject("capabilities").optInt("full_web_ui")!=1){status.setText("This host offers listening but no server controls.");return;}activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(verified.getString("base"))));}catch(Exception unavailable){status.setText("Could not open the server web interface.");}
-                });return;
-            }
             submit(()->{JSONObject access=ModuleRpc.call(activity,"servers_access",new JSONObject().put("id",server.getString("id")));ModuleRpc.call(activity,"servers_select",new JSONObject().put("role","remote").put("id",server.getString("id")));return access;},access->{
                 try{JSONObject verified=access.getJSONObject("server");address.setText(verified.getString("base"));hostSessions.remove(verified.getString("base"));password.setText(access.getString("password"));if(verified.optBoolean("password_required")&&access.getString("password").isEmpty()){
                     registryRestoreInFlight=false;passwordPrompt.setVisibility(VISIBLE);passwordPrompt.setText("Enter its control password for "+verified.optString("name","this computer")+", then Connect.");openConnectionSettings();password.requestFocus();status.setText("Host selected · password required");return;
