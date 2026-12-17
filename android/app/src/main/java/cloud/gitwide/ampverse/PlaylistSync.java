@@ -71,7 +71,23 @@ final class PlaylistSync {
     }
     static void onForeground(Context c){start(c);try{ServerConnections.get(c).reconnectOffline();}catch(Exception error){android.util.Log.w("AMPServers","Could not resume saved connections",error);}registryChanged(c);}
     static void registryChanged(Context context){Context c=context.getApplicationContext();WORK.execute(()->{try{JSONObject saved=ServerConnections.get(c).registry.selected("library");if(phase==Phase.DISCONNECTED&&saved!=null&&"online".equals(saved.optString("status"))&&enabled(c))requestConnection(c,false);}catch(Exception error){android.util.Log.w("AMPServers","Saved Library could not reconnect",error);}});}
-    static void wake(Context context){Context c=context.getApplicationContext();start(c);if(!cycleQueued.compareAndSet(false,true))return;WORK.execute(()->{cycleQueued.set(false);cycle(c);});}
+    static void localPlaylistSaved(Context context) {
+        // Reconnect already reads all local playlists. An edit alone must not start discovery.
+        String key = pushKey;
+        if (!key.isEmpty() && subscriptionReady(key)) queueCycle(context.getApplicationContext());
+    }
+    static void wake(Context context) {
+        Context c = context.getApplicationContext();
+        start(c);
+        queueCycle(c);
+    }
+    private static void queueCycle(Context c) {
+        if (!cycleQueued.compareAndSet(false, true)) return;
+        WORK.execute(() -> {
+            cycleQueued.set(false);
+            cycle(c);
+        });
+    }
     private static void requestConnection(Context context,boolean networkEdge){
         Context c=context.getApplicationContext();if(!CONNECTIONS.request(networkEdge))return;
         WORK.execute(()->{
