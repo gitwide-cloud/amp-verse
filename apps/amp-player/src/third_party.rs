@@ -1381,6 +1381,75 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Disposable Windows install using generated audio"]
+    fn installed_downloader_buttons() {
+        let package_path = std::path::PathBuf::from(std::env::var_os("AMP_QA_PACKAGE").unwrap());
+        let audio = std::path::PathBuf::from(std::env::var_os("AMP_LAB_LOADED_MP3").unwrap());
+        let original = std::fs::read(&audio).unwrap();
+        let mut offer = package::inspect(&package_path).unwrap();
+        assert_eq!(offer.manifest.id, "amp-downloader");
+        assert_eq!(offer.manifest.version, "0.1.6");
+        offer.trusted = true;
+        offer.grants = offer.manifest.capabilities.clone();
+        let records = package::install(&offer, &[]).unwrap();
+        let installed = records.iter().find(|p|p.manifest.id == "amp-downloader").unwrap();
+        assert!(package::directory(installed).unwrap().starts_with(std::env::temp_dir()));
+        package::verified(installed).unwrap();
+        let process = Process::spawn(installed, egui::Context::default()).unwrap();
+        let mut id = 0;
+        let mut send = |message| {
+            id+=1;
+            process.send.send(Request{ request_id:id, deadline_ms:5000,host_api:amp_plugin::HOST_API,message }).unwrap();
+            process.receive.recv_timeout(Duration::from_secs(7)).unwrap().unwrap()
+        };
+        let initial = json!({"view":"history","completed_file":audio,"history":[audio],"completed_checks":[audio]});
+        let reply = send(HostMessage::Render {state:initial, viewport:Viewport{w:1000.,h:600.},grants:installed.grants.clone(),context:json!({})});
+        assert!(reply.calls.is_empty());
+        for (width,height) in [(800.,500.),(1100.,570.),(1720.,860.)] {
+            for (view,prefix) in [("downloader","result"),("history","history")] {
+                let mut state=reply.state.clone();
+                state["view"]=json!(view);
+                let response=send(HostMessage::Render{state,viewport:Viewport{w:width,h:height},grants:installed.grants.clone(),context:json!({})});
+                let ctx=egui::Context::default();
+                let tree=&response.tree;
+                let mut drafts=Default::default();
+                let mut draw=|events| {
+                    let mut actions=vec![];
+                    let mut frame=ctx.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),events,..Default::default()},|ui|render(ui,tree,&mut drafts,&mut actions));
+                    frame.textures_delta.clear();
+                    actions
+                };
+                assert!(draw(vec![]).is_empty());
+                assert!(draw(vec![]).is_empty());
+                for (suffix,name) in [("preview","preview_file"),("stop","stop_preview"),("player","send_player"),("library","send_library"),("lab","send_lab")] {
+                    let key=format!("{prefix}-{suffix}");
+                    let rect=ctx.data(|d|d.get_temp::<(egui::Id,egui::Rect)>(egui::Id::unique(("plugin-widget",&key)))).unwrap_or_else(||panic!("missing {key}")).1;
+                    println!("{width} {height} {key} {rect:?}");
+                    assert!(rect.bottom()<=height && rect.right()<=width,"clipped {key}");
+                    if view!="history" { continue; }
+                    let pos=rect.center();
+                    let mut actions=vec![];
+                    for pressed in [true,false] {
+                        actions.extend(draw(vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]));
+                    }
+                    assert_eq!(actions.len(),1,"{key} click");
+                    let action=actions.pop().unwrap().1;
+                    assert_eq!(action.name,name);
+                    let output=send(HostMessage::Action{action,state:response.state.clone(),context:json!({})});
+                    assert_eq!(output.calls.len(),1,"{key} reply");
+                    let call=serde_json::to_value(&output.calls[0]).unwrap();
+                    match suffix {
+                        "stop"=>assert_eq!(call["method"],"preview_stop"),
+                        "library"=>assert_eq!(call["paths"][0],json!(audio)),
+                        _=>assert_eq!(call["path"],json!(audio)),
+                    }
+                }
+            }
+        }
+        assert_eq!(std::fs::read(audio).unwrap(),original);
+    }
+
+    #[test]
     fn workspace_keeps_handoff_visible_beside_a_long_playlist() {
         let ctx = egui::Context::default();
         let tracks: Vec<_> = (0..50).map(|i| json!({"kind":"label","id":format!("track-{i}"),"text":format!("A long song title {i}")})).collect();
