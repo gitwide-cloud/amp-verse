@@ -438,6 +438,23 @@ public class LibrarySyncCardsDeviceTest {
             selection.edit().putString("active",previous).commit();
         }
     }
+    @Test public void selectedLibraryReadsWithoutTheManagementPassword() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        try (Fixture fixture = new Fixture()) {
+            LibraryDiscovery.Host host = LibraryDiscovery.probe(fixture.base());
+            assertTrue(host.passwordRequired);
+            PlaylistSync.enable(c, host.base, "", host.server, host.library);
+            JSONObject edm = list(c, "edm");
+            assertEquals("", PlaylistSync.rememberedAccess(c, host.base, host.server, host.library).getString("password"));
+            LibraryOffline.start(c, edm);
+            finish(c, edm);
+            assertEquals("", LibraryOffline.job(edm).error);
+            assertEquals(2, LibraryOffline.items(c, edm).size());
+            LibraryOffline.remove(c, edm);
+        } finally {
+            if (PlaylistSync.hasBinding(c)) PlaylistSync.pause(c);
+        }
+    }
     @Test public void offlineAnalysisChangeIsAHintUntilExplicitRefresh() throws Exception {
         Context c = ApplicationProvider.getApplicationContext();
         SharedPreferences selection = c.getSharedPreferences("playlist-sync-selection", 0);
