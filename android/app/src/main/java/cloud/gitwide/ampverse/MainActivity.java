@@ -239,7 +239,61 @@ public final class MainActivity extends Activity {
     private void castPhoneMaster(){try{Class.forName("cloud.gitwide.ampverse.PhoneCastPicker").getMethod("show",android.app.Activity.class).invoke(null,this);}catch(ReflectiveOperationException error){new android.app.AlertDialog.Builder(this).setTitle("Cast your audio").setMessage("Install AMP Verse Full for live Google Cast, DLNA and AMP Verse output.").setPositiveButton("Add-ons and updates",(d,n)->Modules.show(this)).setNegativeButton("Close",null).show();}}
     private void audioOptions(){new android.app.AlertDialog.Builder(this).setTitle("Audio & devices").setMessage("Phone playback follows Android’s selected audio output. Cast sends audio from this phone to a speaker. Remote Control controls another device.").setItems(new String[]{"Bluetooth / phone audio settings","Listen & Cast · speakers and playlists","Remote Control · another computer","Audio settings · playback and casting"},(d,n)->{if(n==0)startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));else if(n==3)openSettings();else selectModule(n==1?"AMP Cast":"AMP Remote");}).setNegativeButton("Close",null).show();}
     private void navigation(){LinearLayout navigation=new LinearLayout(this);navigation.setPadding(0,dp(4),0,dp(2));String[] names={"Player","Library","DJ","Devices"};for(String name:names){String destination=name.equals("Devices")?deviceMode:"AMP "+name;boolean selected=name.equals("Devices")?(module.equals("AMP Cast")||module.equals("AMP Remote")):module.equals(destination);Button tab=button(name,()->selectModule(destination));tab.setTextSize(12);tab.setSelected(selected);tab.setTextColor(Chrome.ink(appearance,selected));tab.setBackground(Chrome.button(appearance,selected));tab.setContentDescription("Open "+name);tab.setTag("nav-"+name.toLowerCase(Locale.ROOT));boolean shortWindow=getResources().getConfiguration().screenHeightDp<520;NavIcon icon=new NavIcon(this,name,selected?Color.BLACK:text);tab.setCompoundDrawablesWithIntrinsicBounds(shortWindow?icon:null,shortWindow?null:icon,null,null);tab.setCompoundDrawablePadding(dp(4));tab.setMinHeight(dp(shortWindow?48:62));LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.setMargins(dp(2),0,dp(2),0);navigation.addView(tab,params);}root.addView(navigation);}
-    private void playerOptions(){boolean shuffle=player!=null&&player.getShuffleModeEnabled(),repeat=player!=null&&player.getRepeatMode()==Player.REPEAT_MODE_ALL;new android.app.AlertDialog.Builder(this).setTitle("Player options").setItems(new String[]{"Add music","Shuffle · "+(shuffle?"On":"Off"),"Repeat queue · "+(repeat?"On":"Off")},(d,n)->{if(n==0)addMusic();else if(player!=null){if(n==1){player.setShuffleModeEnabled(!shuffle);prefs.edit().putBoolean("shuffle",!shuffle).apply();}else{player.setRepeatMode(repeat?Player.REPEAT_MODE_OFF:Player.REPEAT_MODE_ALL);prefs.edit().putBoolean("repeat",!repeat).apply();}refresh();}}).setNegativeButton("Close",null).show();}
+    private void playerOptions() {
+        boolean shuffle = player != null && player.getShuffleModeEnabled();
+        boolean repeat = player != null && player.getRepeatMode() == Player.REPEAT_MODE_ALL;
+        List<String> choices = new ArrayList<>(Arrays.asList("Add music",
+                "Shuffle · " + (shuffle ? "On" : "Off"), "Repeat queue · " + (repeat ? "On" : "Off")));
+        Player queue = PlaybackService.player();
+        MediaItem song = queue == null ? null : queue.getCurrentMediaItem();
+        JSONObject source = playerPlaylist(song);
+        if (source != null) choices.add("Dislike in this playlist");
+        new android.app.AlertDialog.Builder(this).setTitle("Player options")
+                .setItems(choices.toArray(new String[0]), (dialog, index) -> {
+                    if (index == 0) addMusic();
+                    else if (index == 3) confirmPlaylistDislike(song, source);
+                    else if (player != null) {
+                        if (index == 1) {
+                            player.setShuffleModeEnabled(!shuffle);
+                            prefs.edit().putBoolean("shuffle", !shuffle).apply();
+                        } else {
+                            player.setRepeatMode(repeat ? Player.REPEAT_MODE_OFF : Player.REPEAT_MODE_ALL);
+                            prefs.edit().putBoolean("repeat", !repeat).apply();
+                        }
+                        refresh();
+                    }
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private JSONObject playerPlaylist(MediaItem song) {
+        try {
+            return PlaylistPlaybackSource.editableSource(this, song);
+        } catch (Exception unavailable) {
+            // A detached playlist must not block the ordinary Player controls.
+            return null;
+        }
+    }
+
+    private void confirmPlaylistDislike(MediaItem song, JSONObject source) {
+        String title = PlaylistContentsData.title(Objects.toString(song.mediaMetadata.title, ""), "");
+        new android.app.AlertDialog.Builder(this).setTitle("Dislike in this playlist?")
+                .setMessage("Skip “" + title + "” and leave it out of “" + source.optString("name")
+                        + "”? The song stays in your library and other playlists.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Dislike", (dialog, index) -> {
+                    Player queue = PlaybackService.player();
+                    try {
+                        if (!PlaylistPlaybackSource.dislikeCurrent(this, queue, song, source)) {
+                            Toast.makeText(this, "The song or playlist changed. Nothing was removed.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                    } catch (Exception error) {
+                        Toast.makeText(this, PlainError.message(error), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    Toast.makeText(this, "Left out of " + source.optString("name"), Toast.LENGTH_SHORT).show();
+                }).show();
+    }
     private void drawPlayer(){
         boolean shortScreen=getResources().getConfiguration().screenHeightDp<520;int coverSize=shortScreen?64:112;
         if(shortScreen)page.setOrientation(LinearLayout.HORIZONTAL);
