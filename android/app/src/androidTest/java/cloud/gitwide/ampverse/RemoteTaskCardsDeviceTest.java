@@ -101,11 +101,14 @@ public class RemoteTaskCardsDeviceTest {
  @Test public void namedCardsMatchTasksAndRemainUsableWithLargerText()throws Exception{
   org.junit.Assume.assumeTrue(BuildConfig.EDITION.equals("full"));
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+  Intent intent=new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  try(QualificationDisplay display=QualificationDisplay.prepare(context,intent);
+      ActivityScenario<MainActivity> screen=ActivityScenario.launch(intent,display.options())){
+    screen.onActivity(display::verify);
    final Configuration[] original=new Configuration[1];
    try{
     screen.onActivity(activity->{try{original[0]=new Configuration(activity.getResources().getConfiguration());RemotePanel panel=populate(activity);assertNotNull(text(panel,"Available to control"));assertNotNull(text(panel,"OFFICECOMP"));assertNotNull(text(panel,"AMP Radio · Update required for remote control"));assertEquals(View.GONE,((View)field(panel,RemotePanel.class,"connectionOptions")).getVisibility());assertEquals(View.GONE,((View)field(panel,RemotePanel.class,"controls")).getVisibility());}catch(Exception e){throw new AssertionError(e);}});
-    InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("remote-named-private-fixtures.png");
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     screen.onActivity(activity->{try{RemotePanel panel=(RemotePanel)field(activity,MainActivity.class,"remotePanel");String owner=PlaybackService.owner();text(panel,"Control").performClick();assertEquals(View.VISIBLE,((View)field(panel,RemotePanel.class,"connectionOptions")).getVisibility());assertEquals(owner,PlaybackService.owner());((EditText)field(panel,RemotePanel.class,"address")).setText("http://127.0.0.1:8790");Method connect=RemotePanel.class.getDeclaredMethod("connect");connect.setAccessible(true);connect.invoke(panel);TextView connection=panel.findViewWithTag("remote-connection-status");
       assertNotNull(connection);
       assertEquals("Not connected",connection.getText().toString());
@@ -121,9 +124,9 @@ public class RemoteTaskCardsDeviceTest {
       JSONObject state=new JSONObject().put("amp",new JSONObject().put("current_song","Fixture track").put("playback_state","paused").put("shuffle",false).put("repeat",true));call(panel,"showState",JSONObject.class,state);assertNotNull(text(panel,"Shuffle · Off"));assertNotNull(text(panel,"Repeat · On"));JSONObject report=new JSONObject().put("ready",true).put("last_id","mix-1").put("outgoing","First song").put("incoming","Second song").put("flagged",false);state.getJSONObject("amp").put("mix_report",report);call(panel,"showState",JSONObject.class,state);assertTrue(((View)field(panel,RemotePanel.class,"flagMix")).isEnabled());assertNotNull(text(panel,"Last mix: First song → Second song"));report.put("flagged",true);call(panel,"showState",JSONObject.class,state);assertNotNull(text(panel,"Last mix: First song → Second song · Flagged"));report.put("error","History unavailable");call(panel,"showState",JSONObject.class,state);assertFalse(((View)field(panel,RemotePanel.class,"flagMix")).isEnabled());
       call(panel,"showState",JSONObject.class,new JSONObject());assertFalse(((View)field(panel,RemotePanel.class,"shuffle")).isEnabled());assertFalse(((View)field(panel,RemotePanel.class,"flagMix")).isEnabled());
     }catch(Exception e){throw new AssertionError(e);}});
-    InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("remote-named-large-text-private-fixtures.png");
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     screen.onActivity(activity->{try{RemotePanel panel=(RemotePanel)field(activity,MainActivity.class,"remotePanel");View transport=(View)field(panel,RemotePanel.class,"transport");transport.requestRectangleOnScreen(new android.graphics.Rect(0,0,transport.getWidth(),transport.getHeight()),false);}catch(Exception e){throw new AssertionError(e);}});
-    InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("remote-connected-large-text-private-fixtures.png");
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    }finally{screen.onActivity(activity->{if(original[0]!=null)activity.getResources().updateConfiguration(original[0],activity.getResources().getDisplayMetrics());});}
   }
  }
