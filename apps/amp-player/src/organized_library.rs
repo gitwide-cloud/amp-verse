@@ -2072,7 +2072,7 @@ mod tests {
         player.pending_download = Some(result.tracks[0].path.clone());
         player.accept_scan(crate::library_cache::scan(&player.root).unwrap());
         player.reveal_download();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| player.organized_music(ui, 720.));
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| player.organized_music(ui, 720.)); frame.textures_delta.clear();
         let track = &player.library.as_ref().unwrap().tracks[player.selected.unwrap()];
         assert_eq!(track.title, "New song");
         assert!(!player.library_builder.scroll_to_download);
