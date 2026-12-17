@@ -15,6 +15,7 @@ pub struct Preview {
     next: usize,
     transitioning: bool,
     fade: f32,
+    download: bool,
     pub status: String,
 }
 fn excerpt(mut track: Track) -> Track {
@@ -31,7 +32,30 @@ impl Preview {
     pub fn active(&self) -> bool {
         self.audio.is_some()
     }
+    pub fn stop_download(&mut self) {
+        if self.download {
+            self.stop();
+        }
+    }
+
+    pub fn start_download(&mut self, root: &Path, track: Track, volume: f32) -> Result<(), String> {
+        self.stop();
+        let mut audio = Engine::new()?;
+        audio.set_master(volume);
+        audio.load_original(0, root, &excerpt(track), true)?;
+        audio.set_fader(0.);
+        self.active = 0;
+        self.tracks.clear();
+        self.next = 0;
+        self.transitioning = false;
+        self.audio = Some(audio);
+        self.download = true;
+        self.status = "Playing a short preview".into();
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
+        self.download = false;
         self.audio = None;
         self.status = "Preview stopped".into();
     }
@@ -139,7 +163,11 @@ impl Preview {
             }
         } else if finished && self.next >= self.tracks.len() && !self.transitioning {
             self.audio = None;
-            self.status = "Mix preview finished · saved playlist unchanged".into();
+            self.status = if self.download {
+                "Preview finished".into()
+            } else {
+                "Mix preview finished · saved playlist unchanged".into()
+            };
         }
     }
 }
