@@ -19,7 +19,7 @@ impl Player {
     pub(super) fn external_player_file(&self) -> bool {
         self.loaded[0].is_none()
             && self.loaded_snapshot[0].is_some()
-            && self.audio.as_ref().is_some_and(|audio| audio.loaded(0))
+            && self.loaded_origin[0].is_some()
     }
     pub(super) fn play_download(&mut self, path: &str, preview: bool) -> Result<(), String> {
         if self.library_preview_blocked() || self.audio.as_ref().is_some_and(|a| a.fading()) {
@@ -116,6 +116,23 @@ mod tests {
         let dir = folder.path().join("album.mp3");
         std::fs::create_dir(&dir).unwrap();
         assert!(selected_file(dir.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn selected_download_takes_priority_before_the_audio_callback() {
+        let mut player = Player::default();
+        player.selected = Some(0);
+        player.queue.push(1);
+        assert!(!player.external_player_file());
+        player.loaded_origin[0] = Some("Downloads".into());
+        player.loaded_snapshot[0] = Some(amp_core::Track {
+            path: "clip.wav".into(),
+            title: "Clip".into(),
+            preparation: Default::default(),
+        });
+        assert!(player.external_player_file());
+        player.loaded[0] = Some(0);
+        assert!(!player.external_player_file());
     }
 
     #[test]
