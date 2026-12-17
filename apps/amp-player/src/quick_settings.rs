@@ -2,6 +2,7 @@ use super::*;
 
 pub(crate) const CATEGORIES: &[&str] = &[
     "Appearance",
+    "About",
     "Player",
     "Library & sync",
     "DJ / Auto Mix",
@@ -43,6 +44,12 @@ impl Player {
                 });
                 ui.separator();
                 match category.as_str() {
+                    "About" => {
+                        ui.heading(format!("AMP Verse {}", env!("CARGO_PKG_VERSION")));
+                        if let Some(bytes) = amp_core::memory::resident_bytes() {
+                            ui.label(format!("App memory · {} MiB", bytes >> 20));
+                        }
+                    }
                     "Appearance" => {
                         ui.heading("Appearance");
                         theme::selector(ui);
@@ -170,6 +177,7 @@ mod tests {
         // discover devices, change the source or toggle Auto Mix.
         for category in [
             "Appearance",
+            "About",
             "Player",
             "Library & sync",
             "DJ / Auto Mix",
@@ -185,6 +193,6 @@ mod tests {
             assert_eq!(player.run.auto, auto);
             assert!(player.cast.get().is_none());
         }
-        assert_eq!(CATEGORIES.len(), 9);
+        assert_eq!(CATEGORIES.len(), 10);
     }
 }

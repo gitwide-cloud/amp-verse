@@ -15,7 +15,14 @@ pub fn style_energy_target(style: EnergyStyle, progress: f64) -> Option<f64> {
     let knots: &[(f64, f64)] = match style {
         EnergyStyle::Chill => &[(0., 3.), (0.5, 5.), (1., 4.)],
         EnergyStyle::Steady => &[(0., 5.), (0.33, 6.), (0.67, 6.), (1., 5.)],
-        EnergyStyle::Hype => &[(0., 5.), (0.35, 7.), (0.7, 8.5), (1., 7.)],
+        EnergyStyle::Hype => &[
+            (0., 5.),
+            (0.35, 7.),
+            (0.46, 6.),
+            (0.7, 8.5),
+            (0.82, 9.),
+            (1., 7.),
+        ],
     };
     let progress = progress.clamp(0., 1.);
     let pair = knots.windows(2).find(|p| progress <= p[1].0)?;
@@ -51,6 +58,8 @@ mod tests {
         let hype = |t| style_energy_target(EnergyStyle::Hype, t).unwrap();
         assert!(hype(0.) < hype(0.35));
         assert!(hype(0.35) < hype(0.7));
+        assert!(hype(0.46) < hype(0.35));
+        assert!(hype(0.82) > hype(0.7));
         assert!(hype(1.) < hype(0.7));
     }
     #[test]

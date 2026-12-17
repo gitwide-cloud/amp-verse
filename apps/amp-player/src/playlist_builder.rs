@@ -342,6 +342,7 @@ impl Player {
         let folders_width = (width * 0.24).clamp(130., 230.);
         let mut preview = None;
         let mut play = None;
+        let mut queue_command = None;
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -367,78 +368,260 @@ impl Player {
             }
         });
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(egui::vec2(folders_width, height-100.), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.horizontal(|ui| { ui.strong("Folders"); });
-                ui.add(egui::TextEdit::singleline(&mut self.library_builder.folders).hint_text("Search folders…").desired_width(ui.available_width()));
-                if ui.selectable_label(self.folder.as_os_str().is_empty(), "All music").clicked() { self.folder = PathBuf::new(); }
-                egui::ScrollArea::vertical().id_salt(("builder-folders",editing)).max_height((height-190.).max(80.)).show(ui, |ui| {
-                    if let Some(lib) = &self.library { Self::filtered_folder_tree(ui, &lib.tree, Path::new(""), &mut self.folder, &self.library_builder.folders.trim().to_lowercase()); }
-                });
-                if editing {
-                    if ui.button("Add folder to playlist").on_hover_text("Add this folder and all subfolders, ignoring search filters").clicked() { self.add_folder_to_playlist(); }
-                } else if ui.button("Add folder to queue").clicked() { self.queue_library_folder(); }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(folders_width, height - 100.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Folders");
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.library_builder.folders)
+                            .hint_text("Search folders…")
+                            .desired_width(ui.available_width()),
+                    );
+                    if ui
+                        .selectable_label(self.folder.as_os_str().is_empty(), "All music")
+                        .clicked()
+                    {
+                        self.folder = PathBuf::new();
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt(("builder-folders", editing))
+                        .max_height((height - 190.).max(80.))
+                        .show(ui, |ui| {
+                            if let Some(lib) = &self.library {
+                                Self::filtered_folder_tree(
+                                    ui,
+                                    &lib.tree,
+                                    Path::new(""),
+                                    &mut self.folder,
+                                    &self.library_builder.folders.trim().to_lowercase(),
+                                );
+                            }
+                        });
+                    if editing {
+                        if ui
+                            .button("Add folder to playlist")
+                            .on_hover_text(
+                                "Add this folder and all subfolders, ignoring search filters",
+                            )
+                            .clicked()
+                        {
+                            self.add_folder_to_playlist();
+                        }
+                    } else if ui.button("Add folder to queue").clicked() {
+                        self.queue_library_folder();
+                    }
+                },
+            );
             ui.separator();
             ui.vertical(|ui| {
-                ui.set_width((width-folders_width-25.).max(160.));
+                ui.set_width((width - folders_width - 25.).max(160.));
                 ui.horizontal(|ui| {
                     ui.strong("Tracks");
-                    ui.add(egui::TextEdit::singleline(&mut self.library_builder.tracks).hint_text("Search tracks in this folder…").desired_width((ui.available_width()-12.).max(100.)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.library_builder.tracks)
+                            .hint_text("Search tracks in this folder…")
+                            .desired_width((ui.available_width() - 12.).max(100.)),
+                    );
                 });
-                ui.weak(format!("Folder: {}", if self.folder.as_os_str().is_empty() { "All music".into() } else { self.folder.display().to_string() }));
-                egui::ScrollArea::both().id_salt(("builder-tracks",editing)).max_height((height-160.).max(100.)).auto_shrink([false,false]).show(ui, |ui| {
-                    let row_width = ui.available_width().max(780.);
-                    let title_width = (row_width*0.29).max(190.);
-                    ui.horizontal(|ui| {
-                        let marked = self.library.as_ref().map_or(0, |lib| filtered.iter().filter(|i| self.library_builder.checked.contains(&lib.tracks[**i].path)).count());
-                        let mut all = !filtered.is_empty() && marked == filtered.len();
-                        let selection = ui.add_enabled(!filtered.is_empty(), egui::Checkbox::without_text(&mut all).indeterminate(marked > 0 && marked < filtered.len()))
-                            .on_hover_text("Select or clear all songs in these folder/search results");
-                        if selection.changed() && let Some(lib) = &self.library {
-                            for &i in &filtered {
-                                let path = &lib.tracks[i].path;
-                                if all { self.library_builder.checked.insert(path.clone()); }
-                                else { self.library_builder.checked.remove(path); }
-                            }
-                        }
-                        for (key,label,w) in [("title","Title",title_width),("artist","Artist",155.),("album","Album / Genre",180.),("length","Length / BPM / Key / Grid",155.)] { crate::track_sort::button(ui,"library-picker",key,label,w); }
-                    });
-                    if let Some(lib)=&self.library {
-                        let order=crate::track_sort::rows(ui.ctx(),"library-picker",self.library_generation,lib,&filtered);
-                        filtered=order.iter().map(|row|filtered[*row]).collect();
+                ui.weak(format!(
+                    "Folder: {}",
+                    if self.folder.as_os_str().is_empty() {
+                        "All music".into()
+                    } else {
+                        self.folder.display().to_string()
                     }
-                    let mut rows = egui::ScrollArea::vertical().id_salt(("builder-rows",editing)).max_height((height-195.).max(80.));
-                    if !editing && std::mem::take(&mut self.library_builder.scroll_to_download)
-                        && let Some(position) = filtered.iter().position(|&i| Some(i) == self.selected)
-                    {
-                        rows = rows.vertical_scroll_offset(position as f32 * (50. + ui.spacing().item_spacing.y));
-                    }
-                    rows.show_rows(ui, 50., filtered.len(), |ui, range| {
-                        if let Some(lib) = &self.library { for position in range {
-                            let index=filtered[position]; let track=&lib.tracks[index];
-                            ui.horizontal(|ui| {
-                                let mut marked=self.library_builder.checked.contains(&track.path);
-                                let selection = ui.checkbox(&mut marked, "").on_hover_text("Select song; does not change playback or playlist");
-                                #[cfg(test)] if position==0 { ui.ctx().data_mut(|d|d.insert_temp(egui::Id::unique("library-first-checkbox"),selection.rect)); }
-                                if selection.changed() {
-                                    if marked { self.library_builder.checked.insert(track.path.clone()); } else { self.library_builder.checked.remove(&track.path); }
-                                }
-                                let row=ui.add_sized([title_width,44.],egui::Button::selectable(self.selected==Some(index),track_columns::cell(track,"title")).truncate().sense(egui::Sense::click_and_drag()));
-                                #[cfg(test)] if position==0 { ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("library-first-track"),row.rect)); }
-                                dragdrop::source(&row, amp_core::music_sources::audio_path(&self.root,&track.path));
-                                row.clone().on_hover_text(format!("{}\nArtist: {}\nAlbum: {}\nGenre: {}\nFile: {}",track.title,track_columns::cell(track,"artist"),track_columns::cell(track,"album"),track_columns::cell(track,"genre"),track.path.display()));
-                                if row.clicked() { self.selected=Some(index); }
-                                if row.double_clicked() { if editing { preview=Some(index); } else { play=Some(index); } }
-                                ui.add_sized([155.,44.],egui::Label::new(track_columns::cell(track,"artist")).truncate());
-                                ui.add_sized([180.,44.],egui::Label::new(format!("{}\n{}",track_columns::cell(track,"album"),track_columns::cell(track,"genre"))).truncate());
-                                ui.add_sized([155.,44.],egui::Label::new(format!("{} · {} · {}\nGrid: {}",track_columns::cell(track,"length"),track_columns::cell(track,"bpm"),track_columns::cell(track,"key"),amp_core::grid_review::status(&track.preparation).label())).truncate());
-                                if ui.button("Preview").clicked() { preview=Some(index); }
+                ));
+                egui::ScrollArea::both()
+                    .id_salt(("builder-tracks", editing))
+                    .max_height((height - 160.).max(100.))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let row_width = ui.available_width().max(780.);
+                        let title_width = (row_width * 0.29).max(190.);
+                        ui.horizontal(|ui| {
+                            let marked = self.library.as_ref().map_or(0, |lib| {
+                                filtered
+                                    .iter()
+                                    .filter(|i| {
+                                        self.library_builder.checked.contains(&lib.tracks[**i].path)
+                                    })
+                                    .count()
                             });
-                        }}
+                            let mut all = !filtered.is_empty() && marked == filtered.len();
+                            let selection = ui
+                                .add_enabled(
+                                    !filtered.is_empty(),
+                                    egui::Checkbox::without_text(&mut all)
+                                        .indeterminate(marked > 0 && marked < filtered.len()),
+                                )
+                                .on_hover_text(
+                                    "Select or clear all songs in these folder/search results",
+                                );
+                            if selection.changed()
+                                && let Some(lib) = &self.library
+                            {
+                                for &i in &filtered {
+                                    let path = &lib.tracks[i].path;
+                                    if all {
+                                        self.library_builder.checked.insert(path.clone());
+                                    } else {
+                                        self.library_builder.checked.remove(path);
+                                    }
+                                }
+                            }
+                            for (key, label, w) in [
+                                ("title", "Title", title_width),
+                                ("artist", "Artist", 155.),
+                                ("album", "Album / Genre", 180.),
+                                ("length", "Length / BPM / Key / Grid", 155.),
+                            ] {
+                                crate::track_sort::button(ui, "library-picker", key, label, w);
+                            }
+                        });
+                        if let Some(lib) = &self.library {
+                            let order = crate::track_sort::rows(
+                                ui.ctx(),
+                                "library-picker",
+                                self.library_generation,
+                                lib,
+                                &filtered,
+                            );
+                            filtered = order.iter().map(|row| filtered[*row]).collect();
+                        }
+                        let mut rows = egui::ScrollArea::vertical()
+                            .id_salt(("builder-rows", editing))
+                            .max_height((height - 195.).max(80.));
+                        if !editing
+                            && std::mem::take(&mut self.library_builder.scroll_to_download)
+                            && let Some(position) =
+                                filtered.iter().position(|&i| Some(i) == self.selected)
+                        {
+                            rows = rows.vertical_scroll_offset(
+                                position as f32 * (50. + ui.spacing().item_spacing.y),
+                            );
+                        }
+                        rows.show_rows(ui, 50., filtered.len(), |ui, range| {
+                            if let Some(lib) = &self.library {
+                                for position in range {
+                                    let index = filtered[position];
+                                    let track = &lib.tracks[index];
+                                    ui.horizontal(|ui| {
+                                        let mut marked =
+                                            self.library_builder.checked.contains(&track.path);
+                                        let selection = ui.checkbox(&mut marked, "").on_hover_text(
+                                            "Select song; does not change playback or playlist",
+                                        );
+                                        #[cfg(test)]
+                                        if position == 0 {
+                                            ui.ctx().data_mut(|d| {
+                                                d.insert_temp(
+                                                    egui::Id::unique("library-first-checkbox"),
+                                                    selection.rect,
+                                                )
+                                            });
+                                        }
+                                        if selection.changed() {
+                                            if marked {
+                                                self.library_builder
+                                                    .checked
+                                                    .insert(track.path.clone());
+                                            } else {
+                                                self.library_builder.checked.remove(&track.path);
+                                            }
+                                        }
+                                        let row = ui.add_sized(
+                                            [title_width, 44.],
+                                            egui::Button::selectable(
+                                                self.selected == Some(index),
+                                                track_columns::cell(track, "title"),
+                                            )
+                                            .truncate()
+                                            .sense(egui::Sense::click_and_drag()),
+                                        );
+                                        #[cfg(test)]
+                                        if position == 0 {
+                                            ui.ctx().data_mut(|d| {
+                                                d.insert_temp(
+                                                    egui::Id::unique("library-first-track"),
+                                                    row.rect,
+                                                )
+                                            });
+                                        }
+                                        row.context_menu(|ui| {
+                                            let slot = self.queue.iter().position(|&i| i == index);
+                                            if let Some(cmd) =
+                                                crate::library_transport::menu(ui, index, slot)
+                                            {
+                                                queue_command = Some(cmd);
+                                            }
+                                        });
+                                        dragdrop::source(
+                                            &row,
+                                            amp_core::music_sources::audio_path(
+                                                &self.root,
+                                                &track.path,
+                                            ),
+                                        );
+                                        row.clone().on_hover_text(format!(
+                                            "{}\nArtist: {}\nAlbum: {}\nGenre: {}\nFile: {}",
+                                            track.title,
+                                            track_columns::cell(track, "artist"),
+                                            track_columns::cell(track, "album"),
+                                            track_columns::cell(track, "genre"),
+                                            track.path.display()
+                                        ));
+                                        if row.clicked() {
+                                            self.selected = Some(index);
+                                        }
+                                        if row.double_clicked() {
+                                            if editing {
+                                                preview = Some(index);
+                                            } else {
+                                                play = Some(index);
+                                            }
+                                        }
+                                        ui.add_sized(
+                                            [155., 44.],
+                                            egui::Label::new(track_columns::cell(track, "artist"))
+                                                .truncate(),
+                                        );
+                                        ui.add_sized(
+                                            [180., 44.],
+                                            egui::Label::new(format!(
+                                                "{}\n{}",
+                                                track_columns::cell(track, "album"),
+                                                track_columns::cell(track, "genre")
+                                            ))
+                                            .truncate(),
+                                        );
+                                        ui.add_sized(
+                                            [155., 44.],
+                                            egui::Label::new(format!(
+                                                "{} · {} · {}\nGrid: {}",
+                                                track_columns::cell(track, "length"),
+                                                track_columns::cell(track, "bpm"),
+                                                track_columns::cell(track, "key"),
+                                                amp_core::grid_review::status(&track.preparation)
+                                                    .label()
+                                            ))
+                                            .truncate(),
+                                        );
+                                        if ui.button("Preview").clicked() {
+                                            preview = Some(index);
+                                        }
+                                    });
+                                }
+                            }
+                        });
                     });
-                });
             });
         });
+        if let Some(cmd) = queue_command {
+            self.library_command(cmd);
+        }
         if let Some(track) = edit.and_then(|i| self.library.as_ref()?.tracks.get(i)) {
             self.preparer.edit(&self.root, track);
         }

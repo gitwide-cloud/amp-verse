@@ -75,6 +75,7 @@ impl Player {
         self.auto = self.player_sequence.smart.is_some() || !self.queue.is_empty();
     }
     pub(super) fn player_song_started(&mut self) {
+        self.note_library_start();
         if let Some(track) = self.loaded_track(0) {
             self.player_sequence
                 .recent

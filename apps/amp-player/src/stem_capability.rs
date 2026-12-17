@@ -24,7 +24,7 @@ impl Policy {
         let requested = if matches!(requested, 2 | 4 | 6) {
             requested
         } else {
-            4
+            2
         };
         Self {
             limit: requested.min(hardware_limit),
@@ -56,11 +56,11 @@ fn read(path: &Path) -> usize {
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .filter(|v| matches!(v, 2 | 4 | 6))
-        .unwrap_or(4)
+        .unwrap_or(2)
 }
 pub(crate) fn maximum() -> usize {
     MAXIMUM
-        .get_or_init(|| AtomicUsize::new(path().map_or(4, |p| read(&p))))
+        .get_or_init(|| AtomicUsize::new(path().map_or(2, |p| read(&p))))
         .load(Relaxed)
 }
 pub(crate) fn current() -> Policy {
@@ -411,7 +411,10 @@ pub(crate) fn save_maximum(maximum: usize, enabled: usize) -> Result<(), String>
 mod tests {
     use super::*;
     #[test]
-    fn default_four_is_clamped_by_qualification_not_core_count() {
+    fn two_by_default_and_higher_settings_require_qualified_hardware() {
+        assert_eq!(Policy::new(0, 6).limit, 2);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read(&dir.path().join("missing")), 2);
         assert_eq!(Policy::new(4, 2).limit, 2);
         assert_eq!(Policy::new(4, 6).limit, 4);
         assert_eq!(Policy::new(6, 2).limit, 2);
