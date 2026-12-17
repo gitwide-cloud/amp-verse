@@ -29,7 +29,7 @@ final class PhonePlaylists {
                 throw new IllegalStateException("Playlist could not be saved");
         }
         // All editors, including song checkboxes and DJ Dislike, share this commit point.
-        PlaylistSync.localPlaylistSaved(context);
+        PlaylistSync.refreshIfConnected(context);
     }
     static synchronized void remove(Context context,String id)throws JSONException{JSONArray next=new JSONArray(),all=local(context);for(int i=0;i<all.length();i++)if(!all.getJSONObject(i).getString("id").equals(id))next.put(all.getJSONObject(i));if(!context.getSharedPreferences("phone-playlists",0).edit().putString("lists",next.toString()).commit())throw new IllegalStateException("Playlist could not be removed");}
     static double bpm(Context context,MediaItem item){return context.getSharedPreferences("phone-track-details",0).getFloat(item.mediaId+":bpm",(float)DjEngine.preparation(item).optDouble("bpm",0));}

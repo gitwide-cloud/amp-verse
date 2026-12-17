@@ -51,4 +51,30 @@ public class OfflineFreshnessTest {
     @Test public void repeatedSongNeedsOnlyOneDownload() throws Exception {
         assertEquals(1, OfflineFreshness.newOnServer(list("r2", "a", "b", "b"), saved("r1", "a")));
     }
+    @org.junit.Test public void refreshRequiresAnExistingDownloadAndAnAcceptedChange() throws Exception {
+        JSONObject envelope = new JSONObject().put("document", new JSONObject()).put("revision", "v2");
+        JSONObject list = new JSONObject().put("_sync_envelope", envelope);
+        JSONObject saved = new JSONObject().put("revision", "v1");
+        java.util.Set<String> none = java.util.Collections.emptySet();
+        assertFalse(OfflineFreshness.needsRefresh(list, null, none));
+        assertTrue(OfflineFreshness.needsRefresh(list, saved, none));
+        for (String field : new String[]{"_sync_pending", "_sync_blocked", "_unlisted"}) {
+            list.put(field, true);
+            assertFalse(OfflineFreshness.needsRefresh(list, saved, none));
+            list.remove(field);
+        }
+        envelope.put("locked", true);
+        assertFalse(OfflineFreshness.needsRefresh(list, saved, none));
+        envelope.remove("locked");
+        saved.put("revision", "v2");
+        assertFalse(OfflineFreshness.needsRefresh(list, saved, none));
+    }
+
+    @org.junit.Test public void missingChoicesNeverTurnASelectiveDownloadIntoAFullDownload() throws Exception {
+        JSONObject list = new JSONObject().put("_sync_envelope",
+                new JSONObject().put("document", new JSONObject()).put("revision", 2));
+        JSONObject saved = new JSONObject().put("revision", 1).put("selected_songs_only", true);
+        assertFalse(OfflineFreshness.needsRefresh(list, saved, java.util.Collections.emptySet()));
+        assertTrue(OfflineFreshness.needsRefresh(list, saved, java.util.Collections.singleton("skipped")));
+    }
 }

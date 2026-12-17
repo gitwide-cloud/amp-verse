@@ -75,6 +75,13 @@ public final class SettingsActivity extends Activity {
         label("Sequential playback uses locally saved songs. Changes apply when you return to the player.",14,colors.muted);
         button("Android notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         label("Music and downloads",20,colors.text);
+        CheckBox wifiUpdates = new CheckBox(this);
+        wifiUpdates.setText("Update downloaded playlists on Wi-Fi");
+        wifiUpdates.setTextColor(colors.text);
+        wifiUpdates.setChecked(LibraryOffline.wifiUpdates(this));
+        wifiUpdates.setOnCheckedChangeListener((button, checked) -> LibraryOffline.setWifiUpdates(this, checked));
+        page.addView(wifiUpdates);
+        label("When your server is connected, update saved playlists on unmetered Wi-Fi. Songs you skipped stay off this phone.", 14, colors.muted);
         OfflineStorage.Volume storage=OfflineStorage.selected(this);long limit=OfflineStorage.limit(this),used=OfflineStorage.used(this);
         label("Offline downloads: "+storage.label+" · "+OfflineStorage.size(used)+" used"+(limit>0?" of "+OfflineStorage.size(limit):"")+" · "+OfflineStorage.size(storage.free())+" free",14,OfflineStorage.nearlyFull(this)?colors.accent:colors.muted);
         if(OfflineStorage.nearlyFull(this))label("Downloads are close to your space limit. Raise the limit or remove an offline playlist.",14,colors.accent);
