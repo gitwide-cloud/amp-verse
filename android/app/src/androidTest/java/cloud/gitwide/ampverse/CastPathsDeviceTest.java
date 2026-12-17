@@ -144,7 +144,7 @@ public class CastPathsDeviceTest {
                     CastLibraryView library=type(root,CastLibraryView.class);assertNotNull(library);assertFalse("Unselected server Library must stay hidden",library.isShown());
                     TextView connect=find(root,"Connect");assertNotNull(connect);assertFalse("Manual Connect starts in Advanced",connect.isShown());
                     View address=described(root,"AMP Cast server address"),password=described(root,"AMP Cast admin password");assertNotNull(address);assertNotNull(password);assertFalse(address.isShown());assertFalse(password.isShown());
-                    for(String text:new String[]{"Send host stream to Chromecast","Play on server speakers","Request desktop host Player/DJ master…"}){
+                    for(String text:new String[]{"Cast server audio to Chromecast","Play on server speakers","Stream from the computer…"}){
                         TextView action=find(root,text);assertNotNull(text,action);assertFalse("Disconnected host action "+text,action.isEnabled());assertFalse("Legacy host action stays in Advanced "+text,action.isShown());
                     }
                     assertFriendlyVisibleLabels(root);
@@ -173,11 +173,11 @@ public class CastPathsDeviceTest {
                 visible(scenario,root->described(root,more),"More controls");
                 scenario.onActivity(a->described(a.getWindow().getDecorView(),more).performClick());
                 visible(scenario,root->described(root,"Advanced playback controls"),"Advanced playback disclosure");
-                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));described(root,"Advanced playback controls").performClick();});
-                visible(scenario,root->find(root,"Refresh host status"),"Advanced playback controls");
+                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));assertNull(find(root,"Enable playlist downloads…"));described(root,"Advanced playback controls").performClick();});
+                visible(scenario,root->find(root,"Refresh server status"),"Advanced playback controls");
                 scenario.onActivity(a->described(a.getWindow().getDecorView(),"Advanced playback controls").performClick());
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));assertFriendlyVisibleLabels(root);});
+                scenario.onActivity(a->{View root=a.getWindow().getDecorView();assertNull(find(root,"Start host station"));assertNull(find(root,"Enable playlist downloads…"));assertFriendlyVisibleLabels(root);});
             }
             assertNull("Generated fixture had no unexpected requests",fixture.failure.get());
             synchronized(fixture.requests){assertFalse(fixture.requests.isEmpty());for(String request:fixture.requests)assertTrue("Browsing/output selection must not send playback or download commands: "+request,request.startsWith("GET "));}
