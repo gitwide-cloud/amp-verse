@@ -6,6 +6,7 @@ import android.view.*;
 import android.widget.*;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import java.lang.reflect.*;
@@ -98,6 +99,34 @@ public class RemoteTaskCardsDeviceTest {
   return panel;
  }
  private static void targets(View root,float density){if(root.getVisibility()!=View.VISIBLE)return;if(root instanceof Button){assertTrue("Touch target too short",root.getMeasuredHeight()>=48*density-1);TextView button=(TextView)root;if(button.getLayout()!=null)assertTrue("Clipped button text",button.getMeasuredHeight()>=button.getLayout().getHeight()+button.getCompoundPaddingTop()+button.getCompoundPaddingBottom());}if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++)targets(((ViewGroup)root).getChildAt(i),density);}
+ @Test public void webShortcutOnlyListsServersAndKeepsPlaybackAlone()throws Exception{
+  org.junit.Assume.assumeTrue(BuildConfig.EDITION.equals("full"));
+  android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Remote").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+   screen.onActivity(activity->{try{
+    RemotePanel panel=populate(activity);
+    String owner=PlaybackService.owner();
+    View shortcut=text(panel,"Web UI");
+    assertNotNull(shortcut);
+    assertSame(panel,shortcut.getParent());
+    shortcut.performClick();
+    assertNotNull(text(panel,"No server web pages found. Tap Refresh or add a server manually."));
+    JSONObject server=new JSONObject().put("kind","library").put("id","one").put("base","http://192.168.10.11:8787")
+            .put("capabilities",new JSONObject().put("full_web_ui",1));
+    JSONObject other=new JSONObject(server.toString()).put("id","two").put("base","http://192.168.10.12:9187");
+    JSONArray rows=new JSONArray().put(server).put(other)
+            .put(new JSONObject(server.toString()).put("kind","control"))
+            .put(new JSONObject(server.toString()).put("capabilities",new JSONObject()));
+    Method changed=RemotePanel.class.getDeclaredMethod("registryChanged",JSONObject.class,String.class);
+    changed.setAccessible(true);
+    changed.invoke(panel,new JSONObject().put("servers",rows),"");
+    assertEquals(java.util.Arrays.asList(server,other),field(panel,RemotePanel.class,"webServers"));
+    changed.invoke(panel,new JSONObject(),"");
+    assertTrue(((java.util.List<?>)field(panel,RemotePanel.class,"webServers")).isEmpty());
+    assertEquals(owner,PlaybackService.owner());
+   }catch(Exception error){throw new AssertionError(error);}});
+  }
+ }
  @Test public void namedCardsMatchTasksAndRemainUsableWithLargerText()throws Exception{
   org.junit.Assume.assumeTrue(BuildConfig.EDITION.equals("full"));
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
