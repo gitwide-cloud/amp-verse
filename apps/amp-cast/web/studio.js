@@ -326,8 +326,8 @@ $('remove-server-pairing').onclick=run(async()=>{
  await loadServerPairing();
 });
 for(const b of document.querySelectorAll('[data-devices]'))b.onclick=()=>{deviceTab=b.dataset.devices;drawDevices();};
-document.getElementById('find-pages')?.addEventListener('click', async event => {
- const button = event.currentTarget;
+$('find-pages').onclick = async () => {
+ const button = $('find-pages');
  const list = document.getElementById('network-pages');
  button.disabled = true;
  list.textContent = 'Looking for web pages…';
@@ -351,5 +351,5 @@ document.getElementById('find-pages')?.addEventListener('click', async event => 
   button.disabled = false;
   button.textContent = 'Refresh web pages';
  }
-});
+};
 })();
