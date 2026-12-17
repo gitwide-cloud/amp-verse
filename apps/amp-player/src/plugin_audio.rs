@@ -67,6 +67,39 @@ impl Player {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "Windows physical output with a generated file and a muted mixer"]
+    fn windows_download_preview_and_player() {
+        let source = std::env::var("AMP_LAB_LOADED_MP3").unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut p = Player { root: root.path().to_owned(), volume: 0, ..Default::default() };
+        p.play_download(&source, true).unwrap();
+        assert!(p.smart_preview.active());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        p.smart_preview.poll();
+        assert!(p.smart_preview.active(), "{}", p.smart_preview.status);
+        p.smart_preview.stop_download();
+        assert!(!p.smart_preview.active());
+        assert!(p.audio.is_none());
+        p.play_download(&source, false).unwrap();
+        assert!(p.external_player_file());
+        assert_eq!(p.loaded_track(0).unwrap().title, "test-tone");
+        p.smart_preview.stop_download();
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        let audio = p.audio.as_ref().unwrap();
+        assert!(audio.playing(0));
+        assert!(audio.controls.ready[0].load(std::sync::atomic::Ordering::Relaxed));
+        assert!(p.play_download(&source, true).is_err());
+        p.toggle_player();
+        assert!(!p.audio.as_ref().unwrap().playing(0));
+        p.toggle_player();
+        assert!(p.audio.as_ref().unwrap().playing(0));
+        p.stop_player();
+        assert!(p.queue.is_empty());
+        assert_eq!(std::fs::read(source).unwrap(),original);
+    }
+
+    #[test]
     fn downloads_must_be_existing_audio_files() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("clip.wav");
