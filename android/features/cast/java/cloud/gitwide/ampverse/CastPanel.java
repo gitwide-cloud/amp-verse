@@ -16,8 +16,8 @@ class CastPanel extends LinearLayout {
         default String phoneRemoteControl(boolean enabled,String password){return "Open the Full Player/DJ app to allow phone remote controls.";}
         default boolean phoneSending(){return false;}
         default boolean phoneSenderAvailable(){return false;}
-        default String phoneBroadcastStatus(){return "Phone master sending requires the Full Player/DJ host.";}
-        default String startPhoneBroadcast(CastClient selected){return "Open the Full Player/DJ host to send its master.";}
+        default String phoneBroadcastStatus(){return "Open the full app to share audio from this phone.";}
+        default String startPhoneBroadcast(CastClient selected){return "Open the full app to share your music.";}
         default void stopPhoneBroadcast(){}
         default boolean phoneListening(){return false;}default void remote(){}default boolean phoneAvailable(){return true;}default boolean playlistSyncAvailable(){return false;}default void playlistSync(CastClient selected){}void listen(String url,String name);void stopListening();default void playlist(java.util.List<androidx.media3.common.MediaItem> items){}}
     final Activity activity;
@@ -95,21 +95,21 @@ class CastPanel extends LinearLayout {
         stationControls=new LinearLayout(activity);stationControls.setOrientation(VERTICAL);addView(stationControls);
         localNote=path("Local listening · host → this phone");
         stationControls.addView(label("These destinations receive the selected host’s program, not this phone’s music. Buffered output may be delayed.",14));
-        listen=action("Listen to host on this phone",()->{if(listener.phoneSending()){report("Stop this phone’s broadcast before listening on this phone.");return;}if(client!=null)listener.listen(client.phoneStream(),stationName);});stationControls.addView(listen);
+        listen=action("Listen on this phone",()->{if(listener.phoneSending()){report("Stop this phone’s broadcast before listening on this phone.");return;}if(client!=null)listener.listen(client.phoneStream(),stationName);});stationControls.addView(listen);
         stationControls.addView(action("Stop phone playback",listener::stopListening));
         castNote=path("Google Cast · host → Google speaker");
-        chromecast=action("Send host stream to Chromecast",()->{if(client==null||!running){status.setText("Start a playlist or live mix on the server first.");return;}activity.startActivity(new android.content.Intent(activity,GoogleCastActivity.class).putExtra("stream",client.stream()).putExtra("title",stationName));});stationControls.addView(chromecast);
+        chromecast=action("Cast server audio to Chromecast",()->{if(client==null||!running){status.setText("Start a playlist or live mix on the server first.");return;}activity.startActivity(new android.content.Intent(activity,GoogleCastActivity.class).putExtra("stream",client.stream()).putExtra("title",stationName));});stationControls.addView(chromecast);
         outputNote=path("Server speakers · host → its audio output");
-        serverPlay=action("Play on server speakers",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/start",null);return "Server output requested. Audio device availability and audibility are not confirmed.";});});stationControls.addView(serverPlay);
-        serverStop=action("Stop server speaker only",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/stop",null);return "Server speaker stop requested; server playback continues.";});});stationControls.addView(serverStop);
+        serverPlay=action("Play on server speakers",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/start",null);return "Asked the server to play. Check its speakers.";});});stationControls.addView(serverPlay);
+        serverStop=action("Stop server speaker only",()->{final CastClient selected=client;if(selected!=null&&verified&&serverOutputSupported)work(()->{postAndRefresh(selected,"/api/output/stop",null);return "Asked the server to stop its speakers. Other listeners can keep listening.";});});stationControls.addView(serverStop);
         sourceNote=path("Server playback");
         stationControls.addView(label("Source controls affect everyone listening to this host. Choosing a destination above does not change its source.",14));
-        refresh=action("Refresh host status",()->refresh());stationControls.addView(refresh);
-        desktopNote=path("Remote desktop broadcast · desktop master → host");
-        hostBroadcast=action("Request desktop host Player/DJ master…",()->{final CastClient selected=client;if(selected==null||!verified||!hostLaunchSupported)return;EditText secret=new EditText(activity);secret.setHint("Desktop Player/DJ control password, if configured");secret.setInputType(129);new android.app.AlertDialog.Builder(activity).setTitle("Change host source to desktop master?").setMessage("This requests the Player/DJ on the host machine. It does not send phone audio. The desktop must be running with its control endpoint enabled; command support does not confirm it is reachable. Anyone listening to this server will hear the new audio.").setView(secret).setPositiveButton("Request host master",(d,n)->{if(!selected(selected))return;final String value=secret.getText().toString();work(()->{postAndRefresh(selected,"/api/live/launch",new JSONObject().put("source_password",value));return "Host sender requested. Check Source and ON AIR status for readiness. Phone audio was not sent.";});}).setNegativeButton("Cancel",null).show();});stationControls.addView(hostBroadcast);
+        refresh=action("Refresh server status",()->refresh());stationControls.addView(refresh);
+        desktopNote=path("Stream music from the computer");
+        hostBroadcast=action("Stream from the computer…",()->{final CastClient selected=client;if(selected==null||!verified||!hostLaunchSupported)return;EditText secret=new EditText(activity);secret.setHint("Desktop Player/DJ control password, if configured");secret.setInputType(129);new android.app.AlertDialog.Builder(activity).setTitle("Switch everyone to the computer’s music?").setMessage("Everyone listening to this server will hear the computer’s Player or DJ mix. Open AMP Verse on the computer and turn on Remote control first.").setView(secret).setPositiveButton("Use computer audio",(d,n)->{if(!selected(selected))return;final String value=secret.getText().toString();work(()->{postAndRefresh(selected,"/api/live/launch",new JSONObject().put("source_password",value));return "Asked the computer to stream. Wait for Playing before listening.";});}).setNegativeButton("Cancel",null).show();});stationControls.addView(hostBroadcast);
         phoneSend=action("Send this phone’s current playback",()->{
             final CastClient selected=client;if(selected==null||!selected(selected))return;
-            new android.app.AlertDialog.Builder(activity).setTitle("Send this phone’s master to "+stationName+"?").setMessage("The selected host’s listeners will hear this phone’s Player or DJ master, including pads and scratch. Headphone cue stays private. The phone must stay connected while sending. To hear it on the host, choose Play on server speakers once the live source is on air.").setPositiveButton("Send phone master",(dialog,index)->{if(selected(selected))report(listener.startPhoneBroadcast(selected));}).setNegativeButton("Cancel",null).show();
+            new android.app.AlertDialog.Builder(activity).setTitle("Stream this phone’s music to "+stationName+"?").setMessage("Everyone listening to this server will hear your Player or DJ mix, including pads and scratching. Headphone cues stay private. Keep this phone connected. To hear the music there, choose Play on server speakers.").setPositiveButton("Stream phone audio",(dialog,index)->{if(selected(selected))report(listener.startPhoneBroadcast(selected));}).setNegativeButton("Cancel",null).show();
         });stationControls.addView(phoneSend);
         phoneStop=action("Stop only this phone’s sender",()->{listener.stopPhoneBroadcast();report("Stopping this phone’s sender; unrelated host programs are not stopped.");});stationControls.addView(phoneStop);
         phoneSendNote=label(listener.phoneBroadcastStatus(),14);stationControls.addView(phoneSendNote);
@@ -194,7 +194,7 @@ class CastPanel extends LinearLayout {
     private EditText field(String hint,boolean secret){EditText v=new EditText(activity);v.setHint(hint);v.setSingleLine(true);v.setTextColor(colors.text);v.setHintTextColor(colors.muted);v.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_URI));connectionFields.addView(v);return v;}
     Button action(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setTextColor(Chrome.ink(colors,false));b.setBackground(Chrome.button(colors,false));b.setMinHeight(dp(48));final TextView feedback=feedbackForActions;b.setOnClickListener(v->{actionFeedback=feedback;action.run();});return b;}
     private TextView path(String title){
-        stationControls.addView(label(title,18));TextView note=label("Connect to a host first.",14);stationControls.addView(note);
+        stationControls.addView(label(title,18));TextView note=label("Connect to a server first.",14);stationControls.addView(note);
         feedbackForActions=label("",14);feedbackViews.add(feedbackForActions);stationControls.addView(feedbackForActions);return note;
     }
     private void report(String message){reportTo(message,actionFeedback);}
@@ -210,7 +210,7 @@ class CastPanel extends LinearLayout {
         if(castPath!=null)castPath.setText(!connected?"Connect to a host to see its source and receiver.":casting==null?"Source and receiver details unavailable on this host.":!verified?casting.source+" · Status unavailable; reconnect":casting.receivers.isEmpty()?casting.source+" → No confirmed receiver":casting.receivers);
         if(castBadge!=null){boolean active=connected&&verified&&casting!=null&&!casting.badge.isEmpty();castBadge.showCasting(active?casting:null);}
         if(serverSummary!=null)serverSummary.setText(connected?(verified?"Server · connected\n":"Server · disconnected\n")+stationName:"Server\nNot connected");
-        if(stationSummary!=null)stationSummary.setText(stationName+" · "+(!connected?"Not connected":!verified?"Disconnected":preparing?"Preparing":running?"ON AIR":"Stopped"));
+        if(stationSummary!=null)stationSummary.setText(stationName+" · "+(!connected?"Not connected":!verified?"Disconnected":preparing?"Preparing":running?"Playing":"Stopped"));
         if(!connected)capabilityNote.setText("Connect to an AMP server to enable listening and speaker controls. Connecting keeps current playback.");
         else if(!verified)capabilityNote.setText("Host status is unverified. Refresh or reconnect before using host controls. Stop phone playback remains available.");
         boolean control=ready&&(!passwordRequired||client.hasPassword())&&!authRejected;
@@ -219,12 +219,12 @@ class CastPanel extends LinearLayout {
         hostBroadcast.setEnabled(control&&hostLaunchSupported);serverPlay.setEnabled(control&&serverOutputSupported&&running&&!serverOutputRunning);serverStop.setEnabled(control&&serverOutputSupported&&serverOutputRunning);
 
         setChildrenEnabled(sharedLists,control);
-        String prerequisite=!connected?"Connect to a host first.":!verified?"Refresh or reconnect to verify this host.":preparing?"Host is preparing audio; listening becomes available when on air.":!running?"Host is stopped; start a source first.":"Host stream is on air.";
+        String prerequisite=!connected?"Connect to a server first.":!verified?"Refresh or reconnect to verify this host.":preparing?"The server is getting the music ready.":!running?"Start a playlist or a live mix first.":"The server is playing.";
         localNote.setText(prerequisite);castNote.setText(prerequisite+" The Google speaker must reach the host LAN address.");
         String access=!connected||!verified?"Connect and verify the host first.":!control&&!busy?"Enter the admin password in Advanced connection settings and reconnect.":"";
         sourceNote.setText("Open Saved Playlists to choose what plays.");
         outputNote.setText(access.isEmpty()?(serverOutputSupported?"Server speakers: "+(serverOutputRunning?"process active; audibility unverified": "off")+". "+prerequisite:"Server speaker controls are not advertised by this host."):access);
-        desktopNote.setText(access.isEmpty()?(hostLaunchSupported?"Requests the remote desktop master, not phone audio. Desktop readiness is checked on request.":"Desktop broadcast is not advertised by this host."):access);
+        desktopNote.setText(access.isEmpty()?(hostLaunchSupported?"Play music from the computer for everyone listening to this server.":"This server cannot stream from the computer."):access);
         refresh.setEnabled(connected&&!busy);connect.setEnabled(!busy);find.setEnabled(!busy);address.setEnabled(!busy);password.setEnabled(!busy);
         for(Button button:new Button[]{listen,refresh,chromecast,hostBroadcast,serverPlay,serverStop,connect,find})button.setAlpha(button.isEnabled()?1f:.35f);
     }
@@ -282,7 +282,7 @@ class CastPanel extends LinearLayout {
         work(()->{CastClient initial=new CastClient(url,secret);JSONObject first=initial.connect();verifyIdentity(first,expectedIdentity);String restored=secret;
             if(restored.isEmpty())try{restored=ModuleRpc.call(activity,"playlist_sync_access",new JSONObject().put("base",initial.base).put("server_id",first.getString("server_id")).put("library_id",first.getString("library_id"))).getString("password");}catch(Exception unavailable){}
             final CastClient candidate=restored.equals(secret)?initial:new CastClient(url,restored);final JSONObject snapshot=candidate==initial?first:candidate.connect();verifyIdentity(snapshot,expectedIdentity);JSONObject list=candidate.playlist(),manifest=sharedManifest(candidate,snapshot);
-            activity.runOnUiThread(()->{if(closed||!hostSession.selection.current(selectionGeneration))return;client=candidate;connectionFields.setVisibility(GONE);hostSession.remember(candidate,snapshot.optString("server_id"),snapshot.optString("station_id"));renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));render(snapshot,list);renderShared(manifest);libraryView.bind(candidate,snapshot);startStatusEvents(candidate,snapshot);});return "Host connected. Public listening is independent of admin access; no playback was started.";});
+            activity.runOnUiThread(()->{if(closed||!hostSession.selection.current(selectionGeneration))return;client=candidate;connectionFields.setVisibility(GONE);hostSession.remember(candidate,snapshot.optString("server_id"),snapshot.optString("station_id"));renderServers(hostSession.selection.merge(java.util.Collections.emptyList()));render(snapshot,list);renderShared(manifest);libraryView.bind(candidate,snapshot);startStatusEvents(candidate,snapshot);});return "Connected. Choose what to play.";});
     }
     private void readStatus(CastClient selected)throws Exception {
         JSONObject snapshot=selected.status(),list=selected.playlist(),manifest=sharedManifest(selected,snapshot);
@@ -290,7 +290,7 @@ class CastPanel extends LinearLayout {
     }
     private void postAndRefresh(CastClient selected,String path,JSONObject body)throws Exception {selected.post(path,body);}
     void refresh(){refresh(true);}
-    private void refresh(boolean foreground){final CastClient selected=client;if(selected==null){restoredOnce=false;resumeConnection();return;}work(()->{readStatus(selected);return "Host reconnected to live updates.";});}
+    private void refresh(boolean foreground){final CastClient selected=client;if(selected==null){restoredOnce=false;resumeConnection();return;}work(()->{readStatus(selected);return "Connected again.";});}
     private void render(JSONObject snapshot,JSONObject list){
         try{ServerRegistryClient.get(activity).command("servers_observed",new JSONObject().put("status",snapshot));}catch(Exception invalid){android.util.Log.w("AMPServers","Could not share casting status",invalid);}
 
@@ -306,7 +306,7 @@ class CastPanel extends LinearLayout {
         String nextError=snapshot.isNull("error")?"":snapshot.optString("error","");
         if(!nextError.equals(hostError)){String message=nextError.isEmpty()?"Host program error cleared; see current source status.":"Host reported an error; see Advanced diagnostics.";reportTo(message,feedbackViews.get(3));feedbackViews.get(4).setText(message);}
         hostError=nextError;if(!nextError.isEmpty())diagnostics.setText(nextError);
-        capabilityNote.setText((snapshot.optBoolean("preparing")?"Host is preparing audio":snapshot.optBoolean("on_air",snapshot.optBoolean("running"))?"Host stream is on air":"Host is stopped")+"\nDesktop host broadcast: "+(hostLaunchSupported?"command supported; desktop readiness checked when requested":"not advertised; update/check selected host")+"\nServer speakers: "+(serverOutputSupported?"command supported; physical output unverified":"not advertised; update/check selected host"));
+        capabilityNote.setText((snapshot.optBoolean("preparing")?"Getting the music ready":snapshot.optBoolean("on_air",snapshot.optBoolean("running"))?"The server is playing":"Playback stopped")+"\nDesktop host broadcast: "+(hostLaunchSupported?"command supported; desktop readiness checked when requested":"not advertised; update/check selected host")+"\nServer speakers: "+(serverOutputSupported?"command supported; physical output unverified":"not advertised; update/check selected host"));
         running=snapshot.optBoolean("on_air",snapshot.optBoolean("running"));preparing=snapshot.optBoolean("preparing");
         stationName=snapshot.optString("station_name","AMP Cast");
         now.setText(snapshot.isNull("now_playing")?(running?"Live playback":"Nothing playing · choose a playlist"):snapshot.optString("now_playing"));
@@ -321,7 +321,11 @@ class CastPanel extends LinearLayout {
         sharedLists.removeAllViews();sharingVisible=manifest!=null&&!manifest.optBoolean("auth_required");
         if(manifest!=null&&manifest.optBoolean("auth_required")){authRejected=true;connectionFields.setVisibility(VISIBLE);sharedLists.addView(label("Enter the admin password and reconnect for playlist downloads. Public listening remains available.",14));return;}
         if(manifest!=null)authRejected=false;
-        if(manifest==null){if(client!=null){sharedLists.addView(label("Playlist downloads are off on this host. Live listening does not save songs or cues.",14));final CastClient owner=client;sharedLists.addView(action("Enable playlist downloads…",()->new android.app.AlertDialog.Builder(activity).setTitle("Share this host's playlists?").setMessage("Allow connected devices with host access to download playlist audio and prepared cues. This does not change the live DJ broadcast.").setPositiveButton("Enable",(d,n)->{if(!selected(owner))return;final CastClient selected=owner;work(()->{selected.post("/api/smart/enable",null);JSONObject available=selected.get("/api/smart/manifest");activity.runOnUiThread(()->{if(!closed&&client==selected)renderShared(available);});return "Choose a playlist below, then Save offline with my cues.";});}).setNegativeButton("Cancel",null).show()));}return;}queue.setVisibility(GONE);sharedLists.addView(label("Server playlists",18));JSONArray lists=manifest.optJSONArray("playlists");if(lists==null)return;
+        if(manifest==null){
+            if(client!=null)sharedLists.addView(label("Playlist downloads are off. Ask the server owner to turn them on.",14));
+            return;
+        }
+        queue.setVisibility(GONE);sharedLists.addView(label("Server playlists",18));JSONArray lists=manifest.optJSONArray("playlists");if(lists==null)return;
         for(int i=0;i<lists.length();i++){JSONObject playlist=lists.optJSONObject(i);if(playlist==null)continue;sharedLists.addView(label(playlist.optString("name")+" · "+playlist.optJSONArray("tracks").length()+" songs",16));final CastClient selected=client;sharedLists.addView(action("Play on server",()->{if(!selected(selected))return;work(()->{selected.playPlaylist(playlist.optString("id"));readStatus(selected);return "Playlist sent to the server. Choose Listen on this phone to hear it.";});}));sharedLists.addView(action("Download in Library",()->openLibrary(activity,false)));}
         }finally{feedbackForActions=previousFeedback;}
     }

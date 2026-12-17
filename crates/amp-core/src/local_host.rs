@@ -11,8 +11,8 @@
 /// VPN name such as `music.example.net`).
 pub const EXTRA_HOSTS_ENV: &str = "AMP_ALLOWED_HOSTS";
 
-/// Reserved name for the planned local web UI address.
-pub const UI_HOST: &str = "ampverse.ui";
+/// Preferred mDNS name for the server web interface.
+pub const UI_HOST: &str = "ampverse.local";
 
 /// True when a request carries markers that only browsers send.
 pub fn from_browser(header: impl Fn(&str) -> Option<String>) -> bool {
@@ -45,7 +45,7 @@ pub fn is_local_with(host: &str, extra: Option<&str>) -> bool {
     }) {
         return true;
     }
-    if name == "localhost" || name == UI_HOST || !name.contains('.') {
+    if !name.contains('.') {
         // Single-label names (Windows computer names, router DHCP names) are
         // resolved by the local network and cannot be registered publicly.
         return valid_label_chars(&name);
@@ -86,7 +86,8 @@ mod tests {
             "[::1]:8787",
             "[fe80::1]",
             "localhost:8787",
-            "ampverse.ui",
+            UI_HOST,
+            "AMPVERSE-2.local.:8787",
             "MUSIC-PC:8787",
             "nas.local",
             "server.lan:8787",
@@ -100,6 +101,8 @@ mod tests {
     #[test]
     fn rejects_internet_domains() {
         for host in [
+            "ampverse.ui",
+            "ampverse.local.example.com",
             "evil.example.com:8787",
             "attacker.net",
             "192.168.1.20.nip.io",
