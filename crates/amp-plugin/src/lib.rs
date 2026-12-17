@@ -81,6 +81,10 @@ pub enum Capability {
     LabOpen,
     #[serde(rename = "library.add_reference")]
     LibraryAddReference,
+    #[serde(rename = "preview.play")]
+    PreviewPlay,
+    #[serde(rename = "player.play_file")]
+    PlayerPlayFile,
     #[serde(rename = "player.control")]
     PlayerControl,
 }
@@ -92,6 +96,8 @@ impl Capability {
                 "Add selected audio references to Library and prepare them"
             }
             Self::LibraryRead => "Read the current library's track information",
+            Self::PreviewPlay => "Play and stop short audio previews",
+            Self::PlayerPlayFile => "Play a selected audio file in Player",
             Self::PlayerControl => "Control Player playback",
         }
     }
@@ -309,6 +315,13 @@ pub enum Call {
     LibraryPlaylistRead {
         url: String,
     },
+    PreviewPlay {
+        path: String,
+    },
+    PreviewStop,
+    PlayerPlayFile {
+        path: String,
+    },
     PlayerPlay,
     PlayerPause,
     PlayerStop,
@@ -317,6 +330,8 @@ pub enum Call {
 impl Call {
     pub fn capability(&self) -> Capability {
         match self {
+            Self::PreviewPlay { .. } | Self::PreviewStop => Capability::PreviewPlay,
+            Self::PlayerPlayFile { .. } => Capability::PlayerPlayFile,
             Self::LabOpen { .. } => Capability::LabOpen,
             Self::LibraryAddReference { .. }
             | Self::LibraryAddReferences { .. }
@@ -343,6 +358,11 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
         return Err("Module requested an ungranted capability".into());
     }
     for call in &reply.calls {
+        if let Call::PreviewPlay { path } | Call::PlayerPlayFile { path } = call
+            && (path.trim().is_empty() || path.len() > 16384 || path.contains('\0'))
+        {
+            return Err("Choose a valid audio file.".into());
+        }
         if let Call::LibraryPlaylistRead { url } = call
             && (url.is_empty() || url.len() > 2048)
         {
@@ -414,6 +434,47 @@ pub fn validate_reply(reply: &Reply, id: u64, grants: &[Capability]) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_handoffs_have_separate_grants_and_bounded_paths() {
+        let mut reply = Reply {
+            request_id: 9,
+            tree: serde_json::from_value(
+                serde_json::json!({"kind":"label","id":"audio","text":"Ready"}),
+            )
+            .unwrap(),
+            state: serde_json::json!({}),
+            calls: vec![],
+        };
+        for (method, capability) in [
+            ("preview_play", Capability::PreviewPlay),
+            ("player_play_file", Capability::PlayerPlayFile),
+        ] {
+            for path in ["song.wav".to_string(), String::new(), "a".repeat(16385)] {
+                reply.calls = vec![
+                    serde_json::from_value(serde_json::json!({"method":method,"path":path}))
+                        .unwrap(),
+                ];
+                assert_eq!(
+                    validate_reply(&reply, 9, &[capability]).is_ok(),
+                    path == "song.wav"
+                );
+                for other in [
+                    Capability::PlayerControl,
+                    Capability::PreviewPlay,
+                    Capability::PlayerPlayFile,
+                ] {
+                    if other != capability {
+                        assert!(validate_reply(&reply, 9, &[other]).is_err());
+                    }
+                }
+            }
+        }
+        reply.calls = vec![Call::PreviewStop];
+        assert!(validate_reply(&reply, 9, &[Capability::PreviewPlay]).is_ok());
+        reply.calls = vec![Call::PlayerStop];
+        assert!(validate_reply(&reply, 9, &[Capability::PreviewPlay]).is_err());
+    }
+
     #[test]
     fn metadata_playlist_import_requires_grant_and_bounded_song_names() {
         let mut reply = Reply {
