@@ -5,10 +5,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Session {
     root: PathBuf,
-    history: Vec<PathBuf>,
-    indexed_generation: Option<u64>,
-    indices: std::collections::HashMap<PathBuf, usize>,
-    current: Option<PathBuf>,
+    history: Vec<(PathBuf, usize)>,
+    current: Option<(PathBuf, usize)>,
     open: bool,
 }
 
@@ -50,7 +48,11 @@ fn reorder(queue: &mut Vec<usize>, from: usize, to: usize) {
 
 impl Player {
     pub(super) fn note_library_start(&mut self) {
-        let Some(path) = self.loaded_track(0).map(|t| t.path.clone()) else {
+        let Some(path) = self
+            .loaded_track(0)
+            .map(|t| t.path.clone())
+            .zip(self.loaded[0])
+        else {
             return;
         };
         let session = &mut self.library_session;
@@ -58,7 +60,7 @@ impl Player {
             session.history.clear();
             session.current = None;
             session.root = self.root.clone();
-            session.indexed_generation = None;
+            session.history.shrink_to_fit();
         }
         if let Some(previous) = session.current.replace(path) {
             session.history.push(previous);
@@ -177,7 +179,7 @@ impl Player {
             && self.library_session.root == self.root
             && let Some(lib) = &self.library
         {
-            while let Some(path) = self.library_session.history.pop() {
+            while let Some((path, _)) = self.library_session.history.pop() {
                 if let Some(i) = lib.tracks.iter().position(|t| t.path == path) {
                     if player && let Some(current) = self.loaded[0] {
                         self.queue.insert(0, current);
@@ -208,12 +210,13 @@ impl Player {
                 if ui.button("Clear queue").clicked() {
                     self.queue.clear();
                     self.queue_selected = None;
-                    self.library_session.indices = Default::default();
-                    self.library_session.indexed_generation = None;
+
                     self.library_session.history.clear();
+                    self.library_session.history.shrink_to_fit();
                 }
                 ui.weak("Drag songs to change the order. Right-click for more choices.");
                 let Some(lib) = &self.library else { return };
+                let playing_title = self.title(0);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.playback_owner == playback_owner::Owner::Player
                         && let Some(index) = self.loaded[0]
@@ -227,7 +230,7 @@ impl Player {
                                 } else {
                                     "Paused"
                                 },
-                                self.title(0)
+                                playing_title
                             ),
                         )
                         .context_menu(|ui| {
@@ -267,19 +270,14 @@ impl Player {
                         && !self.library_session.history.is_empty()
                     {
                         ui.separator();
-                        if self.library_session.indexed_generation != Some(self.library_generation)
-                        {
-                            self.library_session.indices = lib
-                                .tracks
-                                .iter()
-                                .enumerate()
-                                .map(|(i, t)| (t.path.clone(), i))
-                                .collect();
-                            self.library_session.indexed_generation = Some(self.library_generation);
-                        }
-                        let lookup = &self.library_session.indices;
-                        for path in self.library_session.history.iter().rev() {
-                            if let Some(&index) = lookup.get(path) {
+                        for (path, old_slot) in self.library_session.history.iter().rev() {
+                            let index =
+                                if lib.tracks.get(*old_slot).is_some_and(|t| t.path == *path) {
+                                    Some(*old_slot)
+                                } else {
+                                    lib.tracks.iter().position(|track| track.path == *path)
+                                };
+                            if let Some(index) = index {
                                 ui.colored_label(
                                     egui::Color32::LIGHT_RED,
                                     format!("Played · {}", lib.tracks[index].title),
