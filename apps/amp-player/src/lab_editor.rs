@@ -899,6 +899,49 @@ impl Editor {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "Manual Windows transport qualification with generated sound"]
+    fn windows_preview_transport_round_trip() {
+        let source = PathBuf::from(std::env::var_os("AMP_LAB_LOADED_MP3").unwrap());
+        let before = std::fs::read(&source).unwrap();
+        let mut e = Editor::default();
+        e.input = Some(source.clone());
+        e.volume = 0.;
+        e.duration = 6.;
+        e.start = 1.;
+        e.end = 5.;
+        e.fade_in = 0.1;
+        e.gain = -4.;
+        e.seek_to(1.5);
+        e.play();
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while e.preview_job.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            e.poll(&ctx);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let output = e.preview_path.clone().expect("rendered edit");
+        thread::sleep(Duration::from_millis(400));
+        assert!(e.player.as_mut().unwrap().try_wait().unwrap().is_none());
+        assert!(e.elapsed() > 0.8);
+        e.pause();
+        assert!(e.paused && e.player.is_none());
+        e.seek_to(2.5);
+        assert_eq!(e.elapsed(),1.5);
+        e.pause();
+        assert!(!e.paused && e.player.is_some());
+        e.seek_to(3.);
+        thread::sleep(Duration::from_millis(300));
+        assert!(e.player.as_mut().unwrap().try_wait().unwrap().is_none());
+        assert!(e.elapsed() > 2.2);
+        e.stop();
+        assert!(!output.exists());
+        assert_eq!(e.elapsed(),0.);
+        assert!(e.player.is_none());
+        assert_eq!(std::fs::read(&source).unwrap(),before);
+    }
+
+    #[test]
     fn playhead_respects_selection_and_changes_invalidate_paused_audio() {
         let mut editor = Editor::default();
         editor.duration = 20.;
