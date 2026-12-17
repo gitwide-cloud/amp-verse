@@ -38,7 +38,7 @@ final class PlaylistSyncHttp {
         if(code==403 && "playlist_binding_changed".equals(body.optString("code")))
             return "Server pairing changed. Reconnect to the server and enable playlist sync again. Local edits are retained.";
         if(code==401||code==403)
-            return "Playlist access denied. Reconnect to the selected server; enter its access code if required. Local edits are retained.";
+            return "Playlist access denied. Check that this phone is paired with the server. Your changes are still on this phone.";
         return "Playlist server unavailable (HTTP "+code+"); local edits are retained.";
     }
     JSONObject snapshot()throws Exception {Reply r=request("/api/sync/v1/playlists",null);if(r.code!=200)throw new IOException(snapshotFailure(r.code,r.body));return r.body;}

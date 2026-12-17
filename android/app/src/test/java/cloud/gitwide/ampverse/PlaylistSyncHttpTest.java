@@ -77,7 +77,10 @@ public class PlaylistSyncHttpTest {
         assertFalse(message.contains("private access code"));
     }
     @Test public void accessDenialAndServiceFailureRemainDistinct() throws Exception {
-        assertTrue(failedSnapshot(403, "{\"code\":\"playlist_access_denied\"}").contains("access denied"));
+        String denied = failedSnapshot(403, "{\"code\":\"playlist_access_denied\"}");
+        assertTrue(denied.contains("access denied"));
+        assertTrue(denied.contains("paired"));
+        assertFalse(denied.contains("access code"));
         assertTrue(failedSnapshot(503, "{}").contains("HTTP 503"));
     }
 }
