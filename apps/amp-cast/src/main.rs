@@ -2,6 +2,7 @@ use amp_cast::startup_catalog;
 use std::{net::SocketAddr, path::PathBuf};
 #[cfg(target_os = "linux")]
 mod managed_password;
+mod web_address;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -88,16 +89,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|p| p.parse::<u16>())
         .transpose()?
         .unwrap_or(amp_core::discovery::PORT);
+    let _web_address;
     if !address.ip().is_loopback() && address.is_ipv4() && discovery_port != 0 {
+        let advertised_port = std::env::var("AMP_CAST_ADVERTISE_PORT")
+            .ok()
+            .map(|p| p.parse::<u16>())
+            .transpose()?
+            .filter(|p| *p != 0)
+            .unwrap_or(listener.local_addr()?.port());
+        let ips = advertised_addresses(address);
+        _web_address = web_address::announce(&ips, advertised_port);
         match tokio::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, discovery_port)).await {
             Ok(socket) => {
-                let advertised_port = std::env::var("AMP_CAST_ADVERTISE_PORT")
-                    .ok()
-                    .map(|p| p.parse::<u16>())
-                    .transpose()?
-                    .filter(|p| *p != 0)
-                    .unwrap_or(listener.local_addr()?.port());
-                let paths = advertised_paths(address, advertised_port);
                 let reply = serde_json::to_vec(&amp_core::discovery::Advertisement {
                     protocol: 1,
                     service: "amp-cast".into(),
@@ -107,7 +110,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     host_label: amp_cast::host_label(),
                     server_role: "library_server".into(),
                     port: advertised_port,
-                    paths,
+                    paths: ips
+                        .iter()
+                        .map(|ip| format!("http://{ip}:{advertised_port}"))
+                        .collect(),
                 })?;
                 tokio::spawn(async move {
                     let mut packet = [0; 256];
@@ -151,7 +157,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // Candidate paths are reachability hints, never authorization. Receivers verify station IDs.
-fn advertised_paths(bind: std::net::SocketAddr, port: u16) -> Vec<String> {
+fn advertised_addresses(bind: SocketAddr) -> Vec<std::net::IpAddr> {
     let mut paths = std::collections::BTreeSet::new();
     if let Ok(interfaces) = if_addrs::get_if_addrs() {
         for interface in interfaces {
@@ -182,7 +188,7 @@ fn advertised_paths(bind: std::net::SocketAddr, port: u16) -> Vec<String> {
                 && !ip.is_loopback()
                 && (bind.ip().is_unspecified() || bind.ip() == std::net::IpAddr::V4(ip))
             {
-                paths.insert(format!("http://{ip}:{port}"));
+                paths.insert(std::net::IpAddr::V4(ip));
             }
         }
     }
