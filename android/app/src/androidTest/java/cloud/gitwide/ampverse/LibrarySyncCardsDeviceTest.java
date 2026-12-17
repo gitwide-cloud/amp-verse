@@ -35,7 +35,7 @@ public class LibrarySyncCardsDeviceTest {
         final AtomicBoolean conflictNextEdit=new AtomicBoolean();
         volatile JSONObject newerOffice;
         volatile boolean showForeignPlaylist;
-        final byte[] wave;volatile boolean slowSecond,failSecond;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
+        final byte[] wave;volatile boolean slowSecond,failSecond,onlyCues;volatile int failAfter=-1;final AtomicInteger audioReads=new AtomicInteger();volatile CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         Fixture()throws Exception{this(1);}
         Fixture(int seconds)throws Exception{
             ByteBuffer bytes=ByteBuffer.allocate(44+44100*2*seconds).order(ByteOrder.LITTLE_ENDIAN);bytes.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+44100*2*seconds).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(44100).putInt(88200).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(88200*seconds);wave=bytes.array();
@@ -112,6 +112,7 @@ public class LibrarySyncCardsDeviceTest {
                     .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(audio(song))))
                     .put("preparation_available",failAfter < 0).put("preparation_current",true).put("revision","fixture-analysis")
                     .put("preparation",new JSONObject().put("bpm",128).put("key","8A").put("cues",new JSONArray()));
+                if (onlyCues) body.getJSONObject("preparation").put("analysis", JSONObject.NULL);
                 // Simulate a replacement that really requires a fresh transfer during the failure test.
                 if (failSecond && "b.wav".equals(song)) {
                     body.put("sha256", AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[]{1})));
@@ -435,6 +436,41 @@ public class LibrarySyncCardsDeviceTest {
             }
             PlaylistSync.pause(c);
             selection.edit().putString("active",previous).commit();
+        }
+    }
+    @Test public void offlineAnalysisChangeIsAHintUntilExplicitRefresh() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        SharedPreferences selection = c.getSharedPreferences("playlist-sync-selection", 0);
+        String previous = selection.getString("active", "");
+        try (Fixture fixture = new Fixture()) {
+            PlaylistSync.enable(c, fixture.base(), "fixture-secret", fixture.identity, fixture.library);
+            JSONObject edm = list(c, "edm");
+            await(() -> PlaylistSync.analysisStamp(edm) != null);
+            fixture.onlyCues = true;
+            LibraryOffline.start(c, edm);
+            finish(c, edm);
+            JSONObject saved = LibraryOffline.saved(c, edm);
+            assertEquals(0, saved.getInt("analysis_count"));
+            assertFalse(OfflineAnalysis.changed(saved, PlaylistSync.analysisStamp(edm)));
+
+            fixture.onlyCues = false;
+            JSONObject event = new JSONObject().put("version", 1).put("server_id", fixture.identity)
+                    .put("library_id", fixture.library).put("watch_state", "ready").put("epoch", "fixture")
+                    .put("revision", fixture.revision.incrementAndGet()).put("changes", new JSONObject()
+                            .put("playlists", 0).put("catalog", 0).put("preparation", 0)
+                            .put("analysis", 1).put("library", 0));
+            for (BlockingQueue<JSONObject> queue : fixture.subscribers) queue.add(event);
+            await(() -> OfflineAnalysis.changed(saved, PlaylistSync.analysisStamp(edm)));
+            assertEquals(0, LibraryOffline.saved(c, edm).getInt("analysis_count"));
+            LibraryOffline.start(c, edm);
+            finish(c, edm);
+            JSONObject updated = LibraryOffline.saved(c, edm);
+            assertEquals(2, updated.getInt("analysis_count"));
+            assertFalse(OfflineAnalysis.changed(updated, PlaylistSync.analysisStamp(edm)));
+            LibraryOffline.remove(c, edm);
+        } finally {
+            PlaylistSync.pause(c);
+            selection.edit().putString("active", previous).commit();
         }
     }
     @Test public void interruptedDownloadKeepsFourSongsAndResumesWithoutDownloadingThemAgain()throws Exception{
