@@ -31,6 +31,8 @@ pub(super) struct LibraryBuilder {
     suggestions: Vec<PathBuf>,
     suggest_to_queue: bool,
     results: Option<LibraryResults>,
+    added: Option<(std::time::Instant, String)>,
+    scroll_to_download: bool,
 }
 struct LibraryResults {
     generation: u64,
@@ -1729,7 +1731,47 @@ impl Player {
             );
         });
     }
+    pub(super) fn reveal_download(&mut self) {
+        let Some(path) = self.pending_download.take() else {
+            return;
+        };
+        if self.library_page != 0 {
+            return;
+        }
+        self.ensure_library_builder(false);
+        let found = self.library.as_ref().and_then(|library| {
+            library
+                .tracks
+                .iter()
+                .enumerate()
+                .find(|(_, t)| t.path == path)
+        });
+        let message = if let Some((index, track)) = found {
+            self.selected = Some(index);
+            self.folder.clear();
+            self.search.clear();
+            self.library_builder.folders.clear();
+            self.library_builder.tracks.clear();
+            self.library_builder.needs_grid_review = false;
+            self.library_builder.results = None;
+            self.library_builder.scroll_to_download = true;
+            format!("Added to Library · {}", track.title)
+        } else {
+            "Couldn’t find the download in Library. Check Music sources.".to_owned()
+        };
+        self.library_builder.added = Some((std::time::Instant::now(), message));
+    }
+
     fn organized_music(&mut self, ui: &mut egui::Ui, height: f32) {
+        self.ensure_library_builder(false);
+        if let Some((when, message)) = &self.library_builder.added {
+            if let Some(left) = Duration::from_secs(10).checked_sub(when.elapsed()) {
+                ui.strong(message);
+                ui.ctx().request_repaint_after(left);
+            } else {
+                self.library_builder.added = None;
+            }
+        }
         if self.selected.is_none() && self.library.as_ref().is_some_and(|l| !l.tracks.is_empty()) {
             self.selected = Some(0);
         }
@@ -2011,6 +2053,42 @@ mod tests {
         player.workspace.rendering = true;
         (dir, player)
     }
+    #[test]
+    fn downloader_reveals_the_exact_file_once_without_changing_playback() {
+        let (_dir, mut player) = card_fixture();
+        player.library_page = 0;
+        player.search = "old filter".into();
+        player.folder = "another folder".into();
+        player.library_builder.needs_grid_review = true;
+        player.library_builder.tracks = "different song".into();
+        let queue = player.queue.clone();
+        let loaded = player.loaded;
+        let path = player.library.as_ref().unwrap().tracks[4].path.clone();
+        player.pending_download = Some(path);
+        player.reveal_download();
+        assert_eq!(player.selected, Some(4));
+        assert!(player.library_browser_results().contains(&4));
+        assert!(player.library_builder.scroll_to_download);
+        assert!(
+            player
+                .library_builder
+                .added
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("Track 5")
+        );
+        player.selected = Some(1);
+        player.reveal_download();
+        assert_eq!(player.selected, Some(1));
+        player.pending_download = Some("missing.mp3".into());
+        player.reveal_download();
+        assert_eq!(player.selected, Some(1));
+        assert!(!player.library_builder.added.unwrap().1.contains("Added"));
+        assert_eq!(player.queue, queue);
+        assert_eq!(player.loaded, loaded);
+    }
+
     #[test]
     fn actual_checkbox_and_queue_button_keep_selection_separate_from_playback() {
         let (_dir, mut player) = card_fixture();

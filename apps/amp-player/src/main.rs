@@ -237,6 +237,7 @@ struct Player {
     selected: Option<usize>,
     folder: PathBuf,
     search: String,
+    pending_download: Option<PathBuf>,
     library_builder: organized_library::LibraryBuilder,
     genius: genius::Panel,
     audio: Option<mixer::Engine>,
@@ -372,6 +373,7 @@ impl Default for Player {
             selected: None,
             folder: PathBuf::new(),
             search: String::new(),
+            pending_download: None,
             library_builder: Default::default(),
             genius: Default::default(),
             audio: None,
@@ -972,6 +974,7 @@ impl Player {
                     match result {
                         Ok(lib) => {
                             self.accept_scan(lib);
+                            self.reveal_download();
                             self.catalog_updated =
                                 std::time::Instant::now() - std::time::Duration::from_secs(3);
 
@@ -1009,10 +1012,12 @@ impl Player {
                             self.status = e;
                         }
                     }
+                    self.pending_download = None;
                     self.scan = None;
                     self.last_scan = std::time::Instant::now();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending_download = None;
                     self.scan = None;
                     self.last_scan = std::time::Instant::now();
                     self.status = "Background scan interrupted; saved library retained".into();
@@ -1482,6 +1487,7 @@ impl Player {
         self.library_generation = self.library_generation.wrapping_add(1);
         self.source_roots.clear();
         self.show_editor.open = false;
+        self.pending_download = None;
         self.scan = None; // Discard any previous root's in-flight result.
         self.analyze_after_scan = false;
         self.analysis_scan = None;
@@ -4052,6 +4058,12 @@ impl Player {
         self.source_roots = prepared.sources;
         self.scan = None;
         self.scan();
+        // Capture after scan() because it can immediately show a stale startup snapshot.
+        self.pending_download = if prepared.playlist.is_none() {
+            prepared.tracks.first().map(|track| track.path.clone())
+        } else {
+            None
+        };
         if !prepared.tracks.is_empty() {
             let sample = amp_core::Library {
                 tree: amp_core::Folder {
