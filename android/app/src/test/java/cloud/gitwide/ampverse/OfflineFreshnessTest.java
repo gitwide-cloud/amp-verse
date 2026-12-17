@@ -15,6 +15,15 @@ public class OfflineFreshnessTest {
     private static JSONObject saved(String revision, String... keys) throws Exception {
         return new JSONObject().put("revision", revision).put("track_keys", new JSONArray(keys));
     }
+    @Test public void cardOffersUpdatesForOrderAndRemovalWithoutInventingNewSongs() throws Exception {
+        JSONObject download = saved("r1", "a", "b");
+        java.util.Set<String> none = java.util.Collections.emptySet();
+        assertEquals(-1, OfflineFreshness.cardChange(list("r2", "b", "a"), download, none));
+        assertEquals(-1, OfflineFreshness.cardChange(list("r2", "b"), download, none));
+        assertEquals(0, OfflineFreshness.cardChange(list("r1", "a", "b"), download, none));
+        assertEquals(1, OfflineFreshness.cardChange(list("r2", "a", "b", "c", "d"), download,
+                java.util.Collections.singleton("d")));
+    }
     @Test public void countsOnlySongsTheDownloadIsMissing() throws Exception {
         assertEquals(0, OfflineFreshness.newOnServer(list("r1", "a", "b"), saved("r1", "a", "b")));
         assertEquals(2, OfflineFreshness.newOnServer(list("r2", "a", "b", "c", "d"), saved("r1", "a", "b")));
