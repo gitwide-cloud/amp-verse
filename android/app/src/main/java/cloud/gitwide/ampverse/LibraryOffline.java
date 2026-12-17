@@ -202,8 +202,16 @@ final class LibraryOffline {
             if(job.total==0)throw new IOException("Choose at least one available song to download.");
             String selection=OfflineDownloadCheckpoint.hash(list.getString("_sync_binding")+"\n"+server+"\n"+library+"\n"+list.getJSONObject("_sync_envelope").getString("document_id")+"\n"+paths);
             checkpoint=OfflineDownloadCheckpoint.open(base,resume(c,key),selection,job.total);stage=checkpoint.stage;
-            JSONArray entries=new JSONArray(),conflicts=checkpoint.conflicts();Map<String,JSONObject> copied=checkpoint.items(job.cancel::get);List<Runnable> cueMigrations=new ArrayList<>();Set<String> migrated=new HashSet<>();long bytes=0;for(JSONObject item:copied.values())bytes+=item.getLong("bytes");int analyzed=0;
-            while(job.completed<job.total&&copied.containsKey(paths.getString(job.completed)))job.completed++;changed(key);
+            // Only reuse verified audio. Rebuild the cue merge and analysis from current data.
+            Map<String, JSONObject> resumed = checkpoint.items(job.cancel::get);
+            Map<String, JSONObject> copied = new HashMap<>();
+            JSONArray entries = new JSONArray(), conflicts = new JSONArray();
+            List<Runnable> cueMigrations = new ArrayList<>();
+            Set<String> migrated = new HashSet<>();
+            long bytes = 0;
+            int analyzed = 0;
+            while (job.completed < job.total && resumed.containsKey(paths.getString(job.completed))) job.completed++;
+            changed(key);
             for(int n=0;n<job.total;n++){
                 check(c,plan,job);if(n%5==4)OfflineStorage.requireRoom(c);String path=paths.getString(n),trackKey=PlaylistSyncModel.trackKey(path);JSONObject item=copied.get(path);
                 job.message="Downloading · "+job.completed+" of "+job.total+" songs";changed(key);
@@ -212,10 +220,24 @@ final class LibraryOffline {
                     String filename="track-"+OfflineDownloadCheckpoint.hash(path)+"."+extension;File audio=new File(stage,filename);
                     JSONObject metadata=metadata(address,password,server,library,path,job);
                     JSONObject prior = oldItems.optJSONObject(trackKey);
-                    long maximum = Math.min(536870912L, stage.getUsableSpace() - 67108864L);
-                    if (maximum < metadata.getLong("bytes")) throw new IOException("Not enough free storage on this phone");
                     PrivateFileTransfer.Result transfer = null;
-                    if (old != null && prior != null && filename.equals(prior.optString("file"))) {
+                    JSONObject partial = resumed.remove(path);
+                    if (partial != null) {
+                        if (!filename.equals(partial.getString("file")))
+                            throw new IOException("The saved song has changed. Restart the download.");
+                        long size = partial.getLong("bytes");
+                        String hash = partial.getString("sha256");
+                        if (size == metadata.getLong("bytes") && hash.equalsIgnoreCase(metadata.getString("sha256"))) {
+                            transfer = new PrivateFileTransfer.Result(size, hash);
+                        } else {
+                            // This is a verified file in the private staging area, never the active copy.
+                            Files.delete(audio.toPath());
+                        }
+                    }
+                    long maximum = Math.min(536870912L, stage.getUsableSpace() - 67108864L);
+                    if (transfer == null && maximum < metadata.getLong("bytes"))
+                        throw new IOException("Not enough free storage on this phone");
+                    if (transfer == null && old != null && prior != null && filename.equals(prior.optString("file"))) {
                         transfer = PrivateFileTransfer.reuse(new File(folder(c, old), filename), audio,
                                 metadata.getLong("bytes"), metadata.getString("sha256"), maximum, job.cancel::get);
                     }
@@ -246,7 +268,7 @@ final class LibraryOffline {
                     OfflineSongMetadata.mergePreparation(item,unchanged?prior:null,metadata,transfer.sha256,trackKey,conflicts);
                     item.put("analysis_available",metadata.optBoolean("preparation_available")&&metadata.optBoolean("preparation_current"));
                     copied.put(path,item);bytes+=transfer.bytes;
-                    checkpoint.record(path,item,conflicts);
+                    checkpoint.record(path,item);
                 }
                 JSONObject prior=oldItems.optJSONObject(trackKey);if(prior!=null&&OfflineSongMetadata.checksum(item).equals(OfflineSongMetadata.checksum(prior))&&migrated.add(path))cueMigrations.add(PhoneCues.migration(c,item.getString("media_id"),prior.optJSONObject("preparation")==null?new JSONObject():prior.getJSONObject("preparation"),item.getJSONObject("remote_preparation"),conflicts));
                 if(item.optBoolean("analysis_available"))analyzed++;entries.put(item);job.completed=Math.max(job.completed,n+1);checkpoint.progress(job.completed);changed(key);

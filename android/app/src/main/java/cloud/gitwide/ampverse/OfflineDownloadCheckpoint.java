@@ -67,10 +67,8 @@ final class OfflineDownloadCheckpoint {
         try(InputStream in=new FileInputStream(file)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(cancelled.getAsBoolean())throw new IOException("Download cancelled");digest.update(buffer,0,n);}}
         return hex(digest.digest());
     }
-    JSONArray conflicts()throws Exception{File file=new File(data,"conflicts.json");return file.isFile()?read(file,MAX_JSON).getJSONArray("items"):new JSONArray();}
-    void record(String path,JSONObject item,JSONArray conflicts)throws Exception{
+    void record(String path,JSONObject item)throws Exception{
         write(new File(data,"items/"+hash(path)+".json"),new JSONObject().put("path",path).put("item",item));
-        if(conflicts.length()>0)write(new File(data,"conflicts.json"),new JSONObject().put("items",conflicts));
     }
     void progress(int completed)throws Exception{
         if(completed<0||completed>total)throw new IOException("Invalid download progress");
