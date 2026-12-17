@@ -77,6 +77,7 @@ use dj_engine as mixer;
 #[path = "performance.rs"]
 mod dj_logic;
 mod genius;
+mod library_transport;
 mod mini_player;
 mod module_runtime;
 mod monitor;
@@ -306,6 +307,7 @@ struct Player {
     text_import: Option<crate::organized_library::TextImport>,
     playlist_snapshot: Option<(PathBuf, Playlist)>,
     playlist_preview: organized_library::PlaylistPreview,
+    library_session: library_transport::Session,
     queue: Vec<usize>,
     queue_selected: Option<usize>,
     auto: bool,
@@ -443,6 +445,7 @@ impl Default for Player {
             text_import: None,
             playlist_snapshot: None,
             playlist_preview: Default::default(),
+            library_session: Default::default(),
             queue: vec![],
             queue_selected: None,
             auto: false,

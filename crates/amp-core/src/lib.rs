@@ -18,6 +18,7 @@ pub mod batch;
 pub mod beat_timeline;
 pub mod beat_worker_protocol;
 pub mod lab_processing;
+pub mod memory;
 pub(crate) use library_engine::catalog_shards;
 pub mod content_advisory;
 pub mod coordination;

@@ -4,6 +4,18 @@ use std::net::IpAddr;
 /// Keep the responder alive only for the lifetime of the HTTP listener.
 pub(super) struct Announcement(ServiceDaemon);
 
+impl Announcement {
+    pub(super) fn browse(&self, pages: amp_cast::web_directory::Directory) {
+        if let Ok(events) = self.0.browse("_http._tcp.local.") {
+            tokio::spawn(async move {
+                while let Ok(event) = events.recv_async().await {
+                    pages.update(event);
+                }
+            });
+        }
+    }
+}
+
 impl Drop for Announcement {
     fn drop(&mut self) {
         let _ = self.0.shutdown();

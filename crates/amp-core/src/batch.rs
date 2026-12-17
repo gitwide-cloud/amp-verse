@@ -7,7 +7,30 @@ pub fn cpu_count() -> usize {
 /// Zero selects an automatic limit, reserving CPU capacity for playback and
 /// limiting simultaneous NAS reads/decoders. Explicit requests may use all cores.
 pub fn workers(requested: usize, songs: usize) -> usize {
-    worker_limit(requested, songs, cpu_count())
+    let count = worker_limit(requested, songs, cpu_count());
+    if count < 2 {
+        return count;
+    }
+    memory_limit(count, crate::memory::available_memory().ok())
+}
+
+// Reserve 512 MiB for playback and the OS. Allow 384 MiB per analysis
+// worker including decode buffers. Re-evaluate at each batch start.
+fn memory_limit(count: usize, available: Option<u64>) -> usize {
+    let Some(bytes) = available else {
+        return count;
+    };
+    count.min(((bytes >> 20).saturating_sub(512) / 384).max(1) as usize)
+}
+
+#[cfg(test)]
+#[test]
+fn memory_budget_never_increases_jobs_or_starves_pending_work() {
+    assert_eq!(memory_limit(8, Some(1280 << 20)), 2);
+    assert_eq!(memory_limit(8, Some(300 << 20)), 1);
+    assert_eq!(memory_limit(0, Some(0)), 0);
+    assert_eq!(memory_limit(2, Some(8192 << 20)), 2);
+    assert_eq!(memory_limit(4, None), 4);
 }
 fn worker_limit(requested: usize, songs: usize, cores: usize) -> usize {
     let cores = cores.max(1);
