@@ -120,7 +120,17 @@ final class PhoneLibraryPanel extends LinearLayout {
         JSONObject saved=LibraryOffline.saved(activity,list),partial=LibraryOffline.partial(activity,list);
         int fresh = saved == null ? 0 : OfflineFreshness.newOnServer(
                 list, saved, saved.optBoolean("selected_songs_only") ? LibraryOffline.skippedSongs(activity, list) : Collections.emptySet());
-        if(saved!=null){TextView ready=label(fresh>0?"✓ Downloaded · server has "+fresh+" new song"+(fresh==1?"":"s"):fresh<0?"✓ Downloaded · changed on the server":saved.optBoolean("selected_songs_only")?"✓ Selected songs downloaded":"✓ Downloaded · plays anywhere");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));Button manage=action("Manage",()->manageOffline(list));manage.setContentDescription("Manage offline "+list.optString("name"));row.addView(manage);footer.addView(row);int waiting=saved.optInt("count")-saved.optInt("analysis_count");if(waiting>0||fresh!=0){
+        if(saved!=null){TextView ready=label(fresh>0?"✓ Downloaded · server has "+fresh+" new song"+(fresh==1?"":"s"):fresh<0?"✓ Downloaded · changed on the server":saved.optBoolean("selected_songs_only")?"✓ Selected songs downloaded":"✓ Downloaded · plays anywhere");ready.setTextColor(colors.background==0xfff1f3f9?0xff176b35:0xff82e6a6);ready.setTypeface(null,android.graphics.Typeface.BOLD);footer.addView(ready);LinearLayout row=new LinearLayout(activity);TextView size=label(saved.optInt("count")+" songs · "+android.text.format.Formatter.formatFileSize(activity,saved.optLong("bytes")));size.setTextSize(13);size.setTextColor(colors.muted);row.addView(size,new LayoutParams(0,-2,1));Button manage=action("Manage",()->manageOffline(list));manage.setContentDescription("Manage offline "+list.optString("name"));row.addView(manage);footer.addView(row);
+            int waiting = saved.optInt("count") - saved.optInt("analysis_count");
+            JSONArray removed = saved.optJSONArray("removed_keys");
+            String last = saved.optString("last_download_change");
+            if (removed != null && removed.length() > 0) {
+                footer.addView(label(removed.length() == 1 ? "1 song removed from this download"
+                        : removed.length() + " songs removed from this download"));
+            } else if (!last.isEmpty() && (!last.equals("Up to date") || (fresh == 0 && waiting == 0))) {
+                footer.addView(label("Last update · " + last));
+            }
+            if(waiting>0||fresh!=0){
             String message = "Update to get the latest songs.";
             if (waiting > 0) {
                 message = "Analysis missing for " + waiting + (waiting == 1 ? " downloaded song." : " downloaded songs.");
