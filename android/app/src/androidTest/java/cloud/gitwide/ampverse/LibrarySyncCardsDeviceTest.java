@@ -112,6 +112,10 @@ public class LibrarySyncCardsDeviceTest {
                     .put("bytes",wave.length).put("sha256",AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(audio(song))))
                     .put("preparation_available",true).put("preparation_current",true).put("revision","fixture-analysis")
                     .put("preparation",new JSONObject().put("bpm",128).put("key","8A").put("cues",new JSONArray()));
+                // Simulate a replacement that really requires a fresh transfer during the failure test.
+                if (failSecond && "b.wav".equals(song)) {
+                    body.put("sha256", AppUpdate.hex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[]{1})));
+                }
             }
             else if(path.startsWith("/api/player/audio?")){
                 if(first.startsWith("GET ")&&failAfter>=0&&audioReads.getAndIncrement()>=failAfter)return;
@@ -531,8 +535,11 @@ public class LibrarySyncCardsDeviceTest {
                 screen.onActivity(a->{text(a.getWindow().getDecorView(),"Songs").performClick();});screen.onActivity(a->{text(a.getWindow().getDecorView(),"Playlists").performClick();});assertFalse("Changing tabs must not cancel",LibraryOffline.job(office).done);
                 await(()->{AtomicBoolean ready=new AtomicBoolean();screen.onActivity(a->{View card=a.getWindow().getDecorView().findViewWithTag("library-playlist-"+edm.optString("id"));if(card!=null&&card.isLaidOut()&&card.getHeight()>0){card.requestRectangleOnScreen(new android.graphics.Rect(0,0,card.getWidth(),card.getHeight()),true);View cancel=described(a.getWindow().getDecorView(),"Cancel download Office mix"),manage=described(a.getWindow().getDecorView(),"Manage offline edm"),download=described(a.getWindow().getDecorView(),"Download offline R&B");android.graphics.Rect bounds=new android.graphics.Rect();ready.set(cancel!=null&&manage!=null&&download!=null&&cancel.getGlobalVisibleRect(bounds)&&manage.getGlobalVisibleRect(bounds)&&download.getGlobalVisibleRect(bounds));}});return ready.get();});InstrumentationRegistry.getInstrumentation().waitForIdleSync();CardScreenshots.capture("library-sync-playlist-cards.png");
                 click(screen,"Cancel download Office mix");finish(c,office);fixture.normal();assertNull(LibraryOffline.saved(c,office));assertEquals(saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
+                long beforeRefresh = fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count();
                 fixture.failSecond=true;screen.onActivity(a->{try{LibraryOffline.start(a,edm);}catch(Exception error){throw new AssertionError(error);}});finish(c,edm);assertFalse(LibraryOffline.job(edm).error.isEmpty());assertEquals("Failed refresh keeps playable copy",saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
                 fixture.normal();screen.onActivity(a->{try{LibraryOffline.start(a,edm);}catch(Exception error){throw new AssertionError(error);}});finish(c,edm);assertTrue(LibraryOffline.job(edm).error,LibraryOffline.job(edm).error.isEmpty());assertNotEquals(saved.getString("folder"),LibraryOffline.saved(c,edm).getString("folder"));
+                assertEquals("Only the changed recording requested audio during the failed update and retry",
+                        beforeRefresh + 1, fixture.requests.stream().filter(x -> x.startsWith("GET /api/player/audio?")).count());
                 screen.onActivity(a->{try{LibraryOffline.requireCurrent(a,oldItems);fail("A stale prepared selection must not start playback");}catch(IOException expected){}});
                 File pointer=new File(c.getFilesDir(),"library-offline-index/"+LibraryOffline.key(edm)+".json"),backup=new File(pointer.getPath()+".bak");assertTrue(pointer.renameTo(backup));assertNotNull("Interrupted index write must recover backup",LibraryOffline.saved(c,edm));
                 PlaylistSync.pause(c);assertFalse("Pausing background sync must not block explicit asset downloads",PlaylistSync.enabled(c));
