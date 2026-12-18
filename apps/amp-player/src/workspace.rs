@@ -5,7 +5,6 @@ pub struct Workspace {
     pub pane: usize,
     pub rendering: bool,
     pub player_library_open: bool,
-    pub player_browser: dj_browser::Browser,
 }
 impl Default for Workspace {
     fn default() -> Self {
@@ -29,7 +28,6 @@ impl Default for Workspace {
             pane,
             rendering: false,
             player_library_open: true,
-            player_browser: Default::default(),
         }
     }
 }
@@ -134,7 +132,7 @@ impl Player {
                         egui::vec2(width * 0.63 - 8., height),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            self.player_library_ui(ui);
+                            self.player_library(ui);
                         },
                     );
                     ui.allocate_ui_with_layout(
@@ -151,7 +149,7 @@ impl Player {
                     egui::vec2(ui.available_width(), (height * 0.6).max(180.)),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        self.player_library_ui(ui);
+                        self.player_library(ui);
                     },
                 );
                 self.workspace_player_queue(ui);
@@ -159,6 +157,18 @@ impl Player {
         } else {
             self.workspace_player_queue(ui);
         }
+    }
+    /// The Player's Library: the shared Music page in the Player's view
+    /// (Basic until the user picks another from its ☰).
+    fn player_library(&mut self, ui: &mut egui::Ui) {
+        crate::library_view::set_host(ui.ctx(), "player");
+        let height = ui.available_height().max(160.);
+        crate::skin::panel(ui, false, |ui| {
+            ui.set_width(ui.available_width() - 16.);
+            ui.set_min_height(height - 24.);
+            self.library_music(ui, height - 40.);
+        });
+        crate::library_view::set_host(ui.ctx(), "library");
     }
     fn workspace_player_queue(&mut self, ui: &mut egui::Ui) {
         let mut play = None;
@@ -188,7 +198,7 @@ impl Player {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if self.queue.is_empty() {
-                        ui.weak("Use + to add a song, or Queue Source to add the selected list.");
+                        ui.weak("Open a song's ☰ and pick Add to queue.");
                         if queue_height >= 260. {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(((queue_height - 200.) * 0.5).max(8.));
@@ -481,7 +491,6 @@ mod tests {
                     pane: 0,
                     rendering: !shell,
                     player_library_open: false,
-                    ..Default::default()
                 },
                 playback_owner: playback_owner::Owner::Dj,
                 ..Default::default()
@@ -567,7 +576,6 @@ mod tests {
                     pane: 1,
                     rendering: false,
                     player_library_open: true,
-                    player_browser: Default::default(),
                 },
                 playback_owner: playback_owner::Owner::Dj,
                 ..Default::default()
@@ -611,7 +619,6 @@ mod tests {
                 pane: 0,
                 rendering: false,
                 player_library_open: false,
-                player_browser: Default::default(),
             },
             ..Default::default()
         };
@@ -657,7 +664,6 @@ mod tests {
                 pane: 1,
                 rendering: false,
                 player_library_open: true,
-                player_browser: Default::default(),
             },
             ..Default::default()
         };
@@ -736,7 +742,6 @@ mod tests {
                     pane: 2,
                     rendering: false,
                     player_library_open: true,
-                    player_browser: Default::default(),
                 },
                 ..Default::default()
             };
@@ -836,7 +841,7 @@ mod tests {
 mod player_library_tests {
     use super::*;
     #[test]
-    fn player_contains_sources_and_queue_actions_without_leaving_player() {
+    fn player_shows_the_shared_library_in_basic_view_without_leaving_player() {
         let ctx = egui::Context::default();
         let mut player = Player {
             library: Some(Library {
@@ -877,12 +882,16 @@ mod player_library_tests {
             collect(&s.shape, &mut text);
         }
         out.textures_delta.clear();
-        for label in ["Folders", "Playlists", "Smart Playlists", "Queue Source"] {
+        for label in ["Basic view", "All devices", "This PC", "Play queue"] {
             assert!(
-                text.iter().any(|t| t == label),
+                text.iter().any(|t| t.ends_with(label)),
                 "Player is missing {label}: {text:?}"
             );
         }
+        assert!(
+            !text.iter().any(|t| t.contains("Queue Source")),
+            "the old Player browser is gone"
+        );
         assert_eq!(
             player.workspace.pane, 1,
             "Rendering Player browsing must not switch destinations"

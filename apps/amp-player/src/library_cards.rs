@@ -397,7 +397,7 @@ pub(super) fn track_row(
     });
     response
 }
-pub(super) fn duration<'a>(tracks: impl Iterator<Item = &'a amp_core::Track>) -> Option<String> {
+pub(crate) fn duration<'a>(tracks: impl Iterator<Item = &'a amp_core::Track>) -> Option<String> {
     let mut seconds = 0.;
     let mut any = false;
     for track in tracks {

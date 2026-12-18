@@ -37,6 +37,7 @@ pub(super) struct Search {
     ready: bool,
 }
 impl Search {
+    #[cfg(test)]
     pub(super) fn filter(
         &mut self,
         input: Vec<usize>,
