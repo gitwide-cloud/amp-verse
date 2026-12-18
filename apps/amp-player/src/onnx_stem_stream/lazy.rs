@@ -41,13 +41,21 @@ fn calls(parts: &Parts) -> Vec<bool> {
             }
             i += 1;
         }
-        // 80-900 ms, isolated by at least 200 ms on either side.
+        // A single loud frame can be a drum transient leaking into the
+        // vocal stem. Require sustained presence and compare the whole call
+        // to its backing, leaving the original 80-900 ms duration bounds.
+        let segment = &levels[start..end];
+        let (vocal, backing) = segment
+            .iter()
+            .fold((0., 0.), |(v, b), &(x, y)| (v + x, b + y));
         if start >= 10
             && end + 10 <= levels.len()
             && (4..=45).contains(&(end - start))
-            && levels[start..end]
-                .iter()
-                .any(|&(v, bed)| v >= peak * 0.16 && v > bed * 0.35)
+            && vocal >= backing * 0.2
+            && segment.windows(3).any(|run| {
+                run.iter()
+                    .all(|&(v, bed)| v >= peak * 0.16 && v > bed * 0.35)
+            })
         {
             keep[start..end].fill(true);
         }
@@ -73,6 +81,25 @@ fn festival_keeps_isolated_calls_but_rejects_singing_and_bleed() {
     for (i, &open) in mask.iter().enumerate() {
         assert_eq!(open, (25..42).contains(&i) || (180..212).contains(&i));
     }
+}
+#[test]
+fn festival_rejects_transient_leakage_and_quiet_backing_phrases() {
+    let mut parts: Parts = std::array::from_fn(|_| vec![0.; 2 * BLOCK * 120]);
+    parts[1].fill(0.2);
+    let voice = &mut parts[0];
+    // One loud frame in a quiet phrase, then three louder frames in
+    // backing bleed, followed by a distinct short foreground call.
+    voice[15 * 2 * BLOCK..30 * 2 * BLOCK].fill(0.08);
+    voice[18 * 2 * BLOCK..19 * 2 * BLOCK].fill(0.4);
+    voice[46 * 2 * BLOCK..70 * 2 * BLOCK].fill(0.06);
+    voice[51 * 2 * BLOCK..54 * 2 * BLOCK].fill(0.17);
+    voice[88 * 2 * BLOCK..98 * 2 * BLOCK].fill(0.25);
+    let mask = calls(&parts);
+    assert!(
+        mask.iter()
+            .enumerate()
+            .all(|(i, &on)| on == (88..98).contains(&i))
+    );
 }
 struct Job {
     cancel: Arc<AtomicBool>,

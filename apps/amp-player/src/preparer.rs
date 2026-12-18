@@ -919,6 +919,7 @@ impl Preparer {
                 if stop.flag.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
+                let mut skipped = false;
                 let result = (|| {
                     let (owner, local) =
                         amp_core::music_sources::owner(&root, &path).map_err(|e| e.to_string())?;
@@ -930,7 +931,10 @@ impl Preparer {
                         revision.as_deref(),
                         &mut stop,
                     )
-                    .map(|(p, _)| p)
+                    .map(|(p, after)| {
+                        skipped = after == revision;
+                        p
+                    })
                 })();
                 if tx
                     .send(Update {
@@ -938,7 +942,7 @@ impl Preparer {
                         path,
                         result,
                         selected: false,
-                        skipped: false,
+                        skipped,
                         saved_revision: None,
                     })
                     .is_err()
@@ -1189,13 +1193,14 @@ impl Preparer {
                     Ok((preparation, revision)) => (Ok(preparation), revision),
                     Err(error) => (Err(error), None),
                 };
+            let skipped = sections && result.is_ok() && saved_revision == revision;
             let _ = tx.send(Update {
                 saved_revision,
                 root,
                 path,
                 result,
                 selected: true,
-                skipped: false,
+                skipped,
             });
             ctx.request_repaint();
         });
@@ -1322,7 +1327,8 @@ impl Preparer {
                 );
                 continue;
             }
-            if !update.selected
+            if !structure_job
+                && !update.selected
                 && update.skipped
                 && update.result.as_ref().is_ok_and(|p| {
                     !amp_core::analysis_queue::Queue::cached_preparation_complete(
@@ -1356,7 +1362,11 @@ impl Preparer {
                             {
                                 track.preparation = self.draft.clone();
                             }
-                            self.status = "Optional analysis saved as an alternative. Current grid, cues and preparation remain active.".into();
+                            self.status = if update.skipped {
+                                "Sections already up to date. Nothing changed."
+                            } else {
+                                "Optional analysis saved as an alternative. Current grid, cues and preparation remain active."
+                            }.into();
                             continue;
                         }
                         self.status =
@@ -1399,9 +1409,11 @@ impl Preparer {
                         self.status.clone()
                     };
                     self.status = format!(
-                        "Section suggestions saved for {} of {} songs. {} failed. {}",
-                        self.done.saturating_sub(self.failures),
+                        "Sections checked for {} of {} songs. {} new, {} already up to date, {} failed. {}",
+                        self.done,
                         self.total,
+                        self.done.saturating_sub(self.failures + self.skipped),
+                        self.skipped,
                         self.failures,
                         detail
                     );
@@ -2156,6 +2168,39 @@ mod library_scope_tests {
         assert!(preparer.job.is_none());
         assert_eq!(preparer.draft.cue_in, 7.);
         assert!(preparer.stop_queue.load(Relaxed));
+    }
+    #[test]
+    fn completed_sections_are_counted_separately_from_new_suggestions() {
+        let root = tempfile::tempdir().unwrap();
+        let (control, _stop) = amp_structure_host::process::cancellation();
+        let (tx, rx) = mpsc::channel();
+        let mut editor = Preparer {
+            job_library: Some(root.path().into()),
+            job: Some(rx),
+            structure_stop: Some(control),
+            total: 2,
+            ..Default::default()
+        };
+        for skipped in [true, false] {
+            tx.send(Update {
+                root: root.path().into(),
+                path: if skipped { "saved.mp3" } else { "new.mp3" }.into(),
+                result: Ok(Default::default()),
+                saved_revision: None,
+                selected: false,
+                skipped,
+            })
+            .unwrap();
+        }
+        drop(tx);
+        editor.poll(root.path(), None);
+        assert!(
+            editor
+                .status
+                .contains("1 new, 1 already up to date, 0 failed"),
+            "{}",
+            editor.status
+        );
     }
     #[test]
     fn switching_libraries_cancels_standalone_structure_job_without_a_queue() {
