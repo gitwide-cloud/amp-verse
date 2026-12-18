@@ -115,7 +115,7 @@ fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
 }
 
 /// Saved servers as (id, name), read from disk at most every 10 seconds.
-fn saved_servers_cached(ctx: &egui::Context) -> Vec<(String, String)> {
+pub(crate) fn saved_servers_cached(ctx: &egui::Context) -> Vec<(String, String)> {
     let id = egui::Id::unique("library-saved-servers");
     if let Some((when, list)) =
         ctx.data(|d| d.get_temp::<(std::time::Instant, Vec<(String, String)>)>(id))

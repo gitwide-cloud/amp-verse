@@ -198,7 +198,7 @@ impl Player {
         }
     }
 
-    fn music_browser(&mut self, ui: &mut egui::Ui, height: f32, editing: bool) {
+    pub(super) fn music_browser(&mut self, ui: &mut egui::Ui, height: f32, editing: bool) {
         self.ensure_library_builder(editing);
         ui.horizontal(|ui| {
             ui.label("Search library");
@@ -667,7 +667,7 @@ impl Player {
             self.status = "Previewing song · playlist and queue unchanged".into();
         }
     }
-    fn find_playlist_suggestions(&mut self) {
+    pub(super) fn find_playlist_suggestions(&mut self) {
         if !self.refresh_playlist_preview() {
             return;
         }

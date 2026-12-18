@@ -44,6 +44,7 @@ mod learning_hooks;
 mod library_cache;
 mod library_music;
 mod library_organizer;
+mod library_playlists;
 mod library_search;
 mod library_setup;
 mod live_mix;
