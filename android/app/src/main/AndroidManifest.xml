@@ -24,6 +24,7 @@
         <provider android:name=".PlaylistImportsProvider" android:authorities="cloud.gitwide.ampverse.playlist.imports" android:exported="true" android:permission="cloud.gitwide.ampverse.permission.MODULE"/>
         <activity android:name=".LibraryImportActivity" android:exported="true"><intent-filter><action android:name="cloud.gitwide.ampverse.ADD_TO_LIBRARY"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="audio/*"/></intent-filter></activity>
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".TvDeckActivity" android:exported="false" android:label="AMP Verse" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
