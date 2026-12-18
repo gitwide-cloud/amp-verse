@@ -17,12 +17,12 @@ public class ModuleBadgesDeviceTest {
  @Test public void separatelyVersionedDownloaderAppearsAndOpensFromAddonsAndLab()throws Exception{
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
   assertFalse("Downloader is a separate app even in Full",Modules.embedded("downloader"));
-  PackageInfo installed=Modules.installed(context,"downloader");assertEquals(5,installed.getLongVersionCode());assertEquals("0.1.5",installed.versionName);
+  PackageInfo installed=Modules.installed(context,"downloader");assertEquals(7,installed.getLongVersionCode());assertEquals("0.1.7",installed.versionName);
   androidx.test.uiautomator.UiDevice device=androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
   try(ActivityScenario<MainActivity> screen=ActivityScenario.launch(new Intent(context,MainActivity.class).putExtra("module","AMP Library"))){
    screen.onActivity(a->{ModuleManager manager=new ModuleManager(a,false);assertNotNull(manager.findViewWithTag("addon-card-downloader"));assertEquals(ModuleInstallState.INSTALLED,manager.state(null,installed,false));assertTrue(manager.findViewWithTag("addon-action-downloader").performClick());});
    assertTrue("Add-ons opens the actual Downloader",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.pkg("cloud.gitwide.ampverse.downloader")),5000));
-   assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Audio link")));CardScreenshots.capture("android-downloader-open.png");device.pressBack();InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+   assertTrue(device.hasObject(androidx.test.uiautomator.By.text("Audio link")));assertTrue("ZIP import is available", device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Import provider ZIP…")),5000));CardScreenshots.capture("android-downloader-open.png");device.pressBack();InstrumentationRegistry.getInstrumentation().waitForIdleSync();
    screen.onActivity(DownloadAddons::open);
    device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("AMP Downloader")),3000).click();
    assertTrue("Lab opens the same Downloader",device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.pkg("cloud.gitwide.ampverse.downloader")),5000));device.pressBack();

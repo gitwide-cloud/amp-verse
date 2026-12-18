@@ -27,9 +27,10 @@ def stage(desktop, engine, platform, output, extras=()):
         for file in files:
             shutil.copy2(desktop / file, target / file)
         shutil.copytree(desktop / "licenses", target / "licenses")
-        shutil.copy2(engine, target / ("amp-engine" + suffix))
+        engine_dir = target if name == "basic" else target / "addons"
+        shutil.copy2(engine, engine_dir / ("amp-engine" + suffix))
         if not suffix:
-            for binary in target.glob("amp-*"):
+            for binary in target.rglob("amp-*"):
                 if binary.is_file() and not binary.suffix:
                     binary.chmod(0o755)
         launch = ("amp-basic" if name == "basic" else "amp-player") + suffix

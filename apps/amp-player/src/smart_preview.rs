@@ -75,7 +75,7 @@ impl Preview {
             .into_iter()
             .take(3)
             .map(|mut track| {
-                if profile.style == Style::Hype
+                if matches!(profile.style, Style::Hype | Style::Festival)
                     && profile.use_manual_cues
                     && let Some(cue) = track.preparation.manual_cues.iter().find(|cue| {
                         (cue.label.to_lowercase().contains("drop")
