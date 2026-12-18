@@ -44,7 +44,7 @@ impl Panel {
             let mut seen=HashSet::new();let paths:Vec<_>=tracks.iter().filter(|track|amp_core::media_kind::is_music(&track.path,&track.preparation)).filter(|track|match self.scope{0=>true,1=>valid_folder&&track.path.starts_with(folder),_=>normal.as_ref().is_some_and(|paths|paths.contains(&track.path))||rules.is_some_and(|rules|amp_core::show::eligible(rules,track))}).filter(|track|seen.insert(&track.path)).map(|track|track.path.clone()).collect();
             ui.checkbox(&mut self.sections,"Use installed section engine");
             if self.sections {
-                ui.label("Suggest sections for previously analysed MP3s, one song at a time. Review suggestions before applying them. Install the section pack and Live stems first.");
+                ui.label("Add missing sections to analysed MP3s, one song at a time. Songs with results from this model keep them. Review suggestions before applying them. Install the section pack and Live stems first.");
                 ui.weak("Allow several minutes per song. Songs over 5 minutes 27 seconds or with edits waiting for review are skipped.");
             }
             ui.strong(format!("{} songs will be queued",paths.len()));

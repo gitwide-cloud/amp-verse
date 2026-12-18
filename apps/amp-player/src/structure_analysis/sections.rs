@@ -131,6 +131,30 @@ fn candidate(base: &Preparation, proposal: &Value, source: &str) -> Result<Prepa
     Ok(candidate)
 }
 
+fn already_analyzed(base: &Preparation, source: &str, pack: &str) -> bool {
+    let matches = |item: &Value| {
+        item["engine"] == "amp-prep-structure-1"
+            && item["source_sha256"] == source
+            && item["provenance"]["inference"]["pack_sha256"] == pack
+            && item["sections"]
+                .as_array()
+                .is_some_and(|list| !list.is_empty())
+    };
+    base.extensions
+        .get("structure_sections")
+        .is_some_and(matches)
+        || base
+            .extensions
+            .get("analysis_proposals")
+            .and_then(Value::as_object)
+            .is_some_and(|records| {
+                records.values().any(|r| {
+                    r["analysis_type"] == "section-proposal-1"
+                        && matches(&r["proposal"]["structure_sections"])
+                })
+            })
+}
+
 pub fn run(
     root: &Path,
     relative: &Path,
@@ -158,6 +182,9 @@ pub fn run(
     let source = fingerprint(&audio, 64 * 1024 * 1024)?;
     if base.source_sha256.as_deref() != Some(&source) {
         return Err("Analyze this current audio file before requesting detailed sections".into());
+    }
+    if already_analyzed(&base, &source, bundle.worker_manifest_sha256()) {
+        return Ok((base, revision));
     }
     if !energy_profile::read(&base).is_some_and(|profile| profile.normalized()) {
         return Err("Analyze this song with the current energy engine first".into());
@@ -269,6 +296,21 @@ pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation, status: &mut Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reuse_section_results_only_for_the_same_song_and_model() {
+        let (mut base, mut proposal, source) = fixture();
+        proposal["provenance"] = json!({"inference":{"pack_sha256":"pack"}});
+        assert!(!already_analyzed(&base, &source, "pack"));
+        base.extensions.insert("analysis_proposals".into(),json!({"a":{"analysis_type":"section-proposal-1","proposal":{"structure_sections":proposal}}}));
+        assert!(already_analyzed(&base, &source, "pack"));
+        assert!(!already_analyzed(&base, &source, "different"));
+        base.extensions.remove("analysis_proposals");
+        base.extensions
+            .insert("structure_sections".into(), proposal);
+        assert!(already_analyzed(&base, &source, "pack"));
+        assert!(!already_analyzed(&base, "other", "pack"));
+    }
+
     fn fixture() -> (Preparation, Value, String) {
         let source = "a".repeat(64);
         let mut base: Preparation = serde_json::from_str(include_str!(

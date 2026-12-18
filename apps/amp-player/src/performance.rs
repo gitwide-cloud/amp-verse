@@ -17,6 +17,14 @@ pub(super) fn regular_playlist_id(path: &std::path::Path) -> String {
         sha2::Sha256::digest(path.to_string_lossy().as_bytes())
     )
 }
+fn opening_slot(count: usize) -> usize {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    (seed % count.max(1) as u128) as usize
+}
+
 /// Automatic target matching may choose an early section, never an outro.
 /// Explicit cue/manual selection is handled separately by call_track.
 fn automatic_energy_entry(p: &amp_core::Preparation, target: f64, minimum: f64) -> Option<f64> {
@@ -80,6 +88,7 @@ pub struct Run {
     pub failure: Option<String>,
     recognition_context: Option<String>,
     pub requests: VecDeque<String>,
+    pub shuffle_opening: bool,
     pub force_mashup: bool,
     pub transitions: crate::transition_styles::Settings,
     effect_bridge: Option<EffectBridge>,
@@ -133,6 +142,7 @@ impl Default for Run {
             failure: None,
             recognition_context: None,
             requests: VecDeque::new(),
+            shuffle_opening: true,
             force_mashup: false,
             transitions,
             effect_bridge: None,
@@ -947,7 +957,7 @@ impl Player {
         }
     }
     fn preload_smart(&mut self) -> Result<(), String> {
-        self.preload_variant(0)
+        self.preload_variant(0, false)
     }
     fn auto_loaded_conflict(&self, candidate: &amp_core::Track) -> bool {
         // Reuse the inactive destination's retained song; never create another
@@ -967,7 +977,7 @@ impl Player {
             .filter_map(|deck| self.loaded_track(deck))
             .any(|loaded| amp_core::song_identity::same_song(candidate, loaded))
     }
-    fn preload_variant(&mut self, alternate: usize) -> Result<(), String> {
+    fn preload_variant(&mut self, alternate: usize, opening: bool) -> Result<(), String> {
         self.commit_smart_audible();
         if self.cancel_changed_regular_queue() {
             return Err(self.status.clone());
@@ -1014,7 +1024,7 @@ impl Player {
             self.run.requests.pop_front();
         }
         if self.run.has_regular_playlist() {
-            return self.preload_regular(alternate);
+            return self.preload_regular(alternate, opening);
         }
         if self.run.profile.is_none() {
             let incoming = self.requested_deck(Deck::Auto, true);
@@ -1154,7 +1164,12 @@ impl Player {
                 )
             };
             self.run.smart_cycle = cycle;
-            let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
+            let offset = if opening && !ranked.is_empty() {
+                opening_slot(ranked.len())
+            } else {
+                alternate.min(ranked.len().saturating_sub(1))
+            };
+            let mut index=*ranked.get(offset).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
             let wants_mashup = self.run.force_mashup
                 || self
                     .run
@@ -1378,7 +1393,7 @@ impl Player {
             }
         }
     }
-    fn preload_regular(&mut self, alternate: usize) -> Result<(), String> {
+    fn preload_regular(&mut self, alternate: usize, opening: bool) -> Result<(), String> {
         self.commit_regular_audible_start();
         let previous = self
             .run
@@ -1407,7 +1422,7 @@ impl Player {
         if alternate > 0 && candidates.len() > 1 {
             candidates.retain(|(slot, _)| Some(*slot) != previous);
         }
-        if self.shuffle || alternate > 0 {
+        if opening || self.shuffle || alternate > 0 {
             let current = self.loaded[self.active_deck()];
             if candidates.iter().any(|(_, index)| Some(*index) != current) {
                 candidates.retain(|(_, index)| Some(*index) != current);
@@ -1824,7 +1839,7 @@ impl Player {
                 self.queue_selected = None;
                 self.playlist_snapshot = Some((path, list));
                 debug_assert_eq!(self.queue.first(), Some(&first));
-                self.preload_smart()?;
+                self.preload_variant(0, self.run.shuffle_opening)?;
             }
             Action::TransitionSettings {
                 enabled,
@@ -1924,7 +1939,7 @@ impl Player {
             }
             Action::SmartShuffle => {
                 self.run.preloaded = None;
-                self.preload_variant(1)?;
+                self.preload_variant(1, false)?;
             }
             Action::Play { deck } => {
                 if deck == Deck::Auto
@@ -2129,7 +2144,10 @@ impl Player {
                     self.run.restart_learning_session();
                     self.run.failure = None;
                     self.run.crossfade = true;
-                    self.preload_smart()?;
+                    self.preload_variant(
+                        0,
+                        self.run.shuffle_opening && execution == Execution::PlayNow,
+                    )?;
                     let (d, i) = self.run.preloaded.unwrap();
                     if execution == Execution::PlayNow {
                         self.call_track(i, None, Deck::PHYSICAL[d], execution)?;
@@ -2368,8 +2386,18 @@ impl Player {
                             .as_ref()
                             .is_some_and(|a| a.playing(self.active_deck())))
                 {
-                    self.preload_smart()?;
-                    let (d, i) = self.run.preloaded.unwrap();
+                    // Explicitly staged songs and requests take priority on either side.
+                    self.preload_variant(0, self.run.shuffle_opening)?;
+                    let (d, i) = self.run.preloaded.ok_or("No playable song to start")?;
+                    if self
+                        .run
+                        .regular
+                        .as_ref()
+                        .is_some_and(|r| r.reservation.is_none())
+                        && let Some(slot) = self.queue.iter().position(|idx| *idx == i)
+                    {
+                        self.reserve_regular(d, slot, i);
+                    }
                     self.start_reserved_regular(d, i)?;
                 }
                 self.run.auto = enabled;
@@ -2536,6 +2564,15 @@ impl Player {
     }
     pub(super) fn performance_tick(&mut self) {
         self.enforce_playback_owner();
+        if let Some(audio) = &self.audio {
+            let festival = self.run.auto
+                && self.run.style == Style::Festival
+                && self.playback_owner == crate::playback_owner::Owner::Dj;
+            let pair = self.pair();
+            for (deck, enabled) in audio.controls.festival.iter().enumerate() {
+                enabled.store(festival && pair.contains(&deck), Relaxed);
+            }
+        }
         let reporting_active = self.run.transition.is_some() || self.run.pending.is_some();
         let reporting_audible = self
             .audio
