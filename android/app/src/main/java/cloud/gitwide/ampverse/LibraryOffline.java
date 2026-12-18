@@ -411,9 +411,77 @@ final class LibraryOffline {
     private static String friendly(Exception e){Throwable cause=e instanceof ExecutionException?e.getCause():e;for(Throwable nested=cause;nested!=null;nested=nested.getCause())if(nested instanceof java.net.SocketException||nested instanceof java.net.SocketTimeoutException||nested instanceof java.net.UnknownHostException||nested instanceof EOFException)return "Connection interrupted. Completed songs are kept; tap Resume download when connected.";return cause.getMessage()==null?"Download paused. Completed songs and the previous offline copy are kept.":cause.getMessage();}
     private static JSONArray trackKeys(JSONArray items){JSONArray keys=new JSONArray();for(int n=0;n<items.length();n++){String key=items.optJSONObject(n)==null?"":items.optJSONObject(n).optString("track_key");if(!key.isEmpty())keys.put(key);}return keys;}
     static int newOnServer(JSONObject list,JSONObject saved){return OfflineFreshness.newOnServer(list,saved);}
+    static void confirmRemoval(android.app.Activity activity,JSONObject list,Runnable refresh)throws Exception{
+        JSONObject record=saved(activity,list);
+        if(record==null){refresh.run();return;}
+        File target=folder(activity,record);
+        boolean loaded=inUse(activity,target);
+        String message=(loaded?"Songs from this download will stop and be cleared from Player and DJ. ":"")
+            +"The server playlist, original music and other downloads stay in place.";
+        new android.app.AlertDialog.Builder(activity)
+            .setTitle("Remove "+list.optString("name","this playlist")+" from this phone?")
+            .setMessage(message)
+            .setNegativeButton("Keep",null)
+            .setPositiveButton(loaded?"Stop and remove":"Remove download",(dialog,which)->{
+                try{remove(activity,list,target,loaded);refresh.run();}
+                catch(Exception error){
+                    new android.app.AlertDialog.Builder(activity).setTitle("Couldn’t remove download")
+                        .setMessage(PlainError.message(error)).setPositiveButton("OK",null).show();
+                }
+            }).show();
+    }
+
+    private static void detachDownload(Context c,File folder)throws Exception{
+        String prefix=android.net.Uri.fromFile(folder).toString()+"/";
+        DjEngine dj=PlaybackService.existingDj();
+        if(dj!=null)dj.detachDownload(prefix);
+        android.content.SharedPreferences prefs=c.getSharedPreferences("dj",0);
+        android.content.SharedPreferences.Editor edit=prefs.edit();
+        for(int n=0;n<4;n++){
+            if(!prefs.getString("prepared-uri-"+n,"").startsWith(prefix))continue;
+            for(String field:new String[]{"uri","id","title","position","metadata"})edit.remove("prepared-"+field+"-"+n);
+        }
+        edit.apply();
+        Player player=PlaybackService.player();
+        if(player==null)return;
+        if(references(player.getCurrentMediaItem(),prefix))player.pause();
+        // Remove contiguous ranges in reverse so other queue entries keep their order.
+        for(int end=player.getMediaItemCount();end>0;){
+            int first=end;
+            while(first>0&&references(player.getMediaItemAt(first-1),prefix))first--;
+            if(first<end)player.removeMediaItems(first,end);
+            end=first-1;
+        }
+    }
+
     static void remove(Context context,JSONObject list)throws Exception{
-        Context c=context.getApplicationContext();Job job=job(list);if(job!=null&&!job.done)throw new IOException("Cancel the download first");JSONObject record=saved(c,list);if(record==null)return;File folder=folder(c,record);if(inUse(c,folder))throw new IOException("Clear this offline copy from Player and DJ before removing it");String key=key(list);
-        JSONObject journal=read(pending(c,key));if(journal!=null)throw new IOException("Retry the interrupted download before removing its copy");write(pending(c,key),new JSONObject().put("next",record).put("previous",JSONObject.NULL));delete(index(c,key));REVISION.incrementAndGet();JOBS.remove(key);WORK.execute(()->{if(removeTree(folder))delete(pending(c,key));changed(key);});changed(key);
+        remove(context,list,null,false);
+    }
+
+    private static void remove(Context context,JSONObject list,File expected,boolean stop)throws Exception{
+        Context c=context.getApplicationContext();
+        Job job=job(list);
+        if(job!=null&&!job.done)throw new IOException("Cancel the download first.");
+        JSONObject record=saved(c,list);
+        if(record==null)return;
+        File folder=folder(c,record);
+        if(expected!=null&&!expected.equals(folder))throw new IOException("The download changed. Try again.");
+        String key=key(list);
+        if(read(pending(c,key))!=null)throw new IOException("Retry the interrupted download before removing its copy.");
+        onMain(()->{
+            Job current=job(list);
+            if(current!=null&&!current.done)throw new IOException("Cancel the download first.");
+            if(!isPublished(c,folder))throw new IOException("The download changed. Try again.");
+            if(stop)detachDownload(c,folder);
+            if(inUse(c,folder))throw new IOException("This download is in use. Choose Remove download again to stop it.");
+            write(pending(c,key),new JSONObject().put("next",record).put("previous",JSONObject.NULL));
+            delete(index(c,key));
+            REVISION.incrementAndGet();
+            JOBS.remove(key);
+            WORK.execute(()->{if(removeTree(folder))delete(pending(c,key));changed(key);});
+            changed(key);
+            return null;
+        });
     }
     private static boolean removeTree(File file){boolean clean=true;if(!Files.isSymbolicLink(file.toPath())){File[] children=file.listFiles();if(children!=null)for(File child:children)clean=removeTree(child)&&clean;}return (!Files.exists(file.toPath(),LinkOption.NOFOLLOW_LINKS)||file.delete())&&clean;}
 }

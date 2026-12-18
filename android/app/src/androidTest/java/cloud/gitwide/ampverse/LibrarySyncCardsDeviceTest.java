@@ -660,10 +660,34 @@ public class LibrarySyncCardsDeviceTest {
                 await(()->{AtomicBoolean advanced=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();assertNull(player.getPlayerError());advanced.set(player.getMediaItemCount()==2&&player.getPlayWhenReady()&&player.getDuration()>0&&(player.getCurrentPosition()>0||player.getPlaybackState()==Player.STATE_ENDED));});return advanced.get();});
                 screen.onActivity(a->{Player player=PlaybackService.player();for(int n=0;n<player.getMediaItemCount();n++)assertEquals("Downloaded card must queue only local audio", "file",player.getMediaItemAt(n).localConfiguration.uri.getScheme());player.seekTo(1,0);player.play();});
                 await(()->{AtomicBoolean advanced=new AtomicBoolean();screen.onActivity(a->{Player player=PlaybackService.player();assertNull(player.getPlayerError());advanced.set(player.getCurrentMediaItemIndex()==1&&player.getCurrentPosition()>0);});return advanced.get();});
-                screen.onActivity(a->{Player player=PlaybackService.player();assertNull(player.getPlayerError());try{LibraryOffline.remove(a,edm);fail("Loaded audio must be retained");}catch(Exception expected){}player.stop();player.clearMediaItems();});
+                screen.onActivity(a->{Player player=PlaybackService.player();assertNull(player.getPlayerError());try{LibraryOffline.remove(a,edm);fail("Loaded audio must be retained");}catch(Exception expected){}
+                    player.pause();
+                    PlaybackService.dj().load(2,player.getMediaItemAt(0),0);
+                    player.addMediaItem(ordered.get(0));});
                 await(()->{AtomicBoolean shown=new AtomicBoolean();screen.onActivity(a->{View card=a.getWindow().getDecorView().findViewWithTag("library-playlist-"+edm.optString("id"));if(card!=null&&card.isLaidOut()){card.requestRectangleOnScreen(new android.graphics.Rect(0,0,card.getWidth(),card.getHeight()),true);android.graphics.Rect bounds=new android.graphics.Rect();shown.set(described(a.getWindow().getDecorView(),"Manage offline edm").getGlobalVisibleRect(bounds));}});return shown.get();});Thread.sleep(2200); // Let the short preparation toast finish before visual evidence.
                 CardScreenshots.capture("library-playlist-offline-ready.png");
-                screen.onActivity(a->{try{LibraryOffline.remove(a,edm);LibraryOffline.remove(a,office);}catch(Exception e){throw new AssertionError(e);}});assertNull(LibraryOffline.saved(c,edm));
+                for(String choice:new String[]{"Keep","Stop and remove"}){
+                    click(screen,"Manage offline edm");
+                    device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Remove download from phone")),5000).click();
+                    device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(choice)),5000).click();
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    if(choice.equals("Keep")){
+                        assertNotNull(LibraryOffline.saved(c,edm));
+                        screen.onActivity(a->assertEquals(3,PlaybackService.player().getMediaItemCount()));
+                    }
+                }
+                assertNull(LibraryOffline.saved(c,edm));
+                assertNotNull(LibraryOffline.saved(c,office));
+                screen.onActivity(a->{
+                    Player player=PlaybackService.player();
+                    assertEquals(1,player.getMediaItemCount());
+                    assertEquals(ordered.get(0).localConfiguration.uri,player.getMediaItemAt(0).localConfiguration.uri);
+                    assertFalse(player.getPlayWhenReady());
+                    assertNull(PlaybackService.dj().decks[2].getCurrentMediaItem());
+                    assertFalse(a.getSharedPreferences("dj",0).contains("prepared-uri-2"));
+                    player.clearMediaItems();
+                });
+                LibraryOffline.remove(c,office);
                 assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations ")&&!x.startsWith("POST /api/devices/pair "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }

@@ -360,6 +360,29 @@ final class DjEngine {
     /** Retire rejected downloaded files without interrupting an audible deck. Main thread only. */
     Set<String> retireOfflineFiles(Set<String> uris){
         java.util.function.Predicate<MediaItem> rejected=item->item!=null&&item.localConfiguration!=null&&uris.contains(item.localConfiguration.uri.toString());
+        return retireOfflineFiles(rejected,uris::contains);
+    }
+
+    // Explicit removal only. Ordinary pruning never interrupts an audible deck.
+    void detachDownload(String prefix)throws java.io.IOException{
+        for(String[] side:samples)for(String path:side){
+            if(path==null||path.isEmpty())continue;
+            String uri=path.startsWith("file:")?path:android.net.Uri.fromFile(new File(path)).toString();
+            if(uri.startsWith(prefix))throw new java.io.IOException("Remove this song from the DJ sampler first.");
+        }
+        java.util.function.Predicate<MediaItem> inside=item->item!=null&&item.localConfiguration!=null
+            &&item.localConfiguration.uri.toString().startsWith(prefix);
+        for(int n=0;n<decks.length;n++){
+            if(!inside.test(decks[n].getCurrentMediaItem()))continue;
+            if(n<2){notificationResume[n]=false;auto(false);}
+            decks[n].pause();
+            if(scratch!=null)scratch.invalidate(n);
+        }
+        retireOfflineFiles(inside,uri->uri.startsWith(prefix));
+    }
+
+    private Set<String> retireOfflineFiles(java.util.function.Predicate<MediaItem> rejected,
+                                           java.util.function.Predicate<String> matches){
         Set<String> busy=new HashSet<>();int before=0;
         for(int n=0;n<Math.min(nextAuto,autoQueue.size());n++)if(rejected.test(autoQueue.get(n)))before++;
         autoQueue.removeIf(rejected);autoSource.removeIf(rejected);nextAuto=Math.max(0,nextAuto-before);
@@ -368,7 +391,7 @@ final class DjEngine {
             if(rejected.test(item)){if(active(n)||mixing&&n<2)busy.add(item.localConfiguration.uri.toString());else{cancelSectionLoop(n);if(scratch!=null)scratch.invalidate(n);decks[n].stop();decks[n].clearMediaItems();}}
             if(rejected.test(staged[n]))staged[n]=null;
         }
-        for(String[] side:samples)for(String path:side)if(path!=null&&!path.isEmpty()){String uri=path.startsWith("file:")?path:android.net.Uri.fromFile(new File(path)).toString();if(uris.contains(uri))busy.add(uri);}
+        for(String[] side:samples)for(String path:side)if(path!=null&&!path.isEmpty()){String uri=path.startsWith("file:")?path:android.net.Uri.fromFile(new File(path)).toString();if(matches.test(uri))busy.add(uri);}
         checkpoint();return busy;
     }
     static long cueIn(MediaItem item){return DjLogic.cueIn(item);}
