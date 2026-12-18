@@ -1,0 +1,19 @@
+name: Section analysis fixture
+on:
+  push:
+    branches: [qa/section-analysis-rc58]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo build -p amp-structure-host --example separate_window --release --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: section-probe
+          path: target/release/examples/separate_window.exe
+
