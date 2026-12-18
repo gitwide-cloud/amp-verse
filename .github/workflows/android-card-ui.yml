@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gitwide-cloud/amp-downloader
-          ref: 374e82f487ab303aba4ac50c0064c5671630f9db
+          ref: 65572852a85994649c86f4c3bf95e4ae91a156cc
           path: .ci/amp-downloader
           persist-credentials: false
       - name: Build actual Downloader for the disposable emulator
