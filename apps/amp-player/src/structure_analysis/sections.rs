@@ -131,11 +131,16 @@ fn candidate(base: &Preparation, proposal: &Value, source: &str) -> Result<Prepa
     Ok(candidate)
 }
 
-fn already_analyzed(base: &Preparation, source: &str, pack: &str) -> bool {
+fn already_analyzed(base: &Preparation, source: &str) -> bool {
+    // Pack hashes also cover platform binaries and notices. The selected bundle
+    // has already been validated against these ordered fold identities.
+    let models = json!(amp_structure::section_pack::MODELS);
     let matches = |item: &Value| {
         item["engine"] == "amp-prep-structure-1"
             && item["source_sha256"] == source
-            && item["provenance"]["inference"]["pack_sha256"] == pack
+            && item["provenance"]["inference"]["model_sha256"] == models
+            && item["provenance"]["inference"]["protocol"] == 1
+            && item["provenance"]["inference"]["operation"] == "section-logits"
             && item["sections"]
                 .as_array()
                 .is_some_and(|list| !list.is_empty())
@@ -183,7 +188,7 @@ pub fn run(
     if base.source_sha256.as_deref() != Some(&source) {
         return Err("Analyze this current audio file before requesting detailed sections".into());
     }
-    if already_analyzed(&base, &source, bundle.worker_manifest_sha256()) {
+    if already_analyzed(&base, &source) {
         return Ok((base, revision));
     }
     if !energy_profile::read(&base).is_some_and(|profile| profile.normalized()) {
@@ -301,16 +306,25 @@ mod tests {
     #[test]
     fn reuse_section_results_only_for_the_same_song_and_model() {
         let (mut base, mut proposal, source) = fixture();
-        proposal["provenance"] = json!({"inference":{"pack_sha256":"pack"}});
-        assert!(!already_analyzed(&base, &source, "pack"));
+        proposal["provenance"] = json!({"inference":{
+            "protocol":1, "operation":"section-logits", "pack_sha256":"previous-windows-build",
+            "model_sha256":amp_structure::section_pack::MODELS
+        }});
+        assert!(!already_analyzed(&base, &source));
         base.extensions.insert("analysis_proposals".into(),json!({"a":{"analysis_type":"section-proposal-1","proposal":{"structure_sections":proposal}}}));
-        assert!(already_analyzed(&base, &source, "pack"));
-        assert!(!already_analyzed(&base, &source, "different"));
+        assert!(already_analyzed(&base, &source));
         base.extensions.remove("analysis_proposals");
+        proposal["provenance"]["inference"]["pack_sha256"] = json!("linux-build");
         base.extensions
             .insert("structure_sections".into(), proposal);
-        assert!(already_analyzed(&base, &source, "pack"));
-        assert!(!already_analyzed(&base, "other", "pack"));
+        assert!(already_analyzed(&base, &source));
+        assert!(!already_analyzed(&base, "other"));
+        let mut changed = base.clone();
+        changed.extensions.get_mut("structure_sections").unwrap()["provenance"]["inference"]["model_sha256"]
+            [7] = json!("new-fold");
+        assert!(!already_analyzed(&changed, &source));
+        base.extensions.get_mut("structure_sections").unwrap()["engine"] = json!("new-engine");
+        assert!(!already_analyzed(&base, &source));
     }
 
     fn fixture() -> (Preparation, Value, String) {
