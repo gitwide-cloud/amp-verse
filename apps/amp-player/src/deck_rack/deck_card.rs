@@ -378,6 +378,54 @@ impl Player {
             },
         );
     }
+    /// The three decks on this side (A1 A2 A3 or B1 B2 B3) as one row, in
+    /// place of the side deck columns. Picking one makes it the live deck;
+    /// decks that are playing keep playing.
+    fn deck_card_stack(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool) {
+        let side = d % 2;
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(egui::vec2(width, 24.), row_layout(mirror), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            ui.label(egui::RichText::new("STACK").small().weak());
+            let slot = ((width - 60.) / 3.).clamp(60., 220.);
+            for deck in (side..6).step_by(2) {
+                let live = self.rack.live[side] == deck;
+                let state = if self.loaded_track(deck).is_none() {
+                    "empty".to_string()
+                } else if self.playing[deck] {
+                    "playing".to_string()
+                } else {
+                    self.title(deck).to_string()
+                };
+                let text = egui::RichText::new(format!("{} · {state}", NAMES[deck]))
+                    .small()
+                    .color(if live {
+                        egui::Color32::BLACK
+                    } else {
+                        ui.visuals().text_color()
+                    });
+                let button = egui::Button::new(text)
+                    .truncate()
+                    .min_size(egui::vec2(slot, 22.))
+                    .fill(if live {
+                        accent(deck)
+                    } else {
+                        ui.visuals().faint_bg_color
+                    });
+                let response = ui.add_sized([slot, 22.], button).on_hover_text(if live {
+                    format!("{} is the live deck on this side", NAMES[deck])
+                } else {
+                    format!(
+                        "Make {} the live deck. Playing decks keep running.",
+                        NAMES[deck]
+                    )
+                });
+                if response.clicked() && !live {
+                    self.make_deck_live(deck);
+                }
+            }
+        });
+    }
     fn deck_card_title(&mut self, ui: &mut egui::Ui, d: usize, mirror: bool, compact: bool) {
         let width = ui.available_width();
         let title_height = if compact { 28. } else { 32. };
@@ -643,6 +691,9 @@ impl Player {
                             ui.spacing_mut().item_spacing.y = 4.;
                         }
                         self.deck_card_title(ui, d, mirror, compact);
+                        if !self.rack.six {
+                            self.deck_card_stack(ui, d, mirror);
+                        }
                         self.deck_card_readouts(ui, d, mirror, compact);
                         self.deck_card_section_bar(ui, d, mirror, compact);
                         let transport = 44.;

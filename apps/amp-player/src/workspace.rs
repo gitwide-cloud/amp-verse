@@ -782,6 +782,8 @@ mod tests {
                         });
                     }
                 }
+                // B3 is a side deck, so this drag needs the six-deck layout.
+                player.rack.six = true;
                 let mut output = ctx.run_ui(raw, |ui| {
                     player.workspace_ui(ui);
                     let screen = |id| {

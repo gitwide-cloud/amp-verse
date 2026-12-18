@@ -279,6 +279,19 @@ impl Player {
         let library_snapshot = self.dj_browser.snapshot.clone();
         let snapshot_root = self.dj_browser.snapshot_root.clone();
         let settings_snapshot = self.dj_browser.settings_snapshot.clone();
+        // BPM and key turn green when a song mixes with the deck playing now.
+        let reference = {
+            let deck = crate::dj_match::reference_deck(self.rack.live, &self.playing);
+            self.loaded_track(deck).map(|t| {
+                let p = &t.preparation;
+                (p.bpm, p.harmonic_key.clone().or(p.key.clone()))
+            })
+        };
+        let match_color = if ui.visuals().dark_mode {
+            crate::skin::GREEN
+        } else {
+            egui::Color32::from_rgb(20, 120, 50)
+        };
         let mut refresh = false;
         if let Some(rx) = &self.dj_browser.stem_rx
             && let Ok(results) = rx.try_recv()
@@ -856,7 +869,25 @@ impl Player {
                                                     egui::Align2::LEFT_CENTER,
                                                     &value,
                                                     egui::FontId::proportional(14.),
-                                                    ui.visuals().text_color(),
+                                                    match (column.key.as_str(), &reference) {
+                                                        ("bpm", Some((Some(bpm), _)))
+                                                            if t.preparation.bpm.is_some_and(|c| {
+                                                                crate::dj_match::bpm_matches(
+                                                                    *bpm, c, 0.06,
+                                                                )
+                                                            }) =>
+                                                        {
+                                                            match_color
+                                                        }
+                                                        ("key", Some((_, Some(key))))
+                                                            if crate::dj_match::keys_compatible(
+                                                                key, &value,
+                                                            ) =>
+                                                        {
+                                                            match_color
+                                                        }
+                                                        _ => ui.visuals().text_color(),
+                                                    },
                                                 );
                                             let response = response.on_hover_text(&value);
                                             #[cfg(test)]
