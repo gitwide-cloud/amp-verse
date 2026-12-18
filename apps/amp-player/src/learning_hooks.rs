@@ -190,8 +190,8 @@ impl Player {
     }
     pub(crate) fn learn_style(&mut self, style: Style) {
         let style = match style {
-            Style::Hype => StyleNudge::Hype,
-            Style::Steady => StyleNudge::Steady,
+            Style::Hype | Style::Festival => StyleNudge::Hype,
+            Style::Basic | Style::Mashup | Style::Steady => StyleNudge::Steady,
             Style::Chill => StyleNudge::Chill,
         };
         self.learn(|minute| Event::StyleChanged { style, minute });

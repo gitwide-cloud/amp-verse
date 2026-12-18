@@ -40,6 +40,11 @@ def generate(directory, version, apk=None, version_code=None):
             if path.parent.resolve() != directory.resolve() or not path.is_file() or describe(path) != {field: entry[field] for field in ("name", "sha256", "size")}:
                 raise ValueError("Android edition artifact failed verification")
             packages[key] = {**describe(path), "version_code": entry["version_code"]}
+    for platform in ("windows", "linux"):
+        for edition in ("basic", "full"):
+            path = directory / f"amp-client-{edition}-{platform}-v{version}.zip"
+            if path.is_file():
+                packages[f"client-{edition}-{platform}-x86_64"] = describe(path)
     result = {"schema": 1, "version": version, "packages": packages}
     (directory / "amp-update.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result

@@ -671,21 +671,21 @@ impl Player {
         if let Some(cue) = cue {
             track.preparation.cue_in = cue;
         } else if paired
-            && self.run.style == Style::Hype
+            && matches!(self.run.style, Style::Hype | Style::Festival)
             && let Some(p) = self.run.profile.as_ref()
             && p.use_manual_cues
             && let Some(seconds) = amp_core::hype_sections::marked_entry(&track.preparation)
         {
             track.preparation.cue_in = seconds;
         } else if paired
-            && self.run.style == Style::Hype
+            && matches!(self.run.style, Style::Hype | Style::Festival)
             && self.run.profile.is_some()
             && let Some(seconds) = amp_core::hype_sections::entry(&track.preparation)
         {
             track.preparation.cue_in = seconds;
             automatic_section = true;
         } else if paired
-            && self.run.style != Style::Hype
+            && !matches!(self.run.style, Style::Hype | Style::Festival | Style::Basic)
             && self.run.profile.is_some()
             && let Some(target) = self
                 .run
@@ -713,7 +713,8 @@ impl Player {
             .unwrap_or(1.)
             .clamp(0.84, 1.16);
         // Match only the incoming voice. Never change the sounding deck or saved metadata.
-        let matched_rate = if paired
+        let matched_rate = if self.run.style != Style::Basic
+            && paired
             && (self.run.profile.is_some() || execution == Execution::AutoFade)
             && d != active
             && self.audio.as_ref().is_some_and(|a| a.playing(active))
@@ -739,7 +740,7 @@ impl Player {
         };
         let rate = matched_rate.unwrap_or(saved_rate) as f32;
         let planned_type = self.loaded_track(active).and_then(|out| {
-            self.run.transitions.pick_for_pair(
+            self.run.transitions.for_mix(self.run.style).pick_for_pair(
                 self.run.completed_handoffs,
                 &out.preparation,
                 &track.preparation,
@@ -1155,7 +1156,11 @@ impl Player {
             self.run.smart_cycle = cycle;
             let mut index=*ranked.get(alternate.min(ranked.len().saturating_sub(1))).ok_or("Auto Mix stopped: no playable next song matches this playlist's source and repeat rules")?;
             let wants_mashup = self.run.force_mashup
-                || self.run.transitions.pick(self.run.completed_handoffs)
+                || self
+                    .run
+                    .transitions
+                    .for_mix(self.run.style)
+                    .pick(self.run.completed_handoffs)
                     == Some(crate::transition_styles::Style::Mashup);
             if wants_mashup && let Some(out) = self.loaded_track(self.active_deck()) {
                 let rate = self.deck_rate(self.active_deck());
@@ -2469,7 +2474,12 @@ impl Player {
         // Protect the whole planned transition, including a vocal hold or
         // buildup, rather than reserving only its final crossfade ramp.
         let incoming = self.other_deck(deck);
-        let transition = match self.run.transitions.pick(self.run.completed_handoffs) {
+        let transition = match self
+            .run
+            .transitions
+            .for_mix(self.run.style)
+            .pick(self.run.completed_handoffs)
+        {
             Some(crate::transition_styles::Style::Mashup) => self
                 .mashup_pair_plan(deck, incoming)
                 .map_or(self.fade_seconds, |(_, hold)| 2. * self.fade_seconds + hold),
@@ -2678,7 +2688,7 @@ impl Player {
                     || (self.run.auto && self.run.effect_done != Some(started))
                 {
                     self.loaded_track(outgoing).zip(self.loaded_track(incoming)).map(|(out, next)| {
-                        let mut settings = self.run.transitions;
+                        let mut settings = self.run.transitions.for_mix(self.run.style);
                         let completed = if self.run.force_mashup {
                             settings.enabled = true; settings.every = 1; settings.style = crate::transition_styles::Style::Mashup; settings.mashup = true; 0
                         } else { self.run.completed_handoffs };
@@ -2773,6 +2783,7 @@ impl Player {
                         && self
                             .run
                             .transitions
+                            .for_mix(self.run.style)
                             .pick(self.run.completed_handoffs)
                             .is_some())
                     && self.run.effect_done != Some(started)
@@ -3231,7 +3242,11 @@ impl Player {
                             )
                         })
                 });
-            let next_mashup = self.run.transitions.pick(self.run.completed_handoffs)
+            let next_mashup = self
+                .run
+                .transitions
+                .for_mix(self.run.style)
+                .pick(self.run.completed_handoffs)
                 == Some(crate::transition_styles::Style::Mashup);
             let auto_mashup_plan = if next_mashup {
                 self.run
@@ -3240,14 +3255,22 @@ impl Player {
             } else {
                 None
             };
-            let next_scratch = self.run.transitions.pick(self.run.completed_handoffs)
+            let next_scratch = self
+                .run
+                .transitions
+                .for_mix(self.run.style)
+                .pick(self.run.completed_handoffs)
                 == Some(crate::transition_styles::Style::Scratch);
             let scratch_length = self
                 .loaded_track(active)
                 .and_then(|t| t.preparation.bpm)
                 .map(|b| (60. / (b * self.deck_rate(active))) as f32)
                 .map(|beat| 4. * beat + self.fade_seconds.min(beat));
-            let build_length = if self.run.transitions.pick(self.run.completed_handoffs)
+            let build_length = if self
+                .run
+                .transitions
+                .for_mix(self.run.style)
+                .pick(self.run.completed_handoffs)
                 == Some(crate::transition_styles::Style::BassSwap)
             {
                 self.run

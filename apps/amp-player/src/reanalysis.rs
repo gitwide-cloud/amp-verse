@@ -9,6 +9,7 @@ use std::{
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
+    pub sections: bool,
     scope: usize,
     folder: String,
     playlist: String,
@@ -41,10 +42,15 @@ impl Panel {
             let rules=smart.iter().find(|list|self.playlist==format!("smart:{}",list.id));
             let folder=Path::new(self.folder.trim());let valid_folder=!folder.as_os_str().is_empty()&&!folder.is_absolute()&&!self.folder.contains(':')&&folder.components().all(|part|matches!(part,std::path::Component::Normal(_)));
             let mut seen=HashSet::new();let paths:Vec<_>=tracks.iter().filter(|track|amp_core::media_kind::is_music(&track.path,&track.preparation)).filter(|track|match self.scope{0=>true,1=>valid_folder&&track.path.starts_with(folder),_=>normal.as_ref().is_some_and(|paths|paths.contains(&track.path))||rules.is_some_and(|rules|amp_core::show::eligible(rules,track))}).filter(|track|seen.insert(&track.path)).map(|track|track.path.clone()).collect();
+            ui.checkbox(&mut self.sections,"Use installed section engine");
+            if self.sections {
+                ui.label("Suggest sections for previously analysed MP3s, one song at a time. Review suggestions before applying them. Install the section pack and Live stems first.");
+                ui.weak("Allow several minutes per song. Songs over 5 minutes 27 seconds or with edits waiting for review are skipped.");
+            }
             ui.strong(format!("{} songs will be queued",paths.len()));
             ui.weak("Time estimate: not measured yet. Processing speed depends on the installed engine and this computer; progress appears in the analysis queue.");
             ui.weak("Songs already being analysed on another device keep their active claim. Stop analysis queue can pause remaining work after starting.");
-            ui.horizontal_wrapped(|ui|{if ui.add_enabled(!busy&&!paths.is_empty(),egui::Button::new("Re-analyse these songs")).clicked(){chosen=Some(paths);}
+            ui.horizontal_wrapped(|ui|{if ui.add_enabled(!busy&&!paths.is_empty(),egui::Button::new(if self.sections {"Suggest song sections"} else {"Re-analyse these songs"})).clicked(){chosen=Some(paths);}
             if ui.button("Cancel").clicked(){cancel=true;}});
         });
         self.open = open && !cancel && chosen.is_none();

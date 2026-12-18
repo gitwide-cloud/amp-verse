@@ -865,6 +865,10 @@ impl Preparer {
         if self.busy() || paths.is_empty() {
             return;
         }
+        if self.reanalysis.sections {
+            self.suggest_sections(root.to_path_buf(), paths);
+            return;
+        }
         self.queue = None;
         self.queue_retry_at = None;
         let root = root.to_path_buf();
@@ -888,6 +892,52 @@ impl Preparer {
             let _ = tx.send(result);
         });
     }
+    fn suggest_sections(&mut self, root: PathBuf, paths: Vec<PathBuf>) {
+        let (control, mut stop) = amp_structure_host::process::cancellation();
+        let (tx, rx) = mpsc::sync_channel(2);
+        self.structure_stop = Some(control);
+        self.job = Some(rx);
+        self.job_library = Some(root.clone());
+        self.total = paths.len();
+        self.done = 0;
+        self.failures = 0;
+        self.skipped = 0;
+        self.status = format!("Checking the section engine for {} songs…", self.total);
+        std::thread::spawn(move || {
+            for path in paths {
+                if stop.flag.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let result = (|| {
+                    let (owner, local) =
+                        amp_core::music_sources::owner(&root, &path).map_err(|e| e.to_string())?;
+                    let audio = amp_core::resolve(&owner, &local).map_err(|e| e.to_string())?;
+                    let (_, revision) = preparation::load_with_revision(&audio)?;
+                    crate::structure_analysis::run_sections(
+                        &owner,
+                        &local,
+                        revision.as_deref(),
+                        &mut stop,
+                    )
+                    .map(|(p, _)| p)
+                })();
+                if tx
+                    .send(Update {
+                        root: root.clone(),
+                        path,
+                        result,
+                        selected: false,
+                        skipped: false,
+                        saved_revision: None,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+    }
+
     pub fn retry_failed(&mut self) {
         if self.queue_init.is_some() {
             return;
@@ -1218,6 +1268,9 @@ impl Preparer {
         self.active_workers = crate::preparation_speed::mode()
             .workers(amp_core::batch::cpu_count())
             .min(self.total);
+        if structure_job {
+            self.active_workers = 1;
+        }
         let mut updates = Vec::new();
         let mut finished = false;
         if let Some(rx) = &self.job {
@@ -1242,10 +1295,11 @@ impl Preparer {
                 }
                 continue;
             }
-            if update
-                .result
-                .as_ref()
-                .is_err_and(|e| amp_core::analysis_queue::Queue::temporary_failure(e))
+            if !structure_job
+                && update
+                    .result
+                    .as_ref()
+                    .is_err_and(|e| amp_core::analysis_queue::Queue::temporary_failure(e))
             {
                 self.status = format!(
                     "Shared metadata busy for {}. Song remains queued for retry.",
@@ -1323,6 +1377,20 @@ impl Preparer {
         if finished {
             self.job_library = None;
             if structure_job {
+                if self.total > 1 {
+                    let detail = if self.failures == 0 {
+                        String::new()
+                    } else {
+                        self.status.clone()
+                    };
+                    self.status = format!(
+                        "Section suggestions saved for {} of {} songs. {} failed. {}",
+                        self.done.saturating_sub(self.failures),
+                        self.total,
+                        self.failures,
+                        detail
+                    );
+                }
                 self.job = None;
                 self.structure_stop = None;
                 return;

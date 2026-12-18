@@ -19,12 +19,30 @@ pub enum Style {
     #[default]
     Steady,
     Chill,
+    Basic,
+    Mashup,
+    Festival,
+}
+impl Style {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Steady => "Balanced",
+            Self::Hype => "Hype",
+            Self::Chill => "Chill",
+            Self::Basic => "Basic",
+            Self::Mashup => "Mashup",
+            Self::Festival => "Festival",
+        }
+    }
 }
 /// Public UI energy units (1–10); shared policy stores normalized values.
 pub fn style_target(style: Style, progress: f64) -> Option<f64> {
     let style = match style {
+        Style::Basic => return None,
+        Style::Festival if progress.is_finite() => return Some(8. + progress.clamp(0., 1.)),
+        Style::Festival => return None,
         Style::Hype => amp_dj_policy::EnergyStyle::Hype,
-        Style::Steady => amp_dj_policy::EnergyStyle::Steady,
+        Style::Steady | Style::Mashup => amp_dj_policy::EnergyStyle::Steady,
         Style::Chill => amp_dj_policy::EnergyStyle::Chill,
     };
     amp_dj_policy::style_energy_target(style, progress).map(|energy| 1. + 9. * energy)
@@ -636,7 +654,7 @@ pub fn candidate_entry(
     prepared: &Preparation,
     wanted: Option<f64>,
 ) -> (f64, Option<f64>) {
-    let selected = if p.style == Style::Hype {
+    let selected = if matches!(p.style, Style::Hype | Style::Festival) {
         let at = if p.use_manual_cues {
             crate::hype_sections::marked_entry(prepared)
         } else {

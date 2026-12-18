@@ -472,7 +472,7 @@ impl Editor {
                 ui.strong("Mixing style");
                 ui.horizontal(|ui| {
                     let width = ((ui.available_width()-12.)/3.).max(45.);
-                    for (style,label,tip) in [(Style::Hype,"Hype","Build up, take a breather, then climb higher"),(Style::Steady,"Balanced","Keep energy in the middle to high range"),(Style::Chill,"Chill","Gentle transitions and natural structure")] {
+                    for (style,label,tip) in [(Style::Hype,"Hype","Build up, take a breather, then climb higher"),(Style::Steady,"Balanced","Keep energy in the middle to high range"),(Style::Chill,"Chill","Gentle transitions and natural structure"),(Style::Basic,"Basic","Plain fades"),(Style::Mashup,"Mashup","Layer vocals over a beat when compatible stems are ready"),(Style::Festival,"Festival","Line up drops on compatible songs")] {
                         if ui.add_sized([width,36.],egui::Button::selectable(p.style==style,label)).on_hover_text(tip).clicked() { p.style=style; }
                     }
                 });

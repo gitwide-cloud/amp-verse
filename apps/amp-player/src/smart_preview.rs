@@ -95,8 +95,8 @@ impl Preview {
         self.next = 1;
         self.transitioning = false;
         self.fade = match profile.style {
-            Style::Hype => 3.,
-            Style::Steady => 6.,
+            Style::Hype | Style::Festival => 3.,
+            Style::Basic | Style::Mashup | Style::Steady => 6.,
             Style::Chill => 10.,
         };
         let mut audio = Engine::new()?;
