@@ -30,7 +30,9 @@ impl Default for Rack {
             timing_cache: Default::default(),
             held_loops: [None; 6],
             expanded: false,
-            six: true,
+            // Side deck columns are off by default; each main deck shows its
+            // stack (A1 A2 A3 / B1 B2 B3) as one row instead.
+            six: false,
             strip_ratios: strip_ratios(),
             spectrum_palette: spectrum_palette(),
             overlay_waveforms: !cfg!(test)
@@ -165,6 +167,15 @@ fn spectrum_color(deck: usize, palette: SpectrumPalette) -> egui::Color32 {
         egui::Color32::from_rgb(255, 75, 80)
     } else {
         egui::Color32::from_rgb(76, 140, 255)
+    }
+}
+fn next_tempo_range(range: f32) -> f32 {
+    if range < 8.5 {
+        16.
+    } else if range < 16.5 {
+        50.
+    } else {
+        8.
     }
 }
 fn transport_button(
@@ -1082,27 +1093,80 @@ impl Player {
         }
     }
     fn rack_pitch(&mut self, ui: &mut egui::Ui, d: usize, size: f32) {
+        // Tempo range cycles ±8 → ±16 → ±50 % and is remembered per deck.
+        // A pitch already outside the range widens it, so nothing jumps.
+        let range_id = egui::Id::unique(("tempo-range", d));
+        let mut range = ui
+            .ctx()
+            .data_mut(|data| data.get_persisted::<f32>(range_id))
+            .unwrap_or(16.);
+        while self.pitch[d].abs() > range && range < 50. {
+            range = next_tempo_range(range);
+        }
         ui.allocate_ui_with_layout(
             egui::vec2(34., size),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.small("PITCH");
-                ui.spacing_mut().slider_width = (size - 42.).max(70.);
+                ui.spacing_mut().slider_width = (size - 92.).max(60.);
                 if ui
                     .add(
-                        egui::Slider::new(&mut self.pitch[d], -16. ..=16.)
+                        egui::Slider::new(&mut self.pitch[d], -range..=range)
                             .vertical()
                             .show_value(false),
                     )
+                    .on_hover_text("Tempo. Double-click the value below to reset to 0%.")
                     .changed()
                     && let Some(a) = &self.audio
                 {
                     let _ = a.sync(d, false);
                     a.set_rate(d, 1. + self.pitch[d] / 100.);
                 }
-                ui.small(format!("{:+.1}%", self.pitch[d]));
+                if ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{:+.1}%", self.pitch[d])).small(),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .double_clicked()
+                    && let Some(a) = &self.audio
+                {
+                    self.pitch[d] = 0.;
+                    let _ = a.sync(d, false);
+                    a.set_rate(d, 1.);
+                }
+                if ui
+                    .small_button(format!("±{range:.0}"))
+                    .on_hover_text("Tempo fader range: ±8%, ±16% or ±50%")
+                    .clicked()
+                {
+                    range = next_tempo_range(range);
+                    if self.pitch[d].abs() > range {
+                        range = 50.;
+                    }
+                }
+                if let Some(a) = &self.audio {
+                    let mut locked = a.controls.key_lock[d].load(Relaxed);
+                    let available = a.loaded(d) && a.controls.key_lock_available[d].load(Relaxed);
+                    let label = egui::RichText::new("KEY").small().color(if locked {
+                        accent(d)
+                    } else {
+                        ui.visuals().weak_text_color()
+                    });
+                    if ui
+                        .add_enabled(available, egui::Button::new(label).small().selected(locked))
+                        .on_hover_text("Key lock: the pitch stays the same when the tempo changes")
+                        .clicked()
+                    {
+                        locked = !locked;
+                        a.controls.key_lock[d].store(locked, Relaxed);
+                    }
+                }
             },
         );
+        ui.ctx()
+            .data_mut(|data| data.insert_persisted(range_id, range));
     }
     fn rack_knob_bank(&mut self, ui: &mut egui::Ui, d: usize, width: f32, height: f32) {
         let response = ui.allocate_ui_with_layout(
@@ -1987,6 +2051,7 @@ mod tests {
     fn six_deck_layout_stays_inside_resized_viewport() {
         let ctx = egui::Context::default();
         let mut player = Player::default();
+        player.rack.six = true;
         for (size, expanded) in [
             (egui::vec2(1570., 1000.), false),
             (egui::vec2(1570., 1000.), true),

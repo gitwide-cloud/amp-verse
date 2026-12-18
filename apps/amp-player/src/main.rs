@@ -22,6 +22,7 @@ mod device_pairing;
 mod dj_browser;
 #[path = "mixer.rs"]
 mod dj_engine;
+mod dj_match;
 mod dj_mixer;
 mod dj_settings;
 mod dlna;
@@ -207,6 +208,14 @@ fn capture(ctx: &egui::Context, path: PathBuf) {
     });
 }
 
+/// Share of the platter radius where the outer nudge ring starts.
+const NUDGE_RING: f32 = 0.82;
+/// Speed change for one platter turn per second.
+const NUDGE_PER_TURN: f32 = 0.08;
+/// Largest nudge either way.
+const NUDGE_LIMIT: f32 = 0.25;
+/// Phase shift for one full turn on a synced deck, in seconds.
+const NUDGE_PHASE_SECONDS: f32 = 0.25;
 struct Player {
     output_admission: std::sync::Arc<output_admission::Gate>,
     workspace: workspace::Workspace,
@@ -290,6 +299,8 @@ struct Player {
     fade_seconds: f32,
     jog_resume: [Option<(bool, egui::ViewportId)>; 6],
     jog_angle: [f32; 6],
+    /// Outer-ring nudge in progress: last angle and the rate to return to.
+    jog_nudge: [Option<(f32, f32)>; 6],
     jog_target: [f64; 6],
     jog_auto: [bool; 6],
     mixer_panel: dj_mixer::Panel,
@@ -428,6 +439,7 @@ impl Default for Player {
             fade_seconds: crossfade_settings::load(),
             jog_resume: [None; 6],
             jog_angle: [0.; 6],
+            jog_nudge: [None; 6],
             jog_target: [0.; 6],
             jog_auto: [false; 6],
             mixer_panel: Default::default(),
@@ -1321,6 +1333,7 @@ impl Player {
         self.jog_auto[deck] = false;
         self.jog_target[deck] = 0.;
         self.jog_angle[deck] = 0.;
+        self.jog_nudge[deck] = None;
         self.waveforms[deck] = Default::default();
         self.status = format!("{} cleared", deck_rack::NAMES[deck]);
     }
@@ -3543,6 +3556,31 @@ impl Player {
         };
         let relative = position - wheel.rect.center();
         let angle = relative.y.atan2(relative.x);
+        // The outer ring nudges a playing deck like a real jog wheel's edge:
+        // the music keeps playing a little faster or slower while it turns.
+        if let Some((last, base)) = self.jog_nudge[deck] {
+            if wheel.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
+                let delta = (angle - last + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                self.jog_nudge[deck] = Some((angle, base));
+                self.nudge_deck(deck, base, delta, ui.input(|i| i.stable_dt));
+                ui.ctx().request_repaint_after(Duration::from_millis(8));
+            } else {
+                self.end_nudge(deck);
+            }
+            return;
+        }
+        let outer_ring = relative.length() > wheel.rect.width() * 0.5 * NUDGE_RING;
+        if outer_ring
+            && wheel.is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.primary_down())
+            && self.jog_resume[deck].is_none()
+            && let Some(audio) = &self.audio
+            && audio.playing(deck)
+        {
+            self.jog_nudge[deck] = Some((angle, audio.controls.effective_rate(deck)));
+            return;
+        }
         if wheel.is_pointer_button_down_on()
             && ui.input(|i| i.pointer.primary_down())
             && self.jog_resume[deck].is_none()
@@ -3601,6 +3639,40 @@ impl Player {
             ctx.request_repaint_after(Duration::from_millis(8));
         }
     }
+    /// Bends the deck's speed while the outer ring turns (one turn a second
+    /// is about 8% faster). A synced deck keeps its tempo and shifts phase.
+    fn nudge_deck(&mut self, deck: usize, base: f32, delta: f32, dt: f32) {
+        let Some(synced) = self
+            .audio
+            .as_ref()
+            .map(|a| a.controls.synced[deck].load(std::sync::atomic::Ordering::Relaxed))
+        else {
+            return;
+        };
+        if synced {
+            if delta != 0. {
+                self.seek_deck_relative(
+                    deck,
+                    (delta / std::f32::consts::TAU * NUDGE_PHASE_SECONDS) as f64,
+                );
+            }
+            return;
+        }
+        let Some(audio) = &self.audio else {
+            return;
+        };
+        let turns_per_second = delta / std::f32::consts::TAU / dt.max(1. / 240.);
+        let bend = (turns_per_second * NUDGE_PER_TURN).clamp(-NUDGE_LIMIT, NUDGE_LIMIT);
+        audio.set_rate(deck, base * (1. + bend));
+    }
+    fn end_nudge(&mut self, deck: usize) {
+        if let Some((_, base)) = self.jog_nudge[deck].take()
+            && let Some(audio) = &self.audio
+            && !audio.controls.synced[deck].load(std::sync::atomic::Ordering::Relaxed)
+        {
+            audio.set_rate(deck, base);
+        }
+    }
     fn begin_jog(&mut self, deck: usize, angle: f32, viewport: egui::ViewportId) {
         self.begin_jog_as(deck, angle, viewport, playback_owner::Owner::Dj);
     }
@@ -3649,6 +3721,9 @@ impl Player {
         self.release_held_loops(ctx);
         if ctx.input(|i| i.pointer.primary_down() && i.viewport().focused.unwrap_or(true)) {
             return;
+        }
+        for deck in 0..6 {
+            self.end_nudge(deck);
         }
         for deck in 0..6 {
             if self.jog_resume[deck].is_some_and(|(_, viewport)| {
