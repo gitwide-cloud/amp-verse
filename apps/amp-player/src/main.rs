@@ -47,6 +47,7 @@ mod library_organizer;
 mod library_playlists;
 mod library_search;
 mod library_setup;
+mod library_view;
 mod live_mix;
 mod manual_load;
 mod manual_mix_info;

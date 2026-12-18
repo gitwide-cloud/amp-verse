@@ -153,8 +153,19 @@ impl Player {
         if self.selected.is_none() && self.library.as_ref().is_some_and(|l| !l.tracks.is_empty()) {
             self.selected = Some(0);
         }
-        let side = (ui.available_width() * 0.27).clamp(300., 380.);
-        let main = (ui.available_width() - side - 16.).max(420.);
+        // The song panel needs room; narrow hosts (the Player's Library
+        // beside its queue, phones) show the list alone.
+        let with_side = ui.available_width() >= 900.;
+        let side = if with_side {
+            (ui.available_width() * 0.27).clamp(300., 380.)
+        } else {
+            0.
+        };
+        let main = if with_side {
+            (ui.available_width() - side - 16.).max(420.)
+        } else {
+            ui.available_width()
+        };
         let mut picked: Option<(Pick, usize)> = None;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -165,11 +176,13 @@ impl Player {
                     self.music_list(ui, (height - 120.).max(160.), &mut picked);
                 },
             );
-            ui.allocate_ui_with_layout(
-                egui::vec2(side, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| self.music_side(ui, height, &mut picked),
-            );
+            if with_side {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(side, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.music_side(ui, height, &mut picked),
+                );
+            }
         });
         self.playlist_suggestions_ui(ui);
         self.music_menus(ui.ctx(), &mut picked);
@@ -181,6 +194,7 @@ impl Player {
     fn music_top(&mut self, ui: &mut egui::Ui, picked: &mut Option<(Pick, usize)>) {
         let _ = picked;
         ui.horizontal(|ui| {
+            crate::library_view::header(ui);
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("Search songs, artists, playlists")
@@ -285,18 +299,21 @@ impl Player {
     fn music_list(&mut self, ui: &mut egui::Ui, height: f32, picked: &mut Option<(Pick, usize)>) {
         let mut filtered = self.library_browser_results();
         let width = ui.available_width();
-        let title_w = (width - 420.).max(180.);
-        let cols: [(&str, &str, f32); 7] = [
-            ("title", "TITLE", title_w),
-            ("path", "ON", 60.),
-            ("bpm", "BPM", 58.),
-            ("key", "KEY", 46.),
-            ("energy", "ENERGY", 80.),
-            ("cues", "CUES", 70.),
-            ("analysis", "ANALYSIS", 96.),
-        ];
+        let view = crate::library_view::current(ui.ctx());
+        let shown = crate::library_view::columns(view);
+        let show = |key: &str| shown.contains(&key);
+        let extra: f32 = COLUMNS
+            .iter()
+            .filter(|(k, _, _)| show(k))
+            .map(|(_, _, w)| *w)
+            .sum();
+        let title_w = (width - extra - 44.).max(180.);
+        if view == crate::library_view::LibraryView::NewMusic {
+            newest_first(ui.ctx(), &self.root, self.library.as_ref(), &mut filtered);
+        }
         ui.horizontal(|ui| {
-            for (key, label, w) in cols {
+            crate::track_sort::button(ui, "library-music", "title", "TITLE", title_w);
+            for (key, label, w) in COLUMNS.iter().copied().filter(|(k, _, _)| show(k)) {
                 crate::track_sort::button(ui, "library-music", key, label, w);
             }
         });
@@ -358,21 +375,28 @@ impl Player {
                             });
                         });
                         let _ = title;
-                        ui.allocate_ui(egui::vec2(60., ROW), |ui| {
-                            ui.centered_and_justified(|ui| {
-                                ui.label(RichText::new("PC").size(11.).strong())
-                                    .on_hover_text("This PC")
+                        if show("path") {
+                            ui.allocate_ui(egui::vec2(60., ROW), |ui| {
+                                ui.centered_and_justified(|ui| {
+                                    ui.label(RichText::new("PC").size(11.).strong())
+                                        .on_hover_text("This PC")
+                                });
                             });
-                        });
+                        }
                         for (key, w) in [("bpm", 58.), ("key", 46.)] {
+                            if !show(key) {
+                                continue;
+                            }
                             ui.add_sized(
                                 [w, ROW],
                                 egui::Label::new(track_columns::cell(track, key)),
                             );
                         }
-                        ui.allocate_ui(egui::vec2(80., ROW), |ui| {
-                            ui.centered_and_justified(|ui| energy_bars(ui, energy10(track)))
-                        });
+                        if show("energy") {
+                            ui.allocate_ui(egui::vec2(80., ROW), |ui| {
+                                ui.centered_and_justified(|ui| energy_bars(ui, energy10(track)))
+                            });
+                        }
                         let cues = if track.preparation.manual_override {
                             format!("{} · yours", track.preparation.manual_cues.len())
                         } else if track.preparation.cues.is_empty() {
@@ -380,13 +404,17 @@ impl Player {
                         } else {
                             track.preparation.cues.len().to_string()
                         };
-                        ui.add_sized([70., ROW], egui::Label::new(RichText::new(cues).weak()));
-                        ui.allocate_ui(egui::vec2(96., ROW), |ui| {
-                            ui.horizontal_centered(|ui| {
-                                let (text, fg, bg) = analysis_state(track);
-                                pill(ui, text, fg, bg);
+                        if show("cues") {
+                            ui.add_sized([70., ROW], egui::Label::new(RichText::new(cues).weak()));
+                        }
+                        if show("analysis") {
+                            ui.allocate_ui(egui::vec2(96., ROW), |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    let (text, fg, bg) = analysis_state(track);
+                                    pill(ui, text, fg, bg);
+                                });
                             });
-                        });
+                        }
                         if menu_sheet::button(
                             ui,
                             egui::Id::unique("music-song-menu"),
@@ -746,6 +774,48 @@ impl Player {
             }
         }
     }
+}
+
+const COLUMNS: [(&str, &str, f32); 6] = [
+    ("path", "ON", 60.),
+    ("bpm", "BPM", 58.),
+    ("key", "KEY", 46.),
+    ("energy", "ENERGY", 80.),
+    ("cues", "CUES", 70.),
+    ("analysis", "ANALYSIS", 96.),
+];
+
+/// New music view: newest files first. File times are read once per
+/// library size, not every frame.
+fn newest_first(
+    ctx: &egui::Context,
+    root: &std::path::Path,
+    library: Option<&amp_core::Library>,
+    rows: &mut [usize],
+) {
+    let Some(library) = library else { return };
+    let id = egui::Id::unique("library-new-music-times");
+    let times = ctx.data_mut(|d| {
+        d.get_temp::<std::sync::Arc<(usize, Vec<u64>)>>(id)
+            .filter(|t| t.0 == library.tracks.len())
+    });
+    let times = times.unwrap_or_else(|| {
+        let list = library
+            .tracks
+            .iter()
+            .map(|t| {
+                std::fs::metadata(root.join(&t.path))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs())
+            })
+            .collect();
+        let made = std::sync::Arc::new((library.tracks.len(), list));
+        ctx.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    });
+    rows.sort_by_key(|i| std::cmp::Reverse(times.1.get(*i).copied().unwrap_or(0)));
 }
 
 #[cfg(test)]

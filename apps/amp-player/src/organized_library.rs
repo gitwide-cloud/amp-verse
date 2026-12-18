@@ -73,6 +73,7 @@ impl Player {
     }
 
     pub(super) fn library_ui(&mut self, ui: &mut egui::Ui) {
+        crate::library_view::set_host(ui.ctx(), "library");
         let mut server_window = self.server_library_window;
         egui::Window::new("Server Library")
             .open(&mut server_window)
