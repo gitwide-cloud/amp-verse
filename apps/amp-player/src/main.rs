@@ -2854,6 +2854,8 @@ impl Player {
     }
     fn performance_mix_options(&mut self, ui: &mut egui::Ui) {
         ui.weak("Auto Mix ON uses the engine. OFF leaves the decks under manual control.");
+        ui.checkbox(&mut self.run.shuffle_opening, "Shuffle first song")
+            .on_hover_text("Start with a random song. Load a song on deck A or B first to start with that song instead.");
         let mut style = self.run.style;
         ui.horizontal_wrapped(|ui| {
             for value in [
@@ -2867,7 +2869,7 @@ impl Player {
                 ui.selectable_value(&mut style, value, value.label());
             }
         });
-        ui.weak("Basic fades between songs. Mashup layers vocals over a beat when both decks have compatible stems. Festival aims for matching drops. Both use a fade when needed.");
+        ui.weak("Basic fades between songs. Mashup layers vocals over a beat when both decks have compatible stems. Festival matches drops and uses Live stems to keep short, loud vocal calls. Without stems you hear the original vocals. Both use a fade when needed.");
         if style != self.run.style
             && let Err(error) = self.execute_control(control::Action::SetStyle { style })
         {

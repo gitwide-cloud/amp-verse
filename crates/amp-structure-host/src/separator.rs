@@ -31,6 +31,12 @@ impl Separator {
     }
     fn command(&self, bundle: &section_bundle::Bundle) -> Command {
         let mut command = Command::new(self.worker.path());
+        // Restrict allocator fragmentation in the short-lived CPU separation worker.
+        // Keep the existing process and independent inference limits intact.
+        #[cfg(target_os = "linux")]
+        command
+            .env("MALLOC_ARENA_MAX", "2")
+            .env("MALLOC_TRIM_THRESHOLD_", "131072");
         command
             .arg("--model")
             .arg(self.model.path())

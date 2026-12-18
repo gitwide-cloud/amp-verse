@@ -7,9 +7,72 @@ pub(super) fn infer(pcm: Vec<f32>, stop: Arc<AtomicBool>) -> Result<Parts, Strin
     crate::onnx_stem_worker::separate(pcm, stop, Duration::from_secs(60))
 }
 fn wanted(controls: &crate::mixer::Controls, deck: usize) -> bool {
-    amp_core::stem_mix::changed(std::array::from_fn(|i| {
-        f32::from_bits(controls.stem_knobs[deck][i].load(Relaxed))
-    }))
+    controls.festival[deck].load(Relaxed)
+        || amp_core::stem_mix::changed(std::array::from_fn(|i| {
+            f32::from_bits(controls.stem_knobs[deck][i].load(Relaxed))
+        }))
+}
+// Look ahead in the separated vocal track, off the render thread. Do not
+// admit the first syllable of a long phrase or a fragment cut by a window.
+const BLOCK: usize = RATE / 50;
+fn calls(parts: &Parts) -> Vec<bool> {
+    let power = |samples: &[f32]| samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32;
+    let levels: Vec<_> = parts[0]
+        .chunks(2 * BLOCK)
+        .zip(parts[1].chunks(2 * BLOCK))
+        .zip(parts[2].chunks(2 * BLOCK))
+        .map(|((v, m), d)| (power(v), power(m) + power(d)))
+        .collect();
+    let mut keep = vec![false; levels.len()];
+    let peak = levels.iter().map(|x| x.0).fold(0f32, f32::max);
+    let threshold = (peak * 0.016).max(0.00001);
+    let mut i = 0;
+    while i < levels.len() {
+        if levels[i].0 < threshold {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut end = i + 1;
+        i += 1;
+        while i < levels.len() && i - end < 10 {
+            if levels[i].0 >= threshold {
+                end = i + 1;
+            }
+            i += 1;
+        }
+        // 80-900 ms, isolated by at least 200 ms on either side.
+        if start >= 10
+            && end + 10 <= levels.len()
+            && (4..=45).contains(&(end - start))
+            && levels[start..end]
+                .iter()
+                .any(|&(v, bed)| v >= peak * 0.16 && v > bed * 0.35)
+        {
+            keep[start..end].fill(true);
+        }
+    }
+    keep
+}
+
+#[test]
+fn festival_keeps_isolated_calls_but_rejects_singing_and_bleed() {
+    let mut parts: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.; 2 * BLOCK * 240]);
+    parts[1].fill(0.1);
+    for (start, end, amp) in [
+        (0, 7, 0.3),
+        (25, 42, 0.3),
+        (60, 130, 0.3),
+        (150, 162, 0.02),
+        (180, 212, 0.25),
+        (232, 240, 0.3),
+    ] {
+        parts[0][start * BLOCK * 2..end * BLOCK * 2].fill(amp);
+    }
+    let mask = calls(&parts);
+    for (i, &open) in mask.iter().enumerate() {
+        assert_eq!(open, (25..42).contains(&i) || (180..212).contains(&i));
+    }
 }
 struct Job {
     cancel: Arc<AtomicBool>,
@@ -25,6 +88,7 @@ struct Window<'a> {
     infer: Infer,
     job: Option<Job>,
     parts: Option<Parts>,
+    calls: Vec<bool>,
     attempted: bool,
     previous_tail: Option<Parts>,
     slot: Option<Arc<Admission>>,
@@ -85,6 +149,7 @@ impl Window<'_> {
                     if let Some(previous) = &self.previous_tail {
                         blend(previous, &mut parts);
                     }
+                    self.calls = calls(&parts);
                     self.parts = Some(parts);
                     self.job = None;
                 }
@@ -126,6 +191,7 @@ pub(super) fn stream(
     let mut previous_tail = None;
     let mut slot = None;
     let mut mix = 0f32;
+    let mut voice = 1f32;
     let ramp = 1. / (rate as f32 * 0.05).max(1.);
     loop {
         if context.stop.load(Relaxed) || producer.is_abandoned() {
@@ -150,6 +216,7 @@ pub(super) fn stream(
             infer: infer.clone(),
             job: None,
             parts: None,
+            calls: Vec::new(),
             attempted: false,
             previous_tail: previous_tail.take(),
             slot: slot.take(),
@@ -205,8 +272,17 @@ pub(super) fn stream(
             };
             let mut frame = [0.; 8];
             if let Some(parts) = &window.parts {
+                let isolate = context.controls.festival[context.deck].load(Relaxed);
+                let voice_target = if isolate && !window.calls[a / BLOCK] {
+                    0.
+                } else {
+                    1.
+                };
+                voice += (voice_target - voice).clamp(-ramp, ramp);
                 for (channel, value) in frame[..6].iter_mut().enumerate() {
-                    *value = sample(&parts[channel / 2], channel % 2) * mix;
+                    *value = sample(&parts[channel / 2], channel % 2)
+                        * mix
+                        * if channel < 2 { voice } else { 1. };
                 }
             }
             for (channel, value) in frame[6..].iter_mut().enumerate() {

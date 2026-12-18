@@ -584,6 +584,7 @@ fn dislike_regular_skips_immediately_and_persists_membership() {
     player.channel_gain = [0.; 6];
     player.fade_seconds = 0.5;
     player.run.transitions.enabled = false;
+    player.run.shuffle_opening = false; // This test checks the ordered queue after a dislike.
     let path = root.path().join("dislike.json");
     let list = amp_core::Playlist {
         song_references: Vec::new(),
@@ -679,6 +680,7 @@ fn regular_playlist_automatic_preload_shuffle_cancel_and_handoff() {
     const FIXTURE_FADE_SECONDS: f32 = 0.5;
     let mut player = normal_test_player(root.path());
     player.channel_gain = [0.; 6];
+    player.run.shuffle_opening = false; // Explicit ordered playback.
     player.fade_seconds = FIXTURE_FADE_SECONDS;
     player.run.transitions.enabled = false;
     let path = root.path().join("playlist.json");
@@ -2313,4 +2315,16 @@ fn recognition_by_playlist_display_name_uses_resolved_eligibility_without_audio(
         serde_json::to_value(&player.library.as_ref().unwrap().tracks).unwrap(),
         before
     );
+}
+
+#[test]
+fn opening_shuffle_defaults_on_without_changing_player_shuffle() {
+    let root = tempfile::tempdir().unwrap();
+    let player = normal_test_player(root.path());
+    assert!(player.run.shuffle_opening);
+    assert!(!player.shuffle);
+    assert_eq!(opening_slot(1), 0);
+    for count in 2..128 {
+        assert!(opening_slot(count) < count);
+    }
 }
