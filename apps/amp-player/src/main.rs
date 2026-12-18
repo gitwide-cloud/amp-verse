@@ -50,6 +50,7 @@ mod manual_load;
 mod manual_mix_info;
 mod mashup;
 mod media_lookup;
+mod menu_sheet;
 mod mix_schedule;
 mod mode_reload;
 mod music_backup;
