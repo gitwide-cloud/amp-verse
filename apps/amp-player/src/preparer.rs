@@ -904,6 +904,17 @@ impl Preparer {
         self.skipped = 0;
         self.status = format!("Checking the section engine for {} songs…", self.total);
         std::thread::spawn(move || {
+            if let Err(error) = crate::structure_analysis::check_sections() {
+                let _ = tx.send(Update {
+                    root,
+                    path: PathBuf::new(),
+                    saved_revision: None,
+                    selected: false,
+                    skipped: false,
+                    result: Err(error),
+                });
+                return;
+            }
             for path in paths {
                 if stop.flag.load(std::sync::atomic::Ordering::Acquire) {
                     break;
@@ -1289,6 +1300,10 @@ impl Preparer {
         for update in updates {
             if update.path.as_os_str().is_empty() {
                 if let Err(error) = update.result {
+                    if structure_job {
+                        self.status = error;
+                        continue;
+                    }
                     self.status = format!(
                         "Shared queue unavailable: {error}. Waiting and retrying; completed work is safe."
                     );
@@ -1377,7 +1392,7 @@ impl Preparer {
         if finished {
             self.job_library = None;
             if structure_job {
-                if self.total > 1 {
+                if self.total > 1 && self.done > 0 {
                     let detail = if self.failures == 0 {
                         String::new()
                     } else {

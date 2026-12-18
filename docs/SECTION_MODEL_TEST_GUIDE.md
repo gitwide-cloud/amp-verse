@@ -6,10 +6,18 @@ can be wrong; your existing cues and reviewed beat grid stay active.
 
 ## Before starting
 
-RC50 includes the section-suggestion action; RC49 does not. Use the official
-RC50 release and its setup notes. Download the section-model
-pack for your computer from that test release, and install the Live stems add-on
-through Add-ons. Model packs contain executable code, so use the official release.
+RC57 Full can run section suggestions on one song or a whole selection. Open the
+Install folder in the Full download to find the section pack for your computer.
+Use the matching Live stems files in the Full package. Install only official
+model packs, because they contain executable code.
+
+## Try a selection
+
+Install the pack as described below. Open Library → Re-analyse library, choose a
+small folder or playlist of previously analysed songs, and select Use installed
+section engine. The engine handles one song at a time. Leave at least 4 GiB
+available. Stop the queue to cancel. Existing preparation stays active until you
+review and accept a suggestion. Reopen each song to review its new suggestions.
 
 ## Try one song
 

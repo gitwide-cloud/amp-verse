@@ -18,6 +18,18 @@ type Result<T> = std::result::Result<T, String>;
 mod sections;
 pub use sections::{run as run_sections, show as show_section_proposals};
 
+pub fn check_sections() -> Result<()> {
+    store()?
+        .selected_sections()
+        .map_err(|e| e.to_string())?
+        .ok_or("Install the section pack in song preparation first.")?;
+    crate::addon_root::winner("stems-live")
+        .ok_or("Install Live stems before requesting section suggestions.")?;
+    tool("ffmpeg")?;
+    tool("ffprobe")?;
+    Ok(())
+}
+
 fn store() -> Result<Store> {
     Store::open(&crate::addon_root::write("structure-models")?).map_err(|e| e.to_string())
 }

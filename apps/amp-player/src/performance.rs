@@ -2706,6 +2706,7 @@ impl Player {
                                 }
                                 Style::LoopBuild if !beat.is_some_and(|beat| self.fade_seconds >= beat*6. && audio.remaining(outgoing).is_some_and(|r| r > beat*4.+0.3)) => Err("Not enough beats for a loop buildup".into()),
                                 Style::StemSwap if !audio.controls.pair_indices().iter().all(|d| audio.controls.stems_loaded[*d].load(Relaxed)) => Err("Both stem sets must be ready".into()),
+                                Style::BassSwap if self.run.style == amp_core::show::Style::Festival && self.build_drop_pair_plan(outgoing, incoming).is_none() => Err("Festival needs matching drops on both songs".into()),
                                 Style::StemSwap | Style::BassSwap => {
                                     use amp_core::transition_plan::*;
                                     let requested = if style == Style::StemSwap { Handoff::StemSwap } else { Handoff::BassSwap };
