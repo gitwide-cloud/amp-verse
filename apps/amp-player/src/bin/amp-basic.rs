@@ -155,6 +155,31 @@ impl eframe::App for Basic {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        if let Some(dest)=std::env::var_os("BASIC_QA_ONLY").map(PathBuf::from) {
+            if self.job.is_none() && !dest.exists() && self.player.is_none() {
+                if self.tracks.len()!=1 || self.tracks[0].path!=Path::new("Generated.mp3"){panic!("Fixture only: {}",self.status);}
+                self.play(0,0.);
+                assert!(self.player.is_some(),"{}",self.status);
+            }
+            if let Some(p)=&mut self.player && p.position()>0.6 && !dest.exists(){
+                p.toggle().unwrap();
+                assert!(p.paused);
+                p.toggle().unwrap();
+                self.play(0,2.0);
+                assert!(self.player.as_ref().unwrap().position()>=2.);
+                std::fs::write(&dest,"decoded, paused, resumed, seeked").unwrap();
+                ctx.request_screenshot(move |image|{
+                    use eframe::icon_data::IconDataExt;
+                    let icon=egui::IconData{width:image.size[0] as u32,height:image.size[1] as u32,
+                        rgba:image.pixels.iter().flat_map(|c|c.to_array()).collect()};
+                    std::fs::write(dest.with_extension("png"),icon.to_png_bytes().unwrap()).unwrap();
+                });
+            } else if dest.with_extension("png").exists() && self.player.as_ref().is_some_and(|p|p.position()>3.){
+                self.stop();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ctx.request_repaint();
+        }
         if let Some(ok) = self.player.as_mut().and_then(audio::Audio::end) {
             let next = self.now.unwrap_or(0) + 1;
             self.stop();
@@ -305,3 +330,4 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
