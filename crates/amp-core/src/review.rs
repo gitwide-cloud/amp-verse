@@ -1,6 +1,7 @@
 //! Explicit field-level review; analysis never grants itself permission to replace approved data.
 use crate::Preparation;
-const ENERGY_COMPANIONS: [&str; 4] = [
+const ENERGY_COMPANIONS: [&str; 5] = [
+    "structure_sections",
     "perceptual_energy",
     "energy_profile_method",
     "section_activity",

@@ -266,7 +266,9 @@ pub fn show(ui: &mut egui::Ui, preparation: &mut Preparation, status: &mut Strin
             ui.weak("Bar positions are relative to the first reviewed downbeat; unknown counts stay unknown.");
             for section in &profile.sections {
                 let bars = section.bars.map_or("bar count unknown".into(), |bars| format!("{bars} bars"));
-                ui.label(format!("{} · {:.1}–{:.1} s · {bars} · {:.0}% model confidence", section.display_name(), section.start, section.end, section.confidence.unwrap_or(0.) * 100.));
+                let confidence = section.confidence.unwrap_or(0.);
+                let review = if confidence < 0.5 { " · Check by ear" } else { "" };
+                ui.label(format!("{} · {:.1}–{:.1} s · {bars} · {:.0}% model confidence{review}", section.display_name(), section.start, section.end, confidence * 100.));
                 if let Some(hint) = &section.annotation {
                     ui.weak(format!("Heuristic hint · {:.0}% evidence strength", hint.confidence * 100.)).on_hover_text(&hint.reason);
                 }
@@ -352,6 +354,7 @@ mod tests {
         let accepted = amp_core::review::decide(&staged, &["energy_profile".into()], true).unwrap();
         let profile = energy_profile::read(&accepted).unwrap();
         assert_eq!(profile.version, 3);
+        assert_eq!(accepted.extensions["structure_sections"], proposal);
         assert_eq!(profile.sections[0].bars, Some(9));
         assert_eq!(profile.sections[1].bars, None);
         assert_eq!(accepted.manual_cues, original.manual_cues);
