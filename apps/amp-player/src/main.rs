@@ -42,6 +42,7 @@ mod lab_audio;
 mod lab_editor;
 mod learning_hooks;
 mod library_cache;
+mod library_music;
 mod library_organizer;
 mod library_search;
 mod library_setup;
@@ -2655,9 +2656,6 @@ impl Player {
                 expanded,
             )),
         );
-    }
-    fn expand_smart_list(&mut self) {
-        self.find_suggestions(self.queue.clone(), true);
     }
     fn curate_playlist(&mut self) {
         if self.queue.len() > 1000 {

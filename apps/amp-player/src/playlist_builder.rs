@@ -43,7 +43,7 @@ impl Player {
         });
     }
 
-    fn library_browser_results(&mut self) -> Vec<usize> {
+    pub(super) fn library_browser_results(&mut self) -> Vec<usize> {
         let fresh = self.library_builder.results.as_ref().is_some_and(|r| {
             r.generation == self.library_generation
                 && r.folder == self.folder
@@ -115,7 +115,7 @@ impl Player {
         }
         self.status = format!("Added {added} checked songs to playback queue; playback unchanged.");
     }
-    fn add_indices_to_playlist(&mut self, indices: &[usize]) {
+    pub(super) fn add_indices_to_playlist(&mut self, indices: &[usize]) {
         if self.playlist_preview.snapshot.is_none() || !self.refresh_playlist_preview() {
             self.status =
                 "Choose or create a playlist first. Reconnect any missing source before editing."
@@ -188,7 +188,7 @@ impl Player {
             }
         });
     }
-    fn ensure_library_builder(&mut self, editing: bool) {
+    pub(super) fn ensure_library_builder(&mut self, editing: bool) {
         if self.library_builder.root != self.root {
             self.library_builder = LibraryBuilder {
                 root: self.root.clone(),
@@ -736,7 +736,7 @@ impl Player {
             self.library_builder.suggestions.len()
         );
     }
-    fn playlist_suggestions_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn playlist_suggestions_ui(&mut self, ui: &mut egui::Ui) {
         if self.library_builder.suggestions.is_empty() {
             return;
         }

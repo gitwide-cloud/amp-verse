@@ -31,8 +31,8 @@ pub(super) struct LibraryBuilder {
     suggestions: Vec<PathBuf>,
     suggest_to_queue: bool,
     results: Option<LibraryResults>,
-    added: Option<(std::time::Instant, String)>,
-    scroll_to_download: bool,
+    pub(super) added: Option<(std::time::Instant, String)>,
+    pub(super) scroll_to_download: bool,
 }
 struct LibraryResults {
     generation: u64,
@@ -187,7 +187,18 @@ impl Player {
         ui.horizontal_top(|ui| {
              cards::panel(ui, |ui| {ui.set_width(nav_width);ui.set_min_height((height-66.).max(220.));
                 egui::ScrollArea::vertical().id_salt("library-navigation").max_height((height-112.).max(160.)).show(ui,|ui|{
-                for (page,icon,title) in [(0,icons::Icon::Folder,"Library"),(1,icons::Icon::Layers,"Smart Playlists"),(2,icons::Icon::List,"Playlists"),(12,icons::Icon::Device,"Server playlists"),(3,icons::Icon::Device,"Devices"),(4,icons::Icon::History,"History"),(5,icons::Icon::Folder,"Sources"),(6,icons::Icon::Analyze,"Analyze Music"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(8,icons::Icon::Folder,"Organise library"),(9,icons::Icon::List,"Tags & artwork"),(13,icons::Icon::Folder,"Library data & rollback")] {
+                // The four Library sections, then the less-used tools.
+                // Smart (1) and server (12) playlists open from Playlists.
+                let waiting=self.library.as_ref().map_or(0,|l|l.tracks.iter().filter(|t|t.preparation.analysis.is_none()).count());
+                for (page,icon,title) in [(0,icons::Icon::Folder,"Music"),(2,icons::Icon::List,"Playlists"),(3,icons::Icon::Device,"Devices"),(6,icons::Icon::Analyze,"Analyze")]{
+                    let current=self.library_page==page||(page==2&&matches!(self.library_page,1|12));
+                    let response=cards::navigation(ui,icon,title,current,nav_width);
+                    if page==6&&waiting>0{ui.painter().text(response.rect.right_center()-egui::vec2(10.,0.),egui::Align2::RIGHT_CENTER,waiting.to_string(),egui::FontId::proportional(12.),skin::signal(ui));}
+                    if response.clicked(){self.library_page=page;}
+                }
+                ui.add_space(14.);
+                ui.label(RichText::new("TOOLS").small().strong().weak());
+                for (page,icon,title) in [(5,icons::Icon::Folder,"Sources"),(9,icons::Icon::List,"Tags & artwork"),(8,icons::Icon::Folder,"Organise & duplicates"),(4,icons::Icon::History,"History"),(11,icons::Icon::List,"Transcribe"),(7,icons::Icon::Analyze,"Equalizer"),(13,icons::Icon::Folder,"Library data & rollback")]{
                     if cards::navigation(ui,icon,title,self.library_page==page,nav_width).clicked(){self.library_page=page;}
                 }
                 });
@@ -203,7 +214,7 @@ impl Player {
                 ui.set_width(content_width);
                 ui.set_max_width(content_width);
                 match self.library_page {
-                    0 => self.organized_music(ui,height),
+                    0 => self.library_music(ui,height),
                     1 => self.organized_smart(ui,height),
                     2 => {self.playlist_locations(ui);self.organized_playlists(ui,(height-48.).max(180.));},
                     12 => self.organized_server_playlists(ui,height),
@@ -229,7 +240,7 @@ impl Player {
                         if let Some(destination)=self.organizer.show(ui,&self.root,blocked,||{if let Some(audio)=audio {for d in 0..6 {audio.stop(d);}}}) {self.connect_music_root(destination);}
                     },
                     13 => {let locked=self.identity_change_blocked();self.identity_trial.show(ui,locked);},
-                    _ => self.organized_analysis(ui),
+                    _ => {egui::ScrollArea::vertical().id_salt("library-analyze").max_height((height-50.).max(180.)).show(ui,|ui|{self.organized_analysis(ui);self.analysis_selected_song(ui);});},
                 }
             });
         });
@@ -970,7 +981,7 @@ impl Player {
             Err(error) => self.status = error.to_string(),
         }
     }
-    fn select_playlist_card(&mut self, index: usize) {
+    pub(super) fn select_playlist_card(&mut self, index: usize) {
         let Some((path, list)) = self.dj_browser.playlists.get(index).cloned() else {
             return;
         };
@@ -1556,6 +1567,35 @@ impl Player {
             Err(error) => self.status = error.to_string(),
         }
     }
+    /// Analyze › selected song: tempo, key, sections, cues and the structure
+    /// models, until the new cue & energy editor replaces it.
+    fn analysis_selected_song(&mut self, ui: &mut egui::Ui) {
+        let track = self
+            .selected
+            .and_then(|i| self.library.as_ref()?.tracks.get(i))
+            .cloned();
+        let Some(track) = track else { return };
+        ui.separator();
+        ui.heading(format!("Selected song · {}", track.title));
+        self.preparer
+            .prepare_panel(ui, &self.root, Some(&track), self.library.as_mut());
+        if let Some((path, section)) = self.preparer.mix_section.take()
+            && let Some(t) = self
+                .library
+                .as_ref()
+                .and_then(|l| l.tracks.iter().find(|t| t.path == path))
+        {
+            let song = amp_core::show::song_id(t);
+            if let Err(e) = self.execute_control(control::Action::CallSong {
+                song,
+                cue: Some(section),
+                deck: control::Deck::Auto,
+                execution: control::Execution::AutoFade,
+            }) {
+                self.status = e;
+            }
+        }
+    }
     fn organized_analysis(&mut self, ui: &mut egui::Ui) {
         ui.heading("Analyze Music");
         ui.weak("Prepare your music for mixing: tempo, key, waveforms and suggested cues.");
@@ -1763,84 +1803,6 @@ impl Player {
         self.library_builder.added = Some((std::time::Instant::now(), message));
     }
 
-    fn organized_music(&mut self, ui: &mut egui::Ui, height: f32) {
-        self.ensure_library_builder(false);
-        if let Some((when, message)) = &self.library_builder.added {
-            if let Some(left) = Duration::from_secs(10).checked_sub(when.elapsed()) {
-                ui.strong(message);
-                ui.ctx().request_repaint_after(left);
-            } else {
-                self.library_builder.added = None;
-            }
-        }
-        if self.selected.is_none() && self.library.as_ref().is_some_and(|l| !l.tracks.is_empty()) {
-            self.selected = Some(0);
-        }
-        let track = self
-            .selected
-            .and_then(|i| self.library.as_ref()?.tracks.get(i))
-            .cloned();
-        let prepare_height = (height * 0.4).clamp(150., 300.);
-        let preparation = egui::CollapsingHeader::new("Prepare selected song")
-            .id_salt("library-selected-preparation")
-            .default_open(!self.workspace.enabled && height >= 400.)
-            .show(ui, |ui| {
-                skin::panel(ui, false, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("inline-prepare-panel")
-                        .max_height(prepare_height)
-                        .show(ui, |ui| {
-                            if let Some(track) = track.as_ref() {
-                                self.lookup.cover(ui, &self.root, track);
-                                if ui.button("Transcribe this recording…").clicked() {
-                                    self.transcription.select_library(&self.root, track);
-                                    self.library_page = 11;
-                                }
-
-                                if ui.button("Find tags / album artwork...").clicked() {
-                                    self.library_page = 9;
-                                    self.lookup.query.clear();
-                                }
-                            }
-                            self.preparer.prepare_panel(
-                                ui,
-                                &self.root,
-                                track.as_ref(),
-                                self.library.as_mut(),
-                            );
-                        });
-                });
-            });
-        let preparation_used = preparation.header_response.rect.height()
-            + preparation
-                .body_response
-                .as_ref()
-                .map_or(0., |response| response.rect.height());
-        if let Some((path, section)) = self.preparer.mix_section.take()
-            && let Some(t) = self
-                .library
-                .as_ref()
-                .and_then(|l| l.tracks.iter().find(|t| t.path == path))
-        {
-            let song = amp_core::show::song_id(t);
-            if let Err(e) = self.execute_control(control::Action::CallSong {
-                song,
-                cue: Some(section),
-                deck: control::Deck::Auto,
-                execution: control::Execution::AutoFade,
-            }) {
-                self.status = e;
-            } else {
-                self.dj_open = true;
-            }
-        }
-        let height = (height - preparation_used - 12.).max(180.);
-        self.music_browser(ui, height, false);
-        if !self.queue.is_empty() {
-            self.organized_queue(ui, 130.);
-        }
-        self.playlist_suggestions_ui(ui);
-    }
     fn queue_library_folder(&mut self) {
         let Some(library) = &self.library else {
             self.status = "Choose a music library first.".into();
@@ -1867,128 +1829,6 @@ impl Player {
                 "Added {added} songs from this folder and its subfolders to the playlist queue."
             )
         };
-    }
-    fn organized_queue(&mut self, ui: &mut egui::Ui, height: f32) {
-        let mut drop = None;
-        skin::panel(ui, false, |ui| {
-            ui.set_min_width(ui.available_width());
-            if self.library_page != 2 {
-                ui.heading(format!("Playlist Queue · {} tracks", self.queue.len()));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Load").clicked() {
-                        self.load_playlist();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.playlist_snapshot.is_some() || !self.queue.is_empty(),
-                            egui::Button::new("Save"),
-                        )
-                        .clicked()
-                    {
-                        self.save_playlist();
-                    }
-                    if ui
-                        .add_enabled(self.queue.len() > 1, egui::Button::new("Order for mixing"))
-                        .clicked()
-                    {
-                        self.curate_playlist();
-                    }
-                    if ui
-                        .add_enabled(!self.queue.is_empty(), egui::Button::new("Find similar"))
-                        .clicked()
-                    {
-                        self.expand_smart_list();
-                    }
-                    ui.menu_button("More", |ui| {
-                        for (name, up) in [("Move up", true), ("Move down", false)] {
-                            if ui.button(name).clicked()
-                                && let Some(i) =
-                                    self.queue_selected.filter(|&i| i < self.queue.len())
-                            {
-                                let next = if up {
-                                    i.saturating_sub(1)
-                                } else {
-                                    (i + 1).min(self.queue.len() - 1)
-                                };
-                                self.queue.swap(i, next);
-                                self.queue_selected = Some(next);
-                                ui.close();
-                            }
-                        }
-                        if ui.button("Remove selected").clicked()
-                            && let Some(i) =
-                                self.queue_selected.take().filter(|&i| i < self.queue.len())
-                        {
-                            self.queue.remove(i);
-                            ui.close();
-                        }
-                        if ui.button("Clear queue").clicked() {
-                            self.queue.clear();
-                            self.queue_selected = None;
-                            ui.close();
-                        }
-                    });
-                });
-            }
-            cards::track_header(ui, "playlist-queue");
-            let rows = self.library.as_ref().map(|lib| {
-                crate::track_sort::rows(
-                    ui.ctx(),
-                    "playlist-queue",
-                    self.library_generation,
-                    lib,
-                    &self.queue,
-                )
-            });
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .id_salt("organized-queue")
-                .max_height(height)
-                .min_scrolled_height(height.min(100.))
-                .show_rows(ui, 36., self.queue.len(), |ui, range| {
-                    if self.queue.is_empty() {
-                        ui.add_space(16.);
-                        ui.strong("Add tracks to this playlist");
-                        ui.weak("Select songs in Library or drop a local audio file here.");
-                    }
-                    if let Some(lib) = &self.library {
-                        for position in range {
-                            let row = rows.as_ref().unwrap()[position];
-                            if let Some(index) = self.queue.get(row).copied()
-                                && let Some(track) = lib.tracks.get(index)
-                            {
-                                let response = cards::track_row(
-                                    ui,
-                                    row,
-                                    track,
-                                    self.queue_selected == Some(row),
-                                );
-                                dragdrop::source(
-                                    &response,
-                                    amp_core::music_sources::audio_path(&self.root, &track.path),
-                                );
-                                if response.clicked() {
-                                    self.queue_selected = Some(row);
-                                }
-                                response.on_hover_text(format!(
-                                    "{}\n{}",
-                                    track.title,
-                                    track.path.display()
-                                ));
-                            }
-                        }
-                    }
-                });
-            let response = ui.interact(
-                ui.min_rect(),
-                ui.scope_id().with("playlist-drop"),
-                egui::Sense::hover(),
-            );
-            drop = dragdrop::target(&response, skin::accent(ui));
-        });
-        if let Some(path) = drop {
-            self.add_dropped_to_queue(path);
-        }
     }
 }
 
@@ -2230,7 +2070,7 @@ mod tests {
         }
         player.queue = vec![0];
         let before = player.playlist_preview.paths.clone();
-        player.expand_smart_list();
+        player.find_suggestions(player.queue.clone(), true);
         assert_eq!(player.queue, vec![0]);
         assert_eq!(player.playlist_preview.paths, before);
         assert!(!player.library_builder.suggestions.is_empty());
