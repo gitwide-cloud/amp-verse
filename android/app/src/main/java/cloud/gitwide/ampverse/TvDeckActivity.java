@@ -106,6 +106,8 @@ public final class TvDeckActivity extends Activity {
     private TextView label(String value){TextView t=bold(value.toUpperCase(Locale.ROOT),14,colors.muted);t.setLetterSpacing(.08f);return t;}
     private ProgressBar progress(){ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(1000);p.setProgressTintList(ColorStateList.valueOf(colors.accent));p.setProgressBackgroundTintList(ColorStateList.valueOf(lift(colors.surface)));p.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return p;}
     private TurntableView turntable(){TurntableView t=new TurntableView(this);t.setAccent(colors.accent);turntables.add(t);return t;}
+    /** Current page name; used by TvDeckDeviceTest. */
+    String page(){return page;}
     private void message(String value){if(status!=null)status.setText(value);}
     private void scroll(View child){ScrollView s=new ScrollView(this);s.setFillViewport(false);s.addView(child);body.addView(s,new LinearLayout.LayoutParams(-1,-1));}
     private void module(String id){body.addView(text("This TV workflow is included in AMP Verse Full.",20,colors.text));body.addView(button("Open / install "+Modules.label(id),()->Modules.open(this,id)),gap(-2,-2,12));}
@@ -179,10 +181,11 @@ public final class TvDeckActivity extends Activity {
         LinearLayout cards=rowLayout();cards.setGravity(Gravity.TOP);strip.addView(cards);screen.addView(strip,gap(-1,-2,4));
         int request=generation;
         worker.execute(()->{JSONArray lists;try{lists=PhonePlaylists.read(this);}catch(Exception e){lists=new JSONArray();}JSONArray found=lists;
+            // "On this TV" only when the songs are saved offline here; synced lists that stream say "From server".
+            List<String> where=new ArrayList<>();for(int i=0;i<found.length()&&i<12;i++){JSONObject rule=found.optJSONObject(i);boolean offline=false;if(rule!=null&&rule.has("_sync_envelope"))try{offline=LibraryOffline.saved(this,rule)!=null;}catch(Exception ignored){}where.add(rule==null?"":!rule.has("_sync_envelope")||offline?"On this TV":"From server");}
             runOnUiThread(()->{if(!active||request!=generation)return;
-                for(int i=0;i<found.length()&&i<12;i++){JSONObject rule=found.optJSONObject(i);if(rule==null)continue;
-                    boolean server=rule.has("_sync_envelope");
-                    cards.addView(playlistCard(rule.optString("name","Playlist"),rule.optBoolean("smart")?"Smart playlist":"Playlist",server?"From server":"On this TV",CARD_COLORS[i%CARD_COLORS.length],()->openPlaylist(rule,null)));}
+                for(int i=0;i<where.size();i++){JSONObject rule=found.optJSONObject(i);if(rule==null)continue;
+                    cards.addView(playlistCard(rule.optString("name","Playlist"),rule.optBoolean("smart")?"Smart playlist":"Playlist",where.get(i),CARD_COLORS[i%CARD_COLORS.length],()->openPlaylist(rule,null)));}
                 cards.addView(playlistCard("All playlists","Sync, offline and shared","Playlists",0xff334155,()->show("Playlists",true)));
             });});
     }
