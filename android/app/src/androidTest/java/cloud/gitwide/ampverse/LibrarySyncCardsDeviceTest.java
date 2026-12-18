@@ -669,7 +669,14 @@ public class LibrarySyncCardsDeviceTest {
                 for(String choice:new String[]{"Keep","Stop and remove"}){
                     click(screen,"Manage offline edm");
                     device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text("Remove download from phone")),5000).click();
-                    device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(choice)),5000).click();
+                    // Android themes can capitalise dialog actions. Match the actual
+                    // button ID as well as its label, avoiding unrelated playlist rows.
+                    String buttonId=choice.equals("Keep")?"button2":"button1";
+                    androidx.test.uiautomator.UiObject2 button=device.wait(androidx.test.uiautomator.Until.findObject(
+                        androidx.test.uiautomator.By.res("android",buttonId)),5000);
+                    assertNotNull("Missing download confirmation action "+choice,button);
+                    assertTrue("Unexpected download action "+button.getText(),choice.equalsIgnoreCase(button.getText()));
+                    button.click();
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                     if(choice.equals("Keep")){
                         assertNotNull(LibraryOffline.saved(c,edm));
