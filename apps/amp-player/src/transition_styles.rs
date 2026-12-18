@@ -76,8 +76,25 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    /// Rhythmic tricks need measured timing, not a fictional 120 BPM fallback.
-    /// Missing timing can select an enabled time-based effect; saved choices stay intact.
+    /// Keep saved custom effects intact when switching mixing styles.
+    pub fn for_mix(mut self, mode: amp_core::show::Style) -> Self {
+        use amp_core::show::Style as Mix;
+        self.style = match mode {
+            Mix::Basic => Style::Fade,
+            Mix::Mashup => Style::Mashup,
+            Mix::Festival => Style::BassSwap,
+            _ => return self,
+        };
+        self.enabled = true;
+        self.every = 1;
+        self.techniques = [false; 6];
+        self.techniques[4] = mode == Mix::Festival;
+        self.loop_build = false;
+        self.stem_swap = false;
+        self.mashup = mode == Mix::Mashup;
+        self
+    }
+
     pub fn pick_for_pair(
         self,
         completed: u32,
@@ -564,5 +581,24 @@ mod tests {
             .pick(1),
             Some(Style::Stutter)
         );
+    }
+}
+
+#[cfg(test)]
+mod mix_choice_tests {
+    use super::*;
+    use amp_core::show::Style as Mix;
+    #[test]
+    fn dedicated_modes_do_not_rotate_in_unrelated_tricks() {
+        let settings = Settings::default();
+        for n in 0..16 {
+            assert_eq!(settings.for_mix(Mix::Basic).pick(n), None);
+            assert_eq!(settings.for_mix(Mix::Mashup).pick(n), Some(Style::Mashup));
+            assert_eq!(
+                settings.for_mix(Mix::Festival).pick(n),
+                Some(Style::BassSwap)
+            );
+            assert_eq!(settings.for_mix(Mix::Chill).pick(n), settings.pick(n));
+        }
     }
 }

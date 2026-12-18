@@ -444,6 +444,9 @@ impl Player {
                 &next,
             ),
             style: match self.run.style {
+                Style::Basic => "basic",
+                Style::Mashup => "mashup",
+                Style::Festival => "festival",
                 Style::Hype => "hype",
                 Style::Steady => "steady",
                 Style::Chill => "chill",

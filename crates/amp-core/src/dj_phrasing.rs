@@ -98,10 +98,12 @@ pub fn exit(p: &Preparation, style: Style, pace: Pace, duration: f64, fade: f64)
         return end;
     }
     let budget = match (pace, style) {
+        (_, Style::Basic) => return end,
+        (_, Style::Festival) => 90.,
         (Pace::Quick, Style::Hype) => 60.,
         (Pace::Quick, _) => 90.,
         (_, Style::Hype) => ((end - p.cue_in) * 0.70).clamp(150., 210.),
-        (_, Style::Steady) => ((end - p.cue_in) * 0.75).clamp(180., 240.),
+        (_, Style::Steady | Style::Mashup) => ((end - p.cue_in) * 0.75).clamp(180., 240.),
         (_, Style::Chill) => ((end - p.cue_in) * 0.80).clamp(210., 300.),
     };
     if pace == Pace::Balanced {

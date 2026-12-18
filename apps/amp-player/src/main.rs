@@ -2860,11 +2860,14 @@ impl Player {
                 amp_core::show::Style::Hype,
                 amp_core::show::Style::Steady,
                 amp_core::show::Style::Chill,
+                amp_core::show::Style::Basic,
+                amp_core::show::Style::Mashup,
+                amp_core::show::Style::Festival,
             ] {
-                ui.selectable_value(&mut style, value, format!("{value:?}"));
+                ui.selectable_value(&mut style, value, value.label());
             }
         });
-        ui.weak("Hype favours more active mixes; Steady keeps energy similar; Chill favours calmer choices.");
+        ui.weak("Basic fades between songs. Mashup layers vocals over a beat when both decks have compatible stems. Festival aims for matching drops. Both use a fade when needed.");
         if style != self.run.style
             && let Err(error) = self.execute_control(control::Action::SetStyle { style })
         {

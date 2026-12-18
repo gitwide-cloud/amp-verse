@@ -287,6 +287,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
+          cp target/release/amp-basic${{ matrix.suffix }} dist/
           cp target/release/amp-player${{ matrix.suffix }} target/release/amp-cast${{ matrix.suffix }} target/release/amp-prepare${{ matrix.suffix }} target/release/amp-update${{ matrix.suffix }} target/release/amp-server-update${{ matrix.suffix }} dist/
           if [ "${{ runner.os }}" = "Windows" ]; then cp target/release/amp-keylock.dll dist/; fi
           mkdir -p dist/licenses/signalsmith
@@ -414,7 +415,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gitwide-cloud/amp-downloader
-          ref: cb6fbefa12aa45b5e4d6944c5bcd1a9104a4e76d
+          ref: 374e82f487ab303aba4ac50c0064c5671630f9db
           path: .ci/amp-downloader
           persist-credentials: false
       - name: Build unsigned Downloader for owner signing
