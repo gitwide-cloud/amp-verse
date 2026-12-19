@@ -129,7 +129,7 @@ pub fn match_library(library: &Library, wanted: &[Wanted]) -> Vec<Matched> {
 
 /// The artist and title a Library track is known by: tags when present,
 /// otherwise an "Artist - Title" file name.
-fn track_artist_title(track: &crate::Track) -> (String, String) {
+pub(crate) fn track_artist_title(track: &crate::Track) -> (String, String) {
     let tagged = track
         .preparation
         .extensions

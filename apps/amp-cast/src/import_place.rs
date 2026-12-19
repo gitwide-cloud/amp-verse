@@ -25,6 +25,12 @@ pub(super) enum Placement {
     /// The upload took this song's place; the old file is kept under
     /// `ampdj/replaced/` and named in the song's `replaced_copy` note.
     Replaced(PathBuf),
+    /// A better copy in another file type: stored beside the old song, which
+    /// is retired. Playlists follow it by name (`old`, `new`).
+    Upgraded {
+        old: PathBuf,
+        new: PathBuf,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -225,6 +231,23 @@ fn store(
     Ok(Placement::Stored(relative))
 }
 
+/// Moves a song into `ampdj/replaced/<time>-<hash>/…`; never deletes it.
+fn retire(root: &Path, path: &Path, hash: &str) -> Result<PathBuf, String> {
+    let retired = PathBuf::from("ampdj/replaced")
+        .join(format!(
+            "{}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            &hash[..12]
+        ))
+        .join(path);
+    std::fs::create_dir_all(root.join(&retired).parent().ok_or("Missing folder")?)
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(root.join(path), root.join(&retired)).map_err(|e| e.to_string())?;
+    Ok(retired)
+}
+
 /// Files the staged upload. The caller holds the publication lock.
 pub(super) fn place(
     root: &Path,
@@ -277,20 +300,9 @@ pub(super) fn place(
                 && root.join(&path).is_file() =>
         {
             let current = root.join(&path);
-            let retired = PathBuf::from("ampdj/replaced")
-                .join(format!(
-                    "{}-{}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_secs()),
-                    &hash[..12]
-                ))
-                .join(&path);
-            std::fs::create_dir_all(root.join(&retired).parent().ok_or("Missing folder")?)
-                .map_err(|e| e.to_string())?;
             let (mut preparation, revision) =
                 amp_core::preparation::load_with_revision(&current).unwrap_or_default();
-            std::fs::rename(&current, root.join(&retired)).map_err(|e| e.to_string())?;
+            let retired = retire(root, &path, hash)?;
             if let Err(e) = staged.persist_noclobber(&current) {
                 // Put the old song back; nothing changed.
                 let _ = std::fs::rename(root.join(&retired), &current);
@@ -312,7 +324,35 @@ pub(super) fn place(
             )?;
             Ok(Placement::Replaced(path))
         }
+        Decision::Replace(path) if root.join(&path).is_file() => {
+            // Same folder and name as the old song, new file type.
+            let wanted = path.with_extension(extension.to_ascii_lowercase());
+            let relative = import_organize::free_path(root, &wanted);
+            let current = root.join(&path);
+            let mut preparation = amp_core::preparation::load(&current).unwrap_or_default();
+            let retired = retire(root, &path, hash)?;
+            preparation.source_sha256 = Some(hash.to_string());
+            preparation
+                .extensions
+                .remove(amp_core::song_registry::ID_FIELD);
+            tag(&mut preparation, &info, &name);
+            record_genius(&mut preparation, &found);
+            preparation.extensions.insert(
+                "replaced_copy".into(),
+                serde_json::json!(crate::player_control::portable_path(&retired)),
+            );
+            if let Err(e) = store(root, staged, relative.clone(), preparation) {
+                // Put the old song back; nothing changed.
+                let _ = std::fs::rename(root.join(&retired), &current);
+                return Err(e);
+            }
+            Ok(Placement::Upgraded {
+                old: path,
+                new: relative,
+            })
+        }
         Decision::Replace(path) => {
+            // The old copy lives in another music source; keep both.
             let relative =
                 import_organize::free_path(root, &import_organize::organized_path(&info));
             store(root, staged, relative, new_preparation(Some(&path)))
@@ -579,5 +619,90 @@ mod tests {
         assert_eq!(p.extensions["version"], "Music video");
         assert_eq!(p.extensions["genres"], serde_json::json!(["house"]));
         assert_eq!(p.extensions["genius_labels"]["engine"], "Genius");
+    }
+
+    /// A short silent AIFF with NAME and AUTH text chunks.
+    fn aiff(rate: u16, seconds: u32, title: &str, artist: &str) -> Vec<u8> {
+        let frames = u32::from(rate) * seconds;
+        let mut comm = Vec::new();
+        comm.extend(2i16.to_be_bytes());
+        comm.extend(frames.to_be_bytes());
+        comm.extend(16i16.to_be_bytes());
+        // 80-bit extended sample rate.
+        let exp = 15 - rate.leading_zeros() as u16;
+        comm.extend((16383 + exp).to_be_bytes());
+        comm.extend((u64::from(rate) << (63 - exp)).to_be_bytes());
+        let text = |id: &[u8], value: &str| {
+            let mut v = id.to_vec();
+            let mut body = value.as_bytes().to_vec();
+            v.extend((body.len() as u32).to_be_bytes());
+            if body.len() % 2 == 1 {
+                body.push(0);
+            }
+            v.extend(body);
+            v
+        };
+        let mut body = b"AIFF".to_vec();
+        body.extend(b"COMM");
+        body.extend((comm.len() as u32).to_be_bytes());
+        body.extend(comm);
+        body.extend(text(b"NAME", title));
+        body.extend(text(b"AUTH", artist));
+        let data = vec![0u8; (frames * 4) as usize];
+        body.extend(b"SSND");
+        body.extend((data.len() as u32 + 8).to_be_bytes());
+        body.extend([0u8; 8]);
+        body.extend(data);
+        let mut out = b"FORM".to_vec();
+        out.extend((body.len() as u32).to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn a_better_copy_in_another_format_retires_the_old_one_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("Music")).unwrap();
+        let old = wav(8000, 1, 8, 6, "Run", "The Band");
+        std::fs::write(root.join("Music/run.wav"), &old).unwrap();
+        let lib = library(root);
+        let better = aiff(32000, 6, "Run", "The Band");
+        let info = amp_core::import_organize::read_as(
+            &{
+                let f = staged(root, &better);
+                let p = f.path().to_path_buf();
+                std::mem::forget(f);
+                p
+            },
+            "aiff",
+            "run.aiff",
+        );
+        assert_eq!(info.title, "Run", "fixture tags are readable");
+        let placed = place(
+            root,
+            &lib,
+            staged(root, &better),
+            &sha(&better),
+            "aiff",
+            "run.aiff",
+            None,
+        )
+        .unwrap();
+        let Placement::Upgraded { old: was, new } = placed else {
+            panic!("upgraded")
+        };
+        assert_eq!(
+            (was.as_path(), new.as_path()),
+            (Path::new("Music/run.wav"), Path::new("Music/run.aiff"))
+        );
+        assert!(!root.join("Music/run.wav").exists());
+        let p = amp_core::preparation::load(&root.join(&new)).unwrap();
+        let retired = p.extensions["replaced_copy"].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(root.join(retired)).unwrap(),
+            old,
+            "the old file is kept"
+        );
     }
 }
