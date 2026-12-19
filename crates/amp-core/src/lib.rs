@@ -37,6 +37,7 @@ pub mod knowledge;
 pub mod library_commits;
 pub mod local_host;
 pub mod test_profile;
+pub mod web_label;
 #[cfg(test)]
 #[ctor::ctor]
 fn isolate_test_profile() {

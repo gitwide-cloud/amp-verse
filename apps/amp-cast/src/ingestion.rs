@@ -440,6 +440,9 @@ async fn upload(
     .await;
     match outcome {
         Ok(Ok((library, path, reused))) => {
+            if !reused {
+                super::web_labels::request(&cast, &path);
+            }
             publish(
                 &host,
                 &root,

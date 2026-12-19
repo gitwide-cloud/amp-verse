@@ -13,6 +13,12 @@ pub struct Config {
     pub analysis_workers: usize,
     pub scan_interval_seconds: u64,
     pub pause_analysis_during_radio: bool,
+    /// Label imported songs from MusicBrainz (title, artist, album, genres).
+    #[serde(default = "yes")]
+    pub web_labels: bool,
+}
+fn yes() -> bool {
+    true
 }
 impl Config {
     pub fn set_sharing(dir: &Path, enabled: bool) -> Result<(), String> {
@@ -50,6 +56,7 @@ impl Config {
                     analysis_workers: 1,
                     scan_interval_seconds: 60,
                     pause_analysis_during_radio: true,
+                    web_labels: true,
                 };
                 amp_core::coordination::atomic_write(&file, &c)?;
                 c

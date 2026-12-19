@@ -36,6 +36,7 @@ pub mod studio;
 mod transition_reports;
 pub mod updater;
 pub mod web_directory;
+mod web_labels;
 use amp_core::{Library, Track};
 use axum::{
     Json, Router,
