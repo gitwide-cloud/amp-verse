@@ -84,6 +84,8 @@ final class PlaylistSyncMusic {
             check(wanted);return PreparationJsonBounds.object(bytes.toString("UTF-8"));
         }finally{active=null;}
     }
+    /** The file's display name only, percent-encoded; the server uses it for untagged songs. */
+    private static String uploadName(Context c,Uri uri){String name="";try(android.database.Cursor q=c.getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(q!=null&&q.moveToFirst())name=q.getString(0);}catch(Exception ignored){}if(name==null||name.isEmpty())name=uri.getLastPathSegment()==null?"":uri.getLastPathSegment();int slash=name.lastIndexOf('/');if(slash>=0)name=name.substring(slash+1);if(name.length()>200)name=name.substring(0,200);try{return java.net.URLEncoder.encode(name,"UTF-8").replace("+","%20");}catch(Exception e){return "";}}
     private static String extension(Context c,Uri uri){
         String name=uri.getLastPathSegment();
         try(Cursor cursor=c.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);}catch(Exception ignored){}
@@ -127,7 +129,7 @@ final class PlaylistSyncMusic {
                     @Override public long contentLength(){return stat[0];}
                     @Override public void writeTo(okio.BufferedSink sink)throws IOException{long sent=0;try(InputStream in=open(c,uri)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){check(wanted);sent+=n;if(sent>stat[0])throw new IOException("Phone source changed");sink.write(buffer,0,n);}if(sent!=stat[0])throw new IOException("Phone source changed");}}
                 };
-                reply=exchange(c,client,signed(headers,"PUT","/api/library/ingest/"+hash).url(origin.newBuilder().encodedPath("/api/library/ingest/"+hash).build()).header("x-amp-content-size",Long.toString(stat[0])).header("x-amp-extension",ext).put(audio).build(),wanted);
+                reply=exchange(c,client,signed(headers,"PUT","/api/library/ingest/"+hash).url(origin.newBuilder().encodedPath("/api/library/ingest/"+hash).build()).header("x-amp-content-size",Long.toString(stat[0])).header("x-amp-extension",ext).header("x-amp-filename",uploadName(c,uri)).put(audio).build(),wanted);
             }
             if(reply==null||!reply.optBoolean("present")||!hash.equals(reply.optString("sha256"))||!library.equals(reply.optString("library_id"))||!server.equals(reply.optString("server_id")))throw new IOException("Backup identity changed");
             // Content publication is confirmed independently from preparation. A

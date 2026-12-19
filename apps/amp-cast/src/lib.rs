@@ -8,6 +8,7 @@ mod devices;
 mod dlna_cast;
 mod google_cast;
 mod hls;
+mod import_place;
 mod ingest_analysis;
 mod ingestion;
 mod knowledge;

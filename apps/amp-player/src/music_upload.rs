@@ -272,6 +272,7 @@ impl Ingest for Http {
                 .header("x-amp-library", &a.library)
                 .header("x-amp-content-size", size.to_string())
                 .header("x-amp-extension", extension)
+                .header("x-amp-filename", encoded_name(file))
                 .header("content-type", "application/octet-stream")
                 .send(ureq::SendBody::from_reader(&mut reader))
                 .map_err(|e| e.to_string())?;
@@ -282,6 +283,21 @@ impl Ingest for Http {
         }
         Ok(())
     }
+}
+
+/// The file name only (never its folders), percent-encoded for a header. The
+/// server uses it for untagged songs named "Artist - Title.mp3".
+fn encoded_name(file: &Path) -> String {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut out = String::new();
+    for b in name.bytes().take(400) {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Runs passes in the background while the option is on and a server is connected.
@@ -658,5 +674,18 @@ mod tests {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn upload_name_is_the_file_name_only_and_header_safe() {
+        assert_eq!(
+            super::encoded_name(std::path::Path::new(
+                "/home/p/Music/Daft Punk - Ö (Live).mp3"
+            )),
+            "Daft%20Punk%20-%20%C3%96%20%28Live%29.mp3"
+        );
     }
 }

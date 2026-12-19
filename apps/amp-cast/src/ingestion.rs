@@ -42,6 +42,24 @@ fn valid(hash: &str, size: u64) -> bool {
         && size > 0
         && size <= MAX_AUDIO
 }
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&value[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 fn error(code: StatusCode, message: impl ToString) -> Response {
     (code, Json(serde_json::json!({"error":message.to_string()}))).into_response()
 }
@@ -84,6 +102,10 @@ fn existing(
         && amp_core::preparation::fingerprint(&file)? == hash
     {
         return Ok(Some(path.into()));
+    }
+    // An upload the server chose not to store because it already has a better copy.
+    if let Some(path) = super::import_place::covered(root, hash) {
+        return Ok(Some(path));
     }
     // Prepared positives avoid an O(library) stat walk for music already shared.
     let candidates = library
@@ -260,6 +282,13 @@ async fn upload(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
+    // Optional, percent-encoded: the sender's file name, used only when the
+    // song has no title tag ("Artist - Title.mp3").
+    let original_name = headers
+        .get("x-amp-filename")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_default();
     if !valid(&hash, size)
         || !["mp3", "wav", "flac", "ogg", "opus", "m4a", "m4b", "aac"].contains(&extension.as_str())
     {
@@ -387,16 +416,19 @@ async fn upload(
         }
         let originals = work_root.join("AMP Imports");
         amp_core::coordination::directory(&originals)?;
-        let relative = PathBuf::from("AMP Imports").join(format!("{content_hash}.{extension}"));
-        let destination = work_root.join(&relative);
-        staged
-            .persist_noclobber(&destination)
-            .map_err(|e| e.to_string())?;
-        let preparation = amp_core::Preparation {
-            source_sha256: Some(content_hash.clone()),
-            ..Default::default()
+        let relative = match super::import_place::place(
+            &work_root,
+            &library,
+            staged,
+            &content_hash,
+            &extension,
+            &original_name,
+        )? {
+            // A better copy is already here; tell the sender it's covered.
+            super::import_place::Placement::Covered(path) => return Ok((library, path, true)),
+            super::import_place::Placement::Stored(path) => path,
+            super::import_place::Placement::Replaced(path) => path,
         };
-        amp_core::preparation::save(&work_root, &relative, &preparation)?;
         remember(&work_root, &content_hash, &relative)?;
         publish_generation(&work_root)?;
         library = amp_core::scan(&work_root).map_err(|e| e.to_string())?;
