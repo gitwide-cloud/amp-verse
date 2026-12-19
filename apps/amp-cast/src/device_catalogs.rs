@@ -12,7 +12,7 @@
 use super::*;
 use axum::extract::{DefaultBodyLimit, Path as RoutePath, Query};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const MAX_SONGS: usize = 100_000;
@@ -171,7 +171,9 @@ async fn list(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
     }
     let names = names(&cast);
     let dir = folder(&cast);
+    let cast2 = cast.clone();
     let devices = tokio::task::spawn_blocking(move || {
+        let on_server = server_songs(&cast2);
         let mut out = Vec::new();
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -187,9 +189,17 @@ async fn list(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
                 continue;
             }
             let own = stored.songs.iter().filter(|s| !s.offline_copy).count();
+            let backed_up = stored
+                .songs
+                .iter()
+                .filter(|s| s.sha256.as_ref().is_some_and(|h| on_server.contains_key(h)))
+                .count();
+            let playlists = owned_playlists(&cast2, &stored.device_id).len();
             out.push(serde_json::json!({
                 "device_id": stored.device_id, "name": name, "songs": stored.songs.len(),
-                "own_songs": own, "updated": stored.updated,
+                "own_songs": own, "backed_up": backed_up,
+                "waiting": own.saturating_sub(backed_up), "playlists": playlists,
+                "updated": stored.updated,
             }));
         }
         out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -200,6 +210,72 @@ async fn list(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
     Json(serde_json::json!({"devices":devices})).into_response()
 }
 
+/// Songs the server holds, by content hash: every song's own hash, the
+/// hashes of uploads it filed, and uploads it kept a better copy of instead.
+fn server_songs(cast: &Cast) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = cast
+        .tracks
+        .iter()
+        .filter_map(|t| {
+            Some((
+                t.preparation.source_sha256.clone()?,
+                crate::player_control::portable_path(&t.path),
+            ))
+        })
+        .collect();
+    for entry in std::fs::read_dir(cast.root.join("ampdj/music-ingest"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Some(hash) = name
+            .strip_suffix(".covered.json")
+            .or_else(|| name.strip_suffix(".json"))
+            .filter(|h| h.len() == 64)
+        else {
+            continue;
+        };
+        let path = std::fs::read(entry.path())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["relative_path"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        out.entry(hash.to_string()).or_insert(path);
+    }
+    out
+}
+
+/// Playlists a device owns on the server: name and number of songs.
+fn owned_playlists(cast: &Cast, device: &str) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for document in amp_core::catalog_db::playlist_paths(&cast.root).unwrap_or_default() {
+        let bytes = match amp_core::catalog_db::read(&document) {
+            Ok(Some(bytes)) => bytes,
+            _ => match std::fs::read(&document) {
+                Ok(bytes) => bytes,
+                Err(_) => continue,
+            },
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if amp_core::playlist_sync_contract::is_deleted(&value)
+            || value[amp_core::playlist_sync_contract::OWNER].as_str() != Some(device)
+        {
+            continue;
+        }
+        out.push(serde_json::json!({
+            "name": value["name"],
+            "songs": value["tracks"].as_array().map_or(0, Vec::len),
+        }));
+    }
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    out
+}
+
 #[derive(Deserialize)]
 struct SongsQuery {
     #[serde(default)]
@@ -208,31 +284,9 @@ struct SongsQuery {
     offset: usize,
     #[serde(default)]
     limit: Option<usize>,
-}
-
-/// Hashes the server holds: every song's own hash and uploads it kept a
-/// better copy of instead.
-fn server_hashes(cast: &Cast) -> BTreeSet<String> {
-    let mut out: BTreeSet<String> = cast
-        .tracks
-        .iter()
-        .filter_map(|t| t.preparation.source_sha256.clone())
-        .collect();
-    for entry in std::fs::read_dir(cast.root.join("ampdj/music-ingest"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        if let Some(name) = entry.file_name().to_str()
-            && let Some(hash) = name
-                .strip_suffix(".covered.json")
-                .or_else(|| name.strip_suffix(".json"))
-            && hash.len() == 64
-        {
-            out.insert(hash.to_string());
-        }
-    }
-    out
+    /// "backup": only songs whose copy is stored on the server.
+    #[serde(default)]
+    view: String,
 }
 
 async fn songs(
@@ -256,11 +310,15 @@ async fn songs(
     let cast2 = cast.clone();
     let result = tokio::task::spawn_blocking(move || {
         let stored = read(&file)?;
-        let on_server = server_hashes(&cast2);
+        let on_server = server_songs(&cast2);
+        let backup_only = query.view == "backup";
         let q = query.q.to_lowercase();
         let matching: Vec<&Song> = stored
             .songs
             .iter()
+            .filter(|s| {
+                !backup_only || s.sha256.as_ref().is_some_and(|h| on_server.contains_key(h))
+            })
             .filter(|s| {
                 q.is_empty()
                     || format!("{} {} {}", s.title, s.artist, s.album)
@@ -274,7 +332,8 @@ async fn songs(
             .skip(query.offset)
             .take(limit)
             .map(|s| {
-                let status = if s.sha256.as_ref().is_some_and(|h| on_server.contains(h)) {
+                let server_path = s.sha256.as_ref().and_then(|h| on_server.get(h));
+                let status = if server_path.is_some() {
                     "on_server"
                 } else if s.offline_copy {
                     "offline_copy"
@@ -283,10 +342,14 @@ async fn songs(
                 };
                 let mut v = serde_json::to_value(s).unwrap_or_default();
                 v["status"] = serde_json::json!(status);
+                if let Some(path) = server_path.filter(|p| !p.is_empty()) {
+                    v["server_path"] = serde_json::json!(path);
+                }
                 v
             })
             .collect();
-        Some(serde_json::json!({"device_id":stored.device_id,"total":matching.len(),"songs":page,"updated":stored.updated}))
+        let playlists = owned_playlists(&cast2, &stored.device_id);
+        Some(serde_json::json!({"device_id":stored.device_id,"total":matching.len(),"songs":page,"playlists":playlists,"updated":stored.updated}))
     })
     .await;
     match result {
@@ -414,6 +477,8 @@ mod tests {
         let (_, body) = call(signed("GET", "/api/library/devices", None)).await;
         assert_eq!(body["devices"][0]["name"], "Pedro's phone");
         assert_eq!(body["devices"][0]["own_songs"], 2);
+        assert_eq!(body["devices"][0]["backed_up"], 1);
+        assert_eq!(body["devices"][0]["waiting"], 1);
         let id = body["devices"][0]["device_id"]
             .as_str()
             .unwrap()
@@ -431,6 +496,14 @@ mod tests {
             .map(|s| s["status"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(status, ["on_server", "only_on_device", "offline_copy"]);
+        let (_, body) = call(signed(
+            "GET",
+            &format!("/api/library/devices/{id}/songs?view=backup"),
+            None,
+        ))
+        .await;
+        assert_eq!(body["total"], 1, "only the backed-up song");
+        assert_eq!(body["songs"][0]["title"], "Run");
         let (_, body) = call(signed(
             "GET",
             &format!("/api/library/devices/{id}/songs?q=walk"),

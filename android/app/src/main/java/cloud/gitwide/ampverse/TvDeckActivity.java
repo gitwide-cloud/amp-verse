@@ -332,6 +332,14 @@ public final class TvDeckActivity extends Activity {
         tiles.addView(deviceTile("Control another AMP device","Use this TV as a remote for a phone, PC or server.",()->show("Remote",true)),weightRow());
         left.addView(tiles,gap(-1,-2,12));
         left.addView(text("Playlists saved on this TV play here even when the server is off. Open Playlists to save music offline.",16,colors.muted),gap(-1,-2,18));
+        org.json.JSONArray paired=PlaylistSyncMusic.serverDevices(this);
+        if(paired.length()>0){left.addView(bold("Backed up on the server",20,colors.text),gap(-1,-2,22));
+            LinearLayout backups=rowLayout();
+            for(int i=0;i<paired.length()&&i<4;i++){org.json.JSONObject d=paired.optJSONObject(i);if(d==null)continue;
+                int backed=d.optInt("backed_up"),lists=d.optInt("playlists"),waiting=d.optInt("waiting");
+                View tile=deviceTile(d.optString("name","Device"),backed+" songs backed up · "+lists+(lists==1?" playlist":" playlists")+(waiting>0?" · "+waiting+" waiting":""),()->{});tile.setTag("tv-device-"+d.optString("device_id"));
+                backups.addView(tile,weightRow());}
+            left.addView(backups,gap(-1,-2,12));}
         screen.addView(left,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout side=card(22);
         side.addView(label("This TV"));
