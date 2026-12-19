@@ -53,7 +53,7 @@ fn analyze(root: &Path, index: usize, path: &Path) -> Job {
             "amp-engine"
         });
     if !exe.is_file() {
-        return Err("Install the analysis engine beside Basic.".into());
+        return Err("Install Genius beside Basic.".into());
     }
     let mut child = amp_core::command(exe.to_str().ok_or("Cannot open the engine.")?)
         .stdin(Stdio::piped())
@@ -79,7 +79,7 @@ fn analyze(root: &Path, index: usize, path: &Path) -> Job {
         }
         Response::Skipped { .. } => Err("Another device is working on this song.".into()),
         Response::Error { message, .. } => Err(message),
-        _ => Err("Please update the analysis engine.".into()),
+        _ => Err("Please update Genius.".into()),
     }
 }
 

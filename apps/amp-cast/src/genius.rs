@@ -1,7 +1,7 @@
 //! Labels newly imported songs from MusicBrainz in the background: title,
 //! artist, album, year and genres, only where the song has none (see
-//! `amp_core::web_label`). One request per 1.1 seconds, as MusicBrainz asks.
-//! Turn it off with `"web_labels": false` in the server's server.json.
+//! `amp_core::genius_labels`). One request per 1.1 seconds, as MusicBrainz asks.
+//! Turn it off with `"genius_labels": false` in the server's server.json.
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -19,14 +19,7 @@ static QUEUE: OnceLock<Mutex<mpsc::Sender<(PathBuf, PathBuf)>>> = OnceLock::new(
 
 /// Queues one song (path relative to the main music folder).
 pub(super) fn request(cast: &super::Cast, relative: &Path) {
-    let enabled = cast
-        .config_dir
-        .lock()
-        .ok()
-        .and_then(|d| d.clone())
-        .and_then(|d| super::config::Config::load(&d).ok())
-        .is_some_and(|c| c.web_labels);
-    if !enabled {
+    if !enabled(cast) {
         return;
     }
     let sender = QUEUE.get_or_init(|| {
@@ -92,6 +85,58 @@ fn encode(value: &str) -> String {
     out
 }
 
+/// What Genius knows about a song: the matching recording and its genres.
+pub(super) type Found = (amp_core::genius_labels::Candidate, Vec<String>);
+
+/// Looks a song up. `Ok(None)` means no confident match; `Err` means the
+/// lookup itself failed (offline), so it can be tried again later.
+pub(super) fn lookup(
+    artist: &str,
+    title: &str,
+    duration: Option<f64>,
+    fetch: &dyn Fn(&str) -> Result<serde_json::Value, String>,
+) -> Result<Option<Found>, String> {
+    let Some(query) = amp_core::genius_labels::query(artist, title) else {
+        return Ok(None);
+    };
+    let value = fetch(&format!(
+        "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=10",
+        encode(&query)
+    ))?;
+    let candidates = amp_core::genius_labels::parse(&value);
+    let Some(found) =
+        amp_core::genius_labels::choose(artist, title, duration, &candidates).cloned()
+    else {
+        return Ok(None);
+    };
+    let genres = fetch(&format!(
+        "https://musicbrainz.org/ws/2/recording/{}?inc=genres&fmt=json",
+        found.recording
+    ))
+    .map(|v| amp_core::genius_labels::parse_genres(&v))
+    .unwrap_or_default();
+    Ok(Some((found, genres)))
+}
+
+/// Whether Genius labels are on for this server.
+pub(super) fn enabled(cast: &super::Cast) -> bool {
+    cast.config_dir
+        .lock()
+        .ok()
+        .and_then(|d| d.clone())
+        .and_then(|d| super::config::Config::load(&d).ok())
+        .is_some_and(|c| c.genius_labels)
+}
+
+/// Looks up a song being filed, before it gets its name. Never fails the
+/// upload: a failed lookup returns `Err` and the background labeller retries.
+pub(super) fn lookup_for_filing(
+    info: &amp_core::import_organize::Info,
+) -> Result<Option<Found>, String> {
+    let (title, _) = amp_core::import_organize::clean_title(&info.title);
+    lookup(&info.artist, &title, info.duration, &fetch)
+}
+
 fn label(
     root: &Path,
     relative: &Path,
@@ -99,7 +144,7 @@ fn label(
 ) -> Result<(), String> {
     let audio = root.join(relative);
     let (preparation, revision) = amp_core::preparation::load_with_revision(&audio)?;
-    if amp_core::web_label::checked(&preparation) {
+    if amp_core::genius_labels::checked(&preparation) {
         return Ok(());
     }
     let tags = amp_core::import_organize::read(&audio);
@@ -117,24 +162,10 @@ fn label(
     };
     let artist = text("artist", &tags.artist);
     let title = text("title", &tags.title);
-    let mut found = None;
-    let mut genres = Vec::new();
-    if let Some(query) = amp_core::web_label::query(&artist, &title) {
-        let value = fetch(&format!(
-            "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=10",
-            encode(&query)
-        ))?;
-        let candidates = amp_core::web_label::parse(&value);
-        found = amp_core::web_label::choose(&artist, &title, tags.duration, &candidates).cloned();
-        if let Some(m) = &found
-            && let Ok(value) = fetch(&format!(
-                "https://musicbrainz.org/ws/2/recording/{}?inc=genres&fmt=json",
-                m.recording
-            ))
-        {
-            genres = amp_core::web_label::parse_genres(&value);
-        }
-    }
+    let (found, genres) = match lookup(&artist, &title, tags.duration, fetch)? {
+        Some((m, g)) => (Some(m), g),
+        None => (None, Vec::new()),
+    };
     // Analysis may save the same song meanwhile; re-read and try again
     // rather than overwrite it.
     let (mut preparation, mut revision) = (preparation, revision);
@@ -143,11 +174,11 @@ fn label(
         if attempt > 0 {
             std::thread::sleep(Duration::from_secs(3));
             (preparation, revision) = amp_core::preparation::load_with_revision(&audio)?;
-            if amp_core::web_label::checked(&preparation) {
+            if amp_core::genius_labels::checked(&preparation) {
                 return Ok(());
             }
         }
-        amp_core::web_label::apply(&mut preparation, found.as_ref(), &genres);
+        amp_core::genius_labels::apply(&mut preparation, found.as_ref(), &genres);
         match amp_core::preparation::save_if_unchanged(
             root,
             relative,
@@ -200,7 +231,7 @@ mod tests {
         assert_eq!(saved.extensions["title"], "One More Time");
         assert_eq!(saved.extensions["genres"], serde_json::json!(["house"]));
         assert_eq!(saved.extensions["album"], "Mine", "the owner's album stays");
-        assert_eq!(saved.extensions["web_label"]["recording"], id);
+        assert_eq!(saved.extensions["genius_labels"]["recording"], id);
         label(root, relative, &fake).unwrap();
         assert_eq!(calls.get(), 2, "a labelled song isn't searched again");
     }

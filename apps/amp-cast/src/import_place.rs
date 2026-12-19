@@ -160,6 +160,44 @@ fn tag(preparation: &mut Preparation, info: &Info, name: &str) {
     }
 }
 
+/// The upload's info with Genius's artist, title, album and year.
+fn labelled(info: &Info, m: &amp_core::genius_labels::Candidate) -> Info {
+    let version = import_organize::version(info).label();
+    let title = if version.is_empty() || version == "Music video" && info.title.is_empty() {
+        m.title.clone()
+    } else {
+        amp_core::playlist_text_import::recording_title(&m.title, &version)
+    };
+    Info {
+        artist: m
+            .artist
+            .split(" feat")
+            .next()
+            .unwrap_or(&m.artist)
+            .trim()
+            .to_string(),
+        title,
+        album: if version.is_empty() {
+            m.album.clone()
+        } else {
+            info.album.clone()
+        },
+        year: m.date.get(..4).and_then(|y| y.parse().ok()).or(info.year),
+        ..info.clone()
+    }
+}
+
+/// Records what Genius found (or that it found nothing) on a stored song.
+fn record_genius(preparation: &mut Preparation, found: &Option<Option<super::genius::Found>>) {
+    if let Some(found) = found {
+        let (m, genres) = match found {
+            Some((m, g)) => (Some(m), g.as_slice()),
+            None => (None, [].as_slice()),
+        };
+        amp_core::genius_labels::apply(preparation, m, genres);
+    }
+}
+
 fn sanitize_name(name: &str) -> String {
     Path::new(name)
         .file_name()
@@ -195,9 +233,19 @@ pub(super) fn place(
     hash: &str,
     extension: &str,
     name: &str,
+    genius: Option<&Result<Option<super::genius::Found>, String>>,
 ) -> Result<Placement, String> {
     let name = sanitize_name(name);
-    let info = import_organize::read_as(staged.path(), extension, &name);
+    let mut info = import_organize::read_as(staged.path(), extension, &name);
+    // Genius's labels name the file; the version (live, remix, …) comes from
+    // the upload's own title.
+    let found = match genius {
+        Some(Ok(found)) => Some(found.clone()),
+        _ => None,
+    };
+    if let Some(Some((m, _))) = &found {
+        info = labelled(&info, m);
+    }
     let existing = library_infos(root, library);
     let decision = import_organize::decide(&info, &existing);
     let new_preparation = |better_than: Option<&Path>| {
@@ -206,6 +254,7 @@ pub(super) fn place(
             ..Default::default()
         };
         tag(&mut p, &info, &name);
+        record_genius(&mut p, &found);
         if let Some(old) = better_than {
             p.extensions.insert(
                 "better_copy_of".into(),
@@ -250,6 +299,7 @@ pub(super) fn place(
             // Cues, energy edits and tags stay; the new copy is analysed again.
             preparation.source_sha256 = Some(hash.to_string());
             tag(&mut preparation, &info, &name);
+            record_genius(&mut preparation, &found);
             preparation.extensions.insert(
                 "replaced_copy".into(),
                 serde_json::json!(crate::player_control::portable_path(&retired)),
@@ -307,6 +357,7 @@ mod tests {
             &sha(b"audio bytes"),
             "mp3",
             "/sdcard/Music/Daft Punk - One More Time (Official Audio).mp3",
+            None,
         )
         .unwrap();
         let Placement::Stored(path) = placed else {
@@ -339,6 +390,7 @@ mod tests {
             &sha(b"live"),
             "mp3",
             "Band - Run (Live at Wembley).mp3",
+            None,
         )
         .unwrap() else {
             panic!("stored")
@@ -445,6 +497,7 @@ mod tests {
             &sha(&better),
             "wav",
             "run.wav",
+            None,
         )
         .unwrap();
         let Placement::Replaced(path) = placed else {
@@ -477,6 +530,7 @@ mod tests {
             &sha(&worse),
             "wav",
             "run.wav",
+            None,
         )
         .unwrap();
         assert!(matches!(placed, Placement::Covered(ref p) if p == Path::new("Music/run.wav")));
@@ -484,5 +538,46 @@ mod tests {
             covered(root, &sha(&worse)),
             Some(PathBuf::from("Music/run.wav"))
         );
+    }
+
+    #[test]
+    fn genius_labels_name_the_file_and_keep_the_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let lib = library(root);
+        let found = amp_core::genius_labels::Candidate {
+            recording: "00000001-0000-0000-0000-000000000001".into(),
+            release: "00000002-0000-0000-0000-000000000002".into(),
+            title: "One More Time".into(),
+            artist: "Daft Punk feat. Romanthony".into(),
+            album: "Discovery".into(),
+            date: "2001-03-12".into(),
+            score: 100,
+            length: None,
+            release_type: "Album".into(),
+            secondary: false,
+        };
+        let genius = Ok(Some((found, vec!["house".to_string()])));
+        let Placement::Stored(path) = place(
+            root,
+            &lib,
+            staged(root, b"yt"),
+            &sha(b"yt"),
+            "mp3",
+            "daft punk one more time (official video).mp3",
+            Some(&genius),
+        )
+        .unwrap() else {
+            panic!("stored")
+        };
+        assert_eq!(
+            path,
+            PathBuf::from("AMP Imports/Daft Punk/Singles/One More Time (Music video).mp3"),
+            "Genius names it; the music-video take stays separate from the album"
+        );
+        let p = amp_core::preparation::load(&root.join(&path)).unwrap();
+        assert_eq!(p.extensions["version"], "Music video");
+        assert_eq!(p.extensions["genres"], serde_json::json!(["house"]));
+        assert_eq!(p.extensions["genius_labels"]["engine"], "Genius");
     }
 }

@@ -1216,10 +1216,10 @@ impl Player {
             let more_id = egui::Id::unique("analyze-more-menu");
             let mut more = crate::menu_sheet::More::new(ui.ctx(), more_id);
             if crate::engine::path().is_none() {
-                ui.weak("The optional analysis engine is not installed. Playback and manual editing still work.");
+                ui.weak("Genius is not installed. Playback and manual editing still work.");
             }
             if more.item(
-                crate::menu_sheet::Item::new("Install the analysis engine…")
+                crate::menu_sheet::Item::new("Install Genius…")
                     .enabled(crate::engine::path().is_none(), "Already installed"),
             ) {
                 self.addons.selected = 5;
@@ -1270,7 +1270,7 @@ impl Player {
             if more.item(crate::menu_sheet::Item::new("Review tags and artwork").divider()) {
                 self.library_page = 9;
             }
-            ui.weak("Analysis requires the optional engine add-on. Manual edits remain protected.");
+            ui.weak("Analysis needs the Genius add-on. Manual edits remain protected.");
             more.finish(
                 ui.ctx(),
                 &crate::menu_sheet::Header {

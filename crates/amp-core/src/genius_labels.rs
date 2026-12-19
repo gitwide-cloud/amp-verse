@@ -1,4 +1,5 @@
-//! Labelling imported songs from public music databases (MusicBrainz).
+//! Genius labels: naming imported songs from public music data (MusicBrainz).
+//! Genius is AMP Verse's own engine; it does not use the Genius.com service.
 //! Pure parts only: building the search, choosing a match and filling in
 //! missing labels. Fetching is done by the server.
 //!
@@ -167,7 +168,7 @@ fn empty(v: Option<&serde_json::Value>) -> bool {
 pub fn apply(p: &mut Preparation, found: Option<&Candidate>, genres: &[String]) -> Vec<String> {
     let mine: Vec<String> = p
         .extensions
-        .get("web_label")
+        .get("genius_labels")
         .and_then(|v| v["filled"].as_array())
         .map(|a| {
             a.iter()
@@ -206,8 +207,9 @@ pub fn apply(p: &mut Preparation, found: Option<&Candidate>, genres: &[String]) 
         }
     }
     p.extensions.insert(
-        "web_label".into(),
+        "genius_labels".into(),
         serde_json::json!({
+            "engine": "Genius",
             "source": "MusicBrainz",
             "recording": found.map(|m| m.recording.clone()),
             "release": found.map(|m| m.release.clone()),
@@ -220,7 +222,7 @@ pub fn apply(p: &mut Preparation, found: Option<&Candidate>, genres: &[String]) 
 
 /// Already looked at by the labeller (match or not).
 pub fn checked(p: &Preparation) -> bool {
-    p.extensions.contains_key("web_label")
+    p.extensions.contains_key("genius_labels")
 }
 
 pub fn parse_genres(value: &serde_json::Value) -> Vec<String> {

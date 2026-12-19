@@ -653,7 +653,7 @@ impl Player {
             Item::new("Add to playlist…").divider(),
             Item::new("Find similar songs"),
             Item::new("Edit cues & energy").divider(),
-            Item::new("Re-analyze").hint("Uses the analysis engine"),
+            Item::new("Re-analyze").hint("Uses Genius"),
             Item::new("Find tags & artwork"),
             Item::new("Transcribe"),
             Item::new("Copy file location").divider(),

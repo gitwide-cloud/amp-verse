@@ -30,6 +30,7 @@ pub mod energy_profile;
 pub mod engine_api;
 pub mod functional_sections;
 pub mod genius;
+pub mod genius_labels;
 pub mod grid_review;
 pub mod import_organize;
 pub mod key_timeline;
@@ -37,7 +38,6 @@ pub mod knowledge;
 pub mod library_commits;
 pub mod local_host;
 pub mod test_profile;
-pub mod web_label;
 #[cfg(test)]
 #[ctor::ctor]
 fn isolate_test_profile() {

@@ -400,6 +400,21 @@ async fn upload(
             );
         }
     }
+    // Genius looks the song up before it is filed, so the file gets its
+    // name from Genius's labels. Done before the publication lock; a failed
+    // lookup never fails the upload.
+    let genius = if super::genius::enabled(&cast) {
+        let staged_path = staged.path().to_path_buf();
+        let (ext, name) = (extension.clone(), original_name.clone());
+        tokio::task::spawn_blocking(move || {
+            let info = amp_core::import_organize::read_as(&staged_path, &ext, &name);
+            super::genius::lookup_for_filing(&info)
+        })
+        .await
+        .ok()
+    } else {
+        None
+    };
     let root = cast.root.clone();
     let work_root = root.clone();
     let content_hash = hash.clone();
@@ -423,6 +438,7 @@ async fn upload(
             &content_hash,
             &extension,
             &original_name,
+            genius.as_ref(),
         )? {
             // A better copy is already here; tell the sender it's covered.
             super::import_place::Placement::Covered(path) => return Ok((library, path, true)),
@@ -441,7 +457,7 @@ async fn upload(
     match outcome {
         Ok(Ok((library, path, reused))) => {
             if !reused {
-                super::web_labels::request(&cast, &path);
+                super::genius::request(&cast, &path);
             }
             publish(
                 &host,

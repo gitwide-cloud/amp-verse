@@ -33,7 +33,7 @@ pub const FIELDS: &[(&str, &str, f32, bool)] = &[
     ("beat_offset", "Beat offset", 100., false),
     ("tempo_confidence", "BPM confidence", 110., false),
     ("key_confidence", "Key confidence", 110., false),
-    ("engine", "Analysis engine", 160., false),
+    ("engine", "Genius version", 160., false),
     ("path", "File path", 300., false),
 ];
 impl Default for Layout {
