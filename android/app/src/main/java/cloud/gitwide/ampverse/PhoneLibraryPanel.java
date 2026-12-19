@@ -233,7 +233,7 @@ final class PhoneLibraryPanel extends LinearLayout {
                     if(songs.isEmpty()||!list.optBoolean("smart")&&songs.size()<saved){
                         String note=list.optBoolean("smart")?"No songs on this phone match these rules. Edit the music sources or filters.":saved+" songs are saved in this playlist, but "+songs.size()+" are linked to music on this phone. Add the missing music or edit this playlist. To use server music, open its server playlist and stream it or download it offline.";
                         AlertDialog.Builder missing=new AlertDialog.Builder(activity).setTitle("Playlist music unavailable").setMessage(note).setNegativeButton("Close",null).setNeutralButton("Edit playlist",(d,n)->edit(list));
-                        if(songs.isEmpty())missing.setPositiveButton("Add music",(d,n)->{android.view.View add=activity.getWindow().getDecorView().findViewWithTag("library-add-music-toolbar");if(add!=null)add.performClick();});
+                        if(songs.isEmpty())missing.setPositiveButton("Add music",(d,n)->{android.view.View add=activity.getWindow().getDecorView().findViewWithTag("library-add-music");if(add!=null)add.performClick();});
                         else missing.setPositiveButton("Play "+songs.size()+" available",(d,n)->{try{LibraryOffline.requireCurrent(activity,songs);deliver(list,songs,destination);}catch(Exception error){error(error);}});
                         missing.show();return;
                     }
