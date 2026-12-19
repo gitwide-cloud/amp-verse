@@ -432,7 +432,10 @@ pub fn read_as(path: &Path, extension: &str, name: &str) -> Info {
     }
     if info.title.is_empty() {
         // "Artist - Title.mp3" is the common untagged name.
-        let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let stem = Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
         match stem.split_once(" - ") {
             Some((artist, title)) if info.artist.is_empty() => {
                 info.artist = artist.trim().to_string();
