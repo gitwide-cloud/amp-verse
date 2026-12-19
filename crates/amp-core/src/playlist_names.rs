@@ -1,0 +1,262 @@
+//! Playlists follow songs by name. The engine remembers every playlist
+//! entry's artist, title and version; when an entry's file is replaced by a
+//! better copy, moved, or gone, it assigns the Library song with the same
+//! name, using the playlist importer's conservative matching (version
+//! qualifiers like Live or Remix must agree, and ambiguous names are left
+//! alone).
+//!
+//! The remembered names live in `ampdj/playlist-names.json`, keyed by song
+//! path, and are refreshed each run from the songs that are still present.
+
+use crate::playlist_text_import::{self, Wanted};
+use crate::{Library, Playlist};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+const INDEX: &str = "ampdj/playlist-names.json";
+
+fn portable(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// The name a playlist entry is known by: artist and title with its version.
+pub fn label(track: &crate::Track) -> Wanted {
+    let (artist, mut title) = playlist_text_import::track_artist_title(track);
+    if let Some(version) = track
+        .preparation
+        .extensions
+        .get("version")
+        .and_then(|v| v.as_str())
+    {
+        title = playlist_text_import::recording_title(&title, version);
+    }
+    Wanted { artist, title }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Outcome {
+    /// Entries pointed at a different file.
+    pub relinked: usize,
+    /// Entries whose file is gone and no single song has their name.
+    pub unresolved: usize,
+    /// Playlists saved.
+    pub playlists: usize,
+}
+
+fn load_index(root: &Path) -> BTreeMap<String, (String, String)> {
+    std::fs::read(root.join(INDEX))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_index(root: &Path, index: &BTreeMap<String, (String, String)>) -> Result<(), String> {
+    crate::coordination::atomic_write(&root.join(INDEX), index)
+}
+
+fn stored(document: &Path, root: &Path) -> Option<Playlist> {
+    if let Ok(list) = Playlist::load(document, root) {
+        return Some(list);
+    }
+    let bytes = match crate::catalog_db::read(document).ok()? {
+        Some(bytes) => bytes,
+        None => std::fs::read(document).ok()?,
+    };
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if crate::playlist_sync_contract::is_deleted(&value) {
+        return None;
+    }
+    crate::coordination::adopt_legacy(&mut value).ok()?;
+    let mut list: Playlist = serde_json::from_value(value).ok()?;
+    for track in &mut list.tracks {
+        *track = PathBuf::from(portable(track));
+    }
+    (list.version == 1).then_some(list)
+}
+
+/// Relinks every saved playlist. `replaced` maps a retired path to the song
+/// that took its place (a better copy in another file type).
+pub fn relink(
+    root: &Path,
+    library: &Library,
+    replaced: &[(PathBuf, PathBuf)],
+) -> Result<Outcome, String> {
+    let present: HashMap<&Path, &crate::Track> = library
+        .tracks
+        .iter()
+        .map(|t| (t.path.as_path(), t))
+        .collect();
+    let mut index = load_index(root);
+    let moved: HashMap<String, &PathBuf> = replaced
+        .iter()
+        .map(|(old, new)| (portable(old), new))
+        .collect();
+    let mut outcome = Outcome::default();
+    for document in crate::catalog_db::playlist_paths(root)? {
+        // A playlist whose song file is gone can't be loaded normally, so the
+        // document is read as stored.
+        let Some(mut list) = stored(&document, root) else {
+            continue;
+        };
+        let mut changed = false;
+        for track in &mut list.tracks {
+            let key = portable(track);
+            if let Some(new) = moved.get(&key) {
+                *track = (*new).clone();
+                outcome.relinked += 1;
+                changed = true;
+                continue;
+            }
+            if let Some(song) = present.get(track.as_path()) {
+                let name = label(song);
+                index.insert(key, (name.artist, name.title));
+                continue;
+            }
+            if crate::resolve(root, track).is_ok_and(|file| file.is_file()) {
+                // Present but outside this scan (another music source).
+                continue;
+            }
+            let Some((artist, title)) = index.get(&key).cloned() else {
+                outcome.unresolved += 1;
+                continue;
+            };
+            let wanted = Wanted { artist, title };
+            let found =
+                playlist_text_import::match_recordings(library, std::slice::from_ref(&wanted))
+                    .into_iter()
+                    .next()
+                    .and_then(|m| m.track);
+            match found {
+                Some(i) => {
+                    *track = library.tracks[i].path.clone();
+                    outcome.relinked += 1;
+                    changed = true;
+                }
+                None => outcome.unresolved += 1,
+            }
+        }
+        // Saving needs every entry to point at a real song; a list with
+        // names nobody has yet keeps waiting, unchanged.
+        let complete = list
+            .tracks
+            .iter()
+            .all(|t| crate::resolve(root, t).is_ok_and(|f| f.is_file()));
+        if changed && complete {
+            list.save_in_library(&document, root)
+                .map_err(|e| format!("{}: {e}", document.display()))?;
+            outcome.playlists += 1;
+        }
+    }
+    // Remember names of songs that took over, too.
+    for track in &library.tracks {
+        if moved.values().any(|p| **p == track.path) {
+            let name = label(track);
+            index.insert(portable(&track.path), (name.artist, name.title));
+        }
+    }
+    save_index(root, &index)?;
+    Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(root: &Path, path: &str, artist: &str, version: Option<&str>) {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, path.as_bytes()).unwrap();
+        let mut p = crate::Preparation::default();
+        p.extensions
+            .insert("artist".into(), serde_json::json!(artist));
+        if let Some(v) = version {
+            p.extensions.insert("version".into(), serde_json::json!(v));
+        }
+        crate::preparation::save(root, Path::new(path), &p).unwrap();
+    }
+
+    fn playlist(root: &Path, tracks: &[&str]) -> PathBuf {
+        let document = root.join("ampdj/playlists/party.json");
+        std::fs::create_dir_all(document.parent().unwrap()).unwrap();
+        Playlist {
+            song_references: Vec::new(),
+            companion_available: false,
+            sync: None,
+            version: 1,
+            name: "Party".into(),
+            tracks: tracks.iter().map(PathBuf::from).collect(),
+        }
+        .save_in_library(&document, root)
+        .unwrap();
+        document
+    }
+
+    #[test]
+    fn entries_follow_their_song_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        song(root, "Old/Run.mp3", "The Band", None);
+        song(root, "Old/Run (Live).mp3", "The Band", Some("Live"));
+        song(root, "Old/Walk.mp3", "The Band", None);
+        let document = playlist(root, &["Old/Run.mp3", "Old/Run (Live).mp3", "Old/Walk.mp3"]);
+        // First run learns the names.
+        let first = relink(root, &crate::scan(root).unwrap(), &[]).unwrap();
+        assert_eq!(first, Outcome::default());
+
+        // Run moves and becomes a FLAC elsewhere.
+        std::fs::remove_file(root.join("Old/Run.mp3")).unwrap();
+        song(
+            root,
+            "AMP Imports/The Band/Singles/Run.flac",
+            "The Band",
+            None,
+        );
+        let outcome = relink(root, &crate::scan(root).unwrap(), &[]).unwrap();
+        assert_eq!(
+            (outcome.relinked, outcome.unresolved, outcome.playlists),
+            (1, 0, 1)
+        );
+        let list = Playlist::load(&document, root).unwrap();
+        assert_eq!(
+            list.tracks,
+            [
+                PathBuf::from("AMP Imports/The Band/Singles/Run.flac"),
+                PathBuf::from("Old/Run (Live).mp3"),
+                PathBuf::from("Old/Walk.mp3")
+            ],
+            "the live take is untouched; it is a different recording"
+        );
+
+        // Walk disappears and no song has its name: the list waits unchanged.
+        std::fs::remove_file(root.join("Old/Walk.mp3")).unwrap();
+        let outcome = relink(root, &crate::scan(root).unwrap(), &[]).unwrap();
+        assert_eq!(
+            (outcome.relinked, outcome.unresolved, outcome.playlists),
+            (0, 1, 0)
+        );
+        // When a song with that name arrives, the entry follows it.
+        song(root, "New/Walk.mp3", "The Band", None);
+        let outcome = relink(root, &crate::scan(root).unwrap(), &[]).unwrap();
+        assert_eq!((outcome.relinked, outcome.playlists), (1, 1));
+        assert_eq!(
+            Playlist::load(&document, root).unwrap().tracks[2],
+            PathBuf::from("New/Walk.mp3")
+        );
+    }
+
+    #[test]
+    fn replaced_songs_are_swapped_directly() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        song(root, "a.mp3", "A", None);
+        song(root, "b.flac", "B", None);
+        let document = playlist(root, &["a.mp3"]);
+        let library = crate::scan(root).unwrap();
+        let outcome = relink(root, &library, &[("a.mp3".into(), "b.flac".into())]).unwrap();
+        assert_eq!(outcome.relinked, 1);
+        assert_eq!(
+            Playlist::load(&document, root).unwrap().tracks,
+            [PathBuf::from("b.flac")]
+        );
+    }
+}
