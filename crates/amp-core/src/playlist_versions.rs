@@ -396,7 +396,10 @@ pub fn switch(
             list.save_in_library(document, root)
                 .map_err(|e| e.to_string())?;
             set_wanted(root, document, path, None)?;
-            Ok(Switched::Now { path: new.clone() })
+            // Forward slashes, as playlists store them on every system.
+            Ok(Switched::Now {
+                path: PathBuf::from(portable(new)),
+            })
         }
         None => {
             let want = Song {
