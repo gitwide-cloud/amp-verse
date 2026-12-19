@@ -431,6 +431,7 @@ async fn upload(
         }
         let originals = work_root.join("AMP Imports");
         amp_core::coordination::directory(&originals)?;
+        let mut upgraded = Vec::new();
         let relative = match super::import_place::place(
             &work_root,
             &library,
@@ -444,12 +445,21 @@ async fn upload(
             super::import_place::Placement::Covered(path) => return Ok((library, path, true)),
             super::import_place::Placement::Stored(path) => path,
             super::import_place::Placement::Replaced(path) => path,
+            super::import_place::Placement::Upgraded { old, new } => {
+                upgraded.push((old, new.clone()));
+                new
+            }
         };
         remember(&work_root, &content_hash, &relative)?;
         publish_generation(&work_root)?;
         library = amp_core::scan(&work_root).map_err(|e| e.to_string())?;
         if !library.tracks.iter().any(|t| t.path == relative) {
             return Err("Original saved but catalog did not index it; retry content lookup".into());
+        }
+        // Playlists follow the song to its better copy (and any other song
+        // that moved) by name.
+        if let Err(e) = amp_core::playlist_names::relink(&work_root, &library, &upgraded) {
+            eprintln!("Playlists not relinked after import: {e}");
         }
         Ok((library, relative, false))
     })
@@ -519,8 +529,15 @@ pub(super) fn watch(host: &Arc<catalog::Catalog>) -> tokio::task::JoinHandle<()>
             // and analysis/task/connection-state changes must never touch NAS here.
             let root = cast.root.clone();
             let worker_root = root.clone();
-            if let Ok(Ok(library)) =
-                tokio::task::spawn_blocking(move || amp_core::scan(&worker_root)).await
+            if let Ok(Ok(library)) = tokio::task::spawn_blocking(move || {
+                let library = amp_core::scan(&worker_root)?;
+                // The engine keeps playlists pointed at songs by name.
+                if let Err(e) = amp_core::playlist_names::relink(&worker_root, &library, &[]) {
+                    eprintln!("Playlists not relinked: {e}");
+                }
+                Ok::<_, std::io::Error>(library)
+            })
+            .await
             {
                 let _ = host
                     .append(&root, library, cast.library_id.as_deref().unwrap())
