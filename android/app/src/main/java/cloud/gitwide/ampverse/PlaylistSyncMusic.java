@@ -76,12 +76,13 @@ final class PlaylistSyncMusic {
         }finally{active=null;}
         check(wanted);
     }
-    private static JSONObject exchange(Context c,OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{
+    private static JSONObject exchange(Context c,OkHttpClient client,Request request,BooleanSupplier wanted)throws Exception{return exchange(c,client,request,wanted,8192);}
+    private static JSONObject exchange(Context c,OkHttpClient client,Request request,BooleanSupplier wanted,int limit)throws Exception{
         verifyIdentity(c,client,request,wanted);check(wanted);Call call=client.newCall(request);active=call;
         try(Response response=call.execute()){
             if(response.code()==404)throw new IOException("This Library server does not support music backup; no alternate route was used");
             if(response.code()!=200||response.body()==null)throw new IOException("Music backup HTTP "+response.code());
-            ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>8192)throw new IOException("Invalid backup response");bytes.write(buffer,0,n);}}
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=response.body().byteStream()){byte[] buffer=new byte[1024];int n;while((n=in.read(buffer))!=-1){check(wanted);if(bytes.size()+n>limit)throw new IOException("Invalid backup response");bytes.write(buffer,0,n);}}
             check(wanted);return PreparationJsonBounds.object(bytes.toString("UTF-8"));
         }finally{active=null;}
     }
@@ -174,7 +175,15 @@ final class PlaylistSyncMusic {
         Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
         String path="/api/library/devices/catalog";
         exchange(c,client,signed(headers,"PUT",path).url(origin.newBuilder().encodedPath(path).build()).put(RequestBody.create(MediaType.parse("application/json"),new JSONObject().put("songs",list).toString())).build(),wanted);
+        // What every paired device has backed up on this server, kept for the Library Devices page.
+        String devices="/api/library/devices";
+        JSONObject reply=exchange(c,client,signed(headers,"GET",devices).url(origin.newBuilder().encodedPath(devices).build()).get().build(),wanted,262144);
+        JSONArray rows=reply.optJSONArray("devices");if(rows==null)rows=new JSONArray();
+        AtomicFile cache=new AtomicFile(new File(c.getNoBackupFilesDir(),"server-devices.json"));FileOutputStream out=cache.startWrite();
+        try{out.write(new JSONObject().put("devices",rows).put("checked",System.currentTimeMillis()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));cache.finishWrite(out);}catch(Exception e){cache.failWrite(out);throw e;}
     }
+    /** Paired devices' server backups as last synced, or an empty list. */
+    static JSONArray serverDevices(Context c){try{File f=new File(c.getNoBackupFilesDir(),"server-devices.json");if(!f.isFile())return new JSONArray();JSONArray rows=new JSONObject(new String(new AtomicFile(f).readFully(),java.nio.charset.StandardCharsets.UTF_8)).optJSONArray("devices");return rows==null?new JSONArray():rows;}catch(Exception e){return new JSONArray();}}
     /** Signs the next request built from {@code headers} (each call replaces the last signature). */
     private static Request.Builder signed(Request.Builder headers,String method,String path){
         for(java.util.Map.Entry<String,String> h:DeviceKey.headers(method,path).entrySet())headers.header(h.getKey(),h.getValue());

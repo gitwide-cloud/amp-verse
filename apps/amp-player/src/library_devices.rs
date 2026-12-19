@@ -10,11 +10,17 @@ use std::time::{Duration, Instant};
 pub(crate) struct Remote {
     pub id: String,
     pub name: String,
+    /// Songs from this device stored on the server.
     pub songs: u64,
+    /// Songs still only on the device.
+    pub waiting: u64,
+    pub playlists: u64,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct RemoteSong {
+    /// Where the server keeps its copy.
+    pub server_path: String,
     pub title: String,
     pub artist: String,
     pub bpm: Option<f64>,
@@ -22,7 +28,7 @@ pub(crate) struct RemoteSong {
     pub status: String,
 }
 
-type SongsReply = mpsc::Receiver<Result<(Vec<RemoteSong>, u64), String>>;
+type SongsReply = mpsc::Receiver<Result<(Vec<RemoteSong>, u64, Vec<(String, u64)>), String>>;
 
 #[derive(Default)]
 struct State {
@@ -30,6 +36,7 @@ struct State {
     checked: Option<Instant>,
     devices_job: Option<mpsc::Receiver<Result<Vec<Remote>, String>>>,
     songs: Option<(String, String, Vec<RemoteSong>, u64)>,
+    playlists: Vec<(String, u64)>,
     songs_job: Option<(String, String, SongsReply)>,
     error: String,
 }
@@ -74,8 +81,24 @@ pub(crate) fn parse_devices(value: &serde_json::Value) -> Vec<Remote> {
             Some(Remote {
                 id: d["device_id"].as_str()?.to_string(),
                 name: d["name"].as_str().unwrap_or("Device").to_string(),
-                songs: d["own_songs"].as_u64().or(d["songs"].as_u64()).unwrap_or(0),
+                songs: d["backed_up"].as_u64().unwrap_or(0),
+                waiting: d["waiting"].as_u64().unwrap_or(0),
+                playlists: d["playlists"].as_u64().unwrap_or(0),
             })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_playlists(value: &serde_json::Value) -> Vec<(String, u64)> {
+    value["playlists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap_or("Playlist").to_string(),
+                p["songs"].as_u64().unwrap_or(0),
+            )
         })
         .collect()
 }
@@ -86,6 +109,7 @@ pub(crate) fn parse_songs(value: &serde_json::Value) -> (Vec<RemoteSong>, u64) {
         .into_iter()
         .flatten()
         .map(|s| RemoteSong {
+            server_path: s["server_path"].as_str().unwrap_or("").to_string(),
             title: s["title"].as_str().unwrap_or("").to_string(),
             artist: s["artist"].as_str().unwrap_or("").to_string(),
             bpm: s["bpm"].as_f64(),
@@ -165,7 +189,7 @@ impl Player {
         let shared = state(ui.ctx());
         let query = self.search.trim().to_string();
         let authority = self.server_library.online_authority();
-        let (songs, total, loading, error) = {
+        let (songs, total, loading, error, playlists) = {
             let Ok(mut s) = shared.lock() else { return };
             if let Some((id, q, rx)) = &s.songs_job
                 && let Ok(result) = rx.try_recv()
@@ -173,7 +197,10 @@ impl Player {
                 let (id, q) = (id.clone(), q.clone());
                 s.songs_job = None;
                 match result {
-                    Ok((list, total)) => s.songs = Some((id, q, list, total)),
+                    Ok((list, total, playlists)) => {
+                        s.songs = Some((id, q, list, total));
+                        s.playlists = playlists;
+                    }
                     Err(e) => s.error = e,
                 }
             }
@@ -191,38 +218,60 @@ impl Player {
             {
                 let (tx, rx) = mpsc::channel();
                 let path = format!(
-                    "/api/library/devices/{}/songs?limit=500&q={}",
+                    "/api/library/devices/{}/songs?view=backup&limit=500&q={}",
                     encode(&device.id),
                     encode(&query)
                 );
                 let repaint = ui.ctx().clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(get(&authority, &path).map(|v| parse_songs(&v)));
+                    let _ = tx.send(get(&authority, &path).map(|v| {
+                        let (songs, total) = parse_songs(&v);
+                        (songs, total, parse_playlists(&v))
+                    }));
                     repaint.request_repaint();
                 });
                 s.songs_job = Some((device.id.clone(), query.clone(), rx));
             }
             match &s.songs {
-                Some((id, q, list, total)) if id == &device.id && q == &query => {
-                    (list.clone(), *total, false, s.error.clone())
-                }
-                _ => (Vec::new(), 0, true, s.error.clone()),
+                Some((id, q, list, total)) if id == &device.id && q == &query => (
+                    list.clone(),
+                    *total,
+                    false,
+                    s.error.clone(),
+                    s.playlists.clone(),
+                ),
+                _ => (Vec::new(), 0, true, s.error.clone(), Vec::new()),
             }
         };
         ui.horizontal(|ui| {
             ui.strong(&device.name);
-            ui.weak(if loading {
-                "Loading songs…".to_string()
-            } else if total as usize > songs.len() {
-                format!("Showing {} of {total} · search to narrow", songs.len())
-            } else {
-                format!("{total} songs")
+            ui.weak(format!(
+                "{} backed up on the server · {} playlist{} · {} waiting to back up",
+                device.songs,
+                device.playlists,
+                if device.playlists == 1 { "" } else { "s" },
+                device.waiting
+            ));
+        });
+        if !playlists.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Playlists:");
+                for (name, count) in &playlists {
+                    ui.label(RichText::new(format!("{name} · {count}")).size(12.));
+                }
             });
+        }
+        ui.weak(if loading {
+            "Loading the backup…".to_string()
+        } else if total as usize > songs.len() {
+            format!("Showing {} of {total} · search to narrow", songs.len())
+        } else {
+            format!("{total} songs backed up")
         });
         if !error.is_empty() && loading {
             ui.weak(format!("Couldn't reach the server: {error}"));
         }
-        ui.weak("Songs only on this device copy to the server with Music backup on that device.");
+        ui.weak("These are the server's copies. Songs waiting to back up copy over with Music backup on that device.");
         egui::ScrollArea::vertical()
             .id_salt("remote-device-songs")
             .auto_shrink([false, false])
@@ -232,7 +281,12 @@ impl Player {
                         ui.add_sized(
                             [(ui.available_width() - 330.).max(160.), 24.],
                             egui::Label::new(RichText::new(&song.title).strong()).truncate(),
-                        );
+                        )
+                        .on_hover_text(if song.server_path.is_empty() {
+                            "Not on the server yet".to_string()
+                        } else {
+                            format!("Server copy: {}", song.server_path)
+                        });
                         ui.add_sized(
                             [150., 24.],
                             egui::Label::new(RichText::new(&song.artist).weak()).truncate(),
@@ -260,7 +314,7 @@ mod tests {
     #[test]
     fn parses_device_lists_and_songs() {
         let devices = parse_devices(&serde_json::json!({"devices":[
-            {"device_id":"abc","name":"Pedro's phone","songs":900,"own_songs":812},
+            {"device_id":"abc","name":"Pedro's phone","songs":900,"own_songs":812,"backed_up":800,"waiting":12,"playlists":3},
             {"name":"no id"}
         ]}));
         assert_eq!(
@@ -268,7 +322,9 @@ mod tests {
             vec![Remote {
                 id: "abc".into(),
                 name: "Pedro's phone".into(),
-                songs: 812
+                songs: 800,
+                waiting: 12,
+                playlists: 3
             }]
         );
         let (songs, total) = parse_songs(&serde_json::json!({"total":2,"songs":[

@@ -351,6 +351,14 @@ public final class MainActivity extends Activity {
         LinearLayout downloads=card();downloads.addView(label("Saved offline on this phone",16,accent));
         if(albums.isEmpty())downloads.addView(label("Open a server playlist in Playlists and pick Download offline to play it away from home.",14,muted));
         for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->openDownloadedPlaylist(folder));offlineButton.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton,new LinearLayout.LayoutParams(-1,dp(48)));}catch(Exception ignored){}
+        LinearLayout backups=card();backups.addView(label("Backed up on the server",16,accent));
+        JSONArray paired=PlaylistSyncMusic.serverDevices(this);
+        if(paired.length()==0)backups.addView(label("Turn on Music backup in Playlist sync. After the next sync, each paired device's backup and playlists show here.",13,muted));
+        for(int i=0;i<paired.length();i++){JSONObject d=paired.optJSONObject(i);if(d==null)continue;
+            int backed=d.optInt("backed_up"),lists2=d.optInt("playlists"),waiting=d.optInt("waiting");
+            String line=backed+" backed up · "+lists2+(lists2==1?" playlist":" playlists")+(waiting>0?" · "+waiting+" waiting":"");
+            Button chip=button(d.optString("name","Device")+"\n"+line,()->new android.app.AlertDialog.Builder(this).setTitle(d.optString("name","Device")).setMessage(backed+" songs from this device are stored on the server.\n"+waiting+" songs are still only on the device; they copy over with Music backup on that device.\n"+lists2+(lists2==1?" playlist":" playlists")+" saved on the server.").setPositiveButton("Close",null).show());
+            chip.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);chip.setMaxLines(2);chip.setTag("library-device-"+d.optString("device_id"));backups.addView(chip,new LinearLayout.LayoutParams(-1,-2));}
         LinearLayout servers=card();servers.addView(label("Servers and other devices",16,accent));
         servers.addView(label("Songs on your PC, server and TV play here over your home network. Pick a server to use its playlists.",13,muted));
         Button choose=button("Saved servers…",()->PlaylistSyncUi.settings(this));choose.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);servers.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));
