@@ -17,6 +17,6 @@ public final class DownloadAddons {
   plugins.sort((a,b)->a.loadLabel(activity.getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(activity.getPackageManager()).toString()));
   if(plugins.isEmpty()){new AlertDialog.Builder(activity).setTitle("Lab add-ons").setMessage("No compatible Lab add-ons are installed. Install an Android add-on package, then open this list again.").setPositiveButton("OK",null).show();return;}
   String[] names=new String[plugins.size()];for(int i=0;i<names.length;i++)names[i]=plugins.get(i).loadLabel(activity.getPackageManager()).toString();
-  new AlertDialog.Builder(activity).setTitle("Lab add-ons").setItems(names,(dialog,index)->{ActivityInfo entry=plugins.get(index).activityInfo;Intent launch=new Intent(ACTION).setComponent(new ComponentName(entry.packageName,entry.name));try{activity.startActivity(launch);}catch(ActivityNotFoundException|SecurityException error){new AlertDialog.Builder(activity).setMessage("This add-on is no longer available. Reopen the add-on list.").setPositiveButton("OK",null).show();}}).setNegativeButton("Close",null).show();
+  MenuSheet.list(activity,"Lab add-ons",names,(dialog,index)->{ActivityInfo entry=plugins.get(index).activityInfo;Intent launch=new Intent(ACTION).setComponent(new ComponentName(entry.packageName,entry.name));try{activity.startActivity(launch);}catch(ActivityNotFoundException|SecurityException error){new AlertDialog.Builder(activity).setMessage("This add-on is no longer available. Reopen the add-on list.").setPositiveButton("OK",null).show();}});
  }
 }

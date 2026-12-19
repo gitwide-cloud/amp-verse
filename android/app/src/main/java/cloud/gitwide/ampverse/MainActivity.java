@@ -234,7 +234,7 @@ public final class MainActivity extends Activity {
         }
         status=label(message,12,muted);if(module.equals("AMP Player")&&page.getOrientation()==LinearLayout.HORIZONTAL)root.addView(status,root.getChildCount()-1);else page.addView(status);refresh();
     }
-    private void showModules(){String[] choices={"AMP Player","AMP Library","AMP DJ","AMP Lab","AMP Cast","AMP Podcasts","AMP Remote","Add-ons and updates","Settings"};new android.app.AlertDialog.Builder(this).setTitle("AMP Verse · "+BuildConfig.EDITION).setItems(choices,(d,n)->{if(n==7)Modules.show(this);else if(n==8)openSettings();else selectModule(choices[n]);}).setNegativeButton("Close",null).show();}
+    private void showModules(){String[] choices={"AMP Player","AMP Library","AMP DJ","AMP Lab","AMP Cast","AMP Podcasts","AMP Remote","Add-ons and updates","Settings"};MenuSheet.list(this,"AMP Verse · "+BuildConfig.EDITION,choices,(d,n)->{if(n==7)Modules.show(this);else if(n==8)openSettings();else selectModule(choices[n]);});}
     @Override protected void onResume(){super.onResume();SharedPreferences updates=getSharedPreferences("updates",0);if(updates.getBoolean("permission_pending",false)&&getPackageManager().canRequestPackageInstalls())updates.edit().putBoolean("permission_pending",false).putBoolean("install",true).apply();AppUpdate.installPending(this);if(castPanel!=null)castPanel.resumeConnection();PlaylistSync.onForeground(this);Modules.installPending(this);Modules.resumeQueuedUpdates(this);}
     private void castPhoneMaster(){try{Class.forName("cloud.gitwide.ampverse.PhoneCastPicker").getMethod("show",android.app.Activity.class).invoke(null,this);}catch(ReflectiveOperationException error){new android.app.AlertDialog.Builder(this).setTitle("Cast your audio").setMessage("Install AMP Verse Full for live Google Cast, DLNA and AMP Verse output.").setPositiveButton("Add-ons and updates",(d,n)->Modules.show(this)).setNegativeButton("Close",null).show();}}
     private void audioOptions(){new android.app.AlertDialog.Builder(this).setTitle("Audio & devices").setMessage("Phone playback follows Android’s selected audio output. Cast sends audio from this phone to a speaker. Remote Control controls another device.").setItems(new String[]{"Bluetooth / phone audio settings","Listen & Cast · speakers and playlists","Remote Control · another computer","Audio settings · playback and casting"},(d,n)->{if(n==0)startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));else if(n==3)openSettings();else selectModule(n==1?"AMP Cast":"AMP Remote");}).setNegativeButton("Close",null).show();}
@@ -316,7 +316,7 @@ public final class MainActivity extends Activity {
         if(shortScreen){page.removeView(now);ScrollView controlsScroll=new ScrollView(this);controlsScroll.setFillViewport(false);controlsScroll.addView(now,new ScrollView.LayoutParams(-1,-2));page.addView(controlsScroll,0,new LinearLayout.LayoutParams(0,-1,1));}
         drawPlayerQueue();
     }
-    private void addMusic(){new android.app.AlertDialog.Builder(this).setTitle("Add music").setItems(new String[]{"Scan folder","Select songs"},(d,n)->{if(n==0)scanFolder();else importSongs();}).setNegativeButton("Cancel",null).show();}
+    private void addMusic(){MenuSheet.list(this,"Add music",new String[]{"Scan folder","Select songs"},(d,n)->{if(n==0)scanFolder();else importSongs();});}
     private void drawPlayerQueue(){
         LinearLayout queue=card();queue.setPadding(dp(4),dp(3),dp(4),dp(4));LinearLayout.LayoutParams layout=(LinearLayout.LayoutParams)queue.getLayoutParams();if(getResources().getConfiguration().screenHeightDp<520){layout.width=0;layout.height=-1;}else layout.height=0;layout.weight=1;
         TextView heading=label("Up next",14,Chrome.ink(appearance,false));heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(5),dp(4),dp(5),dp(4));heading.setBackground(Chrome.button(appearance,false));queue.addView(heading);
@@ -348,7 +348,7 @@ public final class MainActivity extends Activity {
         if(selected!=null){PlaylistContentsUi.show(this,appearance,selected,new PlaylistContentsUi.Actions(){
             public void play(JSONObject list,boolean dj){try{playDownloadedPlaylist(LibraryOffline.items(MainActivity.this,list),list,dj);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}}
             public void edit(JSONObject list){PlaylistSyncUi.edit(MainActivity.this,list,()->{try{playDownloadedPlaylist(LibraryOffline.items(MainActivity.this,list),list,false);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}});}
-            public void manage(JSONObject list){new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Downloaded playlist").setItems(new String[]{"Update downloaded songs","Review sync changes","Remove download from phone"},(dialog,choice)->{try{if(choice==0)LibraryOffline.start(MainActivity.this,list);else if(choice==1)RadioOffline.reviewConflicts(MainActivity.this,folder);else LibraryOffline.confirmRemoval(MainActivity.this,list,MainActivity.this::draw);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).setNegativeButton("Close",null).show();}
+            public void manage(JSONObject list){MenuSheet.list(MainActivity.this,"Downloaded playlist",new String[]{"Update downloaded songs","Review sync changes","Remove download from phone"},(dialog,choice)->{try{if(choice==0)LibraryOffline.start(MainActivity.this,list);else if(choice==1)RadioOffline.reviewConflicts(MainActivity.this,folder);else LibraryOffline.confirmRemoval(MainActivity.this,list,MainActivity.this::draw);}catch(Exception error){Toast.makeText(MainActivity.this,PlainError.message(error),Toast.LENGTH_LONG).show();}});}
         });return;}
         // Older station downloads have no editable synchronized playlist. Keep browsing and explicit playback.
         JSONArray entries=album.getJSONArray("items");String[] titles=new String[entries.length()];for(int index=0;index<entries.length();index++){JSONObject item=entries.getJSONObject(index);titles[index]=PlaylistContentsData.title(item.optString("title"),item.optString("file"))+" · Downloaded";}
@@ -365,7 +365,7 @@ public final class MainActivity extends Activity {
         LinearLayout queue=card();queue.addView(label(editable?"Songs":"Now Playing",16,accent));
         final boolean radio=isRadio();final List<MediaItem> localItems=new ArrayList<>();
         try{if(radio||editable)localItems.addAll(LibraryStore.read(this));else if(player!=null)for(int i=0;i<player.getMediaItemCount();i++)localItems.add(player.getMediaItemAt(i));}catch(Exception error){message="Cannot read local library: "+PlainError.message(error);}
-        if(editable){LinearLayout browse=new LinearLayout(this);for(String facet:new String[]{"All songs","Artists","Albums"})browse.addView(button(facet,()->{if(facet.equals("All songs")){libraryFacet="";libraryValue="";draw();return;}java.util.SortedSet<String> values=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(MediaItem item:localItems){CharSequence v=facet.equals("Artists")?item.mediaMetadata.artist:item.mediaMetadata.albumTitle;values.add(v==null||v.toString().trim().isEmpty()?"Unknown":v.toString());}String[] names=values.toArray(new String[0]);new android.app.AlertDialog.Builder(this).setTitle(facet).setItems(names,(d,n)->{libraryFacet=facet;libraryValue=names[n];draw();}).setNegativeButton("Cancel",null).show();}),new LinearLayout.LayoutParams(0,dp(48),1));queue.addView(browse);if(!libraryFacet.isEmpty())queue.addView(label(libraryFacet+" · "+libraryValue,14,accent));}
+        if(editable){LinearLayout browse=new LinearLayout(this);for(String facet:new String[]{"All songs","Artists","Albums"})browse.addView(button(facet,()->{if(facet.equals("All songs")){libraryFacet="";libraryValue="";draw();return;}java.util.SortedSet<String> values=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(MediaItem item:localItems){CharSequence v=facet.equals("Artists")?item.mediaMetadata.artist:item.mediaMetadata.albumTitle;values.add(v==null||v.toString().trim().isEmpty()?"Unknown":v.toString());}String[] names=values.toArray(new String[0]);MenuSheet.list(this,facet,names,(d,n)->{libraryFacet=facet;libraryValue=names[n];draw();});}),new LinearLayout.LayoutParams(0,dp(48),1));queue.addView(browse);if(!libraryFacet.isEmpty())queue.addView(label(libraryFacet+" · "+libraryValue,14,accent));}
         if(editable&&libraryTab.equals("Folders"))drawFolderNavigation(queue,localItems);
         EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Search your songs");search.setTextColor(text);search.setHintTextColor(muted);search.setContentDescription("Search phone music");search.setMinHeight(dp(48));search.setText(musicQuery);queue.addView(search);
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);queue.addView(rows);
@@ -396,13 +396,13 @@ public final class MainActivity extends Activity {
         catch(Exception error){message="Could not play this song: "+PlainError.message(error);Toast.makeText(this,message,Toast.LENGTH_LONG).show();refresh();}
     }
     private void librarySongMenu(MediaItem item,List<MediaItem> items,int index){
-        new android.app.AlertDialog.Builder(this).setTitle(String.valueOf(item.mediaMetadata.title)).setItems(new String[]{"Play now","Add to queue","Song details","Mark content…","Remove from library…"},(dialog,choice)->{
+        MenuSheet.list(this,String.valueOf(item.mediaMetadata.title),new String[]{"Play now","Add to queue","Song details","Mark content…","Remove from library…"},(dialog,choice)->{
             if(choice==0)playLibrarySong(items,index,true);
             if(choice==1){if(player==null){Toast.makeText(this,"Player is starting. Try again shortly.",Toast.LENGTH_SHORT).show();return;}player.addMediaItem(item);Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show();}
             if(choice==2)PhoneLibraryPanel.trackDetails(this,item);
             if(choice==3)markLibraryContent(item);
             if(choice==4)new android.app.AlertDialog.Builder(this).setTitle("Remove from Library?").setMessage("This removes only the Library entry. The audio file, playlists and current playback queue stay in place.").setNegativeButton("Keep song",null).setPositiveButton("Remove entry",(d,n)->{try{LibraryStore.Snapshot snapshot=LibraryStore.snapshot(this);List<MediaItem> saved=snapshot.items;saved.removeIf(song->song.mediaId.equals(item.mediaId)&&java.util.Objects.equals(song.localConfiguration,item.localConfiguration));LibraryStore.write(this,snapshot,saved);message="Library entry removed. Use Add music to add the file again.";draw();}catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}}).show();
-        }).setNegativeButton("Close",null).show();
+        });
     }
     private void markLibraryContents(List<MediaItem> items){
         if(contentReview!=null&&contentReview.busy()){Toast.makeText(this,"Content markings are still saving.",Toast.LENGTH_LONG).show();return;}
@@ -414,7 +414,7 @@ public final class MainActivity extends Activity {
         try{
             ContentReviewProtocol.Review review=ContentReviewProtocol.capture(getApplicationContext(),item);
             String[] labels={"Clean","Explicit","Unknown"};
-            new android.app.AlertDialog.Builder(this).setTitle("Mark "+item.mediaMetadata.title).setItems(labels,(dialog,which)->{
+            MenuSheet.list(this,"Mark "+item.mediaMetadata.title,labels,(dialog,which)->{
                 try{
                     ContentReviewProtocol.submit(()->{
                         try{ContentReviewProtocol.SavedReview saved=review.save(labels[which]);handler.post(()->{
@@ -424,7 +424,7 @@ public final class MainActivity extends Activity {
                     });
                     Toast.makeText(this,"Saving content marking…",Toast.LENGTH_SHORT).show();
                 }catch(java.util.concurrent.RejectedExecutionException busy){Toast.makeText(this,"Another marking is still saving. Try again when it finishes.",Toast.LENGTH_LONG).show();}
-            }).setNegativeButton("Cancel",null).show();
+            });
         }catch(Exception error){Toast.makeText(this,PlainError.message(error),Toast.LENGTH_LONG).show();}
     }
     private void drawFolderNavigation(LinearLayout parent,List<MediaItem> items){

@@ -286,13 +286,13 @@ public final class TvDeckActivity extends Activity {
     private void queueMenu(int index){
         if(player==null||index>=player.getMediaItemCount())return;MediaItem item=player.getMediaItemAt(index);boolean current=index==player.getCurrentMediaItemIndex();
         List<String> choices=new ArrayList<>(Arrays.asList("Play now","Play again next"));if(!current)choices.add("Remove from queue");
-        new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title).setItems(choices.toArray(new String[0]),(d,n)->{
+        MenuSheet.list(this,item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title,choices.toArray(new String[0]),(d,n)->{
             if(player==null||index>=player.getMediaItemCount())return;
             if(n==0){player.seekTo(index,0);player.play();}
             else if(n==1)player.addMediaItem(player.getCurrentMediaItemIndex()+1,item);
             else player.removeMediaItem(index);
             queueSignature="";refresh();
-        }).setNegativeButton("Back",null).show();
+        });
     }
     private void clearQueue(){if(player==null)return;int current=player.getCurrentMediaItemIndex();int count=player.getMediaItemCount();if(count==0)return;if(current<0){player.clearMediaItems();}else{if(current+1<count)player.removeMediaItems(current+1,count);if(current>0)player.removeMediaItems(0,current);}message("Queue cleared. The playing song keeps playing.");queueSignature="";refresh();}
     private void refreshQueue(){
@@ -337,10 +337,10 @@ public final class TvDeckActivity extends Activity {
 
     // ---------- Settings ----------
     private void drawSettings(){LinearLayout screen=column();scroll(screen);
-        screen.addView(button("TV layout · Turntable",()->new AlertDialog.Builder(this).setTitle("TV layout").setItems(new String[]{"Turntable (this layout)","Classic"},(d,n)->{if(n==1)choose(this,false);}).setNegativeButton("Back",null).show()),new LinearLayout.LayoutParams(-1,dp(56)));
-        screen.addView(button("Appearance",()->new AlertDialog.Builder(this).setTitle("Appearance").setItems(new String[]{"Classic grey","Modern dark","Modern light"},(d,n)->{getSharedPreferences("settings",0).edit().putString("theme",new String[]{"classic","modern-dark","modern-light"}[n]).apply();colors=new Appearance(this);draw();show("Settings",false);}).setNegativeButton("Back",null).show()),gap(-1,dp(56),10));
+        screen.addView(button("TV layout · Turntable",()->MenuSheet.list(this,"TV layout",new String[]{"Turntable (this layout)","Classic"},(d,n)->{if(n==1)choose(this,false);})),new LinearLayout.LayoutParams(-1,dp(56)));
+        screen.addView(button("Appearance",()->MenuSheet.list(this,"Appearance",new String[]{"Classic grey","Modern dark","Modern light"},(d,n)->{getSharedPreferences("settings",0).edit().putString("theme",new String[]{"classic","modern-dark","modern-light"}[n]).apply();colors=new Appearance(this);draw();show("Settings",false);})),gap(-1,dp(56),10));
         screen.addView(button("Add-ons & Updates",()->show("Add-ons & Updates",true)),gap(-1,dp(56),10));
-        screen.addView(button("More modules",()->new AlertDialog.Builder(this).setTitle("More modules").setItems(new String[]{"AMP Lab editor","Standard phone/tablet layout"},(d,n)->{if(n==0){if(Modules.embedded("lab"))startActivity(new Intent(this,cloud.gitwide.ampverse.lab.MainActivity.class));else Modules.open(this,"lab");}else startActivity(new Intent(this,MainActivity.class).putExtra("phone-ui",true));}).setNegativeButton("Back",null).show()),gap(-1,dp(56),10));
+        screen.addView(button("More modules",()->MenuSheet.list(this,"More modules",new String[]{"AMP Lab editor","Standard phone/tablet layout"},(d,n)->{if(n==0){if(Modules.embedded("lab"))startActivity(new Intent(this,cloud.gitwide.ampverse.lab.MainActivity.class));else Modules.open(this,"lab");}else startActivity(new Intent(this,MainActivity.class).putExtra("phone-ui",true));})),gap(-1,dp(56),10));
         screen.addView(text("AMP Verse "+BuildConfig.VERSION_NAME+" · "+BuildConfig.EDITION+" edition",16,colors.muted),gap(-1,-2,18));}
 
     // ---------- live values ----------
@@ -408,7 +408,7 @@ public final class TvDeckActivity extends Activity {
             d.pauseAll();d.queue(songs,mixRules);
             if(continuing){PlaybackService.claimDj();d.load(0,current,position);d.play(0);}
             d.auto(true);}message(d.message);refresh();}
-    private void fadeTime(){String[] choices={"1 second","2 seconds","3 seconds","4 seconds","6 seconds","8 seconds"};int[] values={1,2,3,4,6,8};new AlertDialog.Builder(this).setTitle("Crossfade duration").setItems(choices,(d,n)->{getSharedPreferences("dj",0).edit().putInt("fade-seconds",values[n]).apply();DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.fadeSeconds(values[n]);message("Crossfade saved: "+choices[n]);}).setNegativeButton("Back",null).show();}
+    private void fadeTime(){String[] choices={"1 second","2 seconds","3 seconds","4 seconds","6 seconds","8 seconds"};int[] values={1,2,3,4,6,8};MenuSheet.list(this,"Crossfade duration",choices,(d,n)->{getSharedPreferences("dj",0).edit().putInt("fade-seconds",values[n]).apply();DjEngine engine=PlaybackService.existingDj();if(engine!=null)engine.fadeSeconds(values[n]);message("Crossfade saved: "+choices[n]);});}
     private static String clock(long value){if(value<0||value==C.TIME_UNSET)return "--:--";long s=value/1000;return String.format(Locale.ROOT,"%d:%02d",s/60,s%60);}
     private void reloadLibrary(){message("Loading saved music…");worker.execute(()->{try{List<MediaItem> songs=LibraryStore.read(this);LinkedHashMap<String,MediaItem> all=new LinkedHashMap<>();for(MediaItem s:songs)all.put(s.mediaId,s);for(MediaItem s:RadioOffline.all(this))all.putIfAbsent(s.mediaId,s);runOnUiThread(()->{if(!active)return;library=new ArrayList<>(all.values());if(page.equals("Library"))show("Library",false);else message(library.size()+" saved songs · D-pad to browse");});}catch(Exception error){runOnUiThread(()->{if(active)message("Library could not load: "+error.getMessage()+". Retry from Library.");});}});}
     private void drawSharedPlaylists(){

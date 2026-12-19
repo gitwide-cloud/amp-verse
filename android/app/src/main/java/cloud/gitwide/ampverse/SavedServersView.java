@@ -92,10 +92,10 @@ final class SavedServersView extends LinearLayout {
         return String.join(" · ",parts);
     }
     private void manage(JSONObject server){
-        new AlertDialog.Builder(activity).setTitle(server.optString("alias",server.optString("name","Server"))).setItems(new String[]{"Rename","Edit address","Retry","Remove saved server"},(dialog,which)->{
+        MenuSheet.list(activity,server.optString("alias",server.optString("name","Server")),new String[]{"Rename","Edit address","Retry","Remove saved server"},(dialog,which)->{
             try{switch(which){case 0:edit(server,true);break;case 1:edit(server,false);break;case 2:send("servers_retry",new JSONObject().put("id",server.getString("id")));break;case 3:new AlertDialog.Builder(activity).setMessage("Remove this saved server? Current audio and downloaded music stay unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{try{send("servers_remove",new JSONObject().put("id",server.getString("id")));}catch(Exception invalid){Toast.makeText(activity,"Could not remove server",Toast.LENGTH_LONG).show();}}).show();break;}}
             catch(Exception invalid){Toast.makeText(activity,"Could not change server",Toast.LENGTH_LONG).show();}
-        }).show();
+        });
     }
     private void edit(JSONObject server,boolean rename){
         EditText input=new EditText(activity);input.setSingleLine(true);input.setText(server==null?"":server.optString(rename?"alias":"base",rename?server.optString("name"):""));input.setHint(rename?"Server name":"http://computer:8787");
