@@ -835,6 +835,19 @@ impl Manager {
         } else {
             json!({})
         };
+        // Versions picked in playlists that the Library doesn't have yet, for
+        // the Downloader's To find list. Read fresh: they change without a rescan.
+        if p.grants.contains(&Capability::LibraryRead)
+            && let Some(root) = self.context["_library_root"].as_str()
+        {
+            let waiting: Vec<Value> = amp_core::playlist_versions::requests(std::path::Path::new(root))
+                .into_iter()
+                .filter(|r| !r.done)
+                .take(200)
+                .map(|r| json!({"id": r.id, "search": r.search, "artist": r.artist, "title": r.title, "version": r.version}))
+                .collect();
+            context["download_requests"] = json!(waiting);
+        }
         if p.grants.contains(&Capability::LibraryAddReference) {
             context["playlist_import"] = json!(true);
             context["playlist_names_import"] = json!(true);
