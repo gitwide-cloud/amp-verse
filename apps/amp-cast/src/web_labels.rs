@@ -103,7 +103,11 @@ fn label(
         return Ok(());
     }
     let tags = amp_core::import_organize::read(&audio);
-    let note = preparation.extensions.get("import").cloned().unwrap_or_default();
+    let note = preparation
+        .extensions
+        .get("import")
+        .cloned()
+        .unwrap_or_default();
     let text = |key: &str, fallback: &str| {
         note[key]
             .as_str()
@@ -144,7 +148,12 @@ fn label(
             }
         }
         amp_core::web_label::apply(&mut preparation, found.as_ref(), &genres);
-        match amp_core::preparation::save_if_unchanged(root, relative, &preparation, revision.as_deref()) {
+        match amp_core::preparation::save_if_unchanged(
+            root,
+            relative,
+            &preparation,
+            revision.as_deref(),
+        ) {
             Ok(()) => return super::ingestion::publish_preparation_generation(root),
             Err(e) => last = e,
         }
@@ -168,7 +177,8 @@ mod tests {
             "import".into(),
             serde_json::json!({"artist":"Daft Punk","title":"One More Time"}),
         );
-        p.extensions.insert("album".into(), serde_json::json!("Mine"));
+        p.extensions
+            .insert("album".into(), serde_json::json!("Mine"));
         amp_core::preparation::save(root, relative, &p).unwrap();
         let calls = std::cell::Cell::new(0);
         let id = "00000001-0000-0000-0000-000000000001";
@@ -179,9 +189,11 @@ mod tests {
                 return Ok(serde_json::json!({"genres":[{"name":"house","count":3}]}));
             }
             assert!(url.contains("recording%3A%22One%20More%20Time%22"));
-            Ok(serde_json::json!({"recordings":[{"id":id,"score":100,"title":"One More Time",
+            Ok(
+                serde_json::json!({"recordings":[{"id":id,"score":100,"title":"One More Time",
                 "artist-credit":[{"name":"Daft Punk"}],
-                "releases":[{"id":release,"title":"Discovery","date":"2001-03-12","release-group":{"primary-type":"Album"}}]}]}))
+                "releases":[{"id":release,"title":"Discovery","date":"2001-03-12","release-group":{"primary-type":"Album"}}]}]}),
+            )
         };
         label(root, relative, &fake).unwrap();
         let saved = amp_core::preparation::load(&root.join(relative)).unwrap();

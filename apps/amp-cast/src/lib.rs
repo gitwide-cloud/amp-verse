@@ -11,7 +11,6 @@ mod hls;
 mod import_place;
 mod ingest_analysis;
 mod ingestion;
-mod web_labels;
 mod knowledge;
 mod library_events;
 mod library_peers;
@@ -37,6 +36,7 @@ pub mod studio;
 mod transition_reports;
 pub mod updater;
 pub mod web_directory;
+mod web_labels;
 use amp_core::{Library, Track};
 use axum::{
     Json, Router,
