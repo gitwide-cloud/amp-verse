@@ -88,9 +88,9 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "analysis",
-        name: "AMP Library Engine",
+        name: "AMP Genius",
         kind: amp_plugin::Kind::Optional,
-        summary: "Installable BPM, key, energy, waveform and cue analysis.",
+        summary: "Genius: BPM, key, energy, waveform and cue analysis. On the server it also labels and files imported songs.",
         features: &[
             "Separate executable; absent from base playback",
             "Shared-library leases and protected manual metadata",
@@ -257,7 +257,7 @@ impl Manager {
                     self.failed_updates.remove(&5);
                     let (tx, rx) = std::sync::mpsc::channel();
                     self.download = Some(rx);
-                    self.status = "Downloading and verifying the analysis engine…".into();
+                    self.status = "Downloading and verifying Genius…".into();
                     let ctx = ctx.clone();
                     std::thread::spawn(move || {
                         let _ = tx.send(crate::engine_download::download());
@@ -1237,7 +1237,7 @@ impl Manager {
                         egui::Button::new(if self.download.is_some() {
                             "Downloading..."
                         } else {
-                            "Download & install analysis engine"
+                            "Download & install Genius"
                         }),
                     )
                     .clicked()
@@ -1248,8 +1248,9 @@ impl Manager {
                     "Open releases in browser",
                     "https://github.com/gitwide-cloud/amp-verse/releases",
                 );
-                if more.item(crate::menu_sheet::Item::new("Install a downloaded engine…").divider())
-                    && let Some(source) = rfd::FileDialog::new().pick_file()
+                if more.item(
+                    crate::menu_sheet::Item::new("Install a downloaded Genius package…").divider(),
+                ) && let Some(source) = rfd::FileDialog::new().pick_file()
                 {
                     self.status = crate::engine_download::install_local(&source)
                         .map_or_else(|e| e, |_| "Analysis add-on installed".into());
@@ -1365,8 +1366,10 @@ mod manager_tests {
         manager.download = Some(rx);
         manager.pending_updates.insert(0);
         assert!(!manager.core_update_ready());
-        tx.send(Err("Checksum mismatch; installed engine retained".into()))
-            .unwrap();
+        tx.send(Err(
+            "Checksum mismatch; the installed Genius was kept".into()
+        ))
+        .unwrap();
         manager.poll_optional_updates();
         assert!(manager.failed_updates.contains_key(&5));
         assert!(!manager.core_update_ready());
@@ -1559,7 +1562,7 @@ mod manager_tests {
             for label in [
                 "Add-ons Manager",
                 "ADD-ONS",
-                "AMP Library Engine",
+                "AMP Genius",
                 "Overview",
                 "Change log",
             ] {

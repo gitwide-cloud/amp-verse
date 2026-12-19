@@ -125,7 +125,7 @@ impl Field {
             Self::SectionName => "Section label",
             Self::SectionEnergy => "Any section energy (1–10)",
             Self::EnergyProfile => "Has energy profile",
-            Self::Engine => "Analysis engine",
+            Self::Engine => "Genius version",
             Self::BeatOffset => "Beat offset (seconds)",
             Self::CueIn => "Cue-in (seconds)",
             Self::CueOut => "Cue-out (seconds)",

@@ -354,8 +354,8 @@ fn safe(value: &str, fallback: &str) -> String {
     }
 }
 
-/// `AMP Imports/Artist/Album/NN Title (Version).ext`, or
-/// `AMP Imports/Music Videos/Artist/Title.ext` for videos.
+/// `AMP Imports/Artist/Album/NN Title (Version).ext`; audio from a music
+/// video is `Title (Music video).ext` in the artist's folder.
 pub fn organized_path(info: &Info) -> PathBuf {
     let version = version(info);
     let (title, featured) = clean_title(&info.title);
@@ -364,7 +364,7 @@ pub fn organized_path(info: &Info) -> PathBuf {
         name.push_str(&format!(" (feat. {})", safe(&featured.join(", "), "")));
     }
     let label = version.label();
-    if !label.is_empty() && version != Version::MusicVideo {
+    if !label.is_empty() {
         name.push_str(&format!(" ({label})"));
     }
     let artist = safe(
@@ -373,12 +373,7 @@ pub fn organized_path(info: &Info) -> PathBuf {
     );
     let extension = safe(&info.extension.to_lowercase(), "mp3");
     let root = PathBuf::from("AMP Imports");
-    if version == Version::MusicVideo {
-        return root
-            .join("Music Videos")
-            .join(artist)
-            .join(format!("{name}.{extension}"));
-    }
+    // Audio taken from a music video keeps its own tag beside the studio take.
     let album = safe(&info.album, "Singles");
     let number = info
         .track
@@ -606,7 +601,7 @@ mod tests {
         let video = info("Artist", "Run (Official Video)", 200., 0, "mp4");
         assert_eq!(
             organized_path(&video),
-            PathBuf::from("AMP Imports/Music Videos/Artist/Run.mp4")
+            PathBuf::from("AMP Imports/Artist/Album/Run (Music video).mp4")
         );
         let feat = Info {
             album: String::new(),

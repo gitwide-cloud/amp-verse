@@ -7,6 +7,7 @@ pub mod config;
 mod device_catalogs;
 mod devices;
 mod dlna_cast;
+mod genius;
 mod google_cast;
 mod hls;
 mod import_place;
@@ -37,7 +38,6 @@ pub mod studio;
 mod transition_reports;
 pub mod updater;
 pub mod web_directory;
-mod web_labels;
 use amp_core::{Library, Track};
 use axum::{
     Json, Router,

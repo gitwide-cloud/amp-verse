@@ -693,7 +693,8 @@ impl Player {
             return;
         }
         if crate::engine::path().is_none() {
-            self.preparer.status = "Install the optional analysis engine in Plugin Manager, then retry. No library scan was started.".into();
+            self.preparer.status =
+                "Install Genius in Plugin Manager, then retry. No library scan was started.".into();
             self.addons.selected = 5;
             self.addons_open = true;
             return;
@@ -4237,7 +4238,7 @@ impl Player {
             if crate::engine::path().is_some() {
                 "Analysis queued."
             } else {
-                "Install the analysis engine to prepare these songs."
+                "Install Genius to prepare these songs."
             },
             if prepared.unreadable > 0 {
                 format!(
