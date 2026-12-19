@@ -297,6 +297,8 @@ impl Player {
     fn music_source_controls(&mut self, ui: &mut egui::Ui) {
         ui.strong("Main library");
         ui.label(self.root.display().to_string());
+        let more_id = egui::Id::unique("sources-more-menu");
+        let mut more = crate::menu_sheet::More::new(ui.ctx(), more_id);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Add music folder…").clicked()
                 && let Some(folder) = rfd::FileDialog::new()
@@ -305,31 +307,48 @@ impl Player {
             {
                 self.add_music_source(folder);
             }
-            if ui
-                .add_enabled(self.scan.is_none(), egui::Button::new("Rescan all sources"))
-                .clicked()
-            {
-                self.scan();
-            }
-            if ui.button("Change main library…").clicked() {
-                self.choose_folder();
-            }
+            crate::menu_sheet::button(ui, more_id, "More source options", 32.);
         });
+        if more.item(
+            crate::menu_sheet::Item::new("Rescan all sources")
+                .enabled(self.scan.is_none(), "A scan is running"),
+        ) {
+            self.scan();
+        }
+        if more.item(crate::menu_sheet::Item::new("Change the main library…")) {
+            self.choose_folder();
+        }
         ui.weak("Added folders are combined with the main library. Music files stay in their original locations.");
         let mut remove = None;
         egui::ScrollArea::vertical()
             .id_salt("additional-music-sources")
             .max_height(180.)
             .show(ui, |ui| {
-                for source in &self.source_roots {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(source.root.display().to_string());
-                        if ui.small_button("Remove source").clicked() {
-                            remove = Some(source.id.clone());
-                        }
-                    });
+                for (i, source) in self.source_roots.iter().enumerate() {
+                    ui.label(source.root.display().to_string());
+                    let name = source.root.file_name().map_or_else(
+                        || source.root.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    let mut item = crate::menu_sheet::Item::new(format!("Remove “{name}”"))
+                        .hint("Music files are not deleted")
+                        .danger();
+                    if i == 0 {
+                        item = item.divider();
+                    }
+                    if more.item(item) {
+                        remove = Some(source.id.clone());
+                    }
                 }
             });
+        more.finish(
+            ui.ctx(),
+            &crate::menu_sheet::Header {
+                title: "Music sources".into(),
+                subtitle: self.root.display().to_string(),
+                swatch: crate::GOLD,
+            },
+        );
         if let Some(id) = remove {
             match amp_core::music_sources::remove(&self.root, &id) {
                 Ok(sources) => {
@@ -1194,12 +1213,17 @@ impl Player {
             if self.preparer.busy() || self.analyze_after_scan {
                 ui.spinner();
             }
+            let more_id = egui::Id::unique("analyze-more-menu");
+            let mut more = crate::menu_sheet::More::new(ui.ctx(), more_id);
             if crate::engine::path().is_none() {
                 ui.weak("The optional analysis engine is not installed. Playback and manual editing still work.");
-                if ui.button("Install analysis engine…").clicked() {
-                    self.addons.selected = 5;
-                    self.activate(ui, Some(skin::Module::Addons));
-                }
+            }
+            if more.item(
+                crate::menu_sheet::Item::new("Install the analysis engine…")
+                    .enabled(crate::engine::path().is_none(), "Already installed"),
+            ) {
+                self.addons.selected = 5;
+                self.activate(ui, Some(skin::Module::Addons));
             }
             ui.add_space(12.);
             if ui
@@ -1214,19 +1238,27 @@ impl Player {
                 self.preparer.use_global_queue();
                 self.request_library_analysis();
             }
-            if ui
-                .add_enabled(
-                    !self.preparer.busy() && !self.root.as_os_str().is_empty(),
-                    egui::Button::new("Re-analyse library…"),
-                )
-                .clicked()
-            {
+            crate::menu_sheet::button(ui, more_id, "More analysis options", 34.);
+            if more.item(
+                crate::menu_sheet::Item::new("Re-analyse the library…")
+                    .divider()
+                    .enabled(
+                        !self.preparer.busy() && !self.root.as_os_str().is_empty(),
+                        "Analysis is running",
+                    ),
+            ) {
                 self.preparer.reanalysis.open = true;
             }
-            if self.preparer.failed() > 0 && ui.button("Retry failed songs").clicked() {
+            if more.item(
+                crate::menu_sheet::Item::new("Retry failed songs")
+                    .enabled(self.preparer.failed() > 0, "Nothing failed"),
+            ) {
                 self.preparer.retry_failed();
             }
-            if self.preparer.queue_enabled && ui.button("Stop analysis queue").clicked() {
+            if more.item(
+                crate::menu_sheet::Item::new("Stop the analysis queue")
+                    .enabled(self.preparer.queue_enabled, "The queue is not running"),
+            ) {
                 if let Err(error) = crate::startup_index::remember(&self.root, None) {
                     self.status = format!("Could not save startup library path: {error}");
                 }
@@ -1235,10 +1267,18 @@ impl Player {
             crate::preparation_speed::controls(ui);
             ui.separator();
             self.lookup.analysis_controls(ui);
-            if ui.button("Review metadata in Tags & artwork").clicked() {
+            if more.item(crate::menu_sheet::Item::new("Review tags and artwork").divider()) {
                 self.library_page = 9;
             }
             ui.weak("Analysis requires the optional engine add-on. Manual edits remain protected.");
+            more.finish(
+                ui.ctx(),
+                &crate::menu_sheet::Header {
+                    title: "Analyze".into(),
+                    subtitle: "Library analysis".into(),
+                    swatch: crate::GOLD,
+                },
+            );
         });
         let busy = self.preparer.busy();
         if let Some(paths) = self.preparer.reanalysis.show(

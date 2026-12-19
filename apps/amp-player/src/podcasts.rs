@@ -1000,62 +1000,102 @@ impl Podcasts {
     }
     fn episode_row(&mut self, ui: &mut egui::Ui, episode: &Episode) {
         let busy = self.job.is_some();
+        let menu = egui::Id::unique("podcast-episode-menu");
+        let which = egui::Id::unique("podcast-episode-menu-id");
+        let downloaded = self.offline_path(episode).is_some();
+        let played = self.history.get(&episode.id).is_some_and(|h| h.played);
+        let queued = self.queue.iter().any(|e| e.id == episode.id);
         crate::skin::panel(ui, false, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_min_height(116.);
-            ui.add(egui::Label::new(egui::RichText::new(&episode.title).strong()).truncate());
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Play / Resume"))
-                    .clicked()
-                {
-                    self.preview = true;
-                    self.listen(episode.clone());
-                }
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Download"))
-                    .clicked()
-                {
-                    self.preview = false;
-                    self.download(episode.clone(), false);
-                }
-                if ui.button("+ Queue").clicked() && !self.queue.iter().any(|e| e.id == episode.id)
-                {
-                    self.queue.push(episode.clone());
-                    self.persist_listening();
-                }
-                if ui.button("Details").clicked() {
-                    self.episode_details = Some(episode.id.clone());
-                    self.page = 10;
-                }
-            });
-            if self.active.as_ref().is_some_and(|e| e.id == episode.id) {
-                ui.colored_label(crate::skin::accent(ui), "Selected in AMP Player");
-            }
-            ui.weak(format!("{}  {}", episode.date, episode.duration));
-            let downloaded = self.offline_path(episode).is_some();
-            let played = self.history.get(&episode.id).is_some_and(|h| h.played);
             ui.horizontal(|ui| {
-                if downloaded
-                    && let Some(path) = self.offline_path(episode)
-                    && ui.button("Delete download").clicked()
-                {
-                    self.delete_request = Some((path, episode.id.clone()));
-                }
-                ui.weak(if downloaded {
-                    "Downloaded"
-                } else {
-                    "Publisher audio"
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 48.).max(120.));
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&episode.title).strong()).truncate(),
+                    );
+                    ui.weak(format!("{}  {}", episode.date, episode.duration));
+                    ui.horizontal_wrapped(|ui| {
+                        if self.active.as_ref().is_some_and(|e| e.id == episode.id) {
+                            ui.colored_label(crate::skin::accent(ui), "Playing in AMP Player");
+                        }
+                        ui.weak(if downloaded {
+                            "Downloaded"
+                        } else {
+                            "Streams from the publisher"
+                        });
+                        if played {
+                            ui.weak("✓ Played");
+                        }
+                        if queued {
+                            ui.weak("In your queue");
+                        }
+                    });
                 });
-                if ui
-                    .selectable_label(played, if played { "✓ Played" } else { "Mark played" })
-                    .clicked()
-                {
-                    self.history.entry(episode.id.clone()).or_default().played = !played;
-                    self.persist_listening();
+                if crate::menu_sheet::button(ui, menu, "Episode options", 36.).clicked() {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(which, episode.id.clone()));
                 }
             });
         });
+        if ui.ctx().data(|d| d.get_temp::<String>(which)).as_deref() != Some(episode.id.as_str()) {
+            return;
+        }
+        let items = [
+            crate::menu_sheet::Item::new("Play / Resume")
+                .enabled(!busy, "Wait for the current download"),
+            crate::menu_sheet::Item::new("Download")
+                .hint(if downloaded { "Already downloaded" } else { "" })
+                .enabled(
+                    !busy && !downloaded,
+                    "Already downloaded, or a download is running",
+                ),
+            crate::menu_sheet::Item::new("Add to the queue")
+                .enabled(!queued, "Already in your queue"),
+            crate::menu_sheet::Item::new("Details"),
+            crate::menu_sheet::Item::new(if played {
+                "Mark as not played"
+            } else {
+                "Mark as played"
+            })
+            .divider(),
+            crate::menu_sheet::Item::new("Delete download")
+                .hint("Keeps the episode in the show")
+                .danger()
+                .enabled(downloaded, "Not downloaded"),
+        ];
+        let header = crate::menu_sheet::Header {
+            title: episode.title.clone(),
+            subtitle: format!("{}  {}", episode.date, episode.duration),
+            swatch: crate::skin::GREEN,
+        };
+        match crate::menu_sheet::show(ui.ctx(), menu, &header, &items) {
+            Some(0) => {
+                self.preview = true;
+                self.listen(episode.clone());
+            }
+            Some(1) => {
+                self.preview = false;
+                self.download(episode.clone(), false);
+            }
+            Some(2) => {
+                self.queue.push(episode.clone());
+                self.persist_listening();
+            }
+            Some(3) => {
+                self.episode_details = Some(episode.id.clone());
+                self.page = 10;
+            }
+            Some(4) => {
+                self.history.entry(episode.id.clone()).or_default().played = !played;
+                self.persist_listening();
+            }
+            Some(5) => {
+                if let Some(path) = self.offline_path(episode) {
+                    self.delete_request = Some((path, episode.id.clone()));
+                }
+            }
+            _ => {}
+        }
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll(ui.ctx(), true);
@@ -1134,9 +1174,14 @@ if (i+1)%cols==0{ui.end_row();}}
                             ui.heading("Podcast queue");ui.weak("Spoken-word playback · no Auto DJ mixing");
                             if self.queue.is_empty(){ui.label("Browse a show and add episodes to your queue.");}
                             let mut remove=None;let mut swap=None;
-                            for (i,e) in self.queue.clone().iter().enumerate(){ui.horizontal(|ui|{ui.label(format!("{}  {}",i+1,e.title));if i>0&&ui.button("↑").clicked(){swap=Some((i,i-1));}
-if i+1<self.queue.len()&&ui.button("↓").clicked(){swap=Some((i,i+1));}
-if ui.button("Remove").clicked(){remove=Some(i);}});}
+                            let queue_menu = egui::Id::unique("podcast-queue-menu");
+                            let queue_row = egui::Id::unique("podcast-queue-menu-row");
+                            for (i,e) in self.queue.clone().iter().enumerate(){ui.horizontal(|ui|{ui.add(egui::Label::new(format!("{}  {}",i+1,e.title)).truncate());ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if crate::menu_sheet::button(ui,queue_menu,"Queue options",30.).clicked(){ui.ctx().data_mut(|d|d.insert_temp(queue_row,i));}});});}
+                            if let Some(i)=ui.ctx().data(|d|d.get_temp::<usize>(queue_row)).filter(|i|*i<self.queue.len()){
+                                let items=[crate::menu_sheet::Item::new("Move up").enabled(i>0,"Already first"),crate::menu_sheet::Item::new("Move down").enabled(i+1<self.queue.len(),"Already last"),crate::menu_sheet::Item::new("Remove from the queue").divider().danger()];
+                                let header=crate::menu_sheet::Header{title:self.queue[i].title.clone(),subtitle:format!("Number {} in your queue",i+1),swatch:crate::skin::GREEN};
+                                match crate::menu_sheet::show(ui.ctx(),queue_menu,&header,&items){Some(0)=>swap=Some((i,i-1)),Some(1)=>swap=Some((i,i+1)),Some(2)=>remove=Some(i),_=>{}}
+                            }
                             if let Some(i)=remove{self.queue.remove(i);self.persist_listening();}
 if let Some((a,b))=swap{self.queue.swap(a,b);self.persist_listening();}
                             if ui.add_enabled(self.job.is_none()&&!self.queue.is_empty(),egui::Button::new("Play next episode")).clicked(){let e=self.queue.remove(0);self.persist_listening();self.preview=true;self.listen(e);}
