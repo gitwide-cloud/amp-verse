@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {DeviceKey.init(this);
         super.onCreate(state);
         String sharingLink = PlaylistSharingUi.incomingLink(getIntent());
-        if(sharingLink==null&&!ExternalAudio.accepts(getIntent())&&TvActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
+        if(sharingLink==null&&!ExternalAudio.accepts(getIntent())&&TvDeckActivity.television(this)&&!getIntent().getBooleanExtra("phone-ui",false)){startActivity(new Intent(this,TvDeckActivity.class).putExtra("module",getIntent().getStringExtra("module")));finish();return;}
         try{CatalogStore.migrate(this);}catch(Exception error){message=PlainError.message(error);}
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         if (state != null) { module=state.getString("module","AMP Player"); library=module.equals("AMP Library");libraryTab=state.getString("libraryTab","Songs");libraryFolder=state.getString("libraryFolder","");effectSide=state.getInt("effectSide",0);effectPad=state.getInt("effectPad",0); }
