@@ -1,4 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+// Song rows have one ☰; these stand in for its menu items so the tests can pick one.
+const songItems=p=>{const row=p.get('tracks').children[0],menu=row.children[row.children.length-1].children[0];return ['Play','Add to queue','Load on deck A','Load on deck B','Prepare in Lab','Add to playlist'].map(label=>({textContent:label,onclick:async()=>{await menu.onclick();const item=p.get('menu-sheet').children[0].children.find(n=>n.textContent===label);assert(item,label+' is in the song ☰');await item.onclick();}}));};
+
 test('opening directly on DJ connects Requests after initial source authentication and never starts browser audio',async()=>{const p=page(true,false,false,false,'',false,'#dj');await p.settle();assert.equal(p.get('dj-requests-search').disabled,false);assert.match(p.get('dj-requests-status').textContent,/Fixture host/);p.get('dj-requests-search').value='Generated';await p.get('dj-requests-refresh').onclick();await p.settle();assert.match(p.get('dj-requests-status').textContent,/1 match/);const row=p.get('dj-requests-results').children[0];await row.children[1].onclick();assert.match(p.get('dj-requests-status').textContent,/Queued on fixture host/);assert(!p.calls.some(c=>/\/api\/(player\/play|start|stop)/.test(c.url)));assert.equal(p.get('player-audio').played,undefined);});
 function page(initiallySignedIn=false,emptyFile=false,googleCast=false,serverSpeakers=false,search='',serverOutputControl=false,initialHash='',dlnaCast=false){
  class Element {constructor(id=''){this.id=id;this.children=[];this.value='';this.textContent='';this.dataset={};this.classList={toggle(){}};}addEventListener(name,fn){this[name]=fn;}append(...nodes){this.children.push(...nodes);}replaceChildren(...nodes){this.children=nodes;}setAttribute(){}focus(){this.focused=true;}querySelector(){return null;}pause(){this.pauseCalls=(this.pauseCalls||0)+1;this.paused=true;}async play(){this.played=true;}load(){}click(){this.clicked=true;}remove(){this.removed=true;}removeAttribute(){}get options(){return this.children;}get selectedOptions(){return this.children.filter(option=>option.selected);}}
@@ -27,8 +30,7 @@ test('structured server failure remains actionable after successful authenticati
 
 test('selecting an empty audio file gives repair guidance instead of starting silent playback',async()=>{
  const p=page(true,true);await p.settle();
- function find(n){if(n.textContent==='Play'&&n.onclick)return n;for(const c of n.children||[]){const result=find(c);if(result)return result;}}
- const button=find(p.get('tracks'));assert(button);await button.onclick();await p.settle();
+ const button=songItems(p).find(n=>n.textContent==='Play');assert(button);await button.onclick();await p.settle();
  assert.match(p.get('message').textContent,/audio file is empty.*repair/i);
  assert(p.calls.some(c=>c.url==='/api/player/audio?library_id=fixture-library&path=empty.wav'&&c.options.method==='HEAD'));
  assert.equal(p.get('player-audio').src,undefined);
@@ -37,10 +39,10 @@ test('selecting an empty audio file gives repair guidance instead of starting si
 
 test('Library Play and Queue honor Server speakers with stable paths and explicit Stop',async()=>{
  const p=page(true);await p.settle();p.get('player-output').value='server';p.get('player-output').onchange();assert.equal(p.get('remote-output').value,'server');
- const buttons=p.get('tracks').children[0].children[3].children[0].children;
+ const buttons=songItems(p);
  await buttons.find(b=>b.textContent==='Play').onclick();
  const play=p.calls.find(c=>c.url==='/api/player/play');assert.deepEqual(JSON.parse(play.options.body),{library_id:'fixture-library',tracks:['artist/song.wav'],server_speakers:true});assert.equal(p.get('player-audio').played,undefined);
- await buttons.find(b=>b.textContent==='Queue').onclick();const queue=p.calls.find(c=>c.url==='/api/player/queue');assert.deepEqual(JSON.parse(queue.options.body),{library_id:'fixture-library',tracks:['artist/song.wav']});
+ await buttons.find(b=>b.textContent==='Add to queue').onclick();const queue=p.calls.find(c=>c.url==='/api/player/queue');assert.deepEqual(JSON.parse(queue.options.body),{library_id:'fixture-library',tracks:['artist/song.wav']});
  await p.get('player-server-stop').onclick();assert(p.calls.some(c=>c.url==='/api/stop'));assert.equal(p.get('message').textContent,'Server playback stopped.');
 });
 
@@ -112,7 +114,7 @@ test('manager defaults to persistent server speakers and keeps explicit browser 
  assert.equal(p.get('player-output').value,'server');
  assert.equal(p.get('remote-output').value,'server');
  assert.match(p.get('player-output-label').textContent,/server speakers/);
- const play=p.get('tracks').children[0].children[3].children[0].children.find(b=>b.textContent==='Play');
+ const play=songItems(p).find(b=>b.textContent==='Play');
  await play.onclick();
  assert.equal(JSON.parse(p.calls.find(c=>c.url==='/api/player/play').options.body).server_speakers,true);
  assert.equal(p.get('player-audio').played,undefined);
@@ -126,7 +128,7 @@ test('manager defaults to persistent server speakers and keeps explicit browser 
  assert.equal(JSON.parse(cast.calls.find(c=>c.url==='/api/player/play').options.body).server_speakers,true);
 });
 
-test('source control intent overrides browser selection without changing current audio or posting playback',async()=>{const p=page(true,false,false,false,'?control=source',true);await p.settle();assert.equal(p.get('player-output').value,'server');assert.equal(p.get('remote-output').value,'server');assert.match(p.get('player-output-label').textContent,/Remote source controls: server player/);assert.match(p.get('output-help').textContent,/existing browser audio/);assert.equal(p.get('player-audio').src,'existing-browser-track');assert.equal(p.get('player-audio').paused,false);assert.equal(p.get('player-audio').played,undefined);assert.equal(p.get('player-audio').pauseCalls,undefined);assert.equal(p.get('station-audio').played,undefined);assert.equal(p.calls.filter(c=>c.options.method==='POST').length,0);const play=p.get('tracks').children[0].children[3].children[0].children.find(b=>b.textContent==='Play');await play.onclick();assert(p.calls.some(c=>c.url==='/api/player/play'));assert.equal(p.get('player-audio').played,undefined);const ordinary=page(true);await ordinary.settle();assert.notEqual(ordinary.get('player-output').value,'server');});
+test('source control intent overrides browser selection without changing current audio or posting playback',async()=>{const p=page(true,false,false,false,'?control=source',true);await p.settle();assert.equal(p.get('player-output').value,'server');assert.equal(p.get('remote-output').value,'server');assert.match(p.get('player-output-label').textContent,/Remote source controls: server player/);assert.match(p.get('output-help').textContent,/existing browser audio/);assert.equal(p.get('player-audio').src,'existing-browser-track');assert.equal(p.get('player-audio').paused,false);assert.equal(p.get('player-audio').played,undefined);assert.equal(p.get('player-audio').pauseCalls,undefined);assert.equal(p.get('station-audio').played,undefined);assert.equal(p.calls.filter(c=>c.options.method==='POST').length,0);const play=songItems(p).find(b=>b.textContent==='Play');await play.onclick();assert(p.calls.some(c=>c.url==='/api/player/play'));assert.equal(p.get('player-audio').played,undefined);const ordinary=page(true);await ordinary.settle();assert.notEqual(ordinary.get('player-output').value,'server');});
 
 test('Stop source is authenticated, explicitly stops the real source and keeps browser audio',async()=>{const p=page(true,false,false,false,'?control=source',true);await p.settle();assert.equal(p.get('remote-source-stop').hidden,false);assert.equal(p.get('remote-source-stop').disabled,false);assert.equal(p.calls.filter(c=>c.options.method==='POST').length,0);await p.get('remote-source-stop').onclick();const stops=p.calls.filter(c=>c.url==='/api/stop');assert.equal(stops.length,1);assert.equal(stops[0].options.method,'POST');assert.equal(p.get('player-audio').src,'existing-browser-track');assert.equal(p.get('player-audio').paused,false);assert.equal(p.get('player-audio').pauseCalls,undefined);assert.equal(p.get('player-audio').played,undefined);const ordinary=page(true);await ordinary.settle();assert.equal(ordinary.get('remote-source-stop').hidden,true);const signedOut=page(false,false,false,false,'?control=source',true);await signedOut.settle();assert.equal(signedOut.get('remote-source-stop').disabled,true);await signedOut.get('remote-source-stop').onclick();assert.equal(signedOut.calls.filter(c=>c.url==='/api/stop').length,0);});
 

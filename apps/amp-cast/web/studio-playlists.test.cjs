@@ -32,7 +32,10 @@ function page(){
  vm.runInNewContext(fs.readFileSync(__dirname+'/studio.js','utf8'),context);
  return {get,requests,data,rules,normal,setReject:value=>rejectSave=value,setConfirm:value=>confirm=value,settle:async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));}};
 }
-const edits=p=>p.get('saved-playlists').children.flatMap(card=>card.children).filter(row=>row.children).map(row=>row.children.find(n=>n.onclick)).filter(Boolean);
+// Each playlist row has a ☰; its menu holds Edit. Return the Edit items so the tests can open them.
+const edits=p=>p.get('saved-playlists').children.flatMap(card=>card.children).filter(row=>row.children).map(row=>row.children.find(n=>n.onclick)).filter(Boolean).map(menu=>({get textContent(){return 'Edit'},get ['aria-label'](){return menu['aria-label'].replace('Playlist options for ','Edit saved playlist ')},onclick:async()=>{await menu.onclick();const edit=p.get('menu-sheet').children[0].children.find(n=>n.textContent==='Edit');assert(edit,'Edit is in the playlist ☰');assert(!edit.disabled);await edit.onclick();}}));
+// Song rows have one ☰; these stand in for its menu items so the tests can pick one.
+const songItems=p=>{const row=p.get('tracks').children[0],menu=row.children[row.children.length-1].children[0];return ['Play','Add to queue','Load on deck A','Load on deck B','Prepare in Lab','Add to playlist'].map(label=>({textContent:label,onclick:async()=>{await menu.onclick();const item=p.get('menu-sheet').children[0].children.find(n=>n.textContent===label);assert(item,label+' is in the song ☰');await item.onclick();}}));};
 const posts=p=>p.requests.filter(r=>r.url==='/api/studio/playlists'&&r.options.method==='POST').map(r=>JSON.parse(r.options.body));
 
 test('Library lists saved playlists before songs and normal edit retains every path, order and duplicate across refresh/conflict',async()=>{
@@ -42,7 +45,7 @@ test('Library lists saved playlists before songs and normal edit retains every p
  await p.get('saved-playlists-refresh').onclick();assert.equal(p.get('saved-playlist-name').value,'Changed name','list refresh cannot replace open draft');
  await edits(p)[1].onclick();assert.equal(p.get('saved-playlist-name').value,'Changed name','declined switch keeps the original draft');
  const middle=p.get('saved-playlist-entries').children[1];await middle.children[1].children.find(n=>n.textContent==='Move up').onclick();
- const libraryButtons=p.get('tracks').children[0].children[3].children[0].children;await libraryButtons.find(n=>n.textContent==='Add to playlist').onclick();
+ await songItems(p).find(n=>n.textContent==='Add to playlist').onclick();
  p.setReject(true);await p.get('saved-playlist-form').onsubmit({preventDefault(){}});
  assert.equal(p.get('saved-playlist-editor').hidden,false);assert.equal(p.get('saved-playlist-name').value,'Changed name');assert.equal(p.get('saved-playlist-entries').children.length,4);assert.match(p.get('message').textContent,/reload/);
  const rejected=posts(p).at(-1);assert.deepEqual(rejected.track_paths,['missing/song.mp3','known.mp3','known.mp3','far/song-20573.mp3']);assert.deepEqual(rejected.revision,{revision:4});assert.equal(rejected.library_id,'library');
@@ -87,4 +90,15 @@ test('reviewing a song list never writes and only a confirmed review is saved',a
  await p.get('saved-playlist-form').onsubmit({preventDefault(){}});
  assert.deepEqual(posts(p).at(-1).rules.curated_tracks,['stable','new']);
  assert.equal(posts(p).at(-1).review_membership,undefined);
+});
+
+test('song rows and playlist rows open one ☰ menu that closes on a pick',async()=>{
+ const p=page();await p.settle();await p.get('refresh-library').onclick();
+ const row=p.get('tracks').children[0],menu=row.children[row.children.length-1].children[0];
+ assert.equal(menu.textContent,'☰');assert.equal(menu['aria-label'],'Song options for Outside any initial catalog page');
+ await menu.onclick();const sheet=p.get('menu-sheet');assert.equal(sheet.hidden,false);
+ const labels=sheet.children[0].children.filter(n=>n.className&&n.className.startsWith('menu-item')).map(n=>n.textContent);
+ assert.deepEqual(labels,['Play','Add to queue','Load on deck A','Load on deck B','Prepare in Lab','Add to playlist']);
+ await sheet.children[0].children.find(n=>n.textContent==='Add to playlist').onclick();
+ assert.equal(sheet.hidden,true,'a pick closes the menu');assert.equal(p.get('playlist-draft').children.length,1);
 });
