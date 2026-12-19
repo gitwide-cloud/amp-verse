@@ -182,6 +182,28 @@ final class PlaylistSyncMusic {
         AtomicFile cache=new AtomicFile(new File(c.getNoBackupFilesDir(),"server-devices.json"));FileOutputStream out=cache.startWrite();
         try{out.write(new JSONObject().put("devices",rows).put("checked",System.currentTimeMillis()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));cache.finishWrite(out);}catch(Exception e){cache.failWrite(out);throw e;}
     }
+    /**
+     * Phone Library songs whose backup copy is on this server, in Library
+     * order, each with its server path. Songs not backed up yet are counted.
+     */
+    static final class BackedUp { final List<MediaItem> songs=new ArrayList<>();final List<String> paths=new ArrayList<>();int waiting; }
+    static BackedUp backedUp(Context c,String server,String library){
+        BackedUp out=new BackedUp();
+        try{
+            JSONObject sources=read(c).getJSONObject("sources");String binding=PlaylistSync.hash(server+"\n"+library);
+            for(MediaItem item:LibraryStore.read(c)){
+                if(item.localConfiguration==null)continue;Uri uri=item.localConfiguration.uri;
+                if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))continue;
+                if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/"))continue;
+                JSONObject known=sources.optJSONObject(PlaylistSync.hash(uri.toString()));
+                JSONObject target=known==null||known.optJSONObject("destinations")==null?null:known.getJSONObject("destinations").optJSONObject(binding);
+                String path=target==null?"":target.optString("relative_path");
+                if(path.isEmpty()){out.waiting++;continue;}
+                out.songs.add(item);out.paths.add(path);
+            }
+        }catch(Exception ignored){}
+        return out;
+    }
     /** Paired devices' server backups as last synced, or an empty list. */
     static JSONArray serverDevices(Context c){try{File f=new File(c.getNoBackupFilesDir(),"server-devices.json");if(!f.isFile())return new JSONArray();JSONArray rows=new JSONObject(new String(new AtomicFile(f).readFully(),java.nio.charset.StandardCharsets.UTF_8)).optJSONArray("devices");return rows==null?new JSONArray():rows;}catch(Exception e){return new JSONArray();}}
     /** Signs the next request built from {@code headers} (each call replaces the last signature). */
