@@ -341,7 +341,13 @@ pub(crate) fn retain_visibility(current: &Value, next: &mut Value) {
 
     let retain = |old: &Value, next: &mut Value| {
         if let Some(fields) = next.as_object_mut() {
-            for key in [VISIBILITY, SHARE_GENERATION, OWNER, "phone_sync"] {
+            for key in [
+                VISIBILITY,
+                SHARE_GENERATION,
+                OWNER,
+                "phone_sync",
+                crate::playlist_names::FIELD,
+            ] {
                 if let Some(value) = old.get(key) {
                     fields.entry(key).or_insert_with(|| value.clone());
                 }

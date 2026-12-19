@@ -344,7 +344,15 @@ final class PlaylistSync {
     static List<MediaItem> media(Context c){List<MediaItem> all=new ArrayList<>(LibraryStore.read(c));all.addAll(RadioOffline.all(c));return all;}
     static List<MediaItem> items(Context c,JSONObject list)throws Exception {
         JSONObject s=stateFor(c,list),v=list.getJSONObject("_sync_envelope"),maps=s.getJSONObject("mappings");Map<String,MediaItem> media=new LinkedHashMap<>();for(MediaItem m:media(c))media.put(m.mediaId,PlaybackLoudness.withTarget(m,PlaybackLoudness.config(s.optJSONObject("playback"))));List<MediaItem> out=new ArrayList<>();
-        if(v.getString("kind").equals("normal")){for(String id:PlaylistSyncModel.mappedNormal(v,maps)){MediaItem m=media.get(id);if(m!=null)out.add(m);}return out;}
+        if(v.getString("kind").equals("normal")){
+            // Mapped entries play their file; others play the phone's song with the same name.
+            JSONObject names=v.getJSONObject("document").optJSONObject("_amp_names");
+            Map<String,MediaItem> byName=names==null?null:PlaylistNames.index(media.values(),m->new String[]{m.mediaMetadata.artist==null?"":m.mediaMetadata.artist.toString(),m.mediaMetadata.title==null?"":m.mediaMetadata.title.toString()});
+            JSONArray refs=PlaylistSyncModel.orderedReferences(v);
+            for(int i=0;i<refs.length();i++){JSONObject ref=refs.getJSONObject(i);String id=maps.optString(ref.optString("track_key"));MediaItem m=id.isEmpty()?null:media.get(id);
+                if(m==null&&id.isEmpty()&&byName!=null)m=PlaylistNames.find(byName,names.optJSONObject(ref.optString("relative_path")));
+                if(m!=null)out.add(m);}
+            return out;}
         JSONObject rules=v.getJSONObject("document");if(rules.optBoolean("source_unavailable")||rules.has("source_library")&&!rules.isNull("source_library")&&!rules.optString("source_library").equals(s.getString("library_id")))return out;
         JSONObject catalog=s.getJSONObject("catalog");Iterator<String> keys=catalog.keys();while(keys.hasNext()){String key=keys.next();MediaItem m=media.get(maps.optString(key));if(m==null)continue;JSONObject ref=catalog.getJSONObject(key);boolean allowed=PhoneSmartRules.contains(rules.optJSONArray("allowed"),key),member=false;JSONArray sources=rules.optJSONArray("playlist_sources");if(sources!=null)for(int i=0;i<sources.length();i++)member|=PhoneSmartRules.contains(sources.getJSONObject(i).optJSONArray("songs"),key);
             boolean folder=false;JSONArray folders=rules.optJSONArray("folders");if(folders!=null)for(int i=0;i<folders.length();i++){String f=folders.getString(i);folder|=f.isEmpty()||f.equals(".")||ref.getString("relative_path").startsWith(f.endsWith("/")?f:f+"/");}

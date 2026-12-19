@@ -126,6 +126,15 @@ pub fn scan(root: &Path) -> Result<Snapshot, String> {
     for path in amp_core::catalog_db::playlist_paths(root)? {
         if let Ok(list) = Playlist::load(&path, root) {
             playlists.push((path, list));
+        } else if let Some((list, matched)) = amp_core::playlist_names::open(root, &path, &library)
+            && matched > 0
+            && list
+                .tracks
+                .iter()
+                .all(|t| library.tracks.iter().any(|l| &l.path == t))
+        {
+            // Songs stored elsewhere on other devices, found here by name.
+            playlists.push((path, list));
         }
     }
     let after = authority(root)?;
