@@ -54,7 +54,7 @@ fn save_index(root: &Path, index: &BTreeMap<String, (String, String)>) -> Result
     crate::coordination::atomic_write(&root.join(INDEX), index)
 }
 
-fn stored(document: &Path, root: &Path) -> Option<Playlist> {
+pub(crate) fn stored(document: &Path, root: &Path) -> Option<Playlist> {
     if let Ok(list) = Playlist::load(document, root) {
         return Some(list);
     }
@@ -126,9 +126,21 @@ pub fn relink(
                     .into_iter()
                     .next()
                     .and_then(|m| m.track);
+            // No song with this exact name: use the closest version and
+            // remember the one the playlist asked for.
+            let found = found.map(|i| library.tracks[i].path.clone()).or_else(|| {
+                crate::playlist_versions::stand_in(
+                    root,
+                    library,
+                    &document,
+                    track,
+                    &wanted.artist,
+                    &wanted.title,
+                )
+            });
             match found {
-                Some(i) => {
-                    *track = library.tracks[i].path.clone();
+                Some(path) => {
+                    *track = path;
                     outcome.relinked += 1;
                     changed = true;
                 }
@@ -155,6 +167,7 @@ pub fn relink(
         }
     }
     save_index(root, &index)?;
+    crate::playlist_versions::settle_requests(root, library)?;
     Ok(outcome)
 }
 

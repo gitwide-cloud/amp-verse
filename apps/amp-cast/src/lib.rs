@@ -25,6 +25,7 @@ mod pairing_link;
 mod player_control;
 mod playlist_access;
 mod playlist_sync;
+mod playlist_versions;
 mod podcasts_web;
 mod radio;
 mod reanalysis;
@@ -419,6 +420,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(song_requests::routes())
         .merge(devices::routes())
         .merge(device_catalogs::routes())
+        .merge(playlist_versions::routes())
         .merge(convert_queue::routes())
         .merge(pairing_link::routes())
         .route("/api/status", get(status))

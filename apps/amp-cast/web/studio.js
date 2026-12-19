@@ -89,11 +89,21 @@ function addPlaylistTrack(track){
 }
 function renderPlaylistEntries(){
  const edit=state.playlistEdit;$('saved-playlist-entries').replaceChildren();if(!edit||edit.kind==='smart')return;
- edit.paths.forEach((path,index)=>{const track=state.tracks.find(t=>t.path===path),item=node('li',track?name(track):path.split(/[\\/]/).pop());item.style&&(item.style.overflowWrap='anywhere');item.append(node('small',path));const controls=node('div',undefined,'toolbar');
+ edit.paths.forEach((path,index)=>{const track=state.tracks.find(t=>t.path===path),item=node('li',track?name(track):path.split(/[\\/]/).pop());item.style&&(item.style.overflowWrap='anywhere');item.append(node('small',path));const want=(edit.wanted||[]).find(w=>w.path===path);if(want)item.append(node('small',want.ready?`Wanted ${want.label} is in the Library now · choose Versions to switch`:`Wanted ${want.label} · waiting for the Downloader`,want.ready?'wanted-ready':'wanted-waiting'));const controls=node('div',undefined,'toolbar');
+ controls.append(action('Versions',()=>openVersions(path)));
  if(index)controls.append(action('Move up',()=>{[edit.paths[index-1],edit.paths[index]]=[edit.paths[index],edit.paths[index-1]];edit.dirty=true;renderPlaylistEntries();}));
  if(index+1<edit.paths.length)controls.append(action('Move down',()=>{[edit.paths[index+1],edit.paths[index]]=[edit.paths[index],edit.paths[index+1]];edit.dirty=true;renderPlaylistEntries();}));
  controls.append(action('Remove',()=>{edit.paths.splice(index,1);edit.dirty=true;renderPlaylistEntries();}));item.append(controls);$('saved-playlist-entries').append(item);});
 }
+async function loadWanted(){const edit=state.playlistEdit;if(!edit||edit.kind==='smart')return;try{edit.wanted=(await api('library/playlists/'+encodeURIComponent(edit.id)+'/wanted')).entries||[];}catch{edit.wanted=[];}renderPlaylistEntries();}
+async function openVersions(path){const edit=state.playlistEdit;if(!edit)return;if(edit.dirty)throw Error('Save or cancel your changes first, then switch versions.');
+ const data=await api('library/versions?path='+encodeURIComponent(path)+'&playlist='+encodeURIComponent(edit.id));const song=data.song||{};
+ const items=(data.options||[]).map(o=>({label:o.label+(o.current?' · playing now':'')+(o.wanted?' · wanted':''),hint:o.available?'In the Library':'Missing · send to the Downloader',danger:!o.available,disabled:o.current&&o.available,run:async()=>{
+  const done=await api('library/playlists/'+encodeURIComponent(edit.id)+'/version',{path,version:o.version});
+  if(done.result==='now')message(`Switched to ${o.label}. Every copy of this song in the playlist now plays it.`);
+  else message(`${o.label} isn't in the Library yet. Sent to the Downloader: “${done.request?.search}”. The playlist keeps the current version until it's imported.`);
+  const fresh=(await api('studio/playlists')).playlists?.find(p=>p.id===edit.id);if(fresh){edit.paths=fresh.track_paths.slice();edit.revision=JSON.parse(JSON.stringify(fresh.revision??null));edit.dirty=false;}await loadWanted();}}));
+ menuSheet((song.title||'Song')+' · versions',[song.artist,'Red ones are missing'].filter(Boolean).join(' · '),items);}
 function openPlaylistEditor(playlist,data){
  if(!leavePlaylistEditor())return;
  const smart=playlist.kind==='smart';let rules=null;
@@ -103,7 +113,7 @@ function openPlaylistEditor(playlist,data){
  $('saved-playlist-editor').hidden=false;$('saved-playlist-heading').textContent='Edit '+(smart?'Smart Playlist':'playlist')+' · '+playlist.name;$('saved-playlist-name').value=playlist.name;
  $('saved-normal-fields').hidden=smart;$('saved-smart-fields').hidden=!smart;$('saved-playlist-note').textContent='Editing this saved identity. Refreshing the list does not replace your draft; a conflicting save requires an explicit reload.';
  if(smart){$('saved-playlist-genres').value=(rules.genres||[]).join('\n');$('saved-playlist-style').value=rules.style||'steady';$('saved-playlist-energy').value=rules.target_energy??'';}
- renderPlaylistEntries();$('saved-playlist-name').focus();
+ renderPlaylistEntries();$('saved-playlist-name').focus();loadWanted();
 }
 function renderSavedPlaylists(data){
  $('saved-playlists').replaceChildren();const lists=data.playlists||[];$('saved-playlists-status').textContent=lists.length?lists.length+' saved playlists. Choose Edit to change a saved version.':'No saved playlists yet. Create one below.';

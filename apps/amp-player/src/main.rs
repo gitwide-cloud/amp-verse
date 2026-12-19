@@ -28,6 +28,7 @@ mod dj_quick_prep;
 mod dj_settings;
 mod dlna;
 mod docking;
+mod download_requests;
 mod dragdrop;
 mod engine;
 mod engine_download;
