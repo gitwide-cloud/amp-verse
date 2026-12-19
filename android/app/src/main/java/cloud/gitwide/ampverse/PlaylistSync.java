@@ -415,7 +415,30 @@ final class PlaylistSync {
         CastLibraryModel.Snapshot snapshot=PlaylistSyncPlayback.resolve(path->{PlaylistSyncHttp.Reply reply=http.request(path,null);if(reply.code!=200)throw new IOException(PlaylistSyncHttp.snapshotFailure(reply.code,reply.body));return reply.body;},()->{synchronized(LOCK){return wanted.getAsBoolean()&&assetCurrent(c,captured);}},server,library,list.getJSONObject("_sync_envelope"));
         JSONObject prepared=PrivateLibraryPlayback.prepare(new JSONObject().put("base",base).put("password",password).put("server_id",server).put("library_id",library).put("tracks",snapshot.paths).put("titles",snapshot.titles).put("preparations",snapshot.preparations));
         String token=prepared.getString("token");
-        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}return new StreamedPlaylist(captured,PrivateLibraryPlayback.take(token),token);}
+        synchronized(LOCK){if(!wanted.getAsBoolean()||!assetCurrent(c,captured)){PrivateLibraryPlayback.discard(token);throw new IOException("Selected server changed; current playback was kept");}List<MediaItem> streamed=PrivateLibraryPlayback.take(token);return new StreamedPlaylist(captured,phoneCopiesFirst(c,list,captured,snapshot.paths,streamed),token);}
+    }
+    /**
+     * Each song plays from the phone when the phone has it (a mapped file or
+     * a song with the same artist, title and version), else from the server.
+     * {@code paths} and {@code streamed} are in the same order.
+     */
+    static List<MediaItem> phoneCopiesFirst(Context c,JSONObject list,JSONObject state,JSONArray paths,List<MediaItem> streamed){
+        try{
+            JSONObject maps=state.optJSONObject("mappings");if(maps==null)maps=new JSONObject();
+            JSONObject names=list.getJSONObject("_sync_envelope").getJSONObject("document").optJSONObject("_amp_names");
+            Map<String,MediaItem> media=new LinkedHashMap<>();for(MediaItem m:media(c))media.put(m.mediaId,m);
+            Map<String,MediaItem> byName=names==null?null:PlaylistNames.index(media.values(),m->new String[]{m.mediaMetadata.artist==null?"":m.mediaMetadata.artist.toString(),m.mediaMetadata.title==null?"":m.mediaMetadata.title.toString()});
+            double target=PlaybackLoudness.config(state.optJSONObject("playback"));
+            List<MediaItem> out=new ArrayList<>(streamed.size());
+            for(int i=0;i<streamed.size();i++){
+                String path=i<paths.length()?paths.optString(i):"";MediaItem local=null;
+                String id=path.isEmpty()?"":maps.optString(PlaylistSyncModel.trackKey(path));
+                if(!id.isEmpty())local=media.get(id);
+                if(local==null&&id.isEmpty()&&byName!=null&&!path.isEmpty())local=PlaylistNames.find(byName,names.optJSONObject(path));
+                out.add(local==null?streamed.get(i):PlaybackLoudness.withTarget(local,target));
+            }
+            return out;
+        }catch(Exception keepStreaming){return new ArrayList<>(streamed);}
     }
     static void playStream(Context c,StreamedPlaylist prepared,Runnable play)throws Exception {
         synchronized(LOCK){if(!assetCurrent(c,prepared.captured))throw new IOException("Selected server changed; current playback was kept");play.run();}

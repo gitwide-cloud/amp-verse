@@ -594,6 +594,22 @@ impl Player {
                 ),
             );
         }
+        let (ready, waiting) = self.wanted_versions(ui.ctx());
+        if !ready.is_empty() {
+            ui.colored_label(
+                Color32::from_rgb(0x86, 0xef, 0xac),
+                format!(
+                    "The version you wanted is now in the Library: {}. Select the song, then ☰ Switch version.",
+                    ready.join(", ")
+                ),
+            );
+        }
+        if waiting > 0 {
+            ui.weak(format!(
+                "{waiting} song{} waiting for another version · Library ☰ Add music › Songs to download",
+                if waiting == 1 { "" } else { "s" }
+            ));
+        }
         let adding = self.library_builder_open();
         self.playlist_preview_table(
             ui,
@@ -746,7 +762,55 @@ fn version_sheet_id() -> egui::Id {
     egui::Id::unique("playlist-version-sheet")
 }
 
+/// Cached wanted-version notes for the open playlist: when they were
+/// worked out, the ready entries' labels, and how many are still waiting.
+type WantedNotes = (PathBuf, std::time::Instant, Vec<String>, usize);
+
 impl Player {
+    /// Entries of the open playlist waiting for a version: labels of those
+    /// whose version is now in the Library, and how many still wait.
+    fn wanted_versions(&self, ctx: &egui::Context) -> (Vec<String>, usize) {
+        let (Some((doc, _)), Some(lib)) = (&self.playlist_preview.snapshot, &self.library) else {
+            return (Vec::new(), 0);
+        };
+        let id = egui::Id::unique("playlist-wanted-notes");
+        if let Some(cached) = ctx.data(|d| d.get_temp::<Arc<WantedNotes>>(id))
+            && &cached.0 == doc
+            && cached.1.elapsed() < std::time::Duration::from_secs(5)
+        {
+            return (cached.2.clone(), cached.3);
+        }
+        let mut ready = Vec::new();
+        let mut waiting = 0;
+        for wanted in amp_core::playlist_versions::wanted(&self.root, doc).into_values() {
+            let song = amp_core::playlist_versions::Song {
+                artist: wanted.artist.clone(),
+                title: wanted.title.clone(),
+                version: wanted.version.clone(),
+            };
+            let have = amp_core::playlist_versions::versions(lib, &song, Some(&wanted.version))
+                .iter()
+                .any(|c| c.version == wanted.version && c.path.is_some());
+            if have {
+                ready.push(format!(
+                    "{} ({})",
+                    wanted.title,
+                    amp_core::playlist_versions::display(&wanted.version)
+                ));
+            } else {
+                waiting += 1;
+            }
+        }
+        let notes: WantedNotes = (
+            doc.clone(),
+            std::time::Instant::now(),
+            ready.clone(),
+            waiting,
+        );
+        ctx.data_mut(|d| d.insert_temp(id, Arc::new(notes)));
+        (ready, waiting)
+    }
+
     fn open_version_sheet(&mut self, ctx: &egui::Context) {
         let Some(lib) = self.library.as_ref() else {
             return;

@@ -95,6 +95,17 @@ fn write_names(
     Ok(true)
 }
 
+/// Stores the names of a playlist's entries from this device's Library, right
+/// after a save, so the new paths are known by name everywhere.
+pub fn remember(root: &Path, document: &Path, library: &Library) -> Result<bool, String> {
+    let present: HashMap<&Path, &crate::Track> = library
+        .tracks
+        .iter()
+        .map(|t| (t.path.as_path(), t))
+        .collect();
+    write_names(root, document, &present)
+}
+
 /// Opens a playlist on this device: entries whose path isn't here are
 /// matched by their stored name, the same version first, else the closest
 /// one. Returns the playlist and how many entries were matched by name.
@@ -407,6 +418,23 @@ mod tests {
         let (list, matched) = open(root.path(), &document, &local).unwrap();
         assert_eq!(matched, 1);
         assert_eq!(list.tracks, vec![PathBuf::from("Phone/Song (Live).mp3")]);
+    }
+
+    #[test]
+    fn a_save_on_another_device_records_names_for_its_paths() {
+        let root = tempfile::tempdir().unwrap();
+        song(root.path(), "Server/Song.mp3", "Band", None);
+        let document = playlist(root.path(), &["Server/Song.mp3"]);
+        relink(root.path(), &crate::scan(root.path()).unwrap(), &[]).unwrap();
+        // This device saved its own path for the song.
+        song(root.path(), "PC/Song.mp3", "Band", None);
+        let mut list = stored(&document, root.path()).unwrap();
+        list.tracks = vec![PathBuf::from("PC/Song.mp3")];
+        list.save_in_library(&document, root.path()).unwrap();
+        assert!(remember(root.path(), &document, &crate::scan(root.path()).unwrap()).unwrap());
+        let stored = names(&document);
+        assert_eq!(stored.len(), 1, "names follow the playlist's current paths");
+        assert_eq!(stored["PC/Song.mp3"].title, "Song");
     }
 
     #[test]

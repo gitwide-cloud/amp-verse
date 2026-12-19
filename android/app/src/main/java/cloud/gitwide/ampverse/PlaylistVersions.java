@@ -41,7 +41,28 @@ final class PlaylistVersions {
                 labels.add(PlaylistContentsData.title("", path));
             }
             if (paths.isEmpty()) throw new IOException("This playlist has no songs yet");
-            MenuSheet.list(a, "Switch a song's version", labels.toArray(new CharSequence[0]), (d, n) -> show(a, list, paths.get(n), changed));
+            String id = envelope.getString("document_id");
+            new Thread(() -> {
+                // Notes for entries waiting for a version, when the server knows them.
+                java.util.Map<String, String> notes = new java.util.HashMap<>();
+                try {
+                    JSONArray wanted = call(a, list, "GET", "/api/library/playlists/" + encode(id) + "/wanted", null, null).optJSONArray("entries");
+                    for (int i = 0; wanted != null && i < wanted.length(); i++) {
+                        JSONObject w = wanted.optJSONObject(i);
+                        notes.put(w.optString("path"), w.optBoolean("ready") ? "Wanted " + w.optString("label") + " is ready · tap to switch" : "Waiting for " + w.optString("label"));
+                    }
+                } catch (Exception ignored) { /* Older server: no notes. */ }
+                a.runOnUiThread(() -> {
+                    List<MenuSheet.Item> items = new ArrayList<>();
+                    for (int i = 0; i < paths.size(); i++) {
+                        MenuSheet.Item item = new MenuSheet.Item(String.valueOf(labels.get(i)));
+                        String note = notes.get(paths.get(i));
+                        if (note != null) item.hint(note);
+                        items.add(item);
+                    }
+                    MenuSheet.show(a, "Switch a song's version", notes.isEmpty() ? "" : notes.size() + " waiting for another version", 0, items, (d, n) -> show(a, list, paths.get(n), changed));
+                });
+            }, "playlist-wanted").start();
         } catch (Exception e) {
             Toast.makeText(a, PlainError.message(e), Toast.LENGTH_LONG).show();
         }

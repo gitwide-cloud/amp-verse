@@ -1578,6 +1578,7 @@ impl Player {
         };
         list.save_in_library(&path, &self.root)
             .map_err(|error| error.to_string())?;
+        self.remember_playlist_names(&path);
         self.playlist_sync.saved_locally();
         let saved = Playlist::load(&path, &self.root).map_err(|error| error.to_string())?;
         self.queue_selected = None;
@@ -1629,6 +1630,15 @@ impl Player {
         list.save(&copy).map_err(|e| e.to_string())?;
         self.dj_browser.upsert_playlist(copy, list.clone());
         Ok(format!("Copied to your playlists as “{}”.", list.name))
+    }
+    /// Records each entry's artist, title and version in the saved playlist,
+    /// so other devices can find their own copies by name.
+    fn remember_playlist_names(&self, path: &Path) {
+        if let Some(library) = &self.library
+            && let Err(error) = amp_core::playlist_names::remember(&self.root, path, library)
+        {
+            eprintln!("Playlist names not stored: {error}");
+        }
     }
     fn save_playlist(&mut self) {
         if self.queue_has_remote_assets() {
@@ -1688,10 +1698,11 @@ impl Player {
                 }),
             tracks,
         };
-        match list
-            .save_in_library(&path, &self.root)
-            .and_then(|()| Playlist::load(&path, &self.root))
-        {
+        let saved = list.save_in_library(&path, &self.root);
+        if saved.is_ok() {
+            self.remember_playlist_names(&path);
+        }
+        match saved.and_then(|()| Playlist::load(&path, &self.root)) {
             Ok(saved) => {
                 self.playlist_snapshot = Some((path.clone(), saved.clone()));
                 self.dj_browser.upsert_playlist(path, saved);
