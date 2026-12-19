@@ -22,13 +22,12 @@ import java.util.concurrent.*;
 import org.json.*;
 
 /**
- * Optional "Turntable" TV layout (Settings › TV layout). Top menu, Home, party screen,
- * Library with a queue, Devices. TvActivity stays the classic layout and the default.
- * Playback, playlists and panels are the same code paths TvActivity uses.
+ * The TV app (Turntable layout). Top menu, Home, party screen,
+ * Library with a queue, Devices.
+ * Playback, playlists and panels share the phone app's code paths.
  */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public final class TvDeckActivity extends Activity {
-    static final String LAYOUT_PREF="tv-layout", LAYOUT_TURNTABLE="turntable";
     private static final String[] PAGES={"Home","Now playing","Library","Playlists","Podcasts","Devices","Settings"};
     private static final int PLAYED=0xfff87171, PLAYING=0xff3ddc84, NEXT=0xfffacc15, QUEUED=0xfffb923c;
     private static final int[] CARD_COLORS={0xff7c3aed,0xff0e7490,0xffb45309,0xffbe123c,0xff334155,0xff15803d};
@@ -59,12 +58,7 @@ public final class TvDeckActivity extends Activity {
     private final Runnable hideControls=()->{if(partyControls!=null&&partyControls.getVisibility()==View.VISIBLE){partyControls.setVisibility(View.GONE);if(getCurrentFocus()!=null)getCurrentFocus().clearFocus();}};
     private final Runnable tick=new Runnable(){public void run(){refresh();if(page.equals("Settings")&&(updating||AppUpdate.busy)){message(AppUpdate.status);AppUpdate.installPending(TvDeckActivity.this);}if(active)handler.postDelayed(this,500);}};
 
-    static boolean chosen(Context context){return LAYOUT_TURNTABLE.equals(context.getSharedPreferences("settings",0).getString(LAYOUT_PREF,"classic"));}
-    static void choose(Activity from,boolean turntable){
-        from.getSharedPreferences("settings",0).edit().putString(LAYOUT_PREF,turntable?LAYOUT_TURNTABLE:"classic").apply();
-        from.startActivity(new Intent(from,turntable?TvDeckActivity.class:TvActivity.class).putExtra("layout-switch",true));
-        from.finish();
-    }
+    static boolean television(Context context){UiModeManager mode=(UiModeManager)context.getSystemService(UI_MODE_SERVICE);return mode!=null&&mode.getCurrentModeType()==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;}
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);colors=new Appearance(this);
@@ -354,7 +348,6 @@ public final class TvDeckActivity extends Activity {
 
     // ---------- Settings ----------
     private void drawSettings(){LinearLayout screen=column();scroll(screen);
-        screen.addView(button("TV layout · Turntable",()->MenuSheet.list(this,"TV layout",new String[]{"Turntable (this layout)","Classic"},(d,n)->{if(n==1)choose(this,false);})),new LinearLayout.LayoutParams(-1,dp(56)));
         screen.addView(button("Appearance",()->MenuSheet.list(this,"Appearance",new String[]{"Classic grey","Modern dark","Modern light"},(d,n)->{getSharedPreferences("settings",0).edit().putString("theme",new String[]{"classic","modern-dark","modern-light"}[n]).apply();colors=new Appearance(this);draw();show("Settings",false);})),gap(-1,dp(56),10));
         screen.addView(button("Add-ons & Updates",()->show("Add-ons & Updates",true)),gap(-1,dp(56),10));
         screen.addView(button("More modules",()->MenuSheet.list(this,"More modules",new String[]{"AMP Lab editor","Standard phone/tablet layout"},(d,n)->{if(n==0){if(Modules.embedded("lab"))startActivity(new Intent(this,cloud.gitwide.ampverse.lab.MainActivity.class));else Modules.open(this,"lab");}else startActivity(new Intent(this,MainActivity.class).putExtra("phone-ui",true));})),gap(-1,dp(56),10));
@@ -408,7 +401,7 @@ public final class TvDeckActivity extends Activity {
     }
     private CastPanel.Listener castListener(){return new CastPanel.Listener(){public boolean playlistSyncAvailable(){return true;}public void playlistSync(CastClient selected){selected.withPrivateAuthorization((base,secret,server,library)->PlaylistSyncUi.authorize(TvDeckActivity.this,base,secret,server,library));}public void listen(String url,String name){if(player==null){cast.phoneFeedback("Playback service is still connecting. Try Listen again.");return;}PlaybackService.switchToPlayer();player.setMediaItem(new MediaItem.Builder().setMediaId("amp-radio").setUri(url).setMediaMetadata(new MediaMetadata.Builder().setTitle(name).build()).build());player.prepare();player.play();message("Listening requested on the TV");cast.phoneFeedback("TV listening requested; host source is unchanged.");}public void stopListening(){if(player!=null&&player.getCurrentMediaItem()!=null&&("amp-radio".equals(player.getCurrentMediaItem().mediaId)||PrivateLibraryPlayback.owns(player.getCurrentMediaItem()))){player.stop();cast.phoneFeedback("Stopped listening on this TV.");}else cast.phoneFeedback("This TV is already stopped.");}public void playlist(List<MediaItem> songs){playSongs(songs,0);}};}
 
-    // ---------- shared with TvActivity (copied unchanged except page names) ----------
+    // ---------- playback, playlists and panels ----------
     private void chooseMixStyle(){
         DjEngine engine=PlaybackService.existingDj();
         String selected=engine!=null&&"dj".equals(PlaybackService.owner())?engine.mixStyle():mixRules.optString("style","Steady");

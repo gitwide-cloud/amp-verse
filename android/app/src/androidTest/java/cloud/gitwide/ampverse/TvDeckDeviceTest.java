@@ -18,18 +18,6 @@ public final class TvDeckDeviceTest {
     private final Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
     private final UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
 
-    @After public void classicIsTheDefaultAgain(){context.getSharedPreferences("settings",0).edit().remove(TvDeckActivity.LAYOUT_PREF).commit();}
-
-    @Test public void choosingTurntableOpensItFromTheClassicEntry(){
-        context.getSharedPreferences("settings",0).edit().putString(TvDeckActivity.LAYOUT_PREF,TvDeckActivity.LAYOUT_TURNTABLE).commit();
-        assertTrue(TvDeckActivity.chosen(context));
-        context.startActivity(new Intent(context,TvActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        assertTrue(device.wait(Until.hasObject(By.text("Open party screen")),10000));
-        device.pressBack();
-    }
-
-    @Test public void classicStaysTheDefault(){assertFalse(TvDeckActivity.chosen(context));}
-
     @Test public void dpadReachesEveryPageAndBackReturnsHome()throws Exception {
         try(ActivityScenario<TvDeckActivity> scenario=ActivityScenario.launch(TvDeckActivity.class)){
             assertTrue(device.wait(Until.hasObject(By.text("Open party screen")),10000));
