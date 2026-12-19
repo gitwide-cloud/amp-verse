@@ -144,6 +144,29 @@ final class PlaylistSyncMusic {
             if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}
         }
         state.put("cursor",cursor);if(transfers>0)save(c,state);
+        // Share this phone's song list (details only) so other devices can see it.
+        try{shareCatalog(c,client,origin,songs,sources,password,server,library);}catch(Exception ignored){/* The list is refreshed on the next backup pass. */}
+    }
+    /** Sends title, artist, album, length, tempo, key and content hash for each Library song. */
+    private static void shareCatalog(Context c,OkHttpClient client,HttpUrl origin,List<MediaItem> songs,JSONObject sources,String password,String server,String library)throws Exception{
+        android.content.SharedPreferences details=c.getSharedPreferences("phone-track-details",0);
+        JSONArray list=new JSONArray();
+        for(MediaItem item:songs){
+            if(list.length()>=100000)break;
+            JSONObject song=new JSONObject().put("id",item.mediaId).put("title",String.valueOf(item.mediaMetadata.title==null?"":item.mediaMetadata.title));
+            if(item.mediaMetadata.artist!=null)song.put("artist",item.mediaMetadata.artist.toString());
+            if(item.mediaMetadata.albumTitle!=null)song.put("album",item.mediaMetadata.albumTitle.toString());
+            double bpm=PhonePlaylists.bpm(c,item);if(bpm>0)song.put("bpm",bpm);
+            String key=details.getString(item.mediaId+":key","");if(!key.isEmpty())song.put("key",key);
+            if(item.localConfiguration!=null){Uri uri=item.localConfiguration.uri;JSONObject known=sources.optJSONObject(PlaylistSync.hash(uri.toString()));if(known!=null&&known.has("sha256"))song.put("sha256",known.optString("sha256"));
+                if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/"))song.put("offline_copy",true);}
+            list.put(song);
+        }
+        Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
+        String path="/api/library/devices/catalog";
+        try(Response response=client.newCall(signed(headers,"PUT",path).url(origin.newBuilder().encodedPath(path).build()).put(RequestBody.create(MediaType.parse("application/json"),new JSONObject().put("songs",list).toString())).build()).execute()){
+            if(!response.isSuccessful())throw new IOException("Song list not shared ("+response.code()+")");
+        }
     }
     /** Signs the next request built from {@code headers} (each call replaces the last signature). */
     private static Request.Builder signed(Request.Builder headers,String method,String path){

@@ -245,6 +245,73 @@ impl Http {
         })
     }
 }
+impl Http {
+    fn share_catalog(&self, songs: &[serde_json::Value]) -> Result<(), String> {
+        let a = &self.authority;
+        let url = self.url("/api/library/devices/catalog");
+        let body = serde_json::json!({ "songs": songs }).to_string();
+        let response = crate::device_pairing::sign(self.agent.put(&url), "PUT", &url)
+            .header("x-amp-password", &a.password)
+            .header("x-amp-server", &a.server)
+            .header("x-amp-library", &a.library)
+            .header("content-type", "application/json")
+            .send(body)
+            .map_err(|e| e.to_string())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("status {}", response.status()))
+        }
+    }
+}
+/// What this computer tells the server about one song (never the audio).
+struct Listed {
+    path: PathBuf,
+    title: String,
+    artist: String,
+    album: String,
+    bpm: Option<f64>,
+    key: String,
+}
+impl Listed {
+    fn of(track: &amp_core::Track) -> Self {
+        let text = |key: &str| crate::track_columns::cell(track, key).trim().to_string();
+        Self {
+            path: track.path.clone(),
+            title: track.title.clone(),
+            artist: text("artist"),
+            album: text("album"),
+            bpm: track.preparation.bpm,
+            key: track
+                .preparation
+                .harmonic_key
+                .clone()
+                .or(track.preparation.key.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+fn catalog(
+    root: &Path,
+    listed: &[Listed],
+    cache: &BTreeMap<String, Known>,
+) -> Vec<serde_json::Value> {
+    listed
+        .iter()
+        .take(100_000)
+        .map(|song| {
+            let sha256 = amp_core::resolve(root, &song.path)
+                .ok()
+                .and_then(|file| cache.get(&receipt_key(&file)))
+                .map(|k| k.sha256.clone());
+            serde_json::json!({
+                "id": song.path.to_string_lossy().replace('\\', "/"),
+                "title": song.title, "artist": song.artist, "album": song.album,
+                "bpm": song.bpm, "key": song.key, "sha256": sha256,
+            })
+        })
+        .collect()
+}
 impl Ingest for Http {
     fn present(&self, sha256: &str, size: u64) -> Result<bool, String> {
         let a = &self.authority;
@@ -378,6 +445,7 @@ impl Uploader {
             return;
         };
         let tracks: Vec<PathBuf> = library.tracks.iter().map(|t| t.path.clone()).collect();
+        let listed: Vec<Listed> = library.tracks.iter().map(Listed::of).collect();
         let root = root.to_path_buf();
         let cancel = Arc::new(AtomicBool::new(false));
         let status = self.status.clone();
@@ -396,6 +464,13 @@ impl Uploader {
                     s.checked, s.sent
                 ))
             });
+            if result.is_ok() && !stop.load(Ordering::Relaxed) {
+                // Song details only; failures retry on the next pass.
+                let songs = catalog(&root, &listed, &load_cache(&cache_path));
+                if let Err(e) = http.share_catalog(&songs) {
+                    eprintln!("Song list not shared: {e}");
+                }
+            }
             match result {
                 Ok(s) if !stop.load(Ordering::Relaxed) => set(format!(
                     "Server has all {} local songs ({} sent this time{})",
@@ -687,5 +762,35 @@ mod name_tests {
             )),
             "Daft%20Punk%20-%20%C3%96%20%28Live%29.mp3"
         );
+    }
+
+    #[test]
+    fn song_list_carries_details_and_known_hashes_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.mp3"), b"x").unwrap();
+        let file = amp_core::resolve(dir.path(), std::path::Path::new("a.mp3")).unwrap();
+        let mut cache = std::collections::BTreeMap::new();
+        cache.insert(
+            super::receipt_key(&file),
+            super::Known {
+                size: 1,
+                modified: 1,
+                sha256: "d".repeat(64),
+                on_server: true,
+            },
+        );
+        let listed = [super::Listed {
+            path: "a.mp3".into(),
+            title: "Run".into(),
+            artist: "Band".into(),
+            album: String::new(),
+            bpm: Some(124.),
+            key: "8A".into(),
+        }];
+        let songs = super::catalog(dir.path(), &listed, &cache);
+        assert_eq!(songs[0]["id"], "a.mp3");
+        assert_eq!(songs[0]["sha256"], "d".repeat(64));
+        assert_eq!(songs[0]["bpm"], 124.);
+        assert!(songs[0].get("audio").is_none());
     }
 }
