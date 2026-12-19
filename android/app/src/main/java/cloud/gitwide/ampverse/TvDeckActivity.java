@@ -236,8 +236,8 @@ public final class TvDeckActivity extends Activity {
         LinearLayout screen=rowLayout();screen.setGravity(Gravity.TOP);body.addView(screen,new LinearLayout.LayoutParams(-1,-1));
         LinearLayout side=column();
         EditText query=new EditText(this);query.setSingleLine(true);query.setHint("Search");query.setTextSize(16);query.setTextColor(colors.text);query.setHintTextColor(colors.muted);query.setContentDescription("Search saved music");query.setBackground(focusable(lift(colors.surface),12));query.setPadding(dp(14),dp(10),dp(14),dp(10));side.addView(query,new LinearLayout.LayoutParams(-1,dp(52)));
-        side.addView(button("Add music folder",this::pickFolder),gap(-1,dp(52),10));
-        side.addView(button("Refresh",this::reloadLibrary),gap(-1,dp(52),10));
+        Button options=button("☰  Library",()->MenuSheet.list(this,"Library",new String[]{"Add music folder","Refresh"},(d,n)->{if(n==0)pickFolder();else reloadLibrary();}));options.setContentDescription("Library options: add music folder, refresh");options.setTag("tv-library-options");side.addView(options,gap(-1,dp(52),10));
+        side.addView(text("OK on a song, or the remote's menu key, opens its options",14,colors.muted),gap(-1,-2,14));
         screen.addView(side,new LinearLayout.LayoutParams(dp(170),-1));
 
         ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(4));list.setItemsCanFocus(false);list.setFocusable(true);list.setSelector(shape(lift(colors.surface),12,colors.accent,3));list.setDrawSelectorOnTop(true);list.setClipToPadding(false);list.setPadding(dp(6),dp(6),dp(6),dp(6));
@@ -250,16 +250,20 @@ public final class TvDeckActivity extends Activity {
             public View getView(int i,View convert,ViewGroup parent){
                 LinearLayout row=convert instanceof LinearLayout?(LinearLayout)convert:songRow();MediaItem item=displayed.get(i);
                 ((TextView)row.getChildAt(1)).setText(item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title);
-                ((TextView)row.getChildAt(2)).setText(item.mediaMetadata.artist==null?"":item.mediaMetadata.artist);
+                String artist=item.mediaMetadata.artist==null?"":item.mediaMetadata.artist.toString();double tempo=PhonePlaylists.bpm(TvDeckActivity.this,item);String key=getSharedPreferences("phone-track-details",0).getString(item.mediaId+":key","");
+                StringBuilder meta=new StringBuilder(artist);if(tempo>0)meta.append(meta.length()>0?" · ":"").append(Math.round(tempo)).append(" BPM");if(!key.isEmpty())meta.append(meta.length()>0?" · ":"").append(key);
+                ((TextView)row.getChildAt(2)).setText(meta);
+                TextView status=(TextView)row.getChildAt(3);status.setText(tempo>0?"Analysed":"Waiting");status.setTextColor(tempo>0?0xff86efac:0xfffcd34d);
                 row.getChildAt(0).setBackground(shape(CARD_COLORS[Math.abs(item.mediaId.hashCode())%CARD_COLORS.length],6,0,0));
                 return row;
             }};
         list.setAdapter(adapter);
         int viewGeneration=generation;
-        Runnable filter=()->{String value=query.getText().toString().toLowerCase(Locale.ROOT);worker.execute(()->{List<MediaItem> results=new ArrayList<>();for(MediaItem item:snapshot){String label=(item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title.toString())+" "+(item.mediaMetadata.artist==null?"":item.mediaMetadata.artist);if(label.toLowerCase(Locale.ROOT).contains(value))results.add(item);}runOnUiThread(()->{if(!active||generation!=viewGeneration||!value.equals(query.getText().toString().toLowerCase(Locale.ROOT)))return;displayed=results;adapter.notifyDataSetChanged();message(snapshot.isEmpty()?"No saved music yet. Add a folder, or open Playlists for library sync.":displayed.size()+" songs · OK plays now · Hold OK for Play next or Add to queue");});});};
+        Runnable filter=()->{String value=query.getText().toString().toLowerCase(Locale.ROOT);worker.execute(()->{List<MediaItem> results=new ArrayList<>();for(MediaItem item:snapshot){String label=(item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title.toString())+" "+(item.mediaMetadata.artist==null?"":item.mediaMetadata.artist);if(label.toLowerCase(Locale.ROOT).contains(value))results.add(item);}runOnUiThread(()->{if(!active||generation!=viewGeneration||!value.equals(query.getText().toString().toLowerCase(Locale.ROOT)))return;displayed=results;adapter.notifyDataSetChanged();message(snapshot.isEmpty()?"No saved music yet. Add a folder, or open Playlists for library sync.":displayed.size()+" songs · OK or the menu key opens a song's options");});});};
         query.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){handler.removeCallbacks(filter);handler.postDelayed(filter,180);}public void afterTextChanged(Editable e){}});filter.run();
-        list.setOnItemClickListener((p,v,position,id)->{mixRules=new JSONObject();playSongs(new ArrayList<>(displayed),position);});
-        list.setOnItemLongClickListener((p,v,position,id)->{songMenu(displayed.get(position));return true;});
+        list.setOnItemClickListener((p,v,position,id)->songMenu(new ArrayList<>(displayed),position));
+        list.setOnItemLongClickListener((p,v,position,id)->{songMenu(new ArrayList<>(displayed),position);return true;});
+        list.setOnKeyListener((v,code,e)->{if(code==KeyEvent.KEYCODE_MENU&&e.getAction()==KeyEvent.ACTION_UP){int at=list.getSelectedItemPosition();if(at>=0&&at<displayed.size()){songMenu(new ArrayList<>(displayed),at);return true;}}return false;});
 
         LinearLayout queue=card(16);
         LinearLayout head=rowLayout();head.addView(bold("Queue",20,colors.text),new LinearLayout.LayoutParams(0,-2,1));head.addView(button("Clear",this::clearQueue),new LinearLayout.LayoutParams(-2,dp(44)));queue.addView(head);
@@ -269,19 +273,32 @@ public final class TvDeckActivity extends Activity {
     private LinearLayout songRow(){LinearLayout row=rowLayout();row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(52));
         row.addView(new View(this),new LinearLayout.LayoutParams(dp(32),dp(32)));
         TextView title=bold("",18,colors.text);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);title.setPadding(dp(14),0,dp(14),0);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView artist=text("",16,colors.muted);artist.setSingleLine(true);artist.setEllipsize(TextUtils.TruncateAt.END);row.addView(artist,new LinearLayout.LayoutParams(dp(170),-2));
+        TextView artist=text("",16,colors.muted);artist.setSingleLine(true);artist.setEllipsize(TextUtils.TruncateAt.END);row.addView(artist,new LinearLayout.LayoutParams(dp(220),-2));
+        TextView status=text("",14,colors.muted);status.setGravity(Gravity.END);row.addView(status,new LinearLayout.LayoutParams(dp(90),-2));
         return row;}
-    private void songMenu(MediaItem item){
-        new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title)
-            .setItems(new String[]{"Play now","Play next","Add to queue"},(d,n)->{
-                if(player==null){message("Connecting to playback…");return;}
-                if(player.getMediaItemCount()==0||n==0&&player.getCurrentMediaItem()==null){mixRules=new JSONObject();playSongs(new ArrayList<>(Collections.singletonList(item)),0);return;}
-                int at=player.getCurrentMediaItemIndex()+1;
-                if(n==0){player.addMediaItem(at,item);player.seekTo(at,0);player.play();message("Playing now");}
-                else if(n==1){player.addMediaItem(at,item);message("Plays next");}
-                else{player.addMediaItem(item);message("Added to the queue");}
-                queueSignature="";refresh();
-            }).setNegativeButton("Back",null).show();
+    /** A song's options on TV: the same ☰ sheet as the phone and desktop. */
+    private void songMenu(List<MediaItem> songs,int position){
+        MediaItem item=songs.get(position);
+        List<MenuSheet.Item> rows=new ArrayList<>();
+        rows.add(new MenuSheet.Item("Play now"));
+        rows.add(new MenuSheet.Item("Play from here").hint("Plays the list from this song"));
+        rows.add(new MenuSheet.Item("Play next"));
+        rows.add(new MenuSheet.Item("Add to queue"));
+        rows.add(new MenuSheet.Item("Send to Auto Mix").divider().hint("Starts Auto Mix with this song"));
+        rows.add(new MenuSheet.Item("Tempo, key and energy…").divider());
+        String artist=item.mediaMetadata.artist==null?"":item.mediaMetadata.artist.toString();
+        MenuSheet.show(this,item.mediaMetadata.title==null?item.mediaId:item.mediaMetadata.title.toString(),artist,colors.accent,rows,(d,n)->{
+            if(n==5){PhoneLibraryPanel.trackDetails(this,item);return;}
+            if(n==4){DjEngine engine=PlaybackService.dj();if(engine==null){message("DJ is starting. Try again in a moment.");return;}if(!engine.startPlaylist(Collections.singletonList(item),null))message(engine.message);else message("Auto Mix started");return;}
+            if(n==1){mixRules=new JSONObject();playSongs(songs,position);return;}
+            if(player==null){message("Connecting to playback…");return;}
+            if(player.getMediaItemCount()==0||n==0&&player.getCurrentMediaItem()==null){mixRules=new JSONObject();playSongs(new ArrayList<>(Collections.singletonList(item)),0);return;}
+            int at=player.getCurrentMediaItemIndex()+1;
+            if(n==0){player.addMediaItem(at,item);player.seekTo(at,0);player.play();message("Playing now");}
+            else if(n==2){player.addMediaItem(at,item);message("Plays next");}
+            else{player.addMediaItem(item);message("Added to the queue");}
+            queueSignature="";refresh();
+        });
     }
     private void queueMenu(int index){
         if(player==null||index>=player.getMediaItemCount())return;MediaItem item=player.getMediaItemAt(index);boolean current=index==player.getCurrentMediaItemIndex();
