@@ -207,13 +207,15 @@ impl Player {
     }
     fn center_crossfader(&mut self, ui: &mut egui::Ui, pair: [usize; 2], width: f32) {
         let fade = ui.add_sized(
-            [width, 32.],
+            [width, 40.],
             egui::Button::new(
-                egui::RichText::new("Auto crossfade")
+                egui::RichText::new("MIX NEXT NOW")
+                    .size(15.)
                     .strong()
                     .color(egui::Color32::BLACK),
             )
-            .fill(ORANGE),
+            .fill(ORANGE)
+            .corner_radius(10),
         );
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
@@ -223,7 +225,9 @@ impl Player {
             )
         });
         if fade
-            .on_hover_text("Crossfade to the other live deck using the duration below")
+            .on_hover_text(
+                "Auto Mix: mix into the next song now. Manual: crossfade to the other deck over the time below",
+            )
             .clicked()
         {
             self.auto_crossfade();

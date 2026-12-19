@@ -1073,6 +1073,9 @@ impl Player {
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique(("rack-wheel", d)), wheel.rect));
         self.jog_wheel(ui, d, &wheel);
+        let wheel = wheel.on_hover_text(
+            "Hold to pause · turn to scratch or rewind\nOuter ring nudges speed · scroll to seek",
+        );
         let position = self.audio.as_ref().map_or(0., |a| a.source_position(d));
         if let Some((name, text)) = self.section_countdown_readout(d, position) {
             let text = text.split(" · ").last().unwrap_or(&text);
