@@ -11,6 +11,7 @@ mod hls;
 mod import_place;
 mod ingest_analysis;
 mod ingestion;
+mod web_labels;
 mod knowledge;
 mod library_events;
 mod library_peers;
