@@ -4,6 +4,7 @@ mod casting;
 pub mod catalog;
 mod catalog_reload;
 pub mod config;
+mod device_catalogs;
 mod devices;
 mod dlna_cast;
 mod google_cast;
@@ -416,6 +417,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(station_control::routes())
         .merge(song_requests::routes())
         .merge(devices::routes())
+        .merge(device_catalogs::routes())
         .merge(pairing_link::routes())
         .route("/api/status", get(status))
         .route("/api/web-pages", get(web_directory::pages))
