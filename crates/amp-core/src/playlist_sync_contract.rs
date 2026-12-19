@@ -333,13 +333,15 @@ pub fn playlist_read(document: &Value, viewer: Option<&str>, paired: bool) -> Pl
     }
 }
 
-/// A legacy writer can omit the sharing setting while updating other fields.
+/// A legacy writer can omit the sharing setting while updating other fields,
+/// and a writer that models only the song list (the Library engine) omits who
+/// owns the playlist; a save never clears either.
 pub(crate) fn retain_visibility(current: &Value, next: &mut Value) {
     use std::collections::HashMap;
 
     let retain = |old: &Value, next: &mut Value| {
         if let Some(fields) = next.as_object_mut() {
-            for key in [VISIBILITY, SHARE_GENERATION] {
+            for key in [VISIBILITY, SHARE_GENERATION, OWNER, "phone_sync"] {
                 if let Some(value) = old.get(key) {
                     fields.entry(key).or_insert_with(|| value.clone());
                 }

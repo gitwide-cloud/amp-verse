@@ -7,6 +7,7 @@ use crate::{Player, skin};
 use eframe::egui;
 use egui::{Color32, RichText};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const CARD_W: f32 = 220.;
 const CARD_H: f32 = 168.;
@@ -548,6 +549,7 @@ impl Player {
     /// One playlist's page: its songs, a ☰ for everything else, and the
     /// Library below when adding songs.
     fn playlist_editor_page(&mut self, ui: &mut egui::Ui, height: f32) {
+        self.download_requests_window(ui.ctx());
         self.refresh_playlist_preview();
         let name = self
             .playlist_preview
@@ -639,6 +641,12 @@ impl Player {
                 self.playlist_preview.selected.is_some(),
                 "Pick a song in the list first",
             ),
+            Item::new("Switch version of selected song")
+                .hint("Live, music video, remix…")
+                .enabled(
+                    self.playlist_preview.selected.is_some(),
+                    "Pick a song in the list first",
+                ),
             Item::new("Available in Companion")
                 .hint(if companion { "On" } else { "Off" })
                 .divider(),
@@ -691,12 +699,13 @@ impl Player {
                         self.playlist_preview.queue.remove(i);
                     }
                 }
-                13 => {
+                13 => self.open_version_sheet(ui.ctx()),
+                14 => {
                     if let Some((_, list)) = &mut self.playlist_preview.snapshot {
                         list.companion_available = !list.companion_available;
                     }
                 }
-                14 => {
+                15 => {
                     if let Some((path, _)) = self.playlist_preview.snapshot.clone() {
                         self.addons.plugins.imports.source_view.open(
                             &self.root,
@@ -712,6 +721,9 @@ impl Player {
             }
             self.remember_playlist_preview_paths();
         }
+        if self.version_sheet(ui) {
+            self.remember_playlist_preview_paths();
+        }
         self.addons
             .plugins
             .imports
@@ -719,6 +731,147 @@ impl Player {
             .show(ui.ctx(), &self.root, self.library.as_ref());
         if self.addons.plugins.imports.source_view.take_changed() {
             self.scan();
+        }
+    }
+}
+
+/// The selected entry's song path and its versions, while the sheet is open.
+type VersionSheet = (
+    PathBuf,
+    amp_core::playlist_versions::Song,
+    Vec<amp_core::playlist_versions::Choice>,
+);
+
+fn version_sheet_id() -> egui::Id {
+    egui::Id::unique("playlist-version-sheet")
+}
+
+impl Player {
+    fn open_version_sheet(&mut self, ctx: &egui::Context) {
+        let Some(lib) = self.library.as_ref() else {
+            return;
+        };
+        let Some(track) = self
+            .playlist_preview
+            .selected
+            .and_then(|i| self.playlist_preview.queue.get(i))
+            .and_then(|i| lib.tracks.get(*i))
+        else {
+            return;
+        };
+        let song = amp_core::playlist_versions::of(track);
+        let wanted = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .and_then(|(doc, _)| {
+                amp_core::playlist_versions::wanted(&self.root, doc)
+                    .remove(&track.path.to_string_lossy().replace('\\', "/"))
+            })
+            .map(|w| w.version);
+        let choices = amp_core::playlist_versions::versions(lib, &song, wanted.as_deref());
+        let sheet: VersionSheet = (track.path.clone(), song, choices);
+        ctx.data_mut(|d| d.insert_temp(version_sheet_id(), Arc::new(sheet)));
+        menu_sheet::open(ctx, version_sheet_id());
+    }
+
+    /// Shows the versions sheet; true when the playlist changed.
+    fn version_sheet(&mut self, ui: &egui::Ui) -> bool {
+        let ctx = &ui.ctx().clone();
+        let Some(sheet) = ctx.data(|d| d.get_temp::<Arc<VersionSheet>>(version_sheet_id())) else {
+            return false;
+        };
+        let (old, song, choices) = sheet.as_ref();
+        let items: Vec<Item> = choices
+            .iter()
+            .map(|c| {
+                let current = c.version == song.version && c.path.is_some();
+                let item = Item::new(if current {
+                    format!("{} · playing now", c.label)
+                } else {
+                    c.label.clone()
+                })
+                .hint(if c.path.is_some() {
+                    "In the Library"
+                } else {
+                    "Missing · send to the Downloader"
+                });
+                let item = if c.path.is_none() {
+                    item.danger()
+                } else {
+                    item
+                };
+                item.enabled(!current, "This entry already plays it")
+            })
+            .collect();
+        let header = Header {
+            title: format!("{} · versions", song.title),
+            subtitle: format!("{} · red ones are missing", song.artist),
+            swatch: skin::accent(ui),
+        };
+        let Some(pick) = menu_sheet::show(ctx, version_sheet_id(), &header, &items) else {
+            if !menu_sheet::is_open(ctx, version_sheet_id()) {
+                ctx.data_mut(|d| d.remove::<Arc<VersionSheet>>(version_sheet_id()));
+            }
+            return false;
+        };
+        ctx.data_mut(|d| d.remove::<Arc<VersionSheet>>(version_sheet_id()));
+        let Some(choice) = choices.get(pick) else {
+            return false;
+        };
+        let document = self
+            .playlist_preview
+            .snapshot
+            .as_ref()
+            .map(|(d, _)| d.clone());
+        match &choice.path {
+            Some(new) => {
+                let (Some(lib), Some(from)) = (
+                    self.library.as_ref(),
+                    self.library
+                        .as_ref()
+                        .and_then(|l| l.tracks.iter().position(|t| &t.path == old)),
+                ) else {
+                    return false;
+                };
+                let Some(to) = lib.tracks.iter().position(|t| &t.path == new) else {
+                    return false;
+                };
+                for entry in &mut self.playlist_preview.queue {
+                    if *entry == from {
+                        *entry = to;
+                    }
+                }
+                if let Some(doc) = &document {
+                    let _ = amp_core::playlist_versions::forget(&self.root, doc, old);
+                }
+                self.status = format!(
+                    "Switched to {}. Choose Save changes to keep it.",
+                    choice.label
+                );
+                true
+            }
+            None => {
+                let want = amp_core::playlist_versions::Song {
+                    version: choice.version.clone(),
+                    ..song.clone()
+                };
+                let sent = match &document {
+                    Some(doc) => amp_core::playlist_versions::want(&self.root, doc, old, &want),
+                    None => amp_core::playlist_versions::request(&self.root, &want),
+                };
+                if sent.is_ok() {
+                    crate::download_requests::open(ctx);
+                }
+                self.status = match sent {
+                    Ok(r) => format!(
+                        "{} isn't in the Library yet. Sent to the Downloader: \"{}\". The playlist keeps the current version until it's imported.",
+                        choice.label, r.search
+                    ),
+                    Err(e) => format!("Couldn't send it to the Downloader: {e}"),
+                };
+                false
+            }
         }
     }
 }

@@ -337,6 +337,8 @@ final class PlaylistSync {
         if(ownedByAnotherDevice(c,list))throw new IOException("Use Copy to my playlists to make changes.");
     }
     static void saved(Context c,JSONObject list,JSONObject document)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){requireEditable(c,current(c,list));JSONObject state=read(c,key);PlaylistSyncModel.save(state,list.getJSONObject("_sync_envelope"),document);write(c,key,state);}phase=Phase.WAITING;status="Saved phone edit queued; waiting for server acknowledgment.";wake(c);changed();}
+    /** The saved server access (base, password, server and library ids) for a synced playlist. */
+    static JSONObject access(Context c,JSONObject list)throws Exception {synchronized(LOCK){return credential(c,list.getString("_sync_binding"));}}
     static JSONObject stateFor(Context c,JSONObject list)throws Exception {synchronized(LOCK){return read(c,list.getString("_sync_binding")).put("_publication_generation",selectionGeneration).put("_asset_generation",bindingGeneration);}}
     static void map(Context c,JSONObject list,String track,String mediaId)throws Exception {String key=list.getString("_sync_binding");synchronized(LOCK){JSONObject s=read(c,key);s.getJSONObject("mappings").put(track,mediaId);write(c,key,s);}changed();}
     static List<MediaItem> media(Context c){List<MediaItem> all=new ArrayList<>(LibraryStore.read(c));all.addAll(RadioOffline.all(c));return all;}

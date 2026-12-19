@@ -831,3 +831,4 @@ pub mod playlist_import;
 pub mod playlist_names;
 pub mod playlist_source;
 pub mod playlist_text_import;
+pub mod playlist_versions;

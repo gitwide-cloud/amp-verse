@@ -141,6 +141,7 @@ enum Pick {
 
 impl Player {
     pub(super) fn library_music(&mut self, ui: &mut egui::Ui, height: f32) {
+        self.download_requests_window(ui.ctx());
         self.ensure_library_builder(false);
         if let Some((when, message)) = &self.library_builder.added {
             if let Some(left) = std::time::Duration::from_secs(10).checked_sub(when.elapsed()) {
@@ -678,6 +679,9 @@ impl Player {
                     .divider()
                     .enabled(self.scan.is_none(), "A scan is already running"),
                 Item::new("Analyze waiting songs"),
+                Item::new("Songs to download")
+                    .hint("Versions picked in playlists")
+                    .divider(),
             ],
         ) {
             *picked = Some((Pick::Add, item));
@@ -740,6 +744,7 @@ impl Player {
                 }
                 2 => self.load_playlist(),
                 3 => self.scan(),
+                5 => crate::download_requests::open(ctx),
                 _ => self.library_page = 6,
             },
             Pick::Playlist(index) => {

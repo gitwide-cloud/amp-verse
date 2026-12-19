@@ -50,7 +50,7 @@ fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     })
 }
 
-fn get(
+pub(crate) fn get(
     authority: &crate::library_assets::Authority,
     path: &str,
 ) -> Result<serde_json::Value, String> {
