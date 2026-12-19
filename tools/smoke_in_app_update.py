@@ -41,9 +41,11 @@ def exercise(helper,server):
             else:
                 end=time.monotonic()+5
                 process=pathlib.Path('/proc')/str(pid)/'stat'
-                while process.exists() and time.monotonic()<end:
+                # /proc/<pid>/stat can vanish between checks; a gone process
+                # raises ProcessLookupError (ESRCH) from stat() or read().
+                while time.monotonic()<end:
                     try:
-                        if process.read_text().split()[2]=='Z':break
+                        if not process.exists() or process.read_text().split()[2]=='Z':break
                     except (FileNotFoundError,ProcessLookupError):break
                     time.sleep(.01)
             assert digest(app/executable)==digest(old if broken else new)
