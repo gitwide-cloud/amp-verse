@@ -173,7 +173,19 @@ impl Player {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     self.music_top(ui, &mut picked);
-                    self.music_list(ui, (height - 120.).max(160.), &mut picked);
+                    let chip = ui
+                        .ctx()
+                        .data_mut(|d| d.get_persisted::<String>(egui::Id::unique("music-device")))
+                        .unwrap_or_default();
+                    let remote = chip.strip_prefix("device:").and_then(|id| {
+                        crate::library_devices::devices(ui.ctx(), None)
+                            .into_iter()
+                            .find(|r| r.id == id)
+                    });
+                    match remote {
+                        Some(device) => self.remote_device_songs(ui, &device),
+                        None => self.music_list(ui, (height - 120.).max(160.), &mut picked),
+                    }
                 },
             );
             if with_side {
@@ -255,6 +267,20 @@ impl Player {
             if choose(ui, "pc", "This PC", Some(true)) {
                 ui.ctx()
                     .data_mut(|d| d.insert_persisted(chip, "pc".to_string()));
+            }
+            // Phones, TVs and other PCs that share their song list with the server.
+            let remotes =
+                crate::library_devices::devices(ui.ctx(), self.server_library.online_authority());
+            for remote in &remotes {
+                let key = format!("device:{}", remote.id);
+                if choose(
+                    ui,
+                    &key,
+                    &format!("{} · {}", remote.name, remote.songs),
+                    Some(true),
+                ) {
+                    ui.ctx().data_mut(|d| d.insert_persisted(chip, key));
+                }
             }
             for (id, name) in &servers {
                 if choose(ui, id, name, None) {

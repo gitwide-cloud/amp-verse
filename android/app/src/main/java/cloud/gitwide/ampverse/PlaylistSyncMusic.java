@@ -30,7 +30,8 @@ final class PlaylistSyncMusic {
     static void wake(Context context,JSONObject access,BooleanSupplier wanted,Published published){
         synchronized(ADMISSION){if(RUNNING.get()){pendingChange=true;return;}RUNNING.set(true);pendingChange=false;}
         Context c=context.getApplicationContext();
-        WORK.execute(()->{try{status="Checking phone music backups…";PlaylistSync.musicChanged();run(c,access,wanted,published);status="Phone originals retained · Backup check complete";}catch(Exception error){
+        WORK.execute(()->{try{status="Checking phone music backups…";PlaylistSync.musicChanged();run(c,access,wanted,published);status="Phone originals retained · Backup check complete";
+            try{shareCatalog(c,access,wanted);}catch(Exception ignored){/* The song list is shared again after the next backup pass. */}}catch(Exception error){
             status=wanted.getAsBoolean()?"Music backup waiting · "+(error.getMessage()==null?"Retry on the next sync":error.getMessage()):"Music backup paused · Originals retained";
         }finally{active=null;boolean again;synchronized(ADMISSION){RUNNING.set(false);again=pendingChange;pendingChange=false;}PlaylistSync.musicChanged();if(again&&wanted.getAsBoolean())PlaylistSync.wake(c);}});
     }
@@ -144,6 +145,35 @@ final class PlaylistSyncMusic {
             if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}
         }
         state.put("cursor",cursor);if(transfers>0)save(c,state);
+    }
+    /**
+     * Sends title, artist, album, tempo, key and content hash for each Library
+     * song (never audio) so other devices can list them. Runs after a backup
+     * pass, through the same identity-checked exchange.
+     */
+    private static void shareCatalog(Context c,JSONObject access,BooleanSupplier wanted)throws Exception{
+        List<MediaItem> songs=LibraryStore.read(c);if(songs.isEmpty())return;
+        JSONObject sources=read(c).getJSONObject("sources");
+        String base=access.getString("base"),server=access.getString("server_id"),library=access.getString("library_id"),password=access.getString("password");
+        HttpUrl origin=HttpUrl.get(base);
+        if(!origin.username().isEmpty()||!origin.password().isEmpty()||!origin.encodedPath().equals("/")||origin.query()!=null)throw new IOException("Invalid selected backup authority");
+        OkHttpClient client=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).callTimeout(2,TimeUnit.MINUTES).build();
+        android.content.SharedPreferences details=c.getSharedPreferences("phone-track-details",0);
+        JSONArray list=new JSONArray();
+        for(MediaItem item:songs){
+            if(list.length()>=100000)break;
+            JSONObject song=new JSONObject().put("id",item.mediaId).put("title",String.valueOf(item.mediaMetadata.title==null?"":item.mediaMetadata.title));
+            if(item.mediaMetadata.artist!=null)song.put("artist",item.mediaMetadata.artist.toString());
+            if(item.mediaMetadata.albumTitle!=null)song.put("album",item.mediaMetadata.albumTitle.toString());
+            double bpm=PhonePlaylists.bpm(c,item);if(bpm>0)song.put("bpm",bpm);
+            String key=details.getString(item.mediaId+":key","");if(!key.isEmpty())song.put("key",key);
+            if(item.localConfiguration!=null){Uri uri=item.localConfiguration.uri;JSONObject known=sources.optJSONObject(PlaylistSync.hash(uri.toString()));if(known!=null&&known.has("sha256"))song.put("sha256",known.optString("sha256"));
+                if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/"))song.put("offline_copy",true);}
+            list.put(song);
+        }
+        Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
+        String path="/api/library/devices/catalog";
+        exchange(c,client,signed(headers,"PUT",path).url(origin.newBuilder().encodedPath(path).build()).put(RequestBody.create(MediaType.parse("application/json"),new JSONObject().put("songs",list).toString())).build(),wanted);
     }
     /** Signs the next request built from {@code headers} (each call replaces the last signature). */
     private static Request.Builder signed(Request.Builder headers,String method,String path){

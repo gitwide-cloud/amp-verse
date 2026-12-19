@@ -43,6 +43,7 @@ mod lab_audio;
 mod lab_editor;
 mod learning_hooks;
 mod library_cache;
+mod library_devices;
 mod library_music;
 mod library_organizer;
 mod library_playlists;
