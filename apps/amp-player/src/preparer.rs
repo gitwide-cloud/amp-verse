@@ -544,8 +544,7 @@ impl Preparer {
         self.queue_retry_at = None;
         let Some(q) = self.queue.clone() else { return };
         if crate::engine::path().is_none() {
-            self.status =
-                "Install the optional analysis engine to continue the saved queue.".into();
+            self.status = "Install Genius to continue the saved queue.".into();
             return;
         }
         let (tx, rx) = mpsc::sync_channel(8);
@@ -607,7 +606,7 @@ impl Preparer {
                             };
                             let result = match analyzed {
                                 Ok(Some(p)) => Ok(p),
-                                Ok(None) if job.force => Err("Re-analysis was not performed. Update the analysis engine or retry after the other device finishes.".into()),
+                                Ok(None) if job.force => Err("Re-analysis was not performed. Update Genius or retry after the other device finishes.".into()),
                                 Ok(None) => {
                                     skipped = true;
                                     preparation::load(&amp_core::music_sources::audio_path(

@@ -5,7 +5,7 @@ content classification, preparation, duplicate detection, organization and metad
 revision protection. Its shared Rust namespace is amp_core::library_engine. Heavy
 analysis remains the optional amp-engine process; Library UI calls the same core
 for organization and storage. No second implementation is introduced for servers.
-The add-on is labelled AMP Library Engine; the executable/protocol name stays
+The add-on is labelled AMP Genius (formerly AMP Library Engine); the executable/protocol name stays
 compatible with existing installations and download assets.
 
 DJ Engine owns real-time rendering, transport, scratch/fade execution, effects and

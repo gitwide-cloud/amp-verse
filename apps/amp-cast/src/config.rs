@@ -13,9 +13,10 @@ pub struct Config {
     pub analysis_workers: usize,
     pub scan_interval_seconds: u64,
     pub pause_analysis_during_radio: bool,
-    /// Label imported songs from MusicBrainz (title, artist, album, genres).
-    #[serde(default = "yes")]
-    pub web_labels: bool,
+    /// Genius labels and files imported songs using MusicBrainz data
+    /// (title, artist, album, genres). The older `web_labels` key still works.
+    #[serde(default = "yes", alias = "web_labels")]
+    pub genius_labels: bool,
 }
 fn yes() -> bool {
     true
@@ -56,7 +57,7 @@ impl Config {
                     analysis_workers: 1,
                     scan_interval_seconds: 60,
                     pause_analysis_during_radio: true,
-                    web_labels: true,
+                    genius_labels: true,
                 };
                 amp_core::coordination::atomic_write(&file, &c)?;
                 c
