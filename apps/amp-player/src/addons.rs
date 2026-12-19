@@ -961,6 +961,12 @@ impl Manager {
                         .color(skin::accent(ui)),
                 );
                 self.badges(ui, self.selected);
+                crate::menu_sheet::button(
+                    ui,
+                    egui::Id::unique("addon-more-menu"),
+                    "More for this add-on",
+                    30.,
+                );
             });
         });
         ui.label(format!("{:?}", entry.kind));
@@ -983,7 +989,9 @@ impl Manager {
             })
             .unwrap_or_else(|| "Not recorded".into());
         ui.label(format!("File last updated: {updated}"));
-        if ui.button("Check for updates").clicked() {
+        let more_id = egui::Id::unique("addon-more-menu");
+        let mut more = crate::menu_sheet::More::new(ui.ctx(), more_id);
+        if more.item(crate::menu_sheet::Item::new("Check for updates")) {
             self.check_catalog(ui.ctx());
         }
         ui.add_space(10.);
@@ -1037,7 +1045,10 @@ impl Manager {
             }
         }
         ui.add_space(12.);
-        if self.is_new(self.selected) && ui.button("Mark as seen").clicked() {
+        if more.item(
+            crate::menu_sheet::Item::new("Mark as seen")
+                .enabled(self.is_new(self.selected), "Already seen"),
+        ) {
             self.seen.insert(entry.id.into());
             catalog::save_seen(&self.seen);
         }
@@ -1111,7 +1122,7 @@ impl Manager {
                     "Download MP3 Lab releases",
                     "https://github.com/gitwide-cloud/mp3-lab/releases",
                 );
-                if ui.button("Connect installed editor...").clicked()
+                if more.item(crate::menu_sheet::Item::new("Connect an installed editor…").divider())
                     && let Some(path) = rfd::FileDialog::new().pick_file()
                 {
                     self.lab = Some(path);
@@ -1121,13 +1132,12 @@ impl Manager {
                 if let Some(path) = &self.lab {
                     ui.add(egui::Label::new(path.display().to_string()).truncate());
                 }
-                if ui
-                    .add_enabled(
+                if more.item(
+                    crate::menu_sheet::Item::new("Open the connected editor").enabled(
                         self.lab.as_ref().is_some_and(|p| p.is_file()),
-                        egui::Button::new("Open editor"),
-                    )
-                    .clicked()
-                {
+                        "Connect an editor first",
+                    ),
+                ) {
                     self.launch_lab();
                 }
                 ui.weak("The connected executable stays separate. Use AMP_LAB_EXE to configure it at startup; picker connections last for this session.");
@@ -1166,10 +1176,11 @@ impl Manager {
                 {
                     self.queue_update(7, ui.ctx());
                 }
-                if ui.button("Install downloaded podcast package...").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("AMP Podcasts", &["ampplugin"])
-                        .pick_file()
+                if more.item(
+                    crate::menu_sheet::Item::new("Install a downloaded podcast package…").divider(),
+                ) && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("AMP Podcasts", &["ampplugin"])
+                    .pick_file()
                 {
                     self.local_dirty = true;
                     self.status = crate::addon_root::bounded_read(&path, 65536)
@@ -1182,7 +1193,11 @@ impl Manager {
                 {
                     *action = Some(Module::Podcasts);
                 }
-                if ui.button("Uninstall (keep all podcast data)").clicked() {
+                if more.item(
+                    crate::menu_sheet::Item::new("Uninstall")
+                        .hint("Keeps all podcast data")
+                        .danger(),
+                ) {
                     self.local_dirty = true;
                     self.status = crate::podcast_plugin::uninstall().map_or_else(
                         |e| e,
@@ -1233,7 +1248,7 @@ impl Manager {
                     "Open releases in browser",
                     "https://github.com/gitwide-cloud/amp-verse/releases",
                 );
-                if ui.button("Install downloaded engine...").clicked()
+                if more.item(crate::menu_sheet::Item::new("Install a downloaded engine…").divider())
                     && let Some(source) = rfd::FileDialog::new().pick_file()
                 {
                     self.status = crate::engine_download::install_local(&source)
@@ -1243,7 +1258,11 @@ impl Manager {
                 if let Some(path) = installed {
                     ui.add(egui::Label::new(path.display().to_string()).truncate());
                     let local = self.engine_managed;
-                    if local && ui.button("Remove analysis add-on").clicked() {
+                    if more.item(
+                        crate::menu_sheet::Item::new("Remove the analysis add-on")
+                            .danger()
+                            .enabled(local, "Installed outside AMP Verse"),
+                    ) {
                         self.status = crate::addon_root::roots()
                             .remove(crate::engine_download::engine_name())
                             .map_or_else(|e| e, |_| "Analysis add-on removed".into());
@@ -1253,6 +1272,14 @@ impl Manager {
                 ui.weak("Downloads start only when requested. SHA-256 is checked before installation. Analysis starts separately.");
             }
         }
+        more.finish(
+            ui.ctx(),
+            &crate::menu_sheet::Header {
+                title: entry.name.into(),
+                subtitle: "Add-on options".into(),
+                swatch: GOLD,
+            },
+        );
     }
 }
 fn entry_icon(i: usize) -> crate::icons::Icon {

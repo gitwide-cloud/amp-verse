@@ -197,6 +197,46 @@ pub fn show(ctx: &egui::Context, id: Id, header: &Header, items: &[Item]) -> Opt
     picked
 }
 
+/// A ☰ whose items are collected while a page draws. Each `item` call
+/// returns true on the frame after the user picked it, so existing code can
+/// keep its `if more.item(..) { .. }` shape. Call `finish` once at the end.
+pub struct More {
+    id: Id,
+    items: Vec<Item>,
+    picked: Option<String>,
+}
+
+fn picked_id(id: Id) -> Id {
+    Id::unique(("menu-sheet-picked", id))
+}
+
+impl More {
+    pub fn new(ctx: &egui::Context, id: Id) -> Self {
+        let picked = ctx.data_mut(|d| {
+            let value = d.get_temp::<String>(picked_id(id));
+            d.remove::<String>(picked_id(id));
+            value
+        });
+        Self {
+            id,
+            items: Vec::new(),
+            picked,
+        }
+    }
+    pub fn item(&mut self, item: Item) -> bool {
+        let hit = item.enabled && self.picked.as_deref() == Some(item.label.as_str());
+        self.items.push(item);
+        hit
+    }
+    pub fn finish(self, ctx: &egui::Context, header: &Header) {
+        if let Some(index) = show(ctx, self.id, header, &self.items) {
+            let label = self.items[index].label.clone();
+            ctx.data_mut(|d| d.insert_temp(picked_id(self.id), label));
+            ctx.request_repaint();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +340,20 @@ mod tests {
         });
         assert!(is_open(&ctx, a));
         assert!(!is_open(&ctx, b));
+    }
+
+    #[test]
+    fn collected_menu_reports_the_pick_on_the_next_frame() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("more-test");
+        ctx.data_mut(|d| d.insert_temp(picked_id(id), "Uninstall".to_string()));
+        let mut more = More::new(&ctx, id);
+        assert!(!more.item(Item::new("Check for updates")));
+        assert!(more.item(Item::new("Uninstall").danger()));
+        let mut again = More::new(&ctx, id);
+        assert!(!again.item(Item::new("Uninstall")), "a pick fires once");
+        ctx.data_mut(|d| d.insert_temp(picked_id(id), "Open".to_string()));
+        let mut disabled = More::new(&ctx, id);
+        assert!(!disabled.item(Item::new("Open").enabled(false, "not ready")));
     }
 }

@@ -224,6 +224,87 @@ impl Editor {
     pub fn set_existing_sources(&mut self, lists: Vec<amp_core::Playlist>) {
         self.existing_sources = lists;
     }
+    /// Saves the selected Smart Playlist's settings (no audio) to a file.
+    fn export_selected(&mut self, root: &std::path::Path) {
+        let Some(p) = self
+            .draft
+            .as_ref()
+            .and_then(|s| s.playlists.get(self.selected))
+        else {
+            return;
+        };
+        match amp_core::show::SmartPlaylistExport::encode(p, root) {
+            Ok(bytes) => {
+                let name: String = p
+                    .name
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == ' ' || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .take(80)
+                    .collect();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("AMP Smart Playlist", &["ampsmart"])
+                    .set_file_name(format!("{name}.ampsmart"))
+                    .save_file()
+                {
+                    self.status = match save_draft_bytes(&path, &bytes) {
+                        Ok(()) => format!(
+                            "Exported {}. Contains settings only; music stays in its library.",
+                            path.display()
+                        ),
+                        Err(e) => format!("Could not export: {e}"),
+                    };
+                }
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    /// Adds a Smart Playlist from an .ampsmart file to the draft.
+    fn import_file(&mut self, root: &std::path::Path) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("AMP Smart Playlist", &["ampsmart"])
+            .pick_file()
+        else {
+            return;
+        };
+        let result = (|| {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)
+                .map_err(|e| e.to_string())?
+                .take(amp_core::show::SmartPlaylistExport::MAX_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            amp_core::show::SmartPlaylistExport::decode(&bytes, root)
+        })();
+        match result {
+            Ok(mut p) => {
+                let settings = self.draft.as_mut().unwrap();
+                if settings.playlists.len() >= 1000 {
+                    self.status =
+                        "This library already has the maximum number of Smart Playlists.".into();
+                    return;
+                }
+                if settings.playlists.iter().any(|old| old.name == p.name) {
+                    p.name.push_str(" (imported)");
+                }
+                self.status = if p.source_unavailable {
+                    "Settings imported. Original library is not selected; reconnect it in Library > Sources, or choose a replacement Music Source below. Save Playlist to keep this import.".into()
+                } else {
+                    "Imported with matching library sources. Save Playlist to use it in DJ.".into()
+                };
+                settings.playlists.push(p);
+                self.selected = settings.playlists.len() - 1;
+                self.refresh_sources = true;
+            }
+            Err(e) => self.status = e,
+        }
+    }
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -235,39 +316,6 @@ impl Editor {
         if self.draft.is_none() || self.root != root {
             self.open_playlist("", root, saved);
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Export Smart Playlist…").on_hover_text("Export this draft's settings and source folders; no audio files").clicked()
-                && let Some(p)=self.draft.as_ref().and_then(|s|s.playlists.get(self.selected)) {
-                match amp_core::show::SmartPlaylistExport::encode(p,root) {
-                    Ok(bytes)=> {
-                        let name:String=p.name.chars().map(|c|if c.is_alphanumeric() || c==' ' || c=='-' {c}else{'_'}).take(80).collect();
-                        if let Some(path)=rfd::FileDialog::new().add_filter("AMP Smart Playlist", &["ampsmart"]).set_file_name(format!("{name}.ampsmart")).save_file() {
-                            self.status=match save_draft_bytes(&path,&bytes) {Ok(())=>format!("Exported {}. Contains settings only; music stays in its library.",path.display()),Err(e)=>format!("Could not export: {e}")};
-                        }
-                    }
-                    Err(e)=>self.status=e,
-                }
-            }
-            if ui.button("Import Smart Playlist…").clicked()
-                && let Some(path)=rfd::FileDialog::new().add_filter("AMP Smart Playlist", &["ampsmart"]).pick_file() {
-                let result=(|| {
-                    use std::io::Read;
-                    let mut bytes=Vec::new();
-                    std::fs::File::open(&path).map_err(|e|e.to_string())?.take(amp_core::show::SmartPlaylistExport::MAX_BYTES+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-                    amp_core::show::SmartPlaylistExport::decode(&bytes,root)
-                })();
-                match result {
-                    Ok(mut p)=> {
-                        let settings=self.draft.as_mut().unwrap();
-                        if settings.playlists.len()>=1000 {self.status="This library already has the maximum number of Smart Playlists.".into();return;}
-                        if settings.playlists.iter().any(|old|old.name==p.name){p.name.push_str(" (imported)");}
-                        self.status=if p.source_unavailable {"Settings imported. Original library is not selected; reconnect it in Library > Sources, or choose a replacement Music Source below. Save Playlist to keep this import.".into()}else{"Imported with matching library sources. Save Playlist to use it in DJ.".into()};
-                        settings.playlists.push(p);self.selected=settings.playlists.len()-1;self.refresh_sources=true;
-                    }
-                    Err(e)=>self.status=e,
-                }
-            }
-        });
         let dirty = self.has_unsaved();
         let settings = self.draft.as_mut().unwrap();
         let height = ui.available_height().max(180.);
@@ -278,6 +326,8 @@ impl Editor {
         if std::mem::take(&mut self.review_scroll) {
             scroll = scroll.vertical_scroll_offset(0.);
         }
+        let mut export = false;
+        let mut import = false;
         let area = scroll.show(ui, |ui| {
             let mut approve_review=false;
             let mut cancel_review=false;
@@ -299,15 +349,30 @@ impl Editor {
             if let Some(p) = settings.playlists.get_mut(self.selected) {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut p.name).font(egui::TextStyle::Heading).desired_width((ui.available_width()-55.).max(100.)));
-                    ui.menu_button("...", |ui| {
-                        ui.weak("Rename using the name field");
-                        duplicate = ui.button("Duplicate").clicked();
-                        ui.menu_button("Delete...", |ui| { if ui.button("Remove from draft").clicked() { remove = true; ui.close(); } });
-                        ui.separator();
-                        reload = ui.button("Discard drafts / reload saved").clicked();
-                        if ui.button("Copy control ID").clicked() { ui.ctx().copy_text(p.id.clone()); ui.close(); }
-                    });
+                    crate::menu_sheet::button(ui, egui::Id::unique("smart-menu"), "Smart Playlist options", 34.);
                 });
+                let items = [
+                    crate::menu_sheet::Item::new("Duplicate"),
+                    crate::menu_sheet::Item::new("Export…").hint("Settings and folders, no audio"),
+                    crate::menu_sheet::Item::new("Import a Smart Playlist…"),
+                    crate::menu_sheet::Item::new("Copy control ID"),
+                    crate::menu_sheet::Item::new("Discard drafts and reload saved").divider(),
+                    crate::menu_sheet::Item::new("Remove this Smart Playlist").hint("Save to make it final").danger(),
+                ];
+                let header = crate::menu_sheet::Header {
+                    title: p.name.clone(),
+                    subtitle: source_summary(p),
+                    swatch: crate::GOLD,
+                };
+                match crate::menu_sheet::show(ui.ctx(), egui::Id::unique("smart-menu"), &header, &items) {
+                    Some(0) => duplicate = true,
+                    Some(1) => export = true,
+                    Some(2) => import = true,
+                    Some(3) => ui.ctx().copy_text(p.id.clone()),
+                    Some(4) => reload = true,
+                    Some(5) => remove = true,
+                    _ => {}
+                }
                 if dirty { ui.colored_label(crate::ORANGE,"Unsaved changes · DJ still uses the saved version"); }
                 ui.horizontal_wrapped(|ui|{let button=ui.button("Save Playlist");save|=button.clicked();#[cfg(test)]ui.ctx().data_mut(|data|data.insert_temp(egui::Id::unique("smart-top-save"),button.rect));if !self.status.is_empty(){ui.add(egui::Label::new(&self.status).wrap());}});
                 ui.add_space(16.);
@@ -675,7 +740,10 @@ impl Editor {
                         self.preview=Some((lib.tracks[index].path.clone(),lib.tracks[index].preparation.cue_in));
                     }
                 }
-            } else { ui.weak("Create a Smart Playlist to choose its music and mixing style."); }
+            } else {
+                ui.weak("Create a Smart Playlist to choose its music and mixing style.");
+                import |= ui.button("Import a Smart Playlist…").clicked();
+            }
             if duplicate && let Some(original)=settings.playlists.get(self.selected).cloned() {
                 let mut copy=original;copy.id=format!("custom-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());copy.name.push_str(" (copy)");settings.playlists.push(copy);self.selected=settings.playlists.len()-1;
             }
@@ -705,6 +773,12 @@ impl Editor {
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::unique("smart-editor-viewport"), area.inner_rect)
         });
+        if export {
+            self.export_selected(root);
+        }
+        if import {
+            self.import_file(root);
+        }
         self.cache_draft();
     }
 }
