@@ -4529,12 +4529,19 @@ impl eframe::App for Player {
         );
         self.library_commit_publisher
             .target(self.server_library.online_authority());
+        let downloader = self
+            .addons
+            .plugins
+            .entries()
+            .iter()
+            .any(|(id, _)| id == "amp-downloader");
         self.music_upload.tick(
             self.library_setup.copy_local_to_server,
             self.server_library.online_authority(),
             &self.root,
             self.library.as_ref(),
             self.library_generation,
+            downloader,
         );
         self.music_backup.tick(
             self.library_setup

@@ -264,6 +264,145 @@ impl Http {
         }
     }
 }
+impl Http {
+    fn signed_get(&self, path: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+        let a = &self.authority;
+        let url = self.url(path);
+        crate::device_pairing::sign(self.agent.get(&url), "GET", &url)
+            .header("x-amp-password", &a.password)
+            .header("x-amp-server", &a.server)
+            .header("x-amp-library", &a.library)
+            .call()
+            .map_err(|e| e.to_string())
+    }
+    fn signed_post(&self, path: &str) -> Result<(), String> {
+        let a = &self.authority;
+        let url = self.url(path);
+        let response = crate::device_pairing::sign(self.agent.post(&url), "POST", &url)
+            .header("x-amp-password", &a.password)
+            .header("x-amp-server", &a.server)
+            .header("x-amp-library", &a.library)
+            .send_empty()
+            .map_err(|e| e.to_string())?;
+        response
+            .status()
+            .is_success()
+            .then_some(())
+            .ok_or_else(|| format!("status {}", response.status()))
+    }
+}
+
+/// The same audio conversion the Downloader uses (first audio track, MP3,
+/// 44.1 kHz), at 256 kbps so music videos keep their quality.
+fn to_mp3(source: &Path, target: &Path) -> Result<(), String> {
+    let output = amp_core::command("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-nostdin",
+            "-n",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
+        .arg(source)
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-codec:a",
+            "libmp3lame",
+            "-ar",
+            "44100",
+            "-b:a",
+            "256k",
+            "-f",
+            "mp3",
+        ])
+        .arg(target)
+        .output()
+        .map_err(|e| format!("FFmpeg is needed to convert videos: {e}"))?;
+    if output.status.success() && target.is_file() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(300)
+            .collect())
+    }
+}
+
+/// Converts up to `limit` waiting videos: download, convert, send the MP3
+/// through Music backup (so Genius files and names it), then mark it done.
+fn convert_videos(http: &Http, cancel: &AtomicBool, limit: usize) -> Result<usize, String> {
+    let mut response = http.signed_get("/api/library/convert-queue")?;
+    if !response.status().is_success() {
+        return Err(format!("queue status {}", response.status()));
+    }
+    let value: serde_json::Value = response
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let mut converted = 0;
+    for video in value["videos"].as_array().into_iter().flatten().take(limit) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let hash = video["sha256"].as_str().unwrap_or("");
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let name = video["name"].as_str().unwrap_or("Video");
+        let stem: String = Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Video")
+            .chars()
+            .map(|c| {
+                if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let source = work.path().join("source.video");
+        let mut download = http.signed_get(&format!("/api/library/convert-queue/{hash}/source"))?;
+        if !download.status().is_success() {
+            continue;
+        }
+        let mut file = std::fs::File::create(&source).map_err(|e| e.to_string())?;
+        std::io::copy(
+            &mut download
+                .body_mut()
+                .with_config()
+                .limit(4 * 1024 * 1024 * 1024)
+                .reader(),
+            &mut file,
+        )
+        .map_err(|e| e.to_string())?;
+        drop(file);
+        let mp3 = work.path().join(format!("{stem}.mp3"));
+        if let Err(e) = to_mp3(&source, &mp3) {
+            eprintln!("{name}: {e}");
+            continue;
+        }
+        let sha256 = digest(&mp3, cancel)?;
+        let size = std::fs::metadata(&mp3).map_err(|e| e.to_string())?.len();
+        if !http.present(&sha256, size)? {
+            http.upload(&sha256, size, "mp3", &mp3)?;
+        }
+        http.signed_post(&format!("/api/library/convert-queue/{hash}/done"))?;
+        converted += 1;
+    }
+    Ok(converted)
+}
+
 /// What this computer tells the server about one song (never the audio).
 struct Listed {
     path: PathBuf,
@@ -393,6 +532,7 @@ impl Uploader {
         root: &Path,
         library: Option<&amp_core::Library>,
         generation: u64,
+        downloader: bool,
     ) {
         if self.worker.as_ref().is_some_and(|(_, h)| h.is_finished())
             && let Some((cancel, _)) = self.worker.take()
@@ -470,6 +610,16 @@ impl Uploader {
                 if let Err(e) = http.share_catalog(&songs) {
                     eprintln!("Song list not shared: {e}");
                 }
+                // The Downloader turns the server's waiting videos into MP3s.
+                if downloader {
+                    match convert_videos(&http, &stop, 3) {
+                        Ok(0) => {}
+                        Ok(n) => set(format!(
+                            "Downloader converted {n} video(s) to MP3 on the server"
+                        )),
+                        Err(e) => eprintln!("Video conversion: {e}"),
+                    }
+                }
             }
             match result {
                 Ok(s) if !stop.load(Ordering::Relaxed) => set(format!(
@@ -517,7 +667,7 @@ mod tests {
         let mut uploader = Uploader::default();
         uploader.finished = Some(("server".into(), "library".into(), 1));
         *uploader.status.lock().unwrap() = "Copying songs paused: connection lost".into();
-        uploader.tick(true, None, Path::new("."), None, 1);
+        uploader.tick(true, None, Path::new("."), None, 1, false);
         assert!(uploader.finished.is_none());
         assert!(uploader.status.lock().unwrap().is_empty());
     }
@@ -531,7 +681,7 @@ mod tests {
         uploader.worker = Some((cancel.clone(), worker));
         uploader.started = Some(("server".into(), "library".into(), 1));
 
-        uploader.tick(true, None, Path::new("."), None, 1);
+        uploader.tick(true, None, Path::new("."), None, 1, false);
         assert!(cancel.load(Ordering::Relaxed));
         assert!(uploader.worker.is_some());
         assert!(uploader.started.is_some());

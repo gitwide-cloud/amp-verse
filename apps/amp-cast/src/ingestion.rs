@@ -107,6 +107,10 @@ fn existing(
     if let Some(path) = super::import_place::covered(root, hash) {
         return Ok(Some(path));
     }
+    // A video waiting for (or done with) conversion to MP3.
+    if let Some(path) = super::convert_queue::known(root, hash) {
+        return Ok(Some(path));
+    }
     // Prepared positives avoid an O(library) stat walk for music already shared.
     let candidates = library
         .tracks
@@ -290,7 +294,9 @@ async fn upload(
         .map(percent_decode)
         .unwrap_or_default();
     if !valid(&hash, size)
-        || !["mp3", "wav", "flac", "ogg", "opus", "m4a", "m4b", "aac"].contains(&extension.as_str())
+        || !(["mp3", "wav", "flac", "ogg", "opus", "m4a", "m4b", "aac"]
+            .contains(&extension.as_str())
+            || super::convert_queue::is_video(&extension))
     {
         return error(
             StatusCode::BAD_REQUEST,
@@ -429,6 +435,19 @@ async fn upload(
         if let Some(path) = existing(&work_root, &library, &content_hash, size)? {
             return Ok::<_, String>((library, path, true));
         }
+        if super::convert_queue::is_video(&extension) {
+            // The library plays audio; the Downloader turns this into an MP3.
+            let (_, file) = staged.keep().map_err(|e| e.to_string())?;
+            let queued = super::convert_queue::enqueue(
+                &work_root,
+                &file,
+                &content_hash,
+                &extension,
+                &original_name,
+                "",
+            )?;
+            return Ok((library, queued, true));
+        }
         let originals = work_root.join("AMP Imports");
         amp_core::coordination::directory(&originals)?;
         let mut upgraded = Vec::new();
@@ -530,6 +549,11 @@ pub(super) fn watch(host: &Arc<catalog::Catalog>) -> tokio::task::JoinHandle<()>
             let root = cast.root.clone();
             let worker_root = root.clone();
             if let Ok(Ok(library)) = tokio::task::spawn_blocking(move || {
+                // Video files become MP3s through the Downloader's queue.
+                let videos = super::convert_queue::sweep(&worker_root);
+                if videos > 0 {
+                    eprintln!("{videos} video file(s) queued for conversion to MP3");
+                }
                 let library = amp_core::scan(&worker_root)?;
                 // The engine keeps playlists pointed at songs by name.
                 if let Err(e) = amp_core::playlist_names::relink(&worker_root, &library, &[]) {

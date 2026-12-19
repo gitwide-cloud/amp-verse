@@ -4,6 +4,7 @@ mod casting;
 pub mod catalog;
 mod catalog_reload;
 pub mod config;
+mod convert_queue;
 mod device_catalogs;
 mod devices;
 mod dlna_cast;
@@ -418,6 +419,7 @@ pub fn router(cast: Arc<Cast>) -> Router {
         .merge(song_requests::routes())
         .merge(devices::routes())
         .merge(device_catalogs::routes())
+        .merge(convert_queue::routes())
         .merge(pairing_link::routes())
         .route("/api/status", get(status))
         .route("/api/web-pages", get(web_directory::pages))
