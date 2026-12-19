@@ -186,6 +186,16 @@ impl Browser {
             self.playlists.len() - 1
         }
     }
+    /// A song's analysis changed (Quick prep saved it): show it now
+    /// without a full refresh.
+    pub(super) fn update_track(&mut self, track: &amp_core::Track) {
+        if let Some(snapshot) = &mut self.snapshot
+            && let Some(index) = self.path_index.get(&track.path).copied()
+            && let Some(slot) = std::sync::Arc::make_mut(snapshot).tracks.get_mut(index)
+        {
+            *slot = track.clone();
+        }
+    }
     fn capture(
         &mut self,
         root: &Path,
@@ -268,6 +278,8 @@ impl Player {
     }
 
     pub(super) fn dj_library_ui(&mut self, ui: &mut egui::Ui) {
+        self.note_played_decks();
+        let match_reference = self.dj_reference();
         ui.spacing_mut().interact_size.y = 26.;
         ui.spacing_mut().item_spacing.y = 3.;
         if self.dj_browser.snapshot.is_none()
@@ -577,8 +589,15 @@ impl Player {
             );
             ui.ctx()
                 .data_mut(|d| d.insert_persisted(sidebar_id, sidebar_width));
-            ui.vertical(|ui| {
-                ui.set_width(ui.available_width());
+            // Quick prep sits beside the list when there is room.
+            let prep_width = if ui.available_width() >= 900. { 300. } else { 0. };
+            let gap = if prep_width > 0. { ui.spacing().item_spacing.x } else { 0. };
+            let list_width = ui.available_width() - prep_width - gap;
+            ui.allocate_ui_with_layout(
+                egui::vec2(list_width, height - 30.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                ui.set_width(list_width);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.dj_browser.search)
                         .desired_width(ui.available_width())
@@ -712,6 +731,28 @@ impl Player {
                 };
                 let query = self.dj_browser.search.to_lowercase();
                 indices = self.dj_browser.search_cache.filter_music(indices, &query, lib);
+                let chips = crate::dj_quick_prep::chips_row(ui, match_reference.is_some());
+                indices.retain(|i| {
+                    crate::dj_quick_prep::keep(
+                        &lib.tracks[*i],
+                        match_reference.as_ref(),
+                        chips,
+                        &self.quick_prep.played,
+                    )
+                });
+                let best = crate::dj_quick_prep::best_next(
+                    &indices,
+                    lib,
+                    match_reference.as_ref(),
+                    &self.quick_prep.played,
+                );
+                // BEST NEXT goes on top (a column sort still reorders it).
+                if let Some(best) = best
+                    && let Some(at) = indices.iter().position(|i| *i == best)
+                {
+                    let row = indices.remove(at);
+                    indices.insert(0, row);
+                }
                 if !matching_smart {
                     ui.weak(format!("{} tracks", indices.len()));
                 }
@@ -889,6 +930,24 @@ impl Player {
                                                         _ => ui.visuals().text_color(),
                                                     },
                                                 );
+                                            if column.key == "title" && best == Some(i) {
+                                                let tag = egui::Rect::from_min_size(
+                                                    egui::pos2(rect.right() - 74., rect.center().y - 9.),
+                                                    egui::vec2(70., 18.),
+                                                );
+                                                ui.painter().rect_filled(tag, 9., GOLD);
+                                                ui.painter().text(
+                                                    tag.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    "BEST NEXT",
+                                                    egui::FontId::proportional(10.),
+                                                    egui::Color32::BLACK,
+                                                );
+                                                #[cfg(test)]
+                                                ui.ctx().data_mut(|d| {
+                                                    d.insert_temp(egui::Id::unique("dj-best-next"), t.path.clone())
+                                                });
+                                            }
                                             let response = response.on_hover_text(&value);
                                             #[cfg(test)]
                                             if row == 0 && column.key == "title" {
@@ -988,9 +1047,18 @@ impl Player {
                 );
                 queue_drop = dragdrop::target(&target, GOLD).or(queue_drop.take());
                 if indices.is_empty() && !matching_smart {
-                    ui.weak("No tracks in this source. Prepare and edit playlists in AMP Library.");
+                    ui.weak("No songs here. Turn off a match chip, or pick another source.");
                 }
             });
+            if prep_width > 0. {
+                let selected = self.dj_browser.selected_path.clone().and_then(|path| {
+                    library_snapshot
+                        .as_ref()
+                        .and_then(|l| l.tracks.iter().find(|t| t.path == path))
+                        .cloned()
+                });
+                self.dj_quick_prep(ui, selected, prep_width, height - 30.);
+            }
         });
         if refresh {
             match amp_core::show::Settings::load(&self.root) {

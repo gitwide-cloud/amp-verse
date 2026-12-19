@@ -24,6 +24,7 @@ mod dj_browser;
 mod dj_engine;
 mod dj_match;
 mod dj_mixer;
+mod dj_quick_prep;
 mod dj_settings;
 mod dlna;
 mod docking;
@@ -317,6 +318,7 @@ struct Player {
     loaded: [Option<usize>; 6],
     loaded_snapshot: [Option<amp_core::Track>; 6],
     playing: [bool; 6],
+    quick_prep: dj_quick_prep::QuickPrep,
     volume: u8,
     new_playlist_name: Option<String>,
     text_import: Option<crate::organized_library::TextImport>,
@@ -456,6 +458,7 @@ impl Default for Player {
             loaded: [None; 6],
             loaded_snapshot: Default::default(),
             playing: [false; 6],
+            quick_prep: Default::default(),
             volume: 75,
             new_playlist_name: None,
             text_import: None,
@@ -2814,6 +2817,7 @@ impl Player {
         let mut enabled = self.run.auto;
         let old = enabled;
         skin::switch(ui, &mut enabled, "Auto Mix");
+        self.mix_style_chip(ui);
         if enabled != old {
             self.run.failure = None;
             let result = if enabled && !loaded {
@@ -2864,6 +2868,68 @@ impl Player {
         self.reports.button(ui);
         if self.reports.energy_jump_flags != jumps {
             self.learn_energy_jump_flag();
+        }
+    }
+    /// "Style · Hype" next to the Auto Mix switch; its menu picks the style.
+    fn mix_style_chip(&mut self, ui: &mut egui::Ui) {
+        const STYLES: [amp_core::show::Style; 6] = [
+            amp_core::show::Style::Hype,
+            amp_core::show::Style::Steady,
+            amp_core::show::Style::Chill,
+            amp_core::show::Style::Basic,
+            amp_core::show::Style::Mashup,
+            amp_core::show::Style::Festival,
+        ];
+        let id = egui::Id::unique("mix-style-menu");
+        let chip = ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new(format!("Style · {}", self.run.style.label())).size(12.),
+                )
+                .corner_radius(13)
+                .min_size(egui::vec2(0., 26.)),
+            )
+            .on_hover_text("How Auto Mix picks songs and blends them");
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("mix-style-chip"), chip.rect));
+        if chip.clicked() {
+            menu_sheet::open(ui.ctx(), id);
+        }
+        let hints = [
+            "Bigger energy, faster changes",
+            "Even energy all night",
+            "Lower energy, long blends",
+            "Plain fades",
+            "Vocals over a beat when stems allow",
+            "Matches drops, short vocal calls",
+        ];
+        let items: Vec<menu_sheet::Item> = STYLES
+            .iter()
+            .zip(hints)
+            .map(|(style, hint)| {
+                menu_sheet::Item::new(style.label()).hint(if *style == self.run.style {
+                    format!("✓ {hint}")
+                } else {
+                    hint.to_string()
+                })
+            })
+            .collect();
+        if let Some(pick) = menu_sheet::show(
+            ui.ctx(),
+            id,
+            &menu_sheet::Header {
+                title: "Auto Mix style".into(),
+                subtitle: "Applies from the next mix".into(),
+                swatch: skin::GOLD,
+            },
+            &items,
+        ) && STYLES[pick] != self.run.style
+            && let Err(error) = self.execute_control(control::Action::SetStyle {
+                style: STYLES[pick],
+            })
+        {
+            self.status = error;
         }
     }
     fn performance_mix_options(&mut self, ui: &mut egui::Ui) {
