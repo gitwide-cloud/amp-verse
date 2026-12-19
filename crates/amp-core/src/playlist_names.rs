@@ -15,6 +15,118 @@ use std::path::{Path, PathBuf};
 
 const INDEX: &str = "ampdj/playlist-names.json";
 
+/// Playlist document field: each entry's song name, keyed by the entry's
+/// path. Paths are where a song was; names are what it is, so any device
+/// can find its own copy. Saves keep the field (see
+/// `playlist_sync_contract::retain_visibility`).
+pub const FIELD: &str = "_amp_names";
+
+/// What a playlist entry is: artist, title without version notes, version.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntryName {
+    pub artist: String,
+    pub title: String,
+    /// Empty for the original.
+    #[serde(default)]
+    pub version: String,
+}
+
+fn raw(document: &Path) -> Option<serde_json::Value> {
+    let bytes = match crate::catalog_db::read(document).ok()? {
+        Some(bytes) => bytes,
+        None => std::fs::read(document).ok()?,
+    };
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The names stored in a playlist document, by entry path.
+pub fn names(document: &Path) -> BTreeMap<String, EntryName> {
+    raw(document)
+        .and_then(|v| serde_json::from_value(v.get(FIELD)?.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Stores the name of every entry whose song is present. Names of missing
+/// entries are kept; names of paths no longer in the playlist are dropped.
+fn write_names(
+    root: &Path,
+    document: &Path,
+    present: &HashMap<&Path, &crate::Track>,
+) -> Result<bool, String> {
+    let Some(mut value) = raw(document) else {
+        return Ok(false);
+    };
+    if crate::playlist_sync_contract::is_deleted(&value) {
+        return Ok(false);
+    }
+    let tracks: Vec<String> = value["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str().map(|s| s.replace('\\', "/")))
+        .collect();
+    let old: BTreeMap<String, EntryName> = value
+        .get(FIELD)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let mut next = BTreeMap::new();
+    for path in &tracks {
+        let name = present
+            .get(Path::new(path))
+            .map(|t| {
+                let song = crate::playlist_versions::of(t);
+                EntryName {
+                    artist: song.artist,
+                    title: song.title,
+                    version: song.version,
+                }
+            })
+            .or_else(|| old.get(path).cloned());
+        if let Some(name) = name {
+            next.insert(path.clone(), name);
+        }
+    }
+    if next == old {
+        return Ok(false);
+    }
+    value[FIELD] = serde_json::to_value(&next).map_err(|e| e.to_string())?;
+    let library = crate::coordination::library_id(root)?;
+    crate::coordination::save_document(document, &value, &library)?;
+    Ok(true)
+}
+
+/// Opens a playlist on this device: entries whose path isn't here are
+/// matched by their stored name, the same version first, else the closest
+/// one. Returns the playlist and how many entries were matched by name.
+pub fn open(root: &Path, document: &Path, library: &Library) -> Option<(Playlist, usize)> {
+    let mut list = stored(document, root)?;
+    let names = names(document);
+    let here: std::collections::HashSet<&Path> =
+        library.tracks.iter().map(|t| t.path.as_path()).collect();
+    let mut matched = 0;
+    for track in &mut list.tracks {
+        if here.contains(track.as_path()) {
+            continue;
+        }
+        let Some(name) = names.get(&portable(track)) else {
+            continue;
+        };
+        let song = crate::playlist_versions::Song {
+            artist: name.artist.clone(),
+            title: name.title.clone(),
+            version: name.version.clone(),
+        };
+        let choices = crate::playlist_versions::versions(library, &song, Some(&song.version));
+        if let Some(path) =
+            crate::playlist_versions::similar(&choices, &song.version).and_then(|c| c.path.clone())
+        {
+            *track = path;
+            matched += 1;
+        }
+    }
+    Some((list, matched))
+}
+
 fn portable(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -99,6 +211,7 @@ pub fn relink(
             continue;
         };
         let mut changed = false;
+        let stored_names = names(&document);
         for track in &mut list.tracks {
             let key = portable(track);
             if let Some(new) = moved.get(&key) {
@@ -116,7 +229,15 @@ pub fn relink(
                 // Present but outside this scan (another music source).
                 continue;
             }
-            let Some((artist, title)) = index.get(&key).cloned() else {
+            let from_document = || {
+                stored_names.get(&key).map(|n| {
+                    (
+                        n.artist.clone(),
+                        playlist_text_import::recording_title(&n.title, &n.version),
+                    )
+                })
+            };
+            let Some((artist, title)) = index.get(&key).cloned().or_else(from_document) else {
                 outcome.unresolved += 1;
                 continue;
             };
@@ -167,6 +288,11 @@ pub fn relink(
         }
     }
     save_index(root, &index)?;
+    // Every playlist keeps its entries' names, so other devices can find
+    // their own copies.
+    for document in crate::catalog_db::playlist_paths(root)? {
+        write_names(root, &document, &present)?;
+    }
     crate::playlist_versions::settle_requests(root, library)?;
     Ok(outcome)
 }
@@ -255,6 +381,32 @@ mod tests {
             Playlist::load(&document, root).unwrap().tracks[2],
             PathBuf::from("New/Walk.mp3")
         );
+    }
+
+    #[test]
+    fn names_are_stored_and_another_library_opens_the_playlist_by_name() {
+        let root = tempfile::tempdir().unwrap();
+        song(root.path(), "Server/Song.mp3", "Band", Some("Live"));
+        let document = playlist(root.path(), &["Server/Song.mp3"]);
+        let library = crate::scan(root.path()).unwrap();
+        relink(root.path(), &library, &[]).unwrap();
+        let stored = names(&document);
+        assert_eq!(
+            stored["Server/Song.mp3"],
+            EntryName {
+                artist: "Band".into(),
+                title: "Song".into(),
+                version: "Live".into()
+            }
+        );
+        // The same playlist on a device whose files are elsewhere.
+        let other = tempfile::tempdir().unwrap();
+        song(other.path(), "Phone/Song.mp3", "Band", None);
+        song(other.path(), "Phone/Song (Live).mp3", "Band", Some("Live"));
+        let local = crate::scan(other.path()).unwrap();
+        let (list, matched) = open(root.path(), &document, &local).unwrap();
+        assert_eq!(matched, 1);
+        assert_eq!(list.tracks, vec![PathBuf::from("Phone/Song (Live).mp3")]);
     }
 
     #[test]
