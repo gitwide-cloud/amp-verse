@@ -1103,8 +1103,7 @@ impl Player {
             Err(error) => self.status = error.to_string(),
         }
     }
-    /// Analyze › selected song: tempo, key, sections, cues and the structure
-    /// models, until the new cue & energy editor replaces it.
+    /// Analyze › the selected song in the cue & energy editor.
     fn analysis_selected_song(&mut self, ui: &mut egui::Ui) {
         let track = self
             .selected
@@ -1112,7 +1111,6 @@ impl Player {
             .cloned();
         let Some(track) = track else { return };
         ui.separator();
-        ui.heading(format!("Selected song · {}", track.title));
         self.preparer
             .prepare_panel(ui, &self.root, Some(&track), self.library.as_mut());
         if let Some((path, section)) = self.preparer.mix_section.take()
