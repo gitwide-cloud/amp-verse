@@ -123,28 +123,75 @@ pub(super) fn contents_source(
     {
         return Ok(None);
     }
-    let wanted: std::collections::HashSet<_> = playlist
-        .tracks
-        .iter()
-        .map(|path| player_control::portable_path(path))
-        .collect();
-    let available: std::collections::HashMap<_, _> = cast
-        .tracks
-        .iter()
-        .enumerate()
-        .filter_map(|(index, track)| {
-            let path = player_control::portable_path(&track.path);
-            wanted.contains(&path).then_some((path, index))
-        })
-        .collect();
-    let tracks: Vec<_> = playlist
-        .tracks
-        .iter()
-        .filter_map(|path| available.get(&player_control::portable_path(path)).copied())
-        .collect();
+    let tracks = Placer::new(cast).place(&playlist.tracks, &raw);
     Ok(Some(
         json!({"kind":"playlist","unavailable":playlist.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}),
     ))
+}
+
+/// Finds the Library song for each playlist entry. Playlists follow songs by
+/// name: an entry whose file moved, or was replaced by a better copy, is found
+/// by the artist, title and version saved with the playlist (`_amp_names`)
+/// when exactly one song has them. Live and Original stay apart; an entry no
+/// single song matches stays unavailable.
+struct Placer<'a> {
+    cast: &'a Cast,
+    by_path: std::collections::HashMap<String, usize>,
+    by_name:
+        std::cell::OnceCell<std::collections::HashMap<(String, String, String), Option<usize>>>,
+}
+impl<'a> Placer<'a> {
+    fn new(cast: &'a Cast) -> Self {
+        Self {
+            cast,
+            by_path: cast
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (player_control::portable_path(&t.path), i))
+                .collect(),
+            by_name: std::cell::OnceCell::new(),
+        }
+    }
+    fn by_name(&self) -> &std::collections::HashMap<(String, String, String), Option<usize>> {
+        self.by_name.get_or_init(|| {
+            let mut found = std::collections::HashMap::new();
+            for (i, track) in self.cast.tracks.iter().enumerate() {
+                found
+                    .entry(amp_core::playlist_versions::of(track).identity())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(i));
+            }
+            found
+        })
+    }
+    fn place(&self, entries: &[PathBuf], document: &Value) -> Vec<usize> {
+        let mut names: Option<
+            std::collections::BTreeMap<String, amp_core::playlist_names::EntryName>,
+        > = None;
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let key = player_control::portable_path(entry);
+                if let Some(&index) = self.by_path.get(&key) {
+                    return Some(index);
+                }
+                let names = names.get_or_insert_with(|| {
+                    document
+                        .get(amp_core::playlist_names::FIELD)
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default()
+                });
+                let name = names.get(&key)?;
+                let song = amp_core::playlist_versions::Song {
+                    artist: name.artist.clone(),
+                    title: name.title.clone(),
+                    version: name.version.clone(),
+                };
+                *self.by_name().get(&song.identity())?
+            })
+            .collect()
+    }
 }
 
 pub(crate) fn lists(cast: &Cast) -> Result<Vec<Value>, String> {
@@ -169,12 +216,7 @@ pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>,
     }
     let mut files = amp_core::catalog_db::playlist_paths(&cast.root)?;
     files.sort();
-    let available: std::collections::HashMap<_, _> = cast
-        .tracks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (player_control::portable_path(&t.path), i))
-        .collect();
+    let placer = Placer::new(cast);
     for path in files.into_iter().take(1000) {
         if !visible_playlist_path(cast, &path) {
             continue;
@@ -189,11 +231,7 @@ pub(super) fn lists_for(cast: &Cast, device: Option<&str>) -> Result<Vec<Value>,
             {
                 continue;
             }
-            let tracks: Vec<_> = p
-                .tracks
-                .iter()
-                .filter_map(|path| available.get(&player_control::portable_path(path)).copied())
-                .collect();
+            let tracks = placer.place(&p.tracks, &raw);
             result.push(json!({"id":id,"name":p.name,"kind":"playlist","unavailable":p.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}));
         }
     }
@@ -1168,6 +1206,84 @@ mod catalog_station_tests {
 #[cfg(test)]
 mod normal_metadata_tests {
     use super::*;
+    fn song(path: &str, artist: &str, title: &str, version: Option<&str>) -> amp_core::Track {
+        let mut preparation = amp_core::Preparation::default();
+        preparation
+            .extensions
+            .insert("artist".into(), json!(artist));
+        if let Some(version) = version {
+            preparation
+                .extensions
+                .insert("version".into(), json!(version));
+        }
+        amp_core::Track {
+            path: path.into(),
+            title: title.into(),
+            preparation,
+        }
+    }
+    #[test]
+    fn a_moved_song_stays_in_its_playlist_and_versions_stay_apart() {
+        let root = tempfile::tempdir().unwrap();
+        // RC62 check 4.8: Old/Song.mp3 moved to New/Song.mp3, then a cold rescan.
+        let tracks = vec![
+            song("New/Song.mp3", "Band", "Song", None),
+            song("Live/Song (Live).mp3", "Band", "Song", Some("Live")),
+            song("Old/Finale.mp3", "Band", "Finale", None),
+        ];
+        let library = amp_core::Library {
+            tracks,
+            tree: amp_core::Folder {
+                name: String::new(),
+                folders: Vec::new(),
+                tracks: Vec::new(),
+            },
+        };
+        let cast = Cast::new(root.path().into(), library, None);
+        let document = json!({"_amp_names": {
+            "Old/Song.mp3": {"artist":"Band","title":"Song","version":""},
+            "Live/Song (Live).mp3": {"artist":"Band","title":"Song","version":"Live"},
+            "Old/Finale.mp3": {"artist":"Band","title":"Finale","version":""},
+            "Old/Gone.mp3": {"artist":"Band","title":"Gone","version":""}
+        }});
+        let entries: Vec<PathBuf> = [
+            "Old/Song.mp3",
+            "Live/Song (Live).mp3",
+            "Old/Finale.mp3",
+            "Old/Gone.mp3",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        // Order kept; the moved Original finds New/Song.mp3, not the Live one;
+        // a song that's gone stays unavailable.
+        assert_eq!(Placer::new(&cast).place(&entries, &document), vec![0, 1, 2]);
+        // Without saved names nothing is guessed.
+        assert_eq!(Placer::new(&cast).place(&entries, &json!({})), vec![1, 2]);
+    }
+    #[test]
+    fn two_copies_of_the_same_song_are_not_guessed_between() {
+        let root = tempfile::tempdir().unwrap();
+        let library = amp_core::Library {
+            tracks: vec![
+                song("A/Song.mp3", "Band", "Song", None),
+                song("B/Song.mp3", "Band", "Song", None),
+            ],
+            tree: amp_core::Folder {
+                name: String::new(),
+                folders: Vec::new(),
+                tracks: Vec::new(),
+            },
+        };
+        let cast = Cast::new(root.path().into(), library, None);
+        let document =
+            json!({"_amp_names": {"Old/Song.mp3": {"artist":"Band","title":"Song","version":""}}});
+        assert!(
+            Placer::new(&cast)
+                .place(&[PathBuf::from("Old/Song.mp3")], &document)
+                .is_empty()
+        );
+    }
     #[test]
     fn oversized_raw_normal_document_is_rejected_without_rewriting_it() {
         let root = tempfile::tempdir().unwrap();
