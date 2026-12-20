@@ -27,6 +27,24 @@ Create a manager-only JSON profile using the ACTUAL existing paths and listener
 }
 ```
 
+## Tray, shortcuts and start with Windows
+
+Installed servers get a Start menu and a desktop shortcut, **AMP Verse
+Server**, which opens the server window (it shows in the taskbar; closing it
+keeps the server playing). The server and its tray icon start when you sign
+in to Windows. The launcher (`launch-windows-installed.ps1 -Mode Integrate`)
+sets this up on a fresh install, when an existing installation is updated,
+and on the first launch after an in-app update. Shortcuts are made once; ones
+you delete stay deleted. The choice is kept in `windows-integration.json` in
+the server's private state folder.
+
+Tray menu: **Open AMP Verse Server** (also a left click), **Check for
+updates…** (opens Server updates in the server window), **Open in browser**,
+**Start with Windows** (adds or removes the per-user sign-in entry
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AMP Verse Server`),
+**Start the server**, **Manager settings…** and **Exit tray** (the server
+keeps running).
+
 For an installation that already has `Start AMP Verse Server.ps1` beside
 `amp-cast.exe`, enable **Use the existing Windows server launcher**. The
 manager delegates startup to that script so its runtime path, discovery,

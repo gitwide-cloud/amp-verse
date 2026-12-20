@@ -62,7 +62,11 @@ if(Test-Path -LiteralPath (Join-Path $dest $exe) -PathType Leaf){
  if($m.role -eq 'Desktop'){
   $delivery=Join-Path $PackageRoot 'support\delivery-manifest.json'
   & (Join-Path $PackageRoot 'support\install-tested-desktop.ps1') -DesktopArtifact $payload -EngineArtifact (Join-Path $PackageRoot 'support\engine') -Manifest $delivery -ManifestSha256 (Hash $delivery) -SourceCommit $m.source_commit -RunId $m.run_id
- }else{& (Join-Path $payload 'install-windows-server.ps1') -InstallDirectory $dest}
+ }else{
+  & (Join-Path $payload 'install-windows-server.ps1') -InstallDirectory $dest
+  # Shortcuts, tray and start with Windows for installations made before they existed.
+  if(Test-Path -LiteralPath (Join-Path $dest 'launch-windows-installed.ps1')){& (Join-Path $dest 'launch-windows-installed.ps1') -Mode Integrate}
+ }
  Write-Output 'Existing installation updated; its runtime, launcher and private identity were preserved.'
  return
 }
@@ -71,6 +75,7 @@ if(!$fixture -and $m.role -eq 'Server'){
  if($known.Count){
   if($known.Count -ne  1){throw 'Multiple server installations exist; select the existing one explicitly.'}
   & (Join-Path $payload 'install-windows-server.ps1') -InstallDirectory $known[0].FullName
+  if(Test-Path -LiteralPath (Join-Path $known[0].FullName 'launch-windows-installed.ps1')){& (Join-Path $known[0].FullName 'launch-windows-installed.ps1') -Mode Integrate}
   return
  }
 }
@@ -128,5 +133,6 @@ if($CreateShortcuts){
  }
  $shortcut.Save()
 }
-Write-Output "Installed $($m.role) at $dest. Private state: $stateRoot. No startup task, service or firewall rule was created."
+if($m.role -eq 'Server' -and !$fixture){& (Join-Path $dest 'launch-windows-installed.ps1') -Mode Integrate}
+Write-Output "Installed $($m.role) at $dest. Private state: $stateRoot. $(if($m.role -eq 'Server' -and !$fixture){'Start menu and desktop shortcuts were added, and the server starts with its tray icon when you sign in (turn this off in the tray menu).'}else{'No startup entry was created.'}) No service or firewall rule was created."
 if($StartAfterInstall -and !$NoStart){& (Join-Path $dest 'launch-windows-installed.ps1')}

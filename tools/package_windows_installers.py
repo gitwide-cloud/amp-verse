@@ -139,7 +139,8 @@ def package(role, application, engine, archive, crt, output, run_id):
     (output / "INSTALL.md").write_text(
         "# AMP Verse Windows " + role + "\n\n"
         "Verify the downloaded archive against the published checksum, extract it locally, then open Install AMP Verse.cmd.\n"
-        "Choose an existing music folder. No Python, Rust, automatic service, firewall change or Windows startup task is used.\n"
+        "Choose an existing music folder. No Python, Rust, Windows service or firewall change is used.\n"
+        "The server adds Start menu and desktop shortcuts and starts with its tray icon when you sign in; turn that off with Start with Windows in the tray menu.\n"
         "The installer creates a single canonical role installation. Existing installs use their preserving updater.\n"
         "New servers get a management password during setup. Open Show Server Access Code.cmd on the server PC to view it.\n"
         "The server GUI needs Microsoft Edge WebView2; Run Server Console.cmd remains headless and independent.\n"
