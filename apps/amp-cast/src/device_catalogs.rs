@@ -199,7 +199,21 @@ async fn list(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
                 "device_id": stored.device_id, "name": name, "songs": stored.songs.len(),
                 "own_songs": own, "backed_up": backed_up,
                 "waiting": own.saturating_sub(backed_up), "playlists": playlists,
-                "updated": stored.updated,
+                "updated": stored.updated, "shared": true,
+            }));
+        }
+        // Every paired device gets a card, even before it has shared a song
+        // list (an empty phone, or one whose first backup hasn't reported yet).
+        for (id, (name, status)) in &names {
+            if *status != devices::Status::Paired
+                || out.iter().any(|d| d["device_id"] == id.as_str())
+            {
+                continue;
+            }
+            out.push(serde_json::json!({
+                "device_id": id, "name": name, "songs": 0, "own_songs": 0, "backed_up": 0,
+                "waiting": 0, "playlists": owned_playlists(&cast2, id).len(),
+                "updated": serde_json::Value::Null, "shared": false,
             }));
         }
         out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -492,6 +506,11 @@ mod tests {
         let pair = serde_json::json!({"name":"Pedro's phone","public_key":phone.public_key(),"platform":"android"});
         let (status, _) = call(signed("POST", "/api/devices/pair", Some(pair))).await;
         assert_eq!(status, StatusCode::OK);
+        // A paired device has a card before it shares anything (an empty phone).
+        let (_, body) = call(signed("GET", "/api/library/devices", None)).await;
+        assert_eq!(body["devices"][0]["name"], "Pedro's phone");
+        assert_eq!(body["devices"][0]["shared"], false);
+        assert_eq!(body["devices"][0]["backed_up"], 0);
         let (status, body) = call(signed("PUT", "/api/library/devices/catalog", Some(list))).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["songs"], 3);
@@ -500,6 +519,12 @@ mod tests {
         assert_eq!(body["devices"][0]["own_songs"], 2);
         assert_eq!(body["devices"][0]["backed_up"], 1);
         assert_eq!(body["devices"][0]["waiting"], 1);
+        assert_eq!(body["devices"][0]["shared"], true);
+        assert_eq!(
+            body["devices"].as_array().unwrap().len(),
+            1,
+            "one card per device"
+        );
         let id = body["devices"][0]["device_id"]
             .as_str()
             .unwrap()
