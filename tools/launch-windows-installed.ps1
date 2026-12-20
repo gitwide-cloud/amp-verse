@@ -10,10 +10,26 @@ function Child([string]$exe,[string]$arguments,[bool]$hidden){
  $info.FileName=$exe;$info.Arguments=$arguments;$info.WorkingDirectory=$installRoot
  $info.UseShellExecute=$false;$info.CreateNoWindow=$hidden
  $info.EnvironmentVariables['PATH']=$installRoot+';'+$env:PATH
+ # Tells the server it was started here, so it doesn't open a second tray.
+ $info.EnvironmentVariables['AMP_VERSE_LAUNCHER']='1'
  return $info
 }
 $stateRoot=[IO.Path]::GetFullPath([string]$l.profile)
 if(!(Test-Path -LiteralPath $stateRoot -PathType Container)){throw 'Private installation profile is missing. Do not create a replacement identity.'}
+# A server installed the old way keeps its device identity where it already is.
+$deviceRoot=if($l.device){[IO.Path]::GetFullPath([string]$l.device)}else{Join-Path $stateRoot 'device'}
+# A server adopting this layout hands over its password once. Save it with
+# Windows' per-user protection, then drop it before anything else starts.
+if($env:AMP_ADOPT_PASSWORD){
+ try{
+  $saved=Join-Path $stateRoot 'lan-control.dpapi'
+  if(!(Test-Path -LiteralPath $saved)){
+   Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+   $secure=ConvertTo-SecureString $env:AMP_ADOPT_PASSWORD -AsPlainText -Force
+   try{$secure|ConvertFrom-SecureString|Set-Content -LiteralPath $saved -Encoding ASCII}finally{$secure.Dispose()}
+  }
+ }finally{Remove-Item Env:AMP_ADOPT_PASSWORD -ErrorAction SilentlyContinue}
+}
 # The server's place in Windows: Start menu and desktop shortcuts (made once;
 # ones the person deletes stay deleted) and the per-user sign-in entry that
 # starts this server with its tray icon. The choice is kept in
@@ -43,6 +59,24 @@ function Integrate{
    $link.Description='Open AMP Verse Server. Closing the window keeps the server playing.'
    if(Test-Path -LiteralPath $icon -PathType Leaf){$link.IconLocation=$icon+',0'}
    $link.Save()
+  }
+  # Shortcuts an older installation made still point at its old scripts.
+  # Point them at this launcher too, once.
+  foreach($folder in @([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Startup'))){
+   if(!$folder -or !(Test-Path -LiteralPath $folder -PathType Container)){continue}
+   foreach($file in @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -ErrorAction SilentlyContinue)){
+    if($file.Name -eq 'AMP Verse Server.lnk'){continue}
+    try{$old=$shell.CreateShortcut($file.FullName)}catch{continue}
+    $points=([string]$old.TargetPath+' '+[string]$old.Arguments+' '+[string]$old.WorkingDirectory)
+    if($points.IndexOf($installRoot,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+    # Sign-in is the Run entry's job now; an old Startup shortcut would start a second copy.
+    if($folder -eq [Environment]::GetFolderPath('Startup')){Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue;continue}
+    $old.TargetPath=$ps
+    $old.Arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$launcher+'" -Mode Window'
+    $old.WorkingDirectory=$installRoot
+    if(Test-Path -LiteralPath $icon -PathType Leaf){$old.IconLocation=$icon+',0'}
+    $old.Save()
+   }
   }
   $created=$true
  }
@@ -91,7 +125,7 @@ try{
  if(!$same.Count){
   $info=Child $exe (Quote $l.music) ($Mode -ne 'Console')
   $info.EnvironmentVariables['AMP_CAST_CONFIG_DIR']=$stateRoot
-  $info.EnvironmentVariables['AMP_DEVICE_CONFIG_DIR']=Join-Path $stateRoot 'device'
+  $info.EnvironmentVariables['AMP_DEVICE_CONFIG_DIR']=$deviceRoot
   $info.EnvironmentVariables['AMP_CAST_BIND']=$l.bind
   $info.EnvironmentVariables.Remove('AMP_CAST_PASSWORD')
   $auth=Get-Content -LiteralPath (Join-Path $stateRoot 'server-auth-mode.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -115,7 +149,7 @@ $manager=Join-Path $installRoot 'manager\amp-server-manager.exe'
 if(!(Test-Path -LiteralPath $manager -PathType Leaf)){throw 'The optional server manager is unavailable; the server continues headlessly.'}
 $managerProfile=Join-Path $stateRoot 'manager.json'
 if(!(Test-Path -LiteralPath $managerProfile)){
- @{Executable=$exe;MusicDirectory=$l.music;ConfigDirectory=$stateRoot;DeviceDirectory=(Join-Path $stateRoot 'device');Bind=$l.bind;WebUrl=$l.web_url;UseInstalledLauncher=$true}|ConvertTo-Json|Set-Content -LiteralPath $managerProfile -Encoding UTF8
+ @{Executable=$exe;MusicDirectory=$l.music;ConfigDirectory=$stateRoot;DeviceDirectory=$deviceRoot;Bind=$l.bind;WebUrl=$l.web_url;UseInstalledLauncher=$true}|ConvertTo-Json|Set-Content -LiteralPath $managerProfile -Encoding UTF8
 }
 $argument=if($Mode -eq 'Tray'){'--tray'}else{'--window'}
 $info=Child $manager ($argument+' '+(Quote $managerProfile)) $true

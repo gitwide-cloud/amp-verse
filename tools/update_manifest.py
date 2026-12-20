@@ -19,6 +19,10 @@ def generate(directory, version, apk=None, version_code=None):
         path = directory / f"amp-server-{platform}-v{version}.zip"
         if path.is_file():
             packages[f"server-{platform}-x86_64"] = describe(path)
+        # Servers that understand it get the full installed layout (launcher and tray).
+        path = directory / f"amp-server-installed-{platform}-v{version}.zip"
+        if path.is_file():
+            packages[f"server-installed-{platform}-x86_64"] = describe(path)
     for platform, name in (("windows", "amp-engine-windows-x86_64.exe"), ("linux", "amp-engine-linux-x86_64")):
         path = directory / name
         if path.is_file():

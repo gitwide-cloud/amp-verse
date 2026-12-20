@@ -20,6 +20,30 @@ Start-menu shortcut opens the app. Server's installed folder also provides
 Closing the manager leaves the server running. The embedded web view requires
 WebView2; the console and browser controls work independently of it.
 
+### One server installation
+
+Every Windows server ends up the same way: `installed-launch.json`, the
+launcher, the tray manager, Start menu and desktop shortcuts, and start with
+Windows (the tray icon opens the web UI, like Plex). Servers get there on their
+own:
+
+- In-app updates use the `server-installed-windows-x86_64` package
+  (`amp-server-installed-windows-<tag>.zip`), which carries the launcher
+  scripts and `manager/` next to the server files. The core-only
+  `amp-server-windows-<tag>.zip` stays published for servers too old to accept
+  anything else; once they run the new core they take the installed package.
+- A server that starts without a launcher beside it downloads the launcher and
+  tray of the release it already runs. Its server files are not touched.
+- A server with a launcher but no `installed-launch.json` writes one from its
+  running settings (music folder, settings folder, device folder, bind) and
+  saves its current password with Windows' per-user protection, so its identity,
+  pairings and password stay the same. Old shortcuts that pointed at this folder
+  are pointed at the launcher; an old Startup-folder shortcut is removed because
+  the Run entry now starts the server.
+- A server not started by the launcher opens its tray itself.
+
+A desktop folder that also hosts the server is left to the desktop.
+
 For unattended installation:
 
 ```powershell

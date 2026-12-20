@@ -23,6 +23,18 @@ class UpdateManifestTests(unittest.TestCase):
             self.assertEqual(result['packages']['android-arm64']['version_code'], 42)
             self.assertEqual(result['packages']['linux-x86_64']['sha256'], hashlib.sha256(b'package').hexdigest())
 
+    def test_windows_server_gets_core_and_installed_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for platform in ('windows', 'linux'):
+                (root / f'amp-verse-{platform}-v1.2.3.zip').write_bytes(b'package')
+            (root / 'amp-server-windows-v1.2.3.zip').write_bytes(b'core')
+            (root / 'amp-server-installed-windows-v1.2.3.zip').write_bytes(b'installed')
+            packages = generate(root, '1.2.3')['packages']
+            self.assertEqual(packages['server-windows-x86_64']['name'], 'amp-server-windows-v1.2.3.zip')
+            self.assertEqual(packages['server-installed-windows-x86_64']['name'], 'amp-server-installed-windows-v1.2.3.zip')
+            self.assertNotIn('server-installed-linux-x86_64', packages)
+
     def test_release_candidate_uses_product_identity_and_updater_asset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
