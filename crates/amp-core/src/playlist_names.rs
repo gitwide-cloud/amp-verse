@@ -52,11 +52,16 @@ fn write_names(
     root: &Path,
     document: &Path,
     present: &HashMap<&Path, &crate::Track>,
+    background: bool,
 ) -> Result<bool, String> {
     let Some(mut value) = raw(document) else {
         return Ok(false);
     };
-    if crate::playlist_sync_contract::is_deleted(&value) {
+    // Importing a pending phone song must not itself advance the revision
+    // of the playlist the phone is about to edit. Its owner saves its names.
+    if (background && crate::playlist_sync_contract::owner(&value).is_some())
+        || crate::playlist_sync_contract::is_deleted(&value)
+    {
         return Ok(false);
     }
     let tracks: Vec<String> = value["tracks"]
@@ -89,6 +94,7 @@ fn write_names(
     if next == old {
         return Ok(false);
     }
+    crate::coordination::adopt_legacy(&mut value)?;
     value[FIELD] = serde_json::to_value(&next).map_err(|e| e.to_string())?;
     let library = crate::coordination::library_id(root)?;
     crate::coordination::save_document(document, &value, &library)?;
@@ -103,7 +109,7 @@ pub fn remember(root: &Path, document: &Path, library: &Library) -> Result<bool,
         .iter()
         .map(|t| (t.path.as_path(), t))
         .collect();
-    write_names(root, document, &present)
+    write_names(root, document, &present, false)
 }
 
 /// Opens a playlist on this device: entries whose path isn't here are
@@ -302,7 +308,7 @@ pub fn relink(
     // Every playlist keeps its entries' names, so other devices can find
     // their own copies.
     for document in crate::catalog_db::playlist_paths(root)? {
-        write_names(root, &document, &present)?;
+        write_names(root, &document, &present, true)?;
     }
     crate::playlist_versions::settle_requests(root, library)?;
     crate::playlist_versions::apply_ready(root, library)?;
@@ -342,6 +348,29 @@ mod tests {
         document
     }
 
+    #[test]
+    fn import_preserves_the_phone_base_and_can_name_legacy_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        song(root, "One.mp3", "Artist", None);
+        let library = crate::scan(root).unwrap();
+        let doc = playlist(root, &["One.mp3"]);
+        let mut data = raw(&doc).unwrap();
+        data.as_object_mut().unwrap().remove(FIELD);
+        data[crate::playlist_sync_contract::OWNER] = serde_json::json!("pixel");
+        let id = crate::coordination::library_id(root).unwrap();
+        crate::coordination::save_document(&doc, &data, &id).unwrap();
+        let before = raw(&doc).unwrap();
+        let legacy = doc.with_file_name("legacy.json");
+        std::fs::write(
+            &legacy,
+            r#"{"name":"Old","tracks":["One.mp3"],"version":1,"companion_available":false}"#,
+        )
+        .unwrap();
+        relink(root, &library, &[]).unwrap();
+        assert_eq!(raw(&doc).unwrap(), before);
+        assert_eq!(names(&legacy)["One.mp3"].artist, "Artist");
+    }
     #[test]
     fn entries_follow_their_song_by_name() {
         let dir = tempfile::tempdir().unwrap();
