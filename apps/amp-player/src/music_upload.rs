@@ -598,18 +598,27 @@ impl Uploader {
                 }
             };
             let http = Http::new(authority);
+            // Device cards count backups from this list: share what is known
+            // before the pass, which can take hours, and again after it.
+            let share = |http: &Http| {
+                let songs = catalog(&root, &listed, &load_cache(&cache_path));
+                if let Err(e) = http.share_catalog(&songs) {
+                    eprintln!("Song list not shared: {e}");
+                }
+            };
+            share(&http);
             let result = pass(&root, &tracks, &http, &cache_path, &stop, |s, total| {
                 set(format!(
                     "Copying local songs to the server: {} of {total} checked, {} sent",
                     s.checked, s.sent
                 ))
             });
+            if !stop.load(Ordering::Relaxed) {
+                // Shared even when the pass stopped on an error, so counts
+                // include every song sent so far.
+                share(&http);
+            }
             if result.is_ok() && !stop.load(Ordering::Relaxed) {
-                // Song details only; failures retry on the next pass.
-                let songs = catalog(&root, &listed, &load_cache(&cache_path));
-                if let Err(e) = http.share_catalog(&songs) {
-                    eprintln!("Song list not shared: {e}");
-                }
                 // The Downloader turns the server's waiting videos into MP3s.
                 if downloader {
                     match convert_videos(&http, &stop, 3) {

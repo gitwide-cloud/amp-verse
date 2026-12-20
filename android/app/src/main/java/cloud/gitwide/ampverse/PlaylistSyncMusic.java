@@ -30,10 +30,15 @@ final class PlaylistSyncMusic {
     static void wake(Context context,JSONObject access,BooleanSupplier wanted,Published published){
         synchronized(ADMISSION){if(RUNNING.get()){pendingChange=true;return;}RUNNING.set(true);pendingChange=false;}
         Context c=context.getApplicationContext();
-        WORK.execute(()->{try{status="Checking phone music backups…";PlaylistSync.musicChanged();run(c,access,wanted,published);status="Phone originals retained · Backup check complete";
-            try{shareCatalog(c,access,wanted);}catch(Exception ignored){/* The song list is shared again after the next backup pass. */}}catch(Exception error){
+        WORK.execute(()->{try{status="Checking phone music backups…";PlaylistSync.musicChanged();
+            // Counts on every device's card come from this list: share what is known before the
+            // (possibly hours-long) pass, and again after it, even when the pass stops early.
+            try{shareCatalog(c,access,wanted);}catch(Exception ignored){/* Shared again after the pass. */}
+            run(c,access,wanted,published);status="Phone originals retained · Backup check complete";}catch(Exception error){
             status=wanted.getAsBoolean()?"Music backup waiting · "+(error.getMessage()==null?"Retry on the next sync":error.getMessage()):"Music backup paused · Originals retained";
-        }finally{active=null;boolean again;synchronized(ADMISSION){RUNNING.set(false);again=pendingChange;pendingChange=false;}PlaylistSync.musicChanged();if(again&&wanted.getAsBoolean())PlaylistSync.wake(c);}});
+        }finally{
+            try{if(wanted.getAsBoolean())shareCatalog(c,access,wanted);}catch(Exception ignored){/* Shared again on the next sync. */}
+            active=null;boolean again;synchronized(ADMISSION){RUNNING.set(false);again=pendingChange;pendingChange=false;}PlaylistSync.musicChanged();if(again&&wanted.getAsBoolean())PlaylistSync.wake(c);}});
     }
     private static void check(BooleanSupplier wanted)throws IOException {if(!wanted.getAsBoolean())throw new IOException("Music backup paused; originals retained");}
     private static AtomicFile file(Context c){return new AtomicFile(new File(c.getNoBackupFilesDir(),"music-backup-state.json"));}
@@ -105,22 +110,43 @@ final class PlaylistSyncMusic {
         HttpUrl origin=HttpUrl.get(base);
         if(!origin.username().isEmpty()||!origin.password().isEmpty()||!origin.encodedPath().equals("/")||origin.query()!=null)throw new IOException("Invalid selected backup authority");
         OkHttpClient client=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).callTimeout(10,TimeUnit.MINUTES).build();
+        // Songs picked for a playlist before their backup go first.
+        Set<String> first=priority(c);
+        if(!first.isEmpty()){for(MediaItem item:songs){if(!first.contains(item.mediaId))continue;check(wanted);
+            backUpOne(c,item,sources,server,library,password,origin,client,wanted,published,true);first.remove(item.mediaId);transfers++;}
+            priority(c,first);if(transfers>0)save(c,state);}
         while(visited<songs.size()){
             check(wanted);MediaItem item=songs.get(cursor);int next=(cursor+1)%songs.size();visited++;
-            if(item.localConfiguration==null){cursor=next;continue;}
+            int done=backUpOne(c,item,sources,server,library,password,origin,client,wanted,published,false);
+            cursor=next;state.put("cursor",cursor);
+            if(done>0){transfers++;if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}}
+        }
+        state.put("cursor",cursor);if(transfers>0)save(c,state);
+    }
+    /**
+     * Backs up one phone song. Returns -1 when it can't be backed up (not a
+     * phone original, unreadable), 0 when it was checked recently and is on
+     * the server, 1 when the server confirmed it now.
+     */
+    private static int backUpOne(Context c,MediaItem item,JSONObject sources,String server,String library,String password,HttpUrl origin,OkHttpClient client,BooleanSupplier wanted,Published published,boolean announce)throws Exception{
+            if(item.localConfiguration==null)return -1;
             Uri uri=item.localConfiguration.uri;
             // Private Cast/offline downloads are not phone Library originals.
-            if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme())){cursor=next;continue;}
-            if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/")){cursor=next;continue;}
-            long[] stat=stat(c,uri);if(stat[0]<=0||stat[0]>MAX){cursor=next;continue;}
+            if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))return -1;
+            if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/"))return -1;
+            long[] stat=stat(c,uri);if(stat[0]<=0||stat[0]>MAX)return -1;
             String identity=PlaylistSync.hash(uri.toString()),binding=PlaylistSync.hash(server+"\n"+library);
             JSONObject cached=sources.optJSONObject(identity);
             boolean same=cached!=null&&cached.optLong("size",-1)==stat[0]&&cached.optLong("modified",-1)==stat[1];
             boolean recent=same&&System.currentTimeMillis()-cached.optLong("checked")<86400000;
             JSONObject destinations=same?cached.optJSONObject("destinations"):null;
             JSONObject target=destinations==null?null:destinations.optJSONObject(binding);
-            if(recent&&target!=null){cursor=next;state.put("cursor",cursor);continue;}
-            String ext=extension(c,uri);if(ext.isEmpty()){cursor=next;continue;}
+            if(recent&&target!=null){
+                // A song picked for a playlist is announced even when it was already on the server.
+                if(announce&&!target.optString("relative_path").isEmpty())published.accept(target.getString("relative_path"),item.mediaId,String.valueOf(item.mediaMetadata.title));
+                return 0;
+            }
+            String ext=extension(c,uri);if(ext.isEmpty())return -1;
             String hash=same&&stat[1]>0?cached.getString("sha256"):digest(c,uri,wanted);
             JSONObject query=new JSONObject().put("sha256",hash).put("size",stat[0]);
             Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
@@ -142,11 +168,13 @@ final class PlaylistSyncMusic {
             if(destinations==null)destinations=new JSONObject();
             destinations.put(binding,new JSONObject().put("relative_path",path));
             sources.put(identity,new JSONObject().put("size",stat[0]).put("modified",stat[1]).put("sha256",hash).put("checked",System.currentTimeMillis()).put("destinations",destinations));
-            cursor=next;state.put("cursor",cursor);transfers++;
-            if(transfers%8==0){save(c,state);status="Checked "+visited+" of "+songs.size()+" phone songs · Originals retained";PlaylistSync.musicChanged();}
-        }
-        state.put("cursor",cursor);if(transfers>0)save(c,state);
+            return 1;
     }
+    private static final String PRIORITY="music-backup-first";
+    /** Phone songs to back up before the rest (picked for a playlist). */
+    static Set<String> priority(Context c){return new HashSet<>(c.getSharedPreferences(PRIORITY,0).getStringSet("ids",new HashSet<>()));}
+    static void priority(Context c,Set<String> ids){c.getSharedPreferences(PRIORITY,0).edit().putStringSet("ids",new HashSet<>(ids)).apply();}
+    static void backUpFirst(Context c,String mediaId){Set<String> ids=priority(c);ids.add(mediaId);priority(c,ids);}
     /**
      * Sends title, artist, album, tempo, key and content hash for each Library
      * song (never audio) so other devices can list them. Runs after a backup
@@ -174,13 +202,16 @@ final class PlaylistSyncMusic {
         }
         Request.Builder headers=new Request.Builder().header("x-amp-password",password).header("x-amp-server",server).header("x-amp-library",library);
         String path="/api/library/devices/catalog";
-        exchange(c,client,signed(headers,"PUT",path).url(origin.newBuilder().encodedPath(path).build()).put(RequestBody.create(MediaType.parse("application/json"),new JSONObject().put("songs",list).toString())).build(),wanted);
+        Exception shareFailed=null;
+        try{exchange(c,client,signed(headers,"PUT",path).url(origin.newBuilder().encodedPath(path).build()).put(RequestBody.create(MediaType.parse("application/json"),new JSONObject().put("songs",list).toString())).build(),wanted);}
+        catch(Exception e){shareFailed=e;/* Other devices' counts can still be fetched. */}
         // What every paired device has backed up on this server, kept for the Library Devices page.
         String devices="/api/library/devices";
         JSONObject reply=exchange(c,client,signed(headers,"GET",devices).url(origin.newBuilder().encodedPath(devices).build()).get().build(),wanted,262144);
         JSONArray rows=reply.optJSONArray("devices");if(rows==null)rows=new JSONArray();
         AtomicFile cache=new AtomicFile(new File(c.getNoBackupFilesDir(),"server-devices.json"));FileOutputStream out=cache.startWrite();
         try{out.write(new JSONObject().put("devices",rows).put("checked",System.currentTimeMillis()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));cache.finishWrite(out);}catch(Exception e){cache.failWrite(out);throw e;}
+        if(shareFailed!=null)throw shareFailed;
     }
     /**
      * Phone Library songs whose backup copy is on this server, in Library
@@ -200,6 +231,22 @@ final class PlaylistSyncMusic {
                 String path=target==null?"":target.optString("relative_path");
                 if(path.isEmpty()){out.waiting++;continue;}
                 out.songs.add(item);out.paths.add(path);
+            }
+        }catch(Exception ignored){}
+        return out;
+    }
+    /** Phone Library originals not yet backed up to this server. */
+    static List<MediaItem> notBackedUp(Context c,String server,String library){
+        List<MediaItem> out=new ArrayList<>();
+        try{
+            JSONObject sources=read(c).getJSONObject("sources");String binding=PlaylistSync.hash(server+"\n"+library);
+            for(MediaItem item:LibraryStore.read(c)){
+                if(item.localConfiguration==null)continue;Uri uri=item.localConfiguration.uri;
+                if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))continue;
+                if("file".equals(uri.getScheme())&&uri.getPath()!=null&&uri.getPath().startsWith(OfflineStorage.root(c).getPath()+"/"))continue;
+                JSONObject known=sources.optJSONObject(PlaylistSync.hash(uri.toString()));
+                JSONObject target=known==null||known.optJSONObject("destinations")==null?null:known.getJSONObject("destinations").optJSONObject(binding);
+                if(target==null||target.optString("relative_path").isEmpty())out.add(item);
             }
         }catch(Exception ignored){}
         return out;

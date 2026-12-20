@@ -353,7 +353,11 @@ public final class MainActivity extends Activity {
         for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->openDownloadedPlaylist(folder));offlineButton.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton,new LinearLayout.LayoutParams(-1,dp(48)));}catch(Exception ignored){}
         LinearLayout backups=card();backups.addView(label("Backed up on the server",16,accent));
         JSONArray paired=PlaylistSyncMusic.serverDevices(this);
-        if(paired.length()==0)backups.addView(label("Turn on Music backup in Playlist sync. After the next sync, each paired device's backup and playlists show here.",13,muted));
+        if(paired.length()==0)backups.addView(label("Pick a server in Saved servers below. After the next sync, each paired device's backup and playlists show here.",13,muted));
+        String backupStatus=PlaylistSyncMusic.status;
+        if(backupStatus!=null&&!backupStatus.isEmpty())backups.addView(label("This phone: "+backupStatus,13,muted));
+        Button backupNow=button("Back up now",()->{PlaylistSync.wake(this);android.widget.Toast.makeText(this,"Backing up this phone's music. Counts update when the server replies.",android.widget.Toast.LENGTH_LONG).show();});
+        backupNow.setTag("library-backup-now");backups.addView(backupNow,new LinearLayout.LayoutParams(-1,dp(48)));
         for(int i=0;i<paired.length();i++){JSONObject d=paired.optJSONObject(i);if(d==null)continue;
             int backed=d.optInt("backed_up"),lists2=d.optInt("playlists"),waiting=d.optInt("waiting");
             String line=backed+" backed up · "+lists2+(lists2==1?" playlist":" playlists")+(waiting>0?" · "+waiting+" waiting":"");
