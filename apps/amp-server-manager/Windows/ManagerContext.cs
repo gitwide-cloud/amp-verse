@@ -17,6 +17,9 @@ internal sealed class ManagerContext : ApplicationContext
     private Form? window;
     private WebView2? browser;
     private readonly ToolStripMenuItem startWithWindows = new("Start with Windows") { CheckOnClick = true };
+    private static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private ServerStatus? live;
+    private bool busy;
 
     public ManagerContext(string path, ServerProfile initial, bool open, EventWaitHandle activation)
     {
@@ -34,6 +37,8 @@ internal sealed class ManagerContext : ApplicationContext
         startWithWindows.CheckedChanged += (_, _) => SetStartWithWindows(startWithWindows.Checked);
         menu.Items.Add(startWithWindows);
         menu.Items.Add("Start the server", null, (_, _) => Start());
+        menu.Items.Add("Stop the server", null, async (_, _) => await StopServer(restart: false));
+        menu.Items.Add("Restart the server", null, async (_, _) => await StopServer(restart: true));
         menu.Items.Add("Manager settings…", null, (_, _) => Settings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit tray (server keeps running)", null, (_, _) => ExitThread());
@@ -50,13 +55,60 @@ internal sealed class ManagerContext : ApplicationContext
         RefreshStatus();
         if (open) OpenWindow();
     }
-    private void RefreshStatus()
+    private async void RefreshStatus()
     {
+        if (busy) return;
         try { status.Text = new ServerController(profile, new ProcessHost()).Inspect().State; }
         catch (Exception e) { status.Text = "Cannot inspect server: " + e.Message; }
+        live = await ReadStatus();
+        if (live is not null) status.Text = live.Line();
         // Tray tooltips are limited to 127 characters.
         var tip = "AMP Verse Server · " + status.Text;
         tray.Text = tip.Length > 127 ? tip[..127] : tip;
+    }
+    private async Task<ServerStatus?> ReadStatus()
+    {
+        try {
+            var origin = new Uri(profile.WebUrl).GetLeftPart(UriPartial.Authority);
+            return ServerStatus.Parse(await http.GetStringAsync(origin + "/api/status"));
+        } catch (Exception e) when (e is HttpRequestException or TaskCanceledException or UriFormatException) { return null; }
+    }
+    /// <summary>Graceful stop through the server (playback ends cleanly); Restart then starts it again.</summary>
+    private async Task StopServer(bool restart)
+    {
+        if (busy) return;
+        var current = await ReadStatus();
+        if (current is null) {
+            if (restart) { Start(); return; }
+            MessageBox.Show("The server isn't answering on " + profile.WebUrl + ". If it's running, close it from the server PC's console.", "AMP Verse Server");
+            return;
+        }
+        if (current.Updating) {
+            MessageBox.Show("An update is in progress. The server restarts by itself when it finishes.", "AMP Verse Server");
+            return;
+        }
+        if (current.Playing && MessageBox.Show(
+                "Music is playing on this server" + (current.Listeners > 0 ? $" to {current.Listeners} listener{(current.Listeners == 1 ? "" : "s")}" : "") +
+                ". " + (restart ? "Restarting" : "Stopping") + " ends it. Continue?",
+                "AMP Verse Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        busy = true;
+        status.Text = restart ? "Restarting the server…" : "Stopping the server…";
+        try {
+            var origin = new Uri(profile.WebUrl).GetLeftPart(UriPartial.Authority);
+            using var request = new HttpRequestMessage(HttpMethod.Post, origin + "/api/server/stop");
+            request.Headers.Add("x-amp-manager", "stop");
+            using var reply = await http.SendAsync(request);
+            if (!reply.IsSuccessStatusCode) throw new InvalidOperationException("The server refused to stop (" + (int)reply.StatusCode + ").");
+            // Wait for this installation's process to exit before starting again.
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < deadline && !new ServerController(profile, new ProcessHost()).Inspect().CanStart) await Task.Delay(500);
+            busy = false;
+            if (restart) Start();
+        } catch (Exception e) {
+            busy = false;
+            MessageBox.Show(e.Message, restart ? "Server not restarted" : "Server not stopped", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        RefreshStatus();
     }
     private bool StartupRegistered()
     {
@@ -146,6 +198,8 @@ internal sealed class ManagerContext : ApplicationContext
             if (!form.IsDisposed) {
                 view.Dispose();
                 form.Controls.Add(new Label { Dock = DockStyle.Fill, Padding = new Padding(24), Text = "The embedded server window could not open. Check that Microsoft Edge WebView2 Runtime is installed. The server is unchanged and remains accessible in your browser.\n\n" + e.Message });
+                if (MessageBox.Show("This PC can't show the server window (Microsoft Edge WebView2 is missing). Open the server in your web browser instead?", "AMP Verse Server", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    OpenBrowser();
             }
         }
     }

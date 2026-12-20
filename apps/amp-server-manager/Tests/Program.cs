@@ -97,6 +97,10 @@ try {
     Check(startup.Contains("-WindowStyle Hidden") && startup.EndsWith("\"" + installedLauncher + "\" -Mode Tray"), "sign-in starts this installation through its launcher in Tray mode");
     File.Delete(installedLauncher);
     Check(WindowsIntegration.PageFor(profile, "addons") == "http://127.0.0.1:8787/#addons", "Check for updates opens the server updates page");
+    var playing = ServerStatus.Parse("{\"build\":{\"version\":\"1.1.0-rc.62\"},\"server_output\":true,\"listeners\":2,\"update\":{\"busy\":true,\"status\":\"Downloading 1.1.0-rc.63…\"}}")!;
+    Check(playing.Playing && playing.Line() == "Running · v1.1.0-rc.62 · playing to 2 listeners · Downloading 1.1.0-rc.63…", "tray shows version, playback and update progress");
+    Check(!ServerStatus.Parse("{\"build\":{\"version\":\"1\"},\"listeners\":0}")!.Playing, "idle server is not playing");
+    Check(ServerStatus.Parse("not json") is null, "unreadable status is ignored");
     // Manager launcher exits, while a genuine child keeps running. No network or music.
     var sourceDirectory = AppContext.BaseDirectory;
     foreach (var file in Directory.GetFiles(sourceDirectory)) File.Copy(file, Path.Combine(root, Path.GetFileName(file)), true);
