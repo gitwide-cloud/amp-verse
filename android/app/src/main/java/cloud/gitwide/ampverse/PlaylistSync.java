@@ -444,12 +444,15 @@ final class PlaylistSync {
             Map<String,MediaItem> media=new LinkedHashMap<>();for(MediaItem m:media(c))media.put(m.mediaId,m);
             Map<String,MediaItem> byName=names==null?null:PlaylistNames.index(media.values(),m->new String[]{m.mediaMetadata.artist==null?"":m.mediaMetadata.artist.toString(),m.mediaMetadata.title==null?"":m.mediaMetadata.title.toString()});
             double target=PlaybackLoudness.config(state.optJSONObject("playback"));
+            // Songs picked for offline use play from the phone too, server or not.
+            Map<String,MediaItem> downloaded=LibraryOffline.downloadedByTrackKey(c,list);
             List<MediaItem> out=new ArrayList<>(streamed.size());
             for(int i=0;i<streamed.size();i++){
                 String path=i<paths.length()?paths.optString(i):"";MediaItem local=null;
                 String id=path.isEmpty()?"":maps.optString(PlaylistSyncModel.trackKey(path));
                 if(!id.isEmpty())local=media.get(id);
                 if(local==null&&id.isEmpty()&&byName!=null&&!path.isEmpty())local=PlaylistNames.find(byName,names.optJSONObject(path));
+                if(local==null&&!path.isEmpty())local=downloaded.get(PlaylistSyncModel.trackKey(path));
                 out.add(local==null?streamed.get(i):PlaybackLoudness.withTarget(local,target));
             }
             return out;
