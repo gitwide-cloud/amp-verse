@@ -49,6 +49,54 @@ pub fn routes() -> Router<Arc<Cast>> {
         .route("/api/update", get(status))
         .route("/api/update/install", post(install))
         .route("/api/update/cancel", post(cancel))
+        .route("/api/server/stop", post(stop))
+}
+/// Header the tray manager sends with Stop. A custom header makes browsers ask
+/// first (CORS preflight), which this server never allows, so a web page open
+/// on this PC can't stop the server.
+pub const MANAGER_HEADER: &str = "x-amp-manager";
+
+/// Graceful stop, as for an update: playback ends, analysis stops and the
+/// process exits. Allowed from this computer with the manager header, or for
+/// a signed-in caller. Restart is the tray's Stop followed by Start.
+async fn stop(
+    State(cast): State<Arc<Cast>>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Response {
+    let local = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|c| c.0.ip().is_loopback())
+        && headers
+            .get(MANAGER_HEADER)
+            .is_some_and(|v| v.as_bytes() == b"stop");
+    if !local && !cast.authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if cast.updater.busy.load(Ordering::SeqCst) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"An update is in progress; the server restarts by itself when it finishes."})),
+        )
+            .into_response();
+    }
+    let exit = cast.clone();
+    tokio::spawn(async move {
+        // Let this reply reach the caller first.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        exit.updater.exit.notify_one();
+    });
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"status":"Stopping the server…"})),
+    )
+        .into_response()
+}
+/// Short update status for the tray (no account details).
+pub(crate) fn summary(cast: &Cast) -> Value {
+    let state = cast.updater.state.lock().unwrap().clone();
+    json!({"busy":cast.updater.busy.load(Ordering::SeqCst),"status":state.get("status").cloned().unwrap_or(Value::Null)})
 }
 async fn status(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response {
     if !cast.authorized(&headers) {
@@ -304,6 +352,51 @@ pub(crate) async fn serve_router(
 mod tests {
     use super::*;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn only_this_computer_or_a_signed_in_caller_can_stop_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = amp_core::scan(dir.path()).unwrap();
+        let cast = Cast::new(dir.path().to_path_buf(), library, Some("secret".into()));
+        let app = router(cast.clone());
+        let request = |peer: &str, header: bool| {
+            let mut r = axum::http::Request::builder()
+                .method("POST")
+                .uri("/api/server/stop");
+            if header {
+                r = r.header(MANAGER_HEADER, "stop");
+            }
+            let mut r = r.body(axum::body::Body::empty()).unwrap();
+            r.extensions_mut().insert(axum::extract::ConnectInfo(
+                peer.parse::<std::net::SocketAddr>().unwrap(),
+            ));
+            r
+        };
+        let status = |r: axum::http::Request<axum::body::Body>| {
+            let app = app.clone();
+            async move { app.oneshot(r).await.unwrap().status() }
+        };
+        assert_eq!(
+            status(request("192.168.1.9:5000", true)).await,
+            StatusCode::UNAUTHORIZED,
+            "another computer"
+        );
+        assert_eq!(
+            status(request("127.0.0.1:5000", false)).await,
+            StatusCode::UNAUTHORIZED,
+            "a page without the manager header"
+        );
+        assert_eq!(
+            status(request("127.0.0.1:5000", true)).await,
+            StatusCode::ACCEPTED
+        );
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            cast.updater.exit.notified(),
+        )
+        .await
+        .expect("the server is asked to exit");
+    }
     // Invoked as an isolated service main process by the process lifecycle
     // harness. This uses the real serve/drain/exec path, with no production hooks.
     #[cfg(target_os = "linux")]
