@@ -103,6 +103,14 @@ impl Player {
                 self.status = "Wait for the Library preview to become available".into();
                 return;
             }
+            // Songs this PC has play from here; only the rest stream.
+            let (indices, local) = self.prefer_local_copies(&paths, indices);
+            let paths: Vec<PathBuf> = indices
+                .iter()
+                .filter_map(|&i| self.library.as_ref()?.tracks.get(i))
+                .map(|t| t.path.clone())
+                .filter(|p| self.server_library.owns(p))
+                .collect();
             self.remote_loads = Default::default();
             self.remote_dj_load = None;
             self.auto = false;
@@ -117,7 +125,10 @@ impl Player {
                         self.selected = Some(index);
                         self.queue.remove(0);
                         self.load_deck_owned(0, index, false, playback_owner::Owner::Player);
-                        self.status = format!("{name} loading into Player · press Play when ready");
+                        self.status = format!(
+                            "{name} loading into Player · {local} song{} from this PC, the rest stream · press Play when ready",
+                            if local == 1 { "" } else { "s" }
+                        );
                     }
                 }
                 library_remote::Destination::Dj => {
@@ -136,6 +147,56 @@ impl Player {
                 }
             }
         }
+    }
+    /// Swaps each streamed song for this PC's own copy when it has one: the
+    /// same content first, else the same artist, title and version. Returns
+    /// the queue and how many songs play locally.
+    pub(super) fn prefer_local_copies(
+        &self,
+        paths: &[PathBuf],
+        indices: Vec<usize>,
+    ) -> (Vec<usize>, usize) {
+        let Some(lib) = self.library.as_ref() else {
+            return (indices, 0);
+        };
+        let mut by_hash = std::collections::HashMap::new();
+        let mut by_name = std::collections::HashMap::new();
+        for (i, track) in lib.tracks.iter().enumerate() {
+            if self.server_library.owns(&track.path) {
+                continue;
+            }
+            if let Some(hash) = &track.preparation.source_sha256 {
+                by_hash.entry(hash.clone()).or_insert(i);
+            }
+            let song = amp_core::playlist_versions::of(track);
+            if !song.title.is_empty() {
+                by_name.entry(song.identity()).or_insert(i);
+            }
+        }
+        let mut local = 0;
+        let out = paths
+            .iter()
+            .zip(indices)
+            .map(|(path, remote)| {
+                let Some(item) = self.server_library.item(path) else {
+                    return remote;
+                };
+                let found = item
+                    .sha256
+                    .as_ref()
+                    .and_then(|h| by_hash.get(h))
+                    .or_else(|| item.song.as_ref().and_then(|s| by_name.get(&s.identity())))
+                    .copied();
+                match found {
+                    Some(i) => {
+                        local += 1;
+                        i
+                    }
+                    None => remote,
+                }
+            })
+            .collect();
+        (out, local)
     }
     fn remote_pins(&self) -> Vec<PathBuf> {
         let Some(root) = self.server_library.cache_root() else {
@@ -408,6 +469,79 @@ mod tests {
     use super::*;
     use crate::library_assets::{Item, Prepared};
     #[test]
+    fn songs_this_pc_has_play_locally_and_only_the_rest_stream() {
+        let mut by_hash = amp_core::Track {
+            path: "Mine/a.mp3".into(),
+            title: "Anything".into(),
+            preparation: Default::default(),
+        };
+        by_hash.preparation.source_sha256 = Some("a".repeat(64));
+        let mut by_name = amp_core::Track {
+            path: "Mine/Band - Song (Live).mp3".into(),
+            title: "Song (Live)".into(),
+            preparation: Default::default(),
+        };
+        by_name
+            .preparation
+            .extensions
+            .insert("artist".into(), serde_json::json!("Band"));
+        let mut player = Player {
+            library: Some(Library {
+                tracks: vec![by_hash, by_name],
+                tree: Folder {
+                    name: "Local".into(),
+                    folders: vec![],
+                    tracks: vec![0, 1],
+                },
+            }),
+            ..Default::default()
+        };
+        let song = |version: &str| amp_core::playlist_versions::Song {
+            artist: "Band".into(),
+            title: "Song".into(),
+            version: version.into(),
+        };
+        let preview = player.server_library.fixture_preview(vec![
+            Item {
+                path: "server/a.mp3".into(),
+                title: "A".into(),
+                song: None,
+                sha256: Some("a".repeat(64)),
+            },
+            Item {
+                path: "server/live.mp3".into(),
+                title: "Song (Live)".into(),
+                song: Some(song("Live")),
+                sha256: None,
+            },
+            Item {
+                path: "server/video.mp3".into(),
+                title: "Song (Music video)".into(),
+                song: Some(song("Music video")),
+                sha256: None,
+            },
+        ]);
+        let paths = preview.paths.clone();
+        player.install_server_preview(preview);
+        let remote: Vec<usize> = paths
+            .iter()
+            .map(|p| {
+                player
+                    .library
+                    .as_ref()
+                    .unwrap()
+                    .tracks
+                    .iter()
+                    .position(|t| &t.path == p)
+                    .unwrap()
+            })
+            .collect();
+        let (queue, local) = player.prefer_local_copies(&paths, remote.clone());
+        assert_eq!(local, 2);
+        assert_eq!(queue, vec![0, 1, remote[2]], "only the music video streams");
+    }
+
+    #[test]
     fn remote_preview_keeps_local_root_active_indices_and_duplicate_order() {
         let local = amp_core::Track {
             path: "local.mp3".into(),
@@ -432,6 +566,8 @@ mod tests {
         let item = Item {
             path: "server/song.mp3".into(),
             title: "Server song".into(),
+            song: None,
+            sha256: None,
         };
         let preview = player
             .server_library
@@ -479,6 +615,8 @@ mod tests {
         let preview = player.server_library.fixture_preview(vec![Item {
             path: "original.mp3".into(),
             title: "Server song".into(),
+            song: None,
+            sha256: None,
         }]);
         let path = preview.paths[0].clone();
         player.install_server_preview(preview);
@@ -548,6 +686,8 @@ mod tests {
         let item = Item {
             path: "song.mp3".into(),
             title: "Song".into(),
+            song: None,
+            sha256: None,
         };
         let preview = remote.fixture_preview(vec![item.clone()]);
         let path = preview.paths[0].clone();

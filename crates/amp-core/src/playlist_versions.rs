@@ -74,6 +74,12 @@ impl Song {
     fn key(&self) -> (String, String) {
         (norm(first_artist(&self.artist)), norm(&self.title))
     }
+    /// Artist, title and version, normalised: equal for the same recording
+    /// however its tags are spelled.
+    pub fn identity(&self) -> (String, String, String) {
+        let (artist, title) = self.key();
+        (artist, title, norm(&self.version))
+    }
 }
 
 /// Display name for a version label.
