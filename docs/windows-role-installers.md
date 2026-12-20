@@ -42,14 +42,17 @@ own:
   the Run entry now starts the server.
 - A server not started by the launcher opens its tray itself.
 
-- Full local-network access: the launcher asks once (a UAC prompt) to add two
-  Windows Firewall rules, `AMPVerse-Server-TCP` and `AMPVerse-Server-UDP`,
-  allowing inbound traffic to this installation's `amp-cast.exe` from the local
-  subnet on any network profile (web UI, streams, pairing, casting, discovery).
-  Declining is remembered (`lan_access_requested` in
-  `windows-integration.json`); delete that field to be asked again. A server
-  that only listened on this computer binds to `0.0.0.0` when it adopts the
-  layout; `-LoopbackOnly` installs are left local and never ask.
+- Full local-network access for the whole server: Windows Firewall rules in
+  the "AMP Verse" group, inbound from the local subnet on any network profile.
+  One rule per server port whatever program holds it (the web/Library/stream
+  port from `bind`, UDP 18787 discovery) and one per AMP Verse program in the
+  install folder (amp-cast, the engine, the tray manager and the rest). The
+  rules outlive updates, so Windows asks for administrator approval only when
+  the server's rules are missing, normally once at install. Declining is
+  remembered (`lan_access_declined` in `windows-integration.json`; set it to
+  false to be asked again). A server that only listened on this computer binds
+  to `0.0.0.0` when it adopts the layout; `-LoopbackOnly` installs never ask.
+  Access from outside the home network is left to a VPN or tunnel you set up.
 
 A desktop folder that also hosts the server is left to the desktop.
 

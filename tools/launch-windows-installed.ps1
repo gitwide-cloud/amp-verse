@@ -40,11 +40,11 @@ function Integrate{
  $prefPath=Join-Path $stateRoot 'windows-integration.json'
  $pref=$null
  if(Test-Path -LiteralPath $prefPath){try{$pref=Get-Content -LiteralPath $prefPath -Raw -Encoding UTF8|ConvertFrom-Json}catch{$pref=$null}}
- $start=$true;$created=$false;$lan=$false
+ $start=$true;$created=$false;$declined=$false
  if($pref -and $pref.schema -eq 1){
   if($null -ne $pref.start_with_windows){$start=[bool]$pref.start_with_windows}
   if($null -ne $pref.shortcuts_created){$created=[bool]$pref.shortcuts_created}
-  if($null -ne $pref.lan_access_requested){$lan=[bool]$pref.lan_access_requested}
+  if($null -ne $pref.lan_access_declined){$declined=[bool]$pref.lan_access_declined}
  }
  $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
  $launcher=Join-Path $installRoot 'launch-windows-installed.ps1'
@@ -89,31 +89,58 @@ function Integrate{
  }else{Remove-ItemProperty -LiteralPath $run -Name 'AMP Verse Server' -ErrorAction SilentlyContinue}
  $value=if($pref -and $pref.schema -eq 1){$pref}else{[pscustomobject]@{schema=1}}
  $value|Add-Member -Force -NotePropertyName start_with_windows -NotePropertyValue $start
- # Full LAN access: Windows Firewall rules need administrator rights, so ask
- # once (a UAC prompt). A server bound to this computer only doesn't need them.
- if(!$lan -and ([string]$l.bind) -notmatch '^(127\.|\[::1\]|localhost)'){
+ # Full LAN access for the whole server. The rules outlive updates (same
+ # folder, same ports), so Windows asks for approval only when they are
+ # missing: normally once, at install. Declining is remembered. A server bound
+ # to this computer only doesn't need them.
+ if(!$declined -and !(HasLanAccess) -and ([string]$l.bind) -notmatch '^(127\.|\[::1\]|localhost)'){
   $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   if($admin){Firewall}else{
-   # Declining the prompt is an answer too: don't ask at every sign-in.
    try{Start-Process -FilePath $ps -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"'+$launcher+'"'),'-Mode','Firewall')}
-   catch{Write-Warning 'Local network access was not approved; other devices may not reach this server.'}
+   catch{$declined=$true;Write-Warning 'Local network access was not approved; other devices may not reach this server.'}
   }
-  $lan=$true
  }
  $value|Add-Member -Force -NotePropertyName shortcuts_created -NotePropertyValue $created
- $value|Add-Member -Force -NotePropertyName lan_access_requested -NotePropertyValue $lan
+ $value|Add-Member -Force -NotePropertyName lan_access_declined -NotePropertyValue $declined
  [IO.File]::WriteAllText($prefPath,($value|ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
 }
-# Let every device on the local network reach this server: web UI, streams,
-# pairing, casting and discovery, on any network profile, from the local subnet
-# only. Rules are tied to this installation's amp-cast.exe.
-function Firewall{
- $exe=Join-Path $installRoot 'amp-cast.exe'
- foreach($rule in @(@{Name='AMPVerse-Server-TCP';DisplayName='AMP Verse Server (local network, TCP)';Protocol='TCP'},@{Name='AMPVerse-Server-UDP';DisplayName='AMP Verse Server (local network, UDP)';Protocol='UDP'})){
-  $scope=@{Direction='Inbound';Action='Allow';Enabled='True';Profile='Any';RemoteAddress='LocalSubnet';Program=$exe;Protocol=$rule.Protocol}
-  if(Get-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue){Set-NetFirewallRule -Name $rule.Name @scope}
-  else{New-NetFirewallRule -Name $rule.Name -DisplayName $rule.DisplayName @scope|Out-Null}
+# Let every device on the local network reach the whole server: web UI,
+# Library, sync, streams, pairing, casting and discovery. From the local subnet
+# only, on any network profile. Two kinds of rule, all in the "AMP Verse"
+# group: one per AMP Verse program in this folder (any port it opens), and one
+# per server port whatever program holds it, so an update never needs new rules.
+function LanRules{
+ $port=[int](([string]$l.bind) -replace '^.*:','')
+ $rules=@(
+  @{Name='AMPVerse-Server-Port-TCP';DisplayName='AMP Verse Server (web, Library, streams)';Protocol='TCP';LocalPort=[string]$port},
+  @{Name='AMPVerse-Server-Discovery-UDP';DisplayName='AMP Verse Server (discovery)';Protocol='UDP';LocalPort='18787'}
+ )
+ foreach($exe in @(Get-ChildItem -LiteralPath $installRoot -Filter 'amp-*.exe' -File -ErrorAction SilentlyContinue)+@(Get-Item -LiteralPath (Join-Path $installRoot 'manager\amp-server-manager.exe') -ErrorAction SilentlyContinue)){
+  $name=[IO.Path]::GetFileNameWithoutExtension($exe.Name)
+  foreach($protocol in 'TCP','UDP'){
+   $rules+=@{Name=('AMPVerse-'+$name+'-'+$protocol);DisplayName=('AMP Verse '+$name+' (local network, '+$protocol+')');Protocol=$protocol;Program=$exe.FullName}
+  }
  }
+ return $rules
+}
+function HasLanAccess{
+ # The server's own rules. A helper program added by a later update doesn't
+ # listen, so it never makes Windows ask again.
+ foreach($name in 'AMPVerse-Server-Port-TCP','AMPVerse-Server-Discovery-UDP','AMPVerse-amp-cast-TCP','AMPVerse-amp-cast-UDP'){
+  if(!(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)){return $false}
+ }
+ return $true
+}
+function Firewall{
+ foreach($rule in LanRules){
+  $scope=@{Direction='Inbound';Action='Allow';Enabled='True';Profile='Any';RemoteAddress='LocalSubnet';Protocol=$rule.Protocol}
+  if($rule.Program){$scope.Program=$rule.Program}
+  if($rule.LocalPort){$scope.LocalPort=$rule.LocalPort}
+  if(Get-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue){Set-NetFirewallRule -Name $rule.Name @scope}
+  else{New-NetFirewallRule -Name $rule.Name -DisplayName $rule.DisplayName -Group 'AMP Verse' @scope|Out-Null}
+ }
+ # Rules from earlier builds, replaced by the ones above.
+ foreach($old in 'AMPVerse-Server-TCP','AMPVerse-Server-UDP'){Remove-NetFirewallRule -Name $old -ErrorAction SilentlyContinue}
 }
 if($Mode -eq 'Firewall'){
  if($l.role -ne 'Server' -or $l.fixture){return}
