@@ -305,6 +305,7 @@ pub fn relink(
         write_names(root, &document, &present)?;
     }
     crate::playlist_versions::settle_requests(root, library)?;
+    crate::playlist_versions::apply_ready(root, library)?;
     Ok(outcome)
 }
 
