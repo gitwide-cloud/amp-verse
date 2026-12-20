@@ -40,6 +40,7 @@ pub mod studio;
 mod transition_reports;
 pub mod updater;
 pub mod web_directory;
+pub mod windows_layout;
 use amp_core::{Library, Track};
 use axum::{
     Json, Router,

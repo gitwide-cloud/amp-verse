@@ -29,6 +29,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("AMP_CAST_PASSWORD")
         .ok()
         .filter(|s| !s.is_empty());
+    #[cfg(windows)]
+    let layout_password = password.clone();
     let config_dir = std::env::var_os("AMP_CAST_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or(amp_core::coordination::device_config_dir()?.join("cast"));
@@ -56,6 +58,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = cast.load_pairing_link(&config_dir) {
         eprintln!("Could not load the server pairing link: {error}");
     }
+    #[cfg(windows)]
+    let layout_profile = config_dir.clone();
     *cast.config_dir.lock().unwrap() = Some(config_dir);
     let enabled = if first_start {
         std::env::var("AMP_ANALYSIS_ENABLED")
@@ -83,6 +87,34 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
     *cast.listen_address.lock().unwrap() = Some(listener.local_addr()?);
+    // Old installs and core-only updates take on the one installed layout:
+    // shortcuts, start with Windows and the tray. Never delays or stops the server.
+    #[cfg(windows)]
+    {
+        let facts = amp_cast::windows_layout::Facts {
+            app_dir: std::env::current_exe()?
+                .parent()
+                .ok_or("Server application folder unavailable")?
+                .to_path_buf(),
+            music: root.clone(),
+            profile: layout_profile,
+            device: amp_core::coordination::device_config_dir()?,
+            bind: listener.local_addr()?,
+            password: layout_password,
+            from_launcher: std::env::var(amp_cast::windows_layout::LAUNCHED_BY).as_deref()
+                == Ok("1"),
+        };
+        std::thread::spawn(move || {
+            if let Err(error) =
+                amp_cast::updater::complete_layout(&facts.app_dir, &facts.profile.join("updates"))
+            {
+                eprintln!("The server launcher and tray could not be downloaded: {error}");
+            }
+            if let Err(error) = amp_cast::windows_layout::settle(&facts) {
+                eprintln!("Windows shortcuts and tray were not set up: {error}");
+            }
+        });
+    }
     // Loopback-only HTTP stays private and is intentionally not advertised on LAN.
     let discovery_port = std::env::var("AMP_CAST_DISCOVERY_PORT")
         .ok()

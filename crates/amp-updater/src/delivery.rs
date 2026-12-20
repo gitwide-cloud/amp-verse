@@ -62,11 +62,35 @@ pub struct Update {
     pub packages: std::collections::BTreeMap<String, Package>,
 }
 pub fn resolve(installed: &str, key: &str, cancel: &AtomicBool) -> Result<Option<Update>, String> {
+    resolve_first(installed, &[key], cancel)
+}
+/// The newest release's package under the first of `keys` it publishes. Lets a
+/// newer, fuller package take over while older releases still resolve.
+pub fn resolve_first(
+    installed: &str,
+    keys: &[&str],
+    cancel: &AtomicBool,
+) -> Result<Option<Update>, String> {
     let releases: Vec<Release> =
         serde_json::from_slice(&read(FEED, 4 * 1024 * 1024, cancel)?).map_err(|e| e.to_string())?;
     let Some(release) = release::select(&releases, installed)? else {
         return Ok(None);
     };
+    package_of(release, keys, cancel).map(Some)
+}
+/// The package of the release this app already runs, for completing an
+/// installation without changing its version.
+pub fn current(installed: &str, keys: &[&str], cancel: &AtomicBool) -> Result<Update, String> {
+    let wanted = release::version(installed)?;
+    let releases: Vec<Release> =
+        serde_json::from_slice(&read(FEED, 4 * 1024 * 1024, cancel)?).map_err(|e| e.to_string())?;
+    let release = releases
+        .into_iter()
+        .find(|r| !r.draft && release::version(&r.tag_name).is_ok_and(|v| v == wanted))
+        .ok_or("This version's release is not published")?;
+    package_of(release, keys, cancel)
+}
+fn package_of(release: Release, keys: &[&str], cancel: &AtomicBool) -> Result<Update, String> {
     let bytes = read(&url(&release.tag_name, "amp-update.json")?, 1048576, cancel)?;
     crate::signing::check_manifest(&bytes, || {
         let name = crate::signing::signature_asset("amp-update.json");
@@ -82,22 +106,23 @@ pub fn resolve(installed: &str, key: &str, cancel: &AtomicBool) -> Result<Option
     {
         return Err("Update manifest version mismatch".into());
     }
-    let package = manifest
-        .packages
-        .get(key)
-        .filter(|p| {
-            package::valid_package(p)
-                && p.name.ends_with(".zip")
-                && release.assets.iter().any(|a| a.name == p.name)
+    let package = keys
+        .iter()
+        .find_map(|key| {
+            manifest.packages.get(*key).filter(|p| {
+                package::valid_package(p)
+                    && p.name.ends_with(".zip")
+                    && release.assets.iter().any(|a| a.name == p.name)
+            })
         })
         .ok_or("This release has no complete compatible update package")?
         .clone();
-    Ok(Some(Update {
+    Ok(Update {
         version: manifest.version,
         tag: release.tag_name,
         package,
         packages: manifest.packages,
-    }))
+    })
 }
 pub fn extract(
     update: &Update,

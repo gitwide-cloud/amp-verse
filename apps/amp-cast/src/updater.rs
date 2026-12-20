@@ -160,9 +160,31 @@ async fn install(State(cast): State<Arc<Cast>>, headers: HeaderMap) -> Response 
         .into_response()
 }
 fn prepare(cast: &Cast) -> Result<(), String> {
-    let key = format!("server-{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    let Some(update) =
-        amp_updater::delivery::resolve(env!("CARGO_PKG_VERSION"), &key, &cast.updater.cancel)?
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let destination = executable
+        .parent()
+        .ok_or("Server application folder unavailable")?
+        .to_path_buf();
+    let desktop_folder =
+        destination.join("amp-player.exe").is_file() || destination.join("amp-player").is_file();
+    let core = format!("server-{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let installed = format!(
+        "server-installed-{}-{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    // A Windows server takes the package with its launcher and tray; releases
+    // published before that package existed still resolve to core-only.
+    let keys: Vec<&str> = if cfg!(windows) && !desktop_folder {
+        vec![&installed, &core]
+    } else {
+        vec![&core]
+    };
+    let Some(update) = amp_updater::delivery::resolve_first(
+        env!("CARGO_PKG_VERSION"),
+        &keys,
+        &cast.updater.cancel,
+    )?
     else {
         *cast.updater.state.lock().unwrap() = json!({"status":"Server is up to date"});
         return Ok(());
@@ -176,12 +198,7 @@ fn prepare(cast: &Cast) -> Result<(), String> {
         .clone()
         .ok_or("Server settings folder unavailable")?
         .join("updates");
-    let (temp, mut files) = amp_updater::delivery::extract(&update, &root, &cast.updater.cancel)?;
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let destination = executable
-        .parent()
-        .ok_or("Server application folder unavailable")?
-        .to_path_buf();
+    let (temp, files) = amp_updater::delivery::extract(&update, &root, &cast.updater.cancel)?;
     let helper = if cfg!(windows) {
         "amp-server-update.exe"
     } else {
@@ -195,28 +212,7 @@ fn prepare(cast: &Cast) -> Result<(), String> {
     if !files.contains(&PathBuf::from(helper)) || !files.contains(&PathBuf::from(server)) {
         return Err("Server update package is incomplete; installed files retained".into());
     }
-    // The manager remains open. Only server core files belong to this transaction.
-    if files.iter().any(|p| {
-        p.components().count() != 1
-            || !matches!(
-                p.to_str(),
-                Some(
-                    "amp-cast"
-                        | "amp-cast.exe"
-                        | "amp-server-update"
-                        | "amp-server-update.exe"
-                        | "amp-engine"
-                        | "amp-engine.exe"
-                        | "amp-prepare"
-                        | "amp-prepare.exe"
-                        | "build.json"
-                        | "LICENSE"
-                        | "THIRD_PARTY_NOTICES.md"
-                )
-            )
-    }) {
-        return Err("Server core update contains unexpected nested files".into());
-    }
+    let mut files = installable(files, cfg!(windows), desktop_folder)?;
     let probe = tempfile::NamedTempFile::new_in(&destination)
         .map_err(|e| format!("Server folder is not writable: {e}"))?;
     drop(probe);
@@ -269,6 +265,103 @@ fn prepare(cast: &Cast) -> Result<(), String> {
         json!({"status":"Installing update and restarting the server…"});
     cast.updater.exit.notify_one();
     Ok(())
+}
+const CORE: &[&str] = &[
+    "amp-cast",
+    "amp-cast.exe",
+    "amp-server-update",
+    "amp-server-update.exe",
+    "amp-engine",
+    "amp-engine.exe",
+    "amp-prepare",
+    "amp-prepare.exe",
+    "build.json",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+];
+/// Windows server packages also carry the launcher and the tray manager, so a
+/// server installed the old way ends up as the one installed layout.
+const WINDOWS_LAYOUT: &[&str] = &[
+    crate::windows_layout::LAUNCHER,
+    "Start AMP Verse Server.ps1",
+    "Open AMP Verse Server.cmd",
+    "Server Tray.cmd",
+    "Run Server Console.cmd",
+];
+/// The files a server update installs. Anything unexpected refuses the update.
+/// A desktop folder that also hosts the server keeps the desktop's own launcher.
+pub(crate) fn installable(
+    files: Vec<PathBuf>,
+    windows: bool,
+    desktop_folder: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let mut kept = Vec::new();
+    for path in files {
+        let parts: Vec<_> = path.components().collect();
+        let single = match parts.as_slice() {
+            [std::path::Component::Normal(name)] => name.to_str(),
+            _ => None,
+        };
+        let manager = parts.len() > 1
+            && parts[0] == std::path::Component::Normal("manager".as_ref())
+            && parts
+                .iter()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if single.is_some_and(|name| CORE.contains(&name)) {
+            kept.push(path);
+        } else if windows && (manager || single.is_some_and(|name| WINDOWS_LAYOUT.contains(&name)))
+        {
+            if !desktop_folder {
+                kept.push(path);
+            }
+        } else {
+            return Err("Server core update contains unexpected files".into());
+        }
+    }
+    Ok(kept)
+}
+fn is_core(path: &std::path::Path) -> bool {
+    path.components().count() == 1 && path.to_str().is_some_and(|name| CORE.contains(&name))
+}
+/// A Windows server that was installed the old way, or updated by a server too
+/// old to bring the launcher and tray, fetches them from the release it already
+/// runs. Its own server files are not touched. Returns whether anything changed.
+pub fn complete_layout(
+    app_dir: &std::path::Path,
+    updates: &std::path::Path,
+) -> Result<bool, String> {
+    if !cfg!(windows)
+        || app_dir.join(crate::windows_layout::LAUNCHER).is_file()
+        || app_dir.join("amp-player.exe").is_file()
+    {
+        return Ok(false);
+    }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let key = format!(
+        "server-installed-{}-{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let update = amp_updater::delivery::current(env!("CARGO_PKG_VERSION"), &[&key], &cancel)?;
+    let (temp, files) = amp_updater::delivery::extract(&update, updates, &cancel)?;
+    let layout = layout_only(installable(files, true, false)?)?;
+    #[cfg(windows)]
+    if layout.iter().any(|p| p.components().count() > 1) {
+        amp_updater::helper::close_tray(app_dir);
+    }
+    amp_updater::package::install(&temp.path().join("files"), app_dir, &layout)?;
+    Ok(true)
+}
+/// The launcher and tray files of an installed package, without server files.
+fn layout_only(files: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let layout: Vec<PathBuf> = files.into_iter().filter(|p| !is_core(p)).collect();
+    if !layout
+        .iter()
+        .any(|p| p.as_path() == std::path::Path::new(crate::windows_layout::LAUNCHER))
+    {
+        return Err("This release's server package has no launcher".into());
+    }
+    Ok(layout)
 }
 // Desktop and server can share one application folder. Updating the server
 // must not replace the desktop's release identity with a server build record.
@@ -494,6 +587,46 @@ mod tests {
             .await
             .is_err()
         );
+    }
+    #[test]
+    fn windows_updates_bring_the_launcher_and_tray_but_never_anything_else() {
+        let files = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let package = files(&[
+            "amp-cast.exe",
+            "amp-server-update.exe",
+            "build.json",
+            "launch-windows-installed.ps1",
+            "Server Tray.cmd",
+            "manager/amp-server-manager.exe",
+            "manager/runtimes/win-x64/native/x.dll",
+        ]);
+        assert_eq!(installable(package.clone(), true, false).unwrap(), package);
+        assert_eq!(
+            installable(package.clone(), true, true).unwrap(),
+            files(&["amp-cast.exe", "amp-server-update.exe", "build.json"])
+        );
+        assert!(installable(package.clone(), false, false).is_err());
+        assert_eq!(
+            layout_only(package).unwrap(),
+            files(&[
+                "launch-windows-installed.ps1",
+                "Server Tray.cmd",
+                "manager/amp-server-manager.exe",
+                "manager/runtimes/win-x64/native/x.dll",
+            ])
+        );
+        assert!(layout_only(files(&["amp-cast.exe", "Server Tray.cmd"])).is_err());
+        for bad in [
+            "server.json",
+            "nested/amp-cast.exe",
+            "manager",
+            "settings/manager/x",
+        ] {
+            assert!(
+                installable(files(&["amp-cast.exe", bad]), true, false).is_err(),
+                "{bad}"
+            );
+        }
     }
     #[test]
     fn shared_install_keeps_desktop_build_identity() {

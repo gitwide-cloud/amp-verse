@@ -120,6 +120,28 @@ fn reap_inherited_children() -> Result<(), String> {
     }
     outcome
 }
+/// The tray manager is only a window onto the server. Close it so its files can
+/// be replaced; the restarted server opens it again.
+#[cfg(windows)]
+pub fn close_tray(destination: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let manager = destination.join("manager").join("amp-server-manager.exe");
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/IM", "amp-server-manager.exe"])
+        .creation_flags(0x08000000)
+        .status();
+    // Give Windows a moment to release the closed manager's files.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end
+        && std::fs::OpenOptions::new()
+            .write(true)
+            .open(&manager)
+            .is_err()
+        && manager.exists()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("Missing update job")?;
@@ -140,6 +162,15 @@ fn run() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if in_place {
         reap_inherited_children()?;
+    }
+    #[cfg(windows)]
+    if job.server
+        && job
+            .files
+            .iter()
+            .any(|p| p.starts_with("manager") && p.components().count() > 1)
+    {
+        close_tray(&job.destination);
     }
     let outcome = crate::package::install(&job.stage, &job.destination, &job.files);
     if outcome.is_ok() && !job.server {
@@ -168,6 +199,8 @@ fn run() -> Result<(), String> {
     if job.server {
         use std::os::windows::process::CommandExt;
         restart.creation_flags(0x08000000); // Keep a headless server headless.
+        // The restarted server reopens its tray (closed above when it was updated).
+        restart.env_remove("AMP_VERSE_LAUNCHER");
     }
     // The handoff keeps systemd's main PID, cgroup and supervision intact.
     // Failed transactions also exec the restored server, after recording failure.

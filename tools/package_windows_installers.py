@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import zipfile
+from windows_launchers import server_launchers
 from setup_ci_ffmpeg import verify_bytes, selected_binaries, ARCHIVE_SHA256, ARCHIVE_SIZE, VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,19 +109,16 @@ def package(role, application, engine, archive, crt, output, run_id):
         "The original LICENSE and builder README are retained in licenses/ffmpeg.\n"
         "AUDIO_TOOL_PROVENANCE.json records the pinned archive and binary hashes.\n",
         encoding="utf-8")
-    shutil.copy2(ROOT / "tools/launch-windows-installed.ps1", payload / "launch-windows-installed.ps1")
     shutil.copy2(ROOT / "tools/install-windows-package.ps1", output / "install-windows-package.ps1")
     entry = '@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0install-windows-package.ps1" -CreateShortcuts\r\npause\r\n'
     (output / "Install AMP Verse.cmd").write_bytes(entry.encode())
-    modes = {"Launch AMP Verse.cmd": "Window"} if role == "Desktop" else {
-        "Open AMP Verse Server.cmd": "Window", "Server Tray.cmd": "Tray",
-        "Run Server Console.cmd": "Console"}
-    for name, mode in modes.items():
-        (payload / name).write_bytes(('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch-windows-installed.ps1" -Mode ' + mode + '\r\n').encode())
+    if role == "Desktop":
+        shutil.copy2(ROOT / "tools/launch-windows-installed.ps1", payload / "launch-windows-installed.ps1")
+        (payload / "Launch AMP Verse.cmd").write_bytes(('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch-windows-installed.ps1" -Mode Window\r\n').encode())
+    else:
+        for name, content in server_launchers().items():
+            (payload / name).write_bytes(content)
     if role == "Server":
-        (payload / "Start AMP Verse Server.ps1").write_text(
-            '$ErrorActionPreference="Stop"\n& (Join-Path $PSScriptRoot "launch-windows-installed.ps1") -Mode Background\n',
-            encoding="utf-8")
         shutil.copy2(ROOT / "deploy/show-windows-server-access.ps1", payload / "show-windows-server-access.ps1")
         # Preserve server updater's root inventory while refreshing this packaging-only helper.
         for item in metadata["files"]:
@@ -139,7 +137,8 @@ def package(role, application, engine, archive, crt, output, run_id):
     (output / "INSTALL.md").write_text(
         "# AMP Verse Windows " + role + "\n\n"
         "Verify the downloaded archive against the published checksum, extract it locally, then open Install AMP Verse.cmd.\n"
-        "Choose an existing music folder. No Python, Rust, Windows service or firewall change is used.\n"
+        "Choose an existing music folder. No Python, Rust or Windows service is used.\n"
+        "The server asks once for administrator approval to add firewall rules so devices on your local network can reach it.\n"
         "The server adds Start menu and desktop shortcuts and starts with its tray icon when you sign in; turn that off with Start with Windows in the tray menu.\n"
         "The installer creates a single canonical role installation. Existing installs use their preserving updater.\n"
         "New servers get a management password during setup. Open Show Server Access Code.cmd on the server PC to view it.\n"

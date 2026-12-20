@@ -20,6 +20,42 @@ Start-menu shortcut opens the app. Server's installed folder also provides
 Closing the manager leaves the server running. The embedded web view requires
 WebView2; the console and browser controls work independently of it.
 
+### One server installation
+
+Every Windows server ends up the same way: `installed-launch.json`, the
+launcher, the tray manager, Start menu and desktop shortcuts, and start with
+Windows (the tray icon opens the web UI, like Plex). Servers get there on their
+own:
+
+- In-app updates use the `server-installed-windows-x86_64` package
+  (`amp-server-installed-windows-<tag>.zip`), which carries the launcher
+  scripts and `manager/` next to the server files. The core-only
+  `amp-server-windows-<tag>.zip` stays published for servers too old to accept
+  anything else; once they run the new core they take the installed package.
+- A server that starts without a launcher beside it downloads the launcher and
+  tray of the release it already runs. Its server files are not touched.
+- A server with a launcher but no `installed-launch.json` writes one from its
+  running settings (music folder, settings folder, device folder, bind) and
+  saves its current password with Windows' per-user protection, so its identity,
+  pairings and password stay the same. Old shortcuts that pointed at this folder
+  are pointed at the launcher; an old Startup-folder shortcut is removed because
+  the Run entry now starts the server.
+- A server not started by the launcher opens its tray itself.
+
+- Full local-network access for the whole server: Windows Firewall rules in
+  the "AMP Verse" group, inbound from the local subnet on any network profile.
+  One rule per server port whatever program holds it (the web/Library/stream
+  port from `bind`, UDP 18787 discovery) and one per AMP Verse program in the
+  install folder (amp-cast, the engine, the tray manager and the rest). The
+  rules outlive updates, so Windows asks for administrator approval only when
+  the server's rules are missing, normally once at install. Declining is
+  remembered (`lan_access_declined` in `windows-integration.json`; set it to
+  false to be asked again). A server that only listened on this computer binds
+  to `0.0.0.0` when it adopts the layout; `-LoopbackOnly` installs never ask.
+  Access from outside the home network is left to a VPN or tunnel you set up.
+
+A desktop folder that also hosts the server is left to the desktop.
+
 For unattended installation:
 
 ```powershell
