@@ -897,6 +897,21 @@ impl Player {
             "{} tracks / library refreshed; playback retained",
             lib.tracks.len()
         );
+        // Playlists waiting for a version the Downloader just brought in
+        // switch to it now.
+        match amp_core::playlist_versions::apply_ready(&self.root, &lib) {
+            Ok(0) => {}
+            Ok(n) => {
+                self.status = format!(
+                    "{} tracks / library refreshed; {n} playlist song{} switched to the version you wanted",
+                    lib.tracks.len(),
+                    if n == 1 { "" } else { "s" }
+                );
+                self.playlist_sync.saved_locally();
+            }
+            Err(e) => eprintln!("Wanted versions not applied: {e}"),
+        }
+        let _ = amp_core::playlist_versions::settle_requests(&self.root, &lib);
         self.library = Some(lib);
     }
     fn auxiliary_playing(&self) -> bool {

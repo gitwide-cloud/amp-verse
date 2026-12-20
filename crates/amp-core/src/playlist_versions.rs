@@ -344,6 +344,46 @@ pub fn settle_requests(root: &Path, library: &Library) -> Result<usize, String> 
     Ok(settled)
 }
 
+/// Switches every playlist entry that was waiting for a version the Library
+/// now has (the Downloader brought it in). Returns how many entries switched.
+pub fn apply_ready(root: &Path, library: &Library) -> Result<usize, String> {
+    let all: WantedFile = read(root, WANTED);
+    let mut switched = 0;
+    for (doc, entries) in all {
+        let document = root.join(&doc);
+        for (path, wanted) in entries {
+            let song = Song {
+                artist: wanted.artist.clone(),
+                title: wanted.title.clone(),
+                version: wanted.version.clone(),
+            };
+            let ready = versions(library, &song, Some(&wanted.version))
+                .into_iter()
+                .any(|c| c.version == wanted.version && c.path.is_some());
+            if !ready {
+                continue;
+            }
+            let Some(list) = crate::playlist_names::stored(&document, root) else {
+                continue;
+            };
+            if !list.tracks.iter().any(|t| portable(t) == path) {
+                // The entry was removed or changed by hand: nothing to switch.
+                set_wanted(root, &document, Path::new(&path), None)?;
+                continue;
+            }
+            // The entry's current song may be gone; switch works from the
+            // remembered name in that case.
+            if matches!(
+                switch(root, library, &document, Path::new(&path), &wanted.version),
+                Ok(Switched::Now { .. })
+            ) {
+                switched += 1;
+            }
+        }
+    }
+    Ok(switched)
+}
+
 /// What switching an entry did.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
@@ -661,6 +701,26 @@ mod tests {
             "Music video",
         )
         .unwrap();
+        assert!(wanted(root.path(), &document).is_empty());
+    }
+
+    #[test]
+    fn an_imported_wanted_version_switches_the_playlist_by_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let mut lib = library(root.path(), vec![track("a.mp3", "Band", "Song", None)]);
+        let document = playlist(root.path(), &["a.mp3"]);
+        switch(root.path(), &lib, &document, Path::new("a.mp3"), "Live").unwrap();
+        assert_eq!(
+            apply_ready(root.path(), &lib).unwrap(),
+            0,
+            "not imported yet"
+        );
+        lib.tracks
+            .push(track("b.mp3", "Band", "Song", Some("Live")));
+        std::fs::write(root.path().join("b.mp3"), b"audio").unwrap();
+        assert_eq!(apply_ready(root.path(), &lib).unwrap(), 1);
+        let saved = crate::playlist_names::stored(&document, root.path()).unwrap();
+        assert_eq!(saved.tracks, vec![PathBuf::from("b.mp3")]);
         assert!(wanted(root.path(), &document).is_empty());
     }
 
