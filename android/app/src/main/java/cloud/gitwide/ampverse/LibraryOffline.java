@@ -205,6 +205,21 @@ final class LibraryOffline {
         int[] order=PlaylistContentsEdits.offlineOrder(envelope.getJSONObject("document"),"smart".equals(envelope.getString("kind")),keys);
         List<MediaItem> selected=new ArrayList<>();for(int index:order)selected.add(downloaded.get(index));return selected;
     }
+    /**
+     * Songs picked for offline use (a selected-songs download) by track key.
+     * A full download plays offline on its own; choosing Stream from server
+     * for it still streams. Empty when there is no selected-songs download.
+     */
+    static Map<String,MediaItem> downloadedByTrackKey(Context c,JSONObject list){
+        Map<String,MediaItem> out=new HashMap<>();
+        try{
+            JSONObject current=PlaylistSync.current(c,list);JSONObject record=saved(c,current);if(record==null||!record.optBoolean("selected_songs_only"))return out;
+            File directory=folder(c,record);JSONObject album=RadioOffline.album(directory);requireAlbum(c,current,album);
+            List<MediaItem> downloaded=RadioOffline.items(directory);JSONArray entries=album.getJSONArray("items");
+            for(int i=0;i<entries.length()&&i<downloaded.size();i++)out.put(entries.getJSONObject(i).getString("track_key"),downloaded.get(i));
+        }catch(Exception keepStreaming){/* No usable download: every song streams. */}
+        return out;
+    }
     private static void requireAlbum(Context c,JSONObject list,JSONObject album)throws Exception {
         JSONObject state=PlaylistSync.stateFor(c,list),source=album.getJSONObject("source");
         if(!state.getString("server_id").equals(source.getString("server_id"))||!state.getString("library_id").equals(source.getString("library_id"))
