@@ -2,6 +2,7 @@ using Amp.ServerManager;
 using System.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 internal sealed class ManagerContext : ApplicationContext
 {
@@ -14,6 +15,8 @@ internal sealed class ManagerContext : ApplicationContext
     private readonly RegisteredWaitHandle activationWait;
     private readonly Icon? appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     private Form? window;
+    private WebView2? browser;
+    private readonly ToolStripMenuItem startWithWindows = new("Start with Windows") { CheckOnClick = true };
 
     public ManagerContext(string path, ServerProfile initial, bool open, EventWaitHandle activation)
     {
@@ -21,17 +24,25 @@ internal sealed class ManagerContext : ApplicationContext
         profile = initial;
         var menu = new ContextMenuStrip();
         menu.Items.Add(status);
-        menu.Items.Add("Open server window", null, (_, _) => OpenWindow());
+        var openItem = new ToolStripMenuItem("Open AMP Verse Server", null, (_, _) => OpenWindow());
+        openItem.Font = new Font(openItem.Font, FontStyle.Bold);
+        menu.Items.Add(openItem);
+        menu.Items.Add("Check for updates…", null, (_, _) => OpenWindow("addons"));
         menu.Items.Add("Open in browser", null, (_, _) => OpenBrowser());
-        menu.Items.Add("Manager settings…", null, (_, _) => Settings());
-        menu.Items.Add("Start existing installation", null, (_, _) => Start());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit manager (server keeps running)", null, (_, _) => ExitThread());
+        startWithWindows.Checked = StartupRegistered();
+        startWithWindows.CheckedChanged += (_, _) => SetStartWithWindows(startWithWindows.Checked);
+        menu.Items.Add(startWithWindows);
+        menu.Items.Add("Start the server", null, (_, _) => Start());
+        menu.Items.Add("Manager settings…", null, (_, _) => Settings());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Exit tray (server keeps running)", null, (_, _) => ExitThread());
         tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "AMP Verse Server", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => OpenWindow();
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) OpenWindow(); };
         _ = windowDispatcher.Handle;
         activationWait = ThreadPool.RegisterWaitForSingleObject(activation, (_, _) => {
-            try { windowDispatcher.BeginInvoke(OpenWindow); }
+            try { windowDispatcher.BeginInvoke(new Action(OpenWindow)); }
             catch (InvalidOperationException) { }
         }, null, Timeout.Infinite, executeOnlyOnce: false);
         timer.Tick += (_, _) => RefreshStatus();
@@ -43,6 +54,31 @@ internal sealed class ManagerContext : ApplicationContext
     {
         try { status.Text = new ServerController(profile, new ProcessHost()).Inspect().State; }
         catch (Exception e) { status.Text = "Cannot inspect server: " + e.Message; }
+        // Tray tooltips are limited to 127 characters.
+        var tip = "AMP Verse Server · " + status.Text;
+        tray.Text = tip.Length > 127 ? tip[..127] : tip;
+    }
+    private bool StartupRegistered()
+    {
+        try {
+            using var run = Registry.CurrentUser.OpenSubKey(WindowsIntegration.RunKey);
+            return run?.GetValue(WindowsIntegration.RunValueName) is string;
+        } catch (Exception) { return false; }
+    }
+    /// <summary>Adds or removes the per-user sign-in entry and remembers the choice for the launcher.</summary>
+    private void SetStartWithWindows(bool on)
+    {
+        try {
+            using var run = Registry.CurrentUser.CreateSubKey(WindowsIntegration.RunKey, writable: true);
+            if (on) run.SetValue(WindowsIntegration.RunValueName, WindowsIntegration.StartupCommand(profile, Application.ExecutablePath, profilePath, Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+            else run.DeleteValue(WindowsIntegration.RunValueName, throwOnMissingValue: false);
+            var saved = WindowsIntegration.Load(profile);
+            WindowsIntegration.Save(profile, saved with { StartWithWindows = on });
+            tray.ShowBalloonTip(4000, "AMP Verse Server", on ? "The server and this tray icon start when you sign in to Windows." : "The server no longer starts when you sign in. Use the Start menu shortcut to open it.", ToolTipIcon.Info);
+        } catch (Exception e) {
+            MessageBox.Show(e.Message, "Start with Windows not changed");
+            startWithWindows.Checked = StartupRegistered();
+        }
     }
     private void Start()
     {
@@ -71,46 +107,57 @@ internal sealed class ManagerContext : ApplicationContext
         try { Process.Start(new ProcessStartInfo(profile.WebUrl) { UseShellExecute = true })?.Dispose(); }
         catch (Exception e) { MessageBox.Show(e.Message, "Could not open the server in your browser"); }
     }
-    private async void OpenWindow()
+    private void OpenWindow() => OpenWindow(null);
+    /// <summary>Opens (or brings forward) the server window, optionally at a section such as "addons".</summary>
+    private async void OpenWindow(string? section)
     {
         if (window is not null) {
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
             window.Show();
             window.Activate();
+            if (section is not null && browser?.CoreWebView2 is { } open)
+                open.Navigate(StudioUri(section));
             return;
         }
         var form = new Form { Text = "AMP Verse Server — server playback continues after closing", Width = 1150, Height = 800, MinimumSize = new Size(640, 480), ShowInTaskbar = true, Icon = appIcon ?? SystemIcons.Application };
-        var browser = new WebView2 { Dock = DockStyle.Fill };
-        form.Controls.Add(browser);
+        var view = new WebView2 { Dock = DockStyle.Fill };
+        browser = view;
+        form.Controls.Add(view);
         window = form;
-        form.FormClosed += (_, _) => { window = null; browser.Dispose(); };
+        form.FormClosed += (_, _) => { window = null; browser = null; view.Dispose(); };
         form.Show();
         try {
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AMPVerse", "ServerManager", profile.Identity, "WebView");
             var environment = await CoreWebView2Environment.CreateAsync(null, data);
             if (form.IsDisposed) return;
-            await browser.EnsureCoreWebView2Async(environment);
+            await view.EnsureCoreWebView2Async(environment);
             if (form.IsDisposed) return;
             var origin = new Uri(profile.WebUrl);
-            browser.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            browser.CoreWebView2.Settings.AreHostObjectsAllowed = false;
-            browser.CoreWebView2.Settings.IsWebMessageEnabled = false;
-            browser.CoreWebView2.NavigationStarting += (_, e) => {
+            view.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            view.CoreWebView2.Settings.AreHostObjectsAllowed = false;
+            view.CoreWebView2.Settings.IsWebMessageEnabled = false;
+            view.CoreWebView2.NavigationStarting += (_, e) => {
                 if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || target.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority)) e.Cancel = true;
             };
-            browser.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
-            browser.CoreWebView2.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-            var studio = new UriBuilder(origin) {
-                Query = string.Join("&", new[] { "amp_output=server", origin.Query.TrimStart('?') }
-                    .Where(value => value.Length != 0))
-            };
-            browser.CoreWebView2.Navigate(studio.Uri.AbsoluteUri);
+            view.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
+            view.CoreWebView2.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            view.CoreWebView2.Navigate(StudioUri(section));
         } catch (Exception e) {
             if (!form.IsDisposed) {
-                browser.Dispose();
+                view.Dispose();
                 form.Controls.Add(new Label { Dock = DockStyle.Fill, Padding = new Padding(24), Text = "The embedded server window could not open. Check that Microsoft Edge WebView2 Runtime is installed. The server is unchanged and remains accessible in your browser.\n\n" + e.Message });
             }
         }
+    }
+    /// <summary>The server's studio page with server speakers selected, at an optional section.</summary>
+    private string StudioUri(string? section)
+    {
+        var origin = new Uri(section is null ? profile.WebUrl : WindowsIntegration.PageFor(profile, section));
+        var studio = new UriBuilder(origin) {
+            Query = string.Join("&", new[] { "amp_output=server", origin.Query.TrimStart('?') }
+                .Where(value => value.Length != 0))
+        };
+        return studio.Uri.AbsoluteUri;
     }
     protected override void ExitThreadCore()
     {

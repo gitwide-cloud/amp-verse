@@ -80,6 +80,23 @@ try {
         } finally { existingManager.ReleaseMutex(); }
     }
     Check(File.ReadAllText(state) == "existing profile sentinel", "server config untouched");
+    // Windows integration preferences: default on, round trip, unknown fields kept.
+    Check(WindowsIntegration.Load(profile) == new WindowsIntegration.Preferences(true, false), "start with Windows defaults on");
+    File.WriteAllText(WindowsIntegration.PreferencePath(profile), "{\"schema\":1,\"start_with_windows\":true,\"shortcuts_created\":true,\"later\":7}");
+    WindowsIntegration.Save(profile, new WindowsIntegration.Preferences(false, true));
+    Check(WindowsIntegration.Load(profile) == new WindowsIntegration.Preferences(false, true), "turning startup off is kept");
+    Check(File.ReadAllText(WindowsIntegration.PreferencePath(profile)).Contains("\"later\""), "unknown preference fields survive a save");
+    File.WriteAllText(WindowsIntegration.PreferencePath(profile), "not json");
+    Check(WindowsIntegration.Load(profile).StartWithWindows, "unreadable preferences fall back to the default");
+    File.Delete(WindowsIntegration.PreferencePath(profile));
+    Check(WindowsIntegration.StartupCommand(profile, "C:\\M\\amp-server-manager.exe", "C:\\P\\manager.json", "C:\\Windows")
+        == "\"C:\\M\\amp-server-manager.exe\" --tray \"C:\\P\\manager.json\"", "without the installed launcher, sign-in opens the tray only");
+    var installedLauncher = Path.Combine(root, WindowsIntegration.LauncherFile);
+    File.WriteAllText(installedLauncher, "synthetic, never executed");
+    var startup = WindowsIntegration.StartupCommand(profile, "manager.exe", "profile.json", "C:\\Windows");
+    Check(startup.Contains("-WindowStyle Hidden") && startup.EndsWith("\"" + installedLauncher + "\" -Mode Tray"), "sign-in starts this installation through its launcher in Tray mode");
+    File.Delete(installedLauncher);
+    Check(WindowsIntegration.PageFor(profile, "addons") == "http://127.0.0.1:8787/#addons", "Check for updates opens the server updates page");
     // Manager launcher exits, while a genuine child keeps running. No network or music.
     var sourceDirectory = AppContext.BaseDirectory;
     foreach (var file in Directory.GetFiles(sourceDirectory)) File.Copy(file, Path.Combine(root, Path.GetFileName(file)), true);

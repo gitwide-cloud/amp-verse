@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('Window','Tray','Console','Background')][string]$Mode='Window')
+param([ValidateSet('Window','Tray','Console','Background','Integrate')][string]$Mode='Window')
 $ErrorActionPreference='Stop'
 $installRoot=$PSScriptRoot
 $l=Get-Content -LiteralPath (Join-Path $installRoot 'installed-launch.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -14,6 +14,52 @@ function Child([string]$exe,[string]$arguments,[bool]$hidden){
 }
 $stateRoot=[IO.Path]::GetFullPath([string]$l.profile)
 if(!(Test-Path -LiteralPath $stateRoot -PathType Container)){throw 'Private installation profile is missing. Do not create a replacement identity.'}
+# The server's place in Windows: Start menu and desktop shortcuts (made once;
+# ones the person deletes stay deleted) and the per-user sign-in entry that
+# starts this server with its tray icon. The choice is kept in
+# windows-integration.json, which the tray's Start with Windows item also sets.
+# Existing installations get this on their first launch after updating.
+function Integrate{
+ if($l.role -ne 'Server' -or $l.fixture){return}
+ $prefPath=Join-Path $stateRoot 'windows-integration.json'
+ $pref=$null
+ if(Test-Path -LiteralPath $prefPath){try{$pref=Get-Content -LiteralPath $prefPath -Raw -Encoding UTF8|ConvertFrom-Json}catch{$pref=$null}}
+ $start=$true;$created=$false
+ if($pref -and $pref.schema -eq 1){
+  if($null -ne $pref.start_with_windows){$start=[bool]$pref.start_with_windows}
+  if($null -ne $pref.shortcuts_created){$created=[bool]$pref.shortcuts_created}
+ }
+ $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+ $launcher=Join-Path $installRoot 'launch-windows-installed.ps1'
+ $icon=Join-Path $installRoot 'manager\amp-server-manager.exe'
+ if(!$created){
+  $shell=New-Object -ComObject WScript.Shell
+  foreach($folder in @([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop'))){
+   if(!$folder -or !(Test-Path -LiteralPath $folder -PathType Container)){continue}
+   $link=$shell.CreateShortcut((Join-Path $folder 'AMP Verse Server.lnk'))
+   $link.TargetPath=$ps
+   $link.Arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$launcher+'" -Mode Window'
+   $link.WorkingDirectory=$installRoot
+   $link.Description='Open AMP Verse Server. Closing the window keeps the server playing.'
+   if(Test-Path -LiteralPath $icon -PathType Leaf){$link.IconLocation=$icon+',0'}
+   $link.Save()
+  }
+  $created=$true
+ }
+ $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+ if($start){
+  if(!(Test-Path -LiteralPath $run)){New-Item -Path $run|Out-Null}
+  $command='"'+$ps+'" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$launcher+'" -Mode Tray'
+  Set-ItemProperty -LiteralPath $run -Name 'AMP Verse Server' -Value $command
+ }else{Remove-ItemProperty -LiteralPath $run -Name 'AMP Verse Server' -ErrorAction SilentlyContinue}
+ $value=if($pref -and $pref.schema -eq 1){$pref}else{[pscustomobject]@{schema=1}}
+ $value|Add-Member -Force -NotePropertyName start_with_windows -NotePropertyValue $start
+ $value|Add-Member -Force -NotePropertyName shortcuts_created -NotePropertyValue $created
+ [IO.File]::WriteAllText($prefPath,($value|ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+}
+# Never let shortcut or sign-in setup stop the server from starting.
+try{Integrate}catch{Write-Warning ('Windows shortcuts and startup were not updated: '+$_.Exception.Message)}
+if($Mode -eq 'Integrate'){return}
 if($l.role -eq 'Desktop'){
  $exe=Join-Path $installRoot 'amp-player.exe'
  $running=@(Get-CimInstance Win32_Process -Filter "Name='amp-player.exe'"|Where-Object{$_.ExecutablePath -eq $exe})
