@@ -353,14 +353,20 @@ public final class MainActivity extends Activity {
         for(File folder:albums)try{String name=RadioOffline.album(folder).optString("name","Playlist");Button offlineButton=button(name,()->openDownloadedPlaylist(folder));offlineButton.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);offlineButton.setOnLongClickListener(v->{RadioOffline.reviewConflicts(this,folder);return true;});downloads.addView(offlineButton,new LinearLayout.LayoutParams(-1,dp(48)));}catch(Exception ignored){}
         LinearLayout backups=card();backups.addView(label("Backed up on the server",16,accent));
         JSONArray paired=PlaylistSyncMusic.serverDevices(this);
-        if(paired.length()==0)backups.addView(label("Pick a server in Saved servers below. After the next sync, each paired device's backup and playlists show here.",13,muted));
+        long checked=PlaylistSyncMusic.serverDevicesChecked(this);
         String backupStatus=PlaylistSyncMusic.status;
+        boolean connected=PlaylistSync.hasBinding(this);
+        if(!connected)backups.addView(label("No server picked. Choose one in Saved servers below; each paired device's backup then shows here.",13,muted));
+        else if(checked==0)backups.addView(label("Checking the server for backup counts… They appear after the first backup check, usually within a minute.",13,muted));
+        else backups.addView(label("Counts from the server · checked "+android.text.format.DateUtils.getRelativeTimeSpanString(checked),13,muted));
         if(backupStatus!=null&&!backupStatus.isEmpty())backups.addView(label("This phone: "+backupStatus,13,muted));
         Button backupNow=button("Back up now",()->{PlaylistSync.wake(this);android.widget.Toast.makeText(this,"Backing up this phone's music. Counts update when the server replies.",android.widget.Toast.LENGTH_LONG).show();});
         backupNow.setTag("library-backup-now");backups.addView(backupNow,new LinearLayout.LayoutParams(-1,dp(48)));
         for(int i=0;i<paired.length();i++){JSONObject d=paired.optJSONObject(i);if(d==null)continue;
             int backed=d.optInt("backed_up"),lists2=d.optInt("playlists"),waiting=d.optInt("waiting");
-            String line=backed+" backed up · "+lists2+(lists2==1?" playlist":" playlists")+(waiting>0?" · "+waiting+" waiting":"");
+            String line=!d.optBoolean("shared",true)?"Hasn't shared its music yet · "+lists2+(lists2==1?" playlist":" playlists")
+                :d.optInt("own_songs")==0?"No music on this device · "+lists2+(lists2==1?" playlist":" playlists")
+                :backed+" backed up · "+lists2+(lists2==1?" playlist":" playlists")+(waiting>0?" · "+waiting+" waiting":"");
             Button chip=button(d.optString("name","Device")+"\n"+line,()->new android.app.AlertDialog.Builder(this).setTitle(d.optString("name","Device")).setMessage(backed+" songs from this device are stored on the server.\n"+waiting+" songs are still only on the device; they copy over with Music backup on that device.\n"+lists2+(lists2==1?" playlist":" playlists")+" saved on the server.").setPositiveButton("Close",null).show());
             chip.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);chip.setMaxLines(2);chip.setTag("library-device-"+d.optString("device_id"));backups.addView(chip,new LinearLayout.LayoutParams(-1,-2));}
         LinearLayout servers=card();servers.addView(label("Servers and other devices",16,accent));

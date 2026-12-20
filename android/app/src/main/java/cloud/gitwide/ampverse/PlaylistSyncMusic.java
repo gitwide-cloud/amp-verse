@@ -181,7 +181,8 @@ final class PlaylistSyncMusic {
      * pass, through the same identity-checked exchange.
      */
     private static void shareCatalog(Context c,JSONObject access,BooleanSupplier wanted)throws Exception{
-        List<MediaItem> songs=LibraryStore.read(c);if(songs.isEmpty())return;
+        // An empty phone still shares its (empty) list and fetches every device's counts.
+        List<MediaItem> songs=LibraryStore.read(c);
         JSONObject sources=read(c).getJSONObject("sources");
         String base=access.getString("base"),server=access.getString("server_id"),library=access.getString("library_id"),password=access.getString("password");
         HttpUrl origin=HttpUrl.get(base);
@@ -252,6 +253,8 @@ final class PlaylistSyncMusic {
         return out;
     }
     /** Paired devices' server backups as last synced, or an empty list. */
+    /** When the device counts were last fetched from the server, or 0. */
+    static long serverDevicesChecked(Context c){try{File f=new File(c.getNoBackupFilesDir(),"server-devices.json");if(!f.isFile())return 0;return new JSONObject(new String(new AtomicFile(f).readFully(),java.nio.charset.StandardCharsets.UTF_8)).optLong("checked");}catch(Exception e){return 0;}}
     static JSONArray serverDevices(Context c){try{File f=new File(c.getNoBackupFilesDir(),"server-devices.json");if(!f.isFile())return new JSONArray();JSONArray rows=new JSONObject(new String(new AtomicFile(f).readFully(),java.nio.charset.StandardCharsets.UTF_8)).optJSONArray("devices");return rows==null?new JSONArray():rows;}catch(Exception e){return new JSONArray();}}
     /** Signs the next request built from {@code headers} (each call replaces the last signature). */
     private static Request.Builder signed(Request.Builder headers,String method,String path){
