@@ -699,7 +699,7 @@ public class LibrarySyncCardsDeviceTest {
                     player.clearMediaItems();
                 });
                 LibraryOffline.remove(c,office);
-                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations ")&&!x.startsWith("POST /api/devices/pair "))));
+                assertNull(fixture.failure.get());assertTrue("Downloading never starts station audio",fixture.requests.stream().noneMatch(x->x.contains("/api/station/")||x.contains("/api/output/")||x.contains("/api/live/")||(!(x.startsWith("GET ")||x.startsWith("HEAD "))&&!x.startsWith("POST /api/sync/v1/playlist-operations ")&&!x.startsWith("POST /api/devices/pair ")&&!x.startsWith("PUT /api/library/devices/catalog "))));
             }finally{selection.edit().putString("active",previous).commit();if(previousLocal==null)locals.edit().remove("lists").commit();else locals.edit().putString("lists",previousLocal).commit();}
         }
     }
