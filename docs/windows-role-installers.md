@@ -12,7 +12,7 @@ runtime behavior are preserved by the existing transactional updater. Ambiguous
 installations are refused; no extra preview installation is created.
 
 Fresh Server is code-free on the trusted LAN, with music sharing enabled and
-analysis initially disabled. `-ProtectedMode` explicitly selects an account-bound
+analysis (Genius) on. Its controls are in the server Library. `-ProtectedMode` explicitly selects an account-bound
 protected code. The local Show Access Code helper explains code-free mode. No
 startup entry, service or firewall rule is installed. The optional ordinary
 Start-menu shortcut opens the app. Server's installed folder also provides
