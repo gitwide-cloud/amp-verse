@@ -19,6 +19,9 @@ pub struct Authority {
 pub struct Item {
     pub path: String,
     pub title: String,
+    /// What the song is, from the server, for finding a local copy.
+    pub song: Option<amp_core::playlist_versions::Song>,
+    pub sha256: Option<String>,
 }
 #[derive(Clone)]
 pub struct Prepared {
@@ -483,9 +486,22 @@ impl Cache {
                 if !valid_path(path) {
                     return Err("Invalid Library track path".into());
                 }
+                let song = &track["song"];
                 Ok(Item {
                     path: path.into(),
                     title: track["title"].as_str().unwrap_or(path).into(),
+                    song: song["title"]
+                        .as_str()
+                        .filter(|t| !t.is_empty())
+                        .map(|title| amp_core::playlist_versions::Song {
+                            artist: song["artist"].as_str().unwrap_or("").into(),
+                            title: title.into(),
+                            version: song["version"].as_str().unwrap_or("").into(),
+                        }),
+                    sha256: song["sha256"]
+                        .as_str()
+                        .filter(|h| h.len() == 64)
+                        .map(str::to_string),
                 })
             })
             .collect()
@@ -796,6 +812,8 @@ mod tests {
         Item {
             path: "song.mp3".into(),
             title: "Song".into(),
+            song: None,
+            sha256: None,
         }
     }
     #[test]
@@ -860,6 +878,8 @@ mod tests {
         let other = Item {
             path: "other.mp3".into(),
             title: "Other".into(),
+            song: None,
+            sha256: None,
         };
         assert!(
             cache
@@ -1078,6 +1098,8 @@ mod tests {
                 &Item {
                     path: "other.mp3".into(),
                     title: "Other".into(),
+                    song: None,
+                    sha256: None,
                 },
                 || {
                     entered_tx.send(()).unwrap();

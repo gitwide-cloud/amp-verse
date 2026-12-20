@@ -1165,6 +1165,10 @@ impl Remote {
         }
         None
     }
+    /// What the server said about a previewed song.
+    pub fn item(&self, path: &Path) -> Option<&Item> {
+        self.entries.get(path).map(|(_, item)| item)
+    }
     pub fn placeholder(&self, path: &Path) -> Option<amp_core::Track> {
         let (_, item) = self.entries.get(path)?;
         if let Some(prepared) = self.prepared(path) {

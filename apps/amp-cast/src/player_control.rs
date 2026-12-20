@@ -303,7 +303,12 @@ fn stream_track(track: &amp_core::Track, detailed: bool) -> Result<Value, String
             );
         }
     }
-    Ok(json!({"path":portable_path(&track.path),"title":track.title,"preparation":preparation}))
+    // What the song is, so a device can play its own copy instead of streaming.
+    let song = amp_core::playlist_versions::of(track);
+    Ok(
+        json!({"path":portable_path(&track.path),"title":track.title,"preparation":preparation,
+        "song":{"artist":song.artist,"title":song.title,"version":song.version,"sha256":p.source_sha256}}),
+    )
 }
 pub(super) fn portable_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
