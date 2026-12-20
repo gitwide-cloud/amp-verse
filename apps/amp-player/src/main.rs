@@ -4306,6 +4306,9 @@ impl Player {
                     .plugins
                     .set_context(self.library_generation, context, ui.ctx());
             }
+            self.addons
+                .plugins
+                .request_versions(self.server_library.online_authority(), ui.ctx());
             let action = self.addons.show(ui);
             for call in std::mem::take(&mut self.addons.plugins.calls) {
                 match &call {

@@ -45,6 +45,9 @@ pub struct Manager {
     source_metadata: Value,
     context: Value,
     context_generation: Option<u64>,
+    request_source: Option<(String, String, String)>,
+    request_job: Option<mpsc::Receiver<Result<Vec<amp_core::playlist_versions::Request>, String>>>,
+    server_requests: Vec<amp_core::playlist_versions::Request>,
     receipt_ids: std::collections::BTreeSet<String>,
     names_job: Option<mpsc::Receiver<Result<Value, String>>>,
     drafts: std::collections::BTreeMap<String, Value>,
@@ -239,6 +242,9 @@ impl Manager {
             .collect()
     }
     pub fn open(&mut self, id: &str) {
+        self.request_source = None;
+        self.request_job = None;
+        self.server_requests.clear();
         self.load();
         // Re-read grants on an explicit open; another window may have updated or
         // removed this module since navigation was built. Never use stale grants.
@@ -829,6 +835,48 @@ impl Manager {
             self.context_generation = None;
         }
     }
+    /// Refresh once on opening Downloader or changing servers. Dropping the
+    /// receiver also discards late replies from the previous connection.
+    pub fn request_versions(
+        &mut self,
+        authority: Option<crate::library_assets::Authority>,
+        ctx: &egui::Context,
+    ) {
+        let source = authority.filter(|_| {
+            self.is_active("amp-downloader")
+                && self.installed.iter().any(|p| {
+                    p.manifest.id == "amp-downloader" && p.grants.contains(&Capability::LibraryRead)
+                })
+        });
+        let key = source
+            .as_ref()
+            .map(|a| (a.base.clone(), a.server.clone(), a.library.clone()));
+        if self.request_source != key {
+            self.request_source = key;
+            self.request_job = None;
+            self.server_requests.clear();
+            self.refresh_view = true;
+            if let Some(a) = source {
+                let (tx, rx) = mpsc::channel();
+                self.request_job = Some(rx);
+                let repaint = ctx.clone();
+                std::thread::spawn(move || {
+                    let response =
+                        crate::library_devices::get(&a, "/api/library/download-requests")
+                            .map(|v| crate::download_requests::parse(&v));
+                    let _ = tx.send(response);
+                    repaint.request_repaint();
+                });
+            }
+        }
+        if let Some(job) = &self.request_job
+            && let Ok(reply) = job.try_recv()
+        {
+            self.request_job = None;
+            self.server_requests = reply.unwrap_or_default();
+            self.refresh_view = true;
+        }
+    }
     fn context_for(&self, p: &Installed) -> Value {
         let mut context = if p.grants.contains(&Capability::LibraryRead) {
             self.context.clone()
@@ -840,7 +888,13 @@ impl Manager {
         if p.grants.contains(&Capability::LibraryRead)
             && let Some(root) = self.context["_library_root"].as_str()
         {
-            let waiting: Vec<Value> = amp_core::playlist_versions::requests(std::path::Path::new(root))
+            let local = amp_core::playlist_versions::requests(std::path::Path::new(root));
+            let requests = if p.manifest.id == "amp-downloader" {
+                crate::download_requests::waiting(local, &self.server_requests)
+            } else {
+                local
+            };
+            let waiting: Vec<Value> = requests
                 .into_iter()
                 .filter(|r| !r.done)
                 .take(200)
