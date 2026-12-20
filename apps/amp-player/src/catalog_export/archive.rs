@@ -1,5 +1,6 @@
 //! Export selected source files directly to bounded native RAR volumes.
 //! Staging contains only portable metadata, never copies of the source music.
+use amp_core::paths::Slashed;
 use amp_core::{
     Playlist,
     show::{Settings, SmartPlaylist},
@@ -134,7 +135,7 @@ fn songs(root: &Path, paths: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<Song
             .components()
             .next()
             .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("ampdj"))
-            || !used.insert(member.to_string_lossy().replace('\\', "/").to_lowercase())
+            || !used.insert(member.slashed().to_lowercase())
         {
             return Err(
                 "Two selected sources use the same export path. Export those sources separately."
@@ -215,10 +216,7 @@ fn metadata(
                 completed + 1,
                 entries.len()
             ));
-            let key = format!(
-                "tracks/{}.json",
-                song.relative.to_string_lossy().replace('\\', "/")
-            );
+            let key = format!("tracks/{}.json", song.relative.slashed());
             let mut prep = saved
                 .remove(&key)
                 .map(Ok)
@@ -316,25 +314,25 @@ fn metadata(
             .allowed
             .iter()
             .filter_map(|path| map.get(Path::new(path)))
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .map(|path| path.slashed())
             .collect();
         list.excluded = list
             .excluded
             .iter()
             .filter_map(|path| map.get(Path::new(path)))
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .map(|path| path.slashed())
             .collect();
         list.preferred = list
             .preferred
             .iter()
             .filter_map(|path| map.get(Path::new(path)))
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .map(|path| path.slashed())
             .collect();
         list.recognition_song = list
             .recognition_song
             .as_ref()
             .and_then(|path| map.get(Path::new(path)))
-            .map(|path| path.to_string_lossy().replace('\\', "/"));
+            .map(|path| path.slashed());
         list.restrict_allowed = true;
         list.folders.clear();
         list.restrict_folders = false;
@@ -484,7 +482,7 @@ pub fn export(
     for path in &metadata {
         let full = package.join(path);
         lines.push(format!("\"{}\"", rar_input(&full)?));
-        expected.insert(path.to_string_lossy().replace('\\', "/").to_lowercase());
+        expected.insert(path.slashed().to_lowercase());
     }
     let listing = stage.path().join("files.txt");
     fs::write(&listing, lines.join("\n")).map_err(error)?;

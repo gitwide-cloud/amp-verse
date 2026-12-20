@@ -5,6 +5,7 @@
 //! sent. Originals on this computer are never changed. When this computer
 //! already uses the server's library (same library identity) nothing is sent.
 use crate::library_assets::Authority;
+use amp_core::paths::Slashed;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -444,7 +445,7 @@ fn catalog(
                 .and_then(|file| cache.get(&receipt_key(&file)))
                 .map(|k| k.sha256.clone());
             serde_json::json!({
-                "id": song.path.to_string_lossy().replace('\\', "/"),
+                "id": song.path.slashed(),
                 "title": song.title, "artist": song.artist, "album": song.album,
                 "bpm": song.bpm, "key": song.key, "sha256": sha256,
             })

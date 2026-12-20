@@ -8,6 +8,7 @@
 //! The remembered names live in `ampdj/playlist-names.json`, keyed by song
 //! path, and are refreshed each run from the songs that are still present.
 
+use crate::paths::Slashed;
 use crate::playlist_text_import::{self, Wanted};
 use crate::{Library, Playlist};
 use std::collections::{BTreeMap, HashMap};
@@ -145,7 +146,7 @@ pub fn open(root: &Path, document: &Path, library: &Library) -> Option<(Playlist
 }
 
 fn portable(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    path.slashed()
 }
 
 /// The name a playlist entry is known by: artist and title with its version.

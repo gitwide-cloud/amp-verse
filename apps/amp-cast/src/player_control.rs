@@ -1,5 +1,6 @@
 //! Authenticated server-owned Player uses the station's single audio timeline.
 use super::*;
+use amp_core::paths::Slashed;
 mod content_review;
 mod playlist_contents;
 use serde::Deserialize;
@@ -328,7 +329,7 @@ fn stream_track(track: &amp_core::Track, detailed: bool) -> Result<Value, String
     )
 }
 pub(super) fn portable_path(path: &std::path::Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    path.slashed()
 }
 pub(super) fn track_index(cast: &Cast, path: &str) -> Option<usize> {
     let path = path.replace('\\', "/");

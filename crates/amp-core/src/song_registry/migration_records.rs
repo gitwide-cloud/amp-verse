@@ -1,6 +1,7 @@
 //! Read-only conversion plan. Stream one ID record at a time; do not duplicate
 //! every waveform in memory or publish any record while checking the plan.
 use super::{ID_FIELD, Registry, ScanPlan, prepared_song, registered_id};
+use crate::paths::Slashed;
 use crate::{Preparation, coordination};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -126,7 +127,7 @@ impl ScanPlan {
             .projection
             .preparation_links
             .iter()
-            .map(|link| link.previous_path.to_string_lossy().replace('\\', "/"))
+            .map(|link| link.previous_path.slashed())
             .collect();
         let mut absent = Vec::new();
         for (id, group) in &mut groups {

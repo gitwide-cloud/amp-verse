@@ -4,6 +4,7 @@
 use crate::library_music::art_color;
 use crate::menu_sheet::{self, Header, Item};
 use crate::{Player, skin};
+use amp_core::paths::Slashed;
 use eframe::egui;
 use egui::{Color32, RichText};
 use std::path::PathBuf;
@@ -829,8 +830,7 @@ impl Player {
             .snapshot
             .as_ref()
             .and_then(|(doc, _)| {
-                amp_core::playlist_versions::wanted(&self.root, doc)
-                    .remove(&track.path.to_string_lossy().replace('\\', "/"))
+                amp_core::playlist_versions::wanted(&self.root, doc).remove(&track.path.slashed())
             })
             .map(|w| w.version);
         let choices = amp_core::playlist_versions::versions(lib, &song, wanted.as_deref());

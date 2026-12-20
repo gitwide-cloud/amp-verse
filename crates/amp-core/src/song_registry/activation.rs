@@ -3,6 +3,7 @@
 //! transactions from ordinary readers/writers. Original preparation is retained.
 use super::{PreparationMigration, Registry, StagedMigration, StagingProgress, prepared_song};
 use crate::coordination;
+use crate::paths::Slashed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -278,7 +279,7 @@ fn check_inputs(plan: &PreparationMigration) -> Result<(), String> {
     let paths: std::collections::BTreeSet<_> = current
         .tracks
         .iter()
-        .map(|track| track.path.to_string_lossy().replace('\\', "/"))
+        .map(|track| track.path.slashed())
         .collect();
     let expected: std::collections::BTreeSet<_> = plan
         .registry()

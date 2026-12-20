@@ -1,4 +1,5 @@
 //! Content-verified library consolidation. No source is removed until the new library is complete.
+use crate::paths::Slashed;
 use crate::{Playlist, Preparation, Track, coordination, preparation, show};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -77,7 +78,7 @@ fn playlist_record(path: &Path) -> Result<Playlist, String> {
     coordination::adopt_legacy(&mut value)?;
     let mut list: Playlist = serde_json::from_value(value).map_err(|e| e.to_string())?;
     for path in &mut list.tracks {
-        *path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
+        *path = PathBuf::from(path.slashed());
     }
     if list.version != 1
         || list.tracks.iter().any(|p| {
@@ -300,7 +301,7 @@ fn destination_path(relative: &Path) -> PathBuf {
     } else {
         PathBuf::from("Library").join(relative)
     };
-    PathBuf::from(path.to_string_lossy().replace('\\', "/"))
+    PathBuf::from(path.slashed())
 }
 
 fn track(entry: &Entry, path: PathBuf) -> Track {

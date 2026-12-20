@@ -1,6 +1,7 @@
 //! Playlist references cross physical Libraries through explicit owner identities.
 //! A visible additional source never becomes preparation owned by the main root.
 use super::{Reference, ReferenceOwner as Owner, load, playlist};
+use crate::paths::Slashed;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -108,7 +109,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
     let mut source_bindings = BTreeMap::<String, SourceBinding>::new();
     let mut groups = BTreeMap::<Option<Owner>, Group>::new();
     for (row, path) in tracks.iter().enumerate() {
-        let hint = path.to_string_lossy().replace('\\', "/");
+        let hint = path.slashed();
         let existing = if attach {
             previous.get(&hint)
         } else {
@@ -180,7 +181,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
             group.references.push(Reference {
                 owner: None,
                 song_id: entry.song_id.clone(),
-                relative_path: relative.to_string_lossy().replace('\\', "/"),
+                relative_path: relative.slashed(),
             });
         }
     }
@@ -220,7 +221,7 @@ pub(super) fn apply(root: &Path, value: &mut Value, attach: bool) -> Result<bool
                     .join(&reference.relative_path),
                 None => PathBuf::from(&reference.relative_path),
             };
-            reference.relative_path = relative.to_string_lossy().replace('\\', "/");
+            reference.relative_path = relative.slashed();
             result_tracks[row] = relative;
             reference.owner = owner.clone();
             result_refs[row] = Some(reference);
