@@ -332,7 +332,7 @@ public final class MainActivity extends Activity {
         if(libraryTab.equals("Folders")){libraryTab="Music";libraryFacet="Folders";libraryValue="";}
         if(libraryTab.equals("Offline"))libraryTab="Devices";
         LinearLayout tabs=new LinearLayout(this);tabs.setTag("library-tabs");
-        for(String section:LIBRARY_TABS){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(selected?accent:muted);tab.setBackground(Chrome.button(appearance,selected));tab.setTextSize(13);tab.setContentDescription("Library "+section+(selected?", selected":""));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(48),1);slot.setMargins(dp(1),0,dp(1),0);tabs.addView(tab,slot);}
+        for(String section:LIBRARY_TABS){boolean selected=libraryTab.equals(section);Button tab=button(section,()->{libraryTab=section;draw();});tab.setSelected(selected);tab.setTextColor(selected?Chrome.ink(appearance,true):muted);tab.setBackground(Chrome.button(appearance,selected));tab.setTextSize(13);tab.setContentDescription("Library "+section+(selected?", selected":""));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(48),1);slot.setMargins(dp(1),0,dp(1),0);tabs.addView(tab,slot);}
         page.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         switch(libraryTab){
             case "Playlists":TextView summary=label("",13,muted);summary.setTag("library-playlists-summary");page.addView(summary);page.addView(new PhoneLibraryPanel(this,appearance,new PhoneLibraryPanel.Host(){public void summary(int playlists,int offline,boolean synced){summary.setText(playlists+" playlists · "+offline+" saved offline · Sync "+PlaylistSync.connectionLabel(MainActivity.this));}public void play(List<MediaItem> items){if(player!=null&&!items.isEmpty()){player.setMediaItems(items);player.prepare();player.play();message="Playlist playing";}}public void dj(List<MediaItem> items,org.json.JSONObject rules){DjEngine engine=PlaybackService.dj();if(engine==null){Toast.makeText(MainActivity.this,"DJ is starting. Try again in a moment.",Toast.LENGTH_SHORT).show();return;}if(!engine.startPlaylist(items,rules))Toast.makeText(MainActivity.this,engine.message,Toast.LENGTH_LONG).show();selectModule("AMP DJ");}}));break;
@@ -525,7 +525,7 @@ public final class MainActivity extends Activity {
         clock.setText(time(position));durationLabel.setText(duration <= 0 ? "--:--" : time(duration));
         androidx.media3.common.MediaMetadata metadata=player.getMediaMetadata();
         String artist=metadata.artist==null?"Phone audio":metadata.artist.toString();String album=metadata.albumTitle==null?"":metadata.albumTitle.toString();
-        details.setText(item==null?"Add music or choose a playlist":artist+(album.isEmpty()?"":"\n"+album)+"\n"+(isRadio()?"Network stream":"Saved on this phone"));
+        details.setText(item==null?"Add music or choose a playlist":artist+(album.isEmpty()?"":"\n"+album)+"\n"+playbackSource(item));
         String key=item==null?"":item.mediaId; if(!key.equals(artworkKey)){artworkKey=key;displayedArtwork=null;Chrome.artwork(artwork,item,accent);}
         if(metadata.artworkData!=null&&!Arrays.equals(displayedArtwork,metadata.artworkData)){displayedArtwork=metadata.artworkData;Chrome.artworkBytes(artwork,metadata.artworkData,accent);}
         for(int i=0;i<playerRows.size();i++){boolean selected=!isRadio()&&i==player.getCurrentMediaItemIndex();TextView row=playerRows.get(i);row.setBackgroundColor(selected?accent:Color.TRANSPARENT);row.setTextColor(selected?Color.BLACK:text);row.setSelected(selected);}
@@ -552,6 +552,17 @@ public final class MainActivity extends Activity {
             if (playing && !saved.isEmpty()) { player.prepare(); player.play(); }
         } catch (Exception error) { message = "Cannot load saved library: " + PlainError.message(error); }
     }
+    static String playbackSource(MediaItem item) {
+        if (item.mediaId.equals("amp-radio")) return "Network stream";
+        if (PrivateLibraryPlayback.owns(item)) return "Streaming from server";
+        if (item.localConfiguration != null) {
+            android.net.Uri uri = item.localConfiguration.uri;
+            if ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) return "Network stream";
+            if ("file".equals(uri.getScheme()) && uri.getPathSegments().contains("radio-offline")) return "Downloaded on this phone";
+        }
+        return "Saved on this phone";
+    }
+
     private boolean isRadio(){return player!=null&&player.getCurrentMediaItem()!=null&&player.getCurrentMediaItem().mediaId.equals("amp-radio");}
     private void equalizer(){
         ScrollView scroll=new ScrollView(this);LinearLayout content=new LinearLayout(this);content.setPadding(dp(18),dp(8),dp(18),dp(8));content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);

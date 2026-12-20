@@ -11,6 +11,13 @@ import static org.junit.Assert.*;
 
 /** Disposable emulator data only: source slots never alter audio or preparation. */
 public class PlaylistSourceDeviceTest {
+ @Test public void sourceFollowsTheCurrentSongInAMixedQueue() {
+  assertEquals("Saved on this phone", MainActivity.playbackSource(MediaItem.fromUri("content://media/audio/1")));
+  assertEquals("Streaming from server", MainActivity.playbackSource(new MediaItem.Builder()
+    .setMediaId("amp-private:test:1").setUri("http://fixture/api/player/audio").build()));
+  assertEquals("Downloaded on this phone", MainActivity.playbackSource(MediaItem.fromUri("file:///radio-offline/demo/song.mp3")));
+  assertEquals("Network stream", MainActivity.playbackSource(MediaItem.fromUri("https://fixture/audio")));
+ }
  MediaItem song(String id,String artist,String title){return new MediaItem.Builder().setMediaId(id).setUri(Uri.parse("content://fixture/audio/"+id)).setMediaMetadata(new MediaMetadata.Builder().setArtist(artist).setTitle(title).build()).build();}
  JSONObject metadata()throws Exception{return new JSONObject().put("import_id","source-"+UUID.randomUUID()).put("source","https://example.invalid/playlist").put("title","Fixture playlist").put("items",new JSONArray().put(new JSONObject().put("id","a").put("artist","Artist").put("title","Owned")).put(new JSONObject().put("id","b").put("artist","Other").put("title","Missing")).put(new JSONObject().put("id","c").put("artist","Artist").put("title","Owned")));}
  @Test public void exactCompletionKeepsMiddlePositionAndRepeatsAcrossReload()throws Exception {
