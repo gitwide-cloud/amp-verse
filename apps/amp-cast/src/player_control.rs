@@ -214,7 +214,7 @@ async fn playlist(
         shuffle: false,
         server_speakers: false,
     };
-    let selected = match selection(&cast, &request, devices::verified(&headers)).await {
+    let selected = match selection(&cast, &request, devices::verified(&headers), detailed).await {
         Ok(value) => value,
         Err(error) => return error.into_response(),
     };
@@ -223,9 +223,26 @@ async fn playlist(
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| cast.tracks.get(v.as_u64()? as usize))
-        .map(|t| {
-            let track = stream_track(t, detailed)?;
+        .filter_map(|v| {
+            let i = v.as_u64()? as usize;
+            Some((i, cast.tracks.get(i)?))
+        })
+        .map(|(i, t)| {
+            let mut track = stream_track(t, detailed)?;
+            if let Some(fields) = selected
+                .get("moved_cues")
+                .and_then(|m| m.get(i.to_string()))
+                .and_then(Value::as_object)
+                && let Some(prep) = track["preparation"].as_object_mut()
+            {
+                prep.extend(fields.clone());
+                if serde_json::to_vec(prep).map_err(|e| e.to_string())?.len() > 65536 {
+                    return Err(
+                        "Song preparation exceeds streaming limit. Review the song's preparation"
+                            .into(),
+                    );
+                }
+            }
             let size = serde_json::to_vec(&track).map_err(|e| e.to_string())?.len();
             response_bytes = response_bytes
                 .checked_add(size + 1)
@@ -422,6 +439,7 @@ async fn selection(
     cast: &Arc<Cast>,
     request: &Play,
     device: Option<&str>,
+    detailed: bool,
 ) -> Result<Value, (StatusCode, &'static str)> {
     if cast.library_id.as_deref() != Some(request.library_id.as_str()) {
         return Err(problem(
@@ -440,6 +458,9 @@ async fn selection(
         let id = id.clone();
         let device = device.map(str::to_owned);
         match tokio::task::spawn_blocking(move || {
+            if detailed && id.starts_with("normal_") {
+                return sharing::source_with_cues(&source, &id, device.as_deref(), true);
+            }
             sharing::lists_for(&source, device.as_deref())
                 .map(|list| list.into_iter().find(|p| p["id"] == id))
         })
@@ -507,7 +528,7 @@ async fn play(
         headers,
         request.server_speakers,
         intent,
-        selection(&cast, &request, device.as_deref()),
+        selection(&cast, &request, device.as_deref(), false),
     )
     .await
 }

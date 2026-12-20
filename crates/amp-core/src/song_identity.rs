@@ -35,7 +35,7 @@ fn normalized(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn tag<'a>(p: &'a Preparation, manual: &str, embedded: &str) -> Option<&'a str> {
+pub(crate) fn tag<'a>(p: &'a Preparation, manual: &str, embedded: &str) -> Option<&'a str> {
     let value = p
         .extensions
         .get(manual)
