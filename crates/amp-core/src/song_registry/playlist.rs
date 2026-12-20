@@ -2,6 +2,7 @@
 //! Older path-only documents remain readable; identity-bearing documents never
 //! silently fall back to a path when the registry is absent or inconsistent.
 use super::{Reference, Registry, load};
+use crate::paths::Slashed;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -81,7 +82,7 @@ pub(super) fn resolve_local(root: &Path, value: &mut Value) -> Result<(), String
         .iter()
         .zip(&tracks)
         .map(|(reference, hint)| {
-            if reference.relative_path != hint.to_string_lossy().replace('\\', "/") {
+            if reference.relative_path != hint.slashed() {
                 return Err("Playlist song reference has a different path hint".to_string());
             }
             index

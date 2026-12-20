@@ -1,10 +1,11 @@
 //! Semantic notifications emitted only after successful metadata publication in this process.
 //! No filesystem polling and no network work occurs on a commit path.
+use crate::paths::Slashed;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, Weak},
+    sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,13 +76,17 @@ impl Receiver {
         self.mailbox
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .pending
             .pop_first()
             .map(|(_, commit)| commit)
     }
     pub fn recv(&self) -> Option<Commit> {
-        let mut state = self.mailbox.state.lock().unwrap();
+        let mut state = self
+            .mailbox
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         loop {
             if state.closed {
                 return None;
@@ -89,11 +94,19 @@ impl Receiver {
             if let Some((_, commit)) = state.pending.pop_first() {
                 return Some(commit);
             }
-            state = self.mailbox.changed.wait(state).unwrap();
+            state = self
+                .mailbox
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
     pub fn close_and_drain(&self) -> Vec<Commit> {
-        let mut state = self.mailbox.state.lock().unwrap();
+        let mut state = self
+            .mailbox
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         state.closed = true;
         let pending = std::mem::take(&mut state.pending).into_values().collect();
         self.mailbox.changed.notify_all();
@@ -107,13 +120,16 @@ fn subscribers() -> &'static Mutex<Vec<Weak<Mailbox>>> {
     static BUS: OnceLock<Mutex<Vec<Weak<Mailbox>>>> = OnceLock::new();
     BUS.get_or_init(Default::default)
 }
+// The mailbox only holds queued commits and a closed flag, so a thread that
+// panicked while holding a lock leaves nothing half-written. Keep delivering
+// instead of letting one crash take the whole library-update channel down.
 pub fn subscribe() -> Receiver {
     let receiver = Receiver {
         mailbox: Arc::new(Mailbox::default()),
     };
     subscribers()
         .lock()
-        .unwrap()
+        .unwrap_or_else(PoisonError::into_inner)
         .push(Arc::downgrade(&receiver.mailbox));
     receiver
 }
@@ -124,7 +140,7 @@ pub fn kind(document: &Path) -> Option<(PathBuf, Kind)> {
     if name.contains(".conflict-") || name.contains(".proposal-") || name.contains(".draft-") {
         return None;
     }
-    let text = relative.to_string_lossy().replace('\\', "/");
+    let text = relative.slashed();
     let kind = if text == "smart-playlists.json"
         || (text.starts_with("playlists/") && text.ends_with(".json"))
     {
@@ -156,10 +172,13 @@ pub(crate) fn tasks_committed(root: &Path) {
 fn emit(root: PathBuf, kind: Kind) {
     static EPOCH: OnceLock<String> = OnceLock::new();
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut subscribers = subscribers().lock().unwrap();
+    let mut subscribers = subscribers().lock().unwrap_or_else(PoisonError::into_inner);
     static COUNTERS: OnceLock<Mutex<BTreeMap<PathBuf, Changes>>> = OnceLock::new();
     let changes = {
-        let mut all = COUNTERS.get_or_init(Default::default).lock().unwrap();
+        let mut all = COUNTERS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let counts = all.entry(root.clone()).or_default();
         counts.advance(kind);
         counts.clone()
@@ -175,7 +194,7 @@ fn emit(root: PathBuf, kind: Kind) {
         let Some(mailbox) = weak.upgrade() else {
             return false;
         };
-        let mut state = mailbox.state.lock().unwrap();
+        let mut state = mailbox.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.closed {
             return false;
         }
@@ -202,6 +221,22 @@ mod tests {
         )
         .unwrap();
         root.join("ampdj").join(name)
+    }
+    #[test]
+    fn a_thread_that_panics_holding_the_mailbox_does_not_break_delivery() {
+        let receiver = subscribe();
+        let mailbox = receiver.mailbox.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = mailbox.state.lock().unwrap();
+            panic!("worker crashed while holding the mailbox");
+        })
+        .join();
+        assert!(receiver.mailbox.state.is_poisoned());
+        // Other tests publish to every subscriber, so only check that each call
+        // still works rather than what it returns.
+        while receiver.try_recv().is_some() {}
+        drop(receiver.close_and_drain());
+        assert!(receiver.recv().is_none());
     }
     #[test]
     fn committed_native_and_database_documents_emit_semantic_events() {

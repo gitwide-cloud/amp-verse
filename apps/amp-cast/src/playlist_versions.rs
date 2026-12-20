@@ -10,6 +10,7 @@
 //!   and whether it has been imported.
 //! - `GET /api/library/download-requests`, `POST …/{id}/done`.
 use super::*;
+use amp_core::paths::Slashed;
 use amp_core::playlist_versions as versions;
 use axum::extract::{Path as RoutePath, Query};
 use serde::Deserialize;
@@ -87,7 +88,7 @@ async fn list(
         let song = lib
             .tracks
             .iter()
-            .find(|t| t.path.to_string_lossy().replace('\\', "/") == path)
+            .find(|t| t.path.slashed() == path)
             .map(versions::of)
             .or_else(|| {
                 wanted.as_ref().map(|w| versions::Song {
@@ -102,7 +103,7 @@ async fn list(
             .map(|c| {
                 json!({
                     "version": c.version, "label": c.label,
-                    "path": c.path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")),
+                    "path": c.path.as_ref().map(|p| p.slashed()),
                     "available": c.path.is_some(),
                     "current": c.version == song.version,
                     "wanted": wanted.as_ref().is_some_and(|w| w.version == c.version),
@@ -189,7 +190,7 @@ async fn wanted(
                     "path": path, "artist": w.artist, "title": w.title,
                     "version": w.version, "label": versions::display(&w.version),
                     "ready": ready.is_some(),
-                    "ready_path": ready.map(|p| p.to_string_lossy().replace('\\', "/")),
+                    "ready_path": ready.map(|p| p.slashed()),
                 })
             })
             .collect::<Vec<_>>()

@@ -13,6 +13,7 @@
 //! document format, so every app keeps reading playlists as before.
 
 use crate::import_organize::{self, Info};
+use crate::paths::Slashed;
 use crate::playlist_text_import;
 use crate::{Library, Track};
 use serde::{Deserialize, Serialize};
@@ -233,7 +234,7 @@ pub struct Wanted {
 type WantedFile = BTreeMap<String, BTreeMap<String, Wanted>>;
 
 fn portable(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    path.slashed()
 }
 
 fn document_key(root: &Path, document: &Path) -> String {

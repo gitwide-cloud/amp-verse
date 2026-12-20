@@ -1,4 +1,5 @@
 //! Portable show rules and runtime energy plans; no playback or metadata mutation.
+use crate::paths::Slashed;
 use crate::{Preparation, Track};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,10 +8,7 @@ pub fn song_id(track: &Track) -> String {
     if let Some(id) = crate::song_registry::registered_id(&track.preparation) {
         return id.into();
     }
-    format!(
-        "song_{:x}",
-        Sha256::digest(track.path.to_string_lossy().replace('\\', "/").as_bytes())
-    )
+    format!("song_{:x}", Sha256::digest(track.path.slashed().as_bytes()))
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -304,7 +302,7 @@ impl Settings {
                 p.restrict_allowed = true;
             }
             for f in &mut p.folders {
-                *f = PathBuf::from(f.to_string_lossy().replace('\\', "/"));
+                *f = PathBuf::from(f.slashed());
             }
         }
     }
@@ -500,7 +498,7 @@ impl SmartPlaylistExport {
         }
         // Check both separator spellings, regardless of the importing operating system.
         if p.folders.iter().any(|f| {
-            let s = f.to_string_lossy().replace('\\', "/");
+            let s = f.slashed();
             s.starts_with('/') || s.contains(':') || s.split('/').any(|c| c == "..")
         }) {
             return Err("Export contains an unsafe source folder".into());

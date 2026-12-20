@@ -1,4 +1,5 @@
 //! Durable shared FIFO in the small catalog index. Shared analysis leases still fence publication.
+use crate::paths::Slashed;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
@@ -36,7 +37,7 @@ impl Queue {
             .iter()
             .map(|t| {
                 (
-                    t.path.to_string_lossy().replace('\\', "/"),
+                    t.path.slashed(),
                     crate::media_kind::is_music(&t.path, &t.preparation),
                 )
             })
@@ -385,10 +386,7 @@ impl Queue {
     /// A cached/partial library or an offline source is not an authoritative snapshot.
     /// Retire terminal history for vanished paths, retaining all live claims and audio.
     pub fn reconcile_discovered_paths(&self, paths: &[PathBuf]) -> Result<usize, String> {
-        let present: std::collections::HashSet<_> = paths
-            .iter()
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .collect();
+        let present: std::collections::HashSet<_> = paths.iter().map(|p| p.slashed()).collect();
         let obsolete = self.access(false, |db| {
             let mut stmt = db
                 .prepare("SELECT seq,path FROM analysis_jobs WHERE state IN ('done','failed')")

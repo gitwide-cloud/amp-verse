@@ -1,4 +1,5 @@
 //! Offline-first library, preparation data and process audio adapter. No GUI or network dependency.
+use crate::paths::Slashed;
 pub use amp_dj_policy::section_navigation;
 pub mod device_auth;
 pub mod dj_engine;
@@ -46,6 +47,7 @@ fn isolate_test_profile() {
 pub mod music_annotations;
 pub mod music_location;
 pub mod network_events;
+pub mod paths;
 pub mod playlist_learning;
 pub mod playlist_sync_contract;
 pub mod podcast_feed;
@@ -451,7 +453,7 @@ impl Playlist {
         song_registry::resolve_playlist_document(root, &mut value).map_err(io::Error::other)?;
         let mut list: Self = serde_json::from_value(value).map_err(io::Error::other)?;
         for path in &mut list.tracks {
-            *path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
+            *path = PathBuf::from(path.slashed());
         }
         if list.version != 1 {
             return Err(io::Error::other("Expected version 1 playlist"));
@@ -503,7 +505,7 @@ impl Playlist {
     pub fn save_in_library(&self, path: &Path, root: &Path) -> io::Result<()> {
         let mut portable = self.clone();
         for path in &mut portable.tracks {
-            *path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
+            *path = PathBuf::from(path.slashed());
         }
         if portable.version != 1 {
             return Err(io::Error::other("Expected version 1 playlist"));

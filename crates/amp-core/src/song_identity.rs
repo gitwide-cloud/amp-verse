@@ -1,4 +1,5 @@
 //! Repeat identity is separate from stable, path-based library IDs.
+use crate::paths::Slashed;
 use crate::{Preparation, Track};
 
 fn normalized(value: &str) -> String {
@@ -84,10 +85,7 @@ pub fn same_song(a: &Track, b: &Track) -> bool {
 /// A song has several aliases: matching any one excludes the same recording or edit.
 pub fn keys(track: &Track) -> Vec<String> {
     let mut keys = preparation_keys(&track.preparation, Some(&track.title));
-    keys.push(format!(
-        "path:{}",
-        track.path.to_string_lossy().replace('\\', "/")
-    ));
+    keys.push(format!("path:{}", track.path.slashed()));
     keys
 }
 pub fn preparation_keys(p: &Preparation, title: Option<&str>) -> Vec<String> {

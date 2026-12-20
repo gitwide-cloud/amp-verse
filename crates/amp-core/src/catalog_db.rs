@@ -1,5 +1,6 @@
 //! Embedded, portable SQLite documents. Never opens a writable SQLite connection on a NAS.
 //! Updates edit a local copy under the shared publication lock, then replace the snapshot.
+use crate::paths::Slashed;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     fs,
@@ -58,7 +59,7 @@ pub fn fence_legacy_clients(root: &Path) -> Result<(), String> {
 pub fn location(document: &Path) -> Option<(PathBuf, String)> {
     let root = crate::storage::root_for(document);
     let relative = document.strip_prefix(root.join("ampdj")).ok()?;
-    let key = relative.to_string_lossy().replace('\\', "/");
+    let key = relative.slashed();
     ((key.starts_with("tracks/")
         || key.starts_with("playlists/")
         || matches!(key.as_str(), "smart-playlists.json" | "music-sources.json"))

@@ -1,4 +1,5 @@
 //! Offline proposals are local documents. Reconnection alone never publishes.
+use crate::paths::Slashed;
 use crate::{Preparation, coordination as c, preparation};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ impl Edit {
             version: 1,
             library_id,
             device_id: c::device_id()?,
-            track: PathBuf::from(track.to_string_lossy().replace('\\', "/")),
+            track: PathBuf::from(track.slashed()),
             base,
             proposed,
         })
