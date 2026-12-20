@@ -56,6 +56,12 @@ pub(crate) fn merged(local: Vec<Request>, server: &[Request]) -> Vec<Request> {
     out
 }
 
+pub(crate) fn waiting(mut local: Vec<Request>, server: &[Request]) -> Vec<Request> {
+    local.retain(|r| !r.done);
+    let active: Vec<_> = server.iter().filter(|r| !r.done).cloned().collect();
+    merged(local, &active)
+}
+
 impl Player {
     pub(super) fn download_requests_window(&mut self, ctx: &egui::Context) {
         let shared = state(ctx);
@@ -173,6 +179,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn downloader_includes_remote_requests_once_even_if_local_history_is_done() {
+        let remote = vec![
+            request("pixel", "Artist - Song", 2, false),
+            request("old", "Other", 3, true),
+        ];
+        let pending = waiting(
+            vec![request("old-local", "Artist - Song", 1, true)],
+            &remote,
+        );
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "pixel");
+        assert_eq!(
+            waiting(vec![request("here", "Artist - Song", 1, false)], &remote).len(),
+            1
+        );
+    }
     #[test]
     fn waiting_requests_lead_and_repeats_merge() {
         let list = merged(
