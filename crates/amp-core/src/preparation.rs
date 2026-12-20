@@ -127,6 +127,46 @@ pub fn fingerprint(path: &Path) -> Result<String, String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+/// Read a legacy portable cue file only when it belongs to this root and
+/// its saved fingerprint still identifies the relocated audio.
+pub fn verified_previous(root: &Path, old: &Path, current: &Path) -> Option<Preparation> {
+    if old
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        || crate::song_registry::uses_registered_preparation(root).ok()?
+    {
+        return None;
+    }
+    let old_audio = root.join(old);
+    if old_audio.try_exists().ok()? || crate::storage::root_for(&old_audio) != root {
+        return None;
+    }
+    let file = portable(&old_audio);
+    let bytes = if let Some(bytes) = crate::catalog_db::read(&file).ok()? {
+        bytes
+    } else {
+        let file = file.canonicalize().ok()?;
+        if !file.starts_with(root.join("ampdj/tracks"))
+            || file.metadata().ok()?.len() > 4 * 1024 * 1024
+        {
+            return None;
+        }
+        fs::read(file).ok()?
+    };
+    let mut prior: Preparation = serde_json::from_slice(&bytes).ok()?;
+    assign_numbers(&mut prior);
+    prior.validate().ok()?;
+    let expected = prior.source_sha256.as_deref()?;
+    let path = resolve(root, current).ok()?;
+    if !path.starts_with(root)
+        || crate::storage::root_for(&path) != root
+        || fingerprint(&path).ok()? != expected
+    {
+        return None;
+    }
+    Some(prior)
+}
+
 /// Preferred portable store. Legacy adjacent sidecars remain readable.
 pub fn portable(path: &Path) -> std::path::PathBuf {
     let root = crate::storage::root_for(path);

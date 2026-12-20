@@ -115,7 +115,18 @@ fn first_artist(credit: &str) -> &str {
 
 /// The song a Library track is.
 pub fn of(track: &Track) -> Song {
-    let (artist, title) = playlist_text_import::track_artist_title(track);
+    let (mut artist, mut title) = playlist_text_import::track_artist_title(track);
+    // Cold scans retain embedded tags separately from reviewed fields.
+    if let Some(tag) = crate::song_identity::tag(&track.preparation, "artist", "TrackArtist")
+        .filter(|v| !v.trim().is_empty())
+    {
+        artist = tag.to_owned();
+        if let Some(tag) = crate::song_identity::tag(&track.preparation, "title", "TrackTitle")
+            .filter(|v| !v.trim().is_empty())
+        {
+            title = tag.to_owned();
+        }
+    }
     let stored = track
         .preparation
         .extensions

@@ -95,6 +95,15 @@ pub(super) fn contents_source(
     id: &str,
     device: Option<&str>,
 ) -> Result<Option<Value>, String> {
+    source_with_cues(cast, id, device, false)
+}
+
+pub(super) fn source_with_cues(
+    cast: &Cast,
+    id: &str,
+    device: Option<&str>,
+    recover: bool,
+) -> Result<Option<Value>, String> {
     let viewer = playlist_sync::PlaylistViewer::new(cast, device);
     if let Some(id) = id.strip_prefix("smart_") {
         let settings = amp_core::show::Settings::load_playlist_view(&cast.root, |playlist| {
@@ -123,10 +132,37 @@ pub(super) fn contents_source(
     {
         return Ok(None);
     }
-    let tracks = Placer::new(cast).place(&playlist.tracks, &raw);
-    Ok(Some(
-        json!({"kind":"playlist","unavailable":playlist.tracks.len().saturating_sub(tracks.len()),"tracks":tracks}),
-    ))
+    let mut moved = serde_json::Map::new();
+    let tracks = Placer::new(cast).place_with(&playlist.tracks, &raw, |old, index| {
+        if recover && let Some(cues) = moved_cues(cast, old, index) {
+            moved.insert(index.to_string(), cues);
+        }
+    });
+    let mut result = json!({"kind":"playlist","unavailable":playlist.tracks.len().saturating_sub(tracks.len()),"tracks":tracks});
+    if recover {
+        result["moved_cues"] = Value::Object(moved);
+    }
+    Ok(Some(result))
+}
+
+/// Only recover cues for identical audio. A replacement with the same
+/// artist and title can have entirely different timing. Never write either file.
+fn moved_cues(cast: &Cast, old: &std::path::Path, index: usize) -> Option<Value> {
+    let track = cast.tracks.get(index)?;
+    let p = &track.preparation;
+    if p.manual_override
+        || !p.manual_cues.is_empty()
+        || !p.cues.is_empty()
+        || p.cue_in != 0.
+        || p.cue_out.is_some()
+        || amp_core::song_registry::registered_id(p).is_some()
+    {
+        return None;
+    }
+    let prior = amp_core::preparation::verified_previous(&cast.root, old, &track.path)?;
+    Some(
+        json!({"manual_cues":prior.manual_cues,"cues":prior.cues,"manual_override":prior.manual_override,"cue_in":prior.cue_in,"cue_out":prior.cue_out,"source_sha256":prior.source_sha256}),
+    )
 }
 
 /// Finds the Library song for each playlist entry. Playlists follow songs by
@@ -166,6 +202,14 @@ impl<'a> Placer<'a> {
         })
     }
     fn place(&self, entries: &[PathBuf], document: &Value) -> Vec<usize> {
+        self.place_with(entries, document, |_, _| {})
+    }
+    fn place_with(
+        &self,
+        entries: &[PathBuf],
+        document: &Value,
+        mut moved: impl FnMut(&std::path::Path, usize),
+    ) -> Vec<usize> {
         let mut names: Option<
             std::collections::BTreeMap<String, amp_core::playlist_names::EntryName>,
         > = None;
@@ -188,7 +232,9 @@ impl<'a> Placer<'a> {
                     title: name.title.clone(),
                     version: name.version.clone(),
                 };
-                *self.by_name().get(&song.identity())?
+                let index = (*self.by_name().get(&song.identity())?)?;
+                moved(entry, index);
+                Some(index)
             })
             .collect()
     }
@@ -1221,6 +1267,40 @@ mod normal_metadata_tests {
             title: title.into(),
             preparation,
         }
+    }
+    #[test]
+    fn cold_tags_recover_only_verified_moved_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("ampdj/tracks/Old")).unwrap();
+        std::fs::create_dir(root.join("New")).unwrap();
+        let audio = root.join("New/Song.mp3");
+        std::fs::write(&audio, b"generated fixture").unwrap();
+        let hash = amp_core::preparation::fingerprint(&audio).unwrap();
+        let prior = json!({"cue_in":0.0,"source_sha256":hash,"manual_cues":[{"id":"drop","kind":"cue","label":"Test","seconds":1.5}]});
+        std::fs::write(
+            root.join("ampdj/tracks/Old/Song.mp3.json"),
+            prior.to_string(),
+        )
+        .unwrap();
+        let mut track = song("New/Song.mp3", "", "Song", None);
+        track.preparation.extensions.remove("artist");
+        track.preparation.extensions.insert(
+            "embedded_tags".into(),
+            json!({"TrackArtist":["Test Band"],"TrackTitle":["Song"]}),
+        );
+        let mut library = amp_core::scan(&root).unwrap();
+        library.tracks = vec![track];
+        let cast = Cast::new(root, library, None);
+        let raw = json!({"_amp_names":{"Old/Song.mp3":{"artist":"Test Band","title":"Song","version":""}}});
+        let entries = [PathBuf::from("Old/Song.mp3")];
+        assert_eq!(Placer::new(&cast).place(&entries, &raw), vec![0]);
+        assert_eq!(
+            moved_cues(&cast, &entries[0], 0).unwrap()["manual_cues"][0]["seconds"],
+            1.5
+        );
+        std::fs::write(&audio, b"different version").unwrap();
+        assert!(moved_cues(&cast, &entries[0], 0).is_none());
     }
     #[test]
     fn a_moved_song_stays_in_its_playlist_and_versions_stay_apart() {
