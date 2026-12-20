@@ -112,6 +112,7 @@ final class PlaylistSyncUi {
                 Button order=new Button(a);order.setText("Reorder or remove songs");order.setOnClickListener(v->order(a,document));form.addView(order);
                 Button versions=new Button(a);versions.setText("Switch a song's version");versions.setAllCaps(false);versions.setTag("playlist-switch-version");versions.setOnClickListener(v->PlaylistVersions.pickSong(a,original,null));form.addView(versions);
                 Button phone=new Button(a);phone.setText("Add songs from this phone");phone.setAllCaps(false);phone.setTag("playlist-add-phone-songs");phone.setOnClickListener(v->addPhoneSongs(a,original,document));form.addView(phone);
+                int joining=PlaylistSync.waitingToJoin(a,original);if(joining>0){TextView joinNote=new TextView(a);joinNote.setText(joining+" phone songs are backing up and join this playlist when the server has them.");joinNote.setTag("playlist-phone-songs-waiting");form.addView(joinNote);}
                 Button add=new Button(a);add.setText("Add songs from server");add.setOnClickListener(v->add(a,original,document));form.addView(add);
                 Button saved=new Button(a);saved.setText("Add saved server songs (offline)");saved.setAllCaps(false);saved.setOnClickListener(v->{try{PlaylistSyncSongPicker.showSaved(a,PlaylistSync.stateFor(a,original),reference->document.getJSONArray("tracks").put(reference));}catch(Exception e){error(a,e);}});form.addView(saved);
                 Button map=new Button(a);map.setText("Match server songs to phone files");map.setOnClickListener(v->map(a,original));form.addView(map);
@@ -128,17 +129,27 @@ final class PlaylistSyncUi {
         }catch(Exception e){error(a,e);}
     }
     private static void order(Activity a,JSONObject document){try{JSONArray tracks=document.getJSONArray("tracks");String[] labels=new String[tracks.length()];for(int i=0;i<labels.length;i++)labels[i]=(i+1)+". "+PlaylistContentsData.title("",tracks.getJSONObject(i).getString("relative_path"));MenuSheet.list(a,"All saved references, including missing files",labels,(d,n)->new AlertDialog.Builder(a).setItems(new String[]{"Move up","Move down","Remove reference"},(x,op)->{try{List<JSONObject> refs=new ArrayList<>();for(int i=0;i<tracks.length();i++)refs.add(tracks.getJSONObject(i));if(op==0&&n>0)Collections.swap(refs,n,n-1);if(op==1&&n+1<refs.size())Collections.swap(refs,n,n+1);if(op==2)refs.remove(n);document.put("tracks",new JSONArray(refs));order(a,document);}catch(Exception e){error(a,e);}}).show());}catch(Exception e){error(a,e);}}
-    /** Adds phone songs already backed up to this server; each plays the phone's file here. */
+    /**
+     * Adds phone songs to a server playlist. Songs already backed up join now
+     * and play the phone's file here; the others back up first and join the
+     * playlist when the server has them.
+     */
     private static void addPhoneSongs(Activity a,JSONObject list,JSONObject document){try{
         JSONObject state=PlaylistSync.stateFor(a,list);
-        PlaylistSyncMusic.BackedUp songs=PlaylistSyncMusic.backedUp(a,state.getString("server_id"),state.getString("library_id"));
-        String waiting=songs.waiting==0?"":"\n\n"+songs.waiting+" phone songs aren't backed up to this server yet. Turn on Music backup in Playlist sync; they can be added after the next sync.";
-        if(songs.songs.isEmpty()){new AlertDialog.Builder(a).setTitle("Add songs from this phone").setMessage("No phone songs are backed up to this server yet."+waiting).setPositiveButton("Close",null).show();return;}
-        String[] labels=new String[songs.songs.size()];boolean[] picked=new boolean[labels.length];
-        for(int i=0;i<labels.length;i++){MediaItem m=songs.songs.get(i);labels[i]=String.valueOf(m.mediaMetadata.title)+(m.mediaMetadata.artist==null?"":" · "+m.mediaMetadata.artist);}
+        PlaylistSyncMusic.BackedUp ready=PlaylistSyncMusic.backedUp(a,state.getString("server_id"),state.getString("library_id"));
+        List<MediaItem> pending=PlaylistSyncMusic.notBackedUp(a,state.getString("server_id"),state.getString("library_id"));
+        int total=ready.songs.size()+pending.size();
+        if(total==0){new AlertDialog.Builder(a).setTitle("Add songs from this phone").setMessage("This phone's Library has no songs that can be added.").setPositiveButton("Close",null).show();return;}
+        String[] labels=new String[total];boolean[] picked=new boolean[total];
+        for(int i=0;i<total;i++){MediaItem m=i<ready.songs.size()?ready.songs.get(i):pending.get(i-ready.songs.size());
+            labels[i]=String.valueOf(m.mediaMetadata.title)+(m.mediaMetadata.artist==null?"":" · "+m.mediaMetadata.artist)+(i<ready.songs.size()?"":" · backs up first");}
         new AlertDialog.Builder(a).setTitle("Add songs from this phone").setMultiChoiceItems(labels,picked,(d,i,on)->picked[i]=on)
-            .setPositiveButton("Add",(d,n)->{try{int added=0;for(int i=0;i<picked.length;i++)if(picked[i]){document.getJSONArray("tracks").put(PlaylistSync.phoneSongReference(a,list,songs.paths.get(i),songs.songs.get(i)));added++;}
-                android.widget.Toast.makeText(a,added+" songs added. Choose Save playlist to keep them."+(songs.waiting>0?" "+songs.waiting+" more are waiting for backup.":""),android.widget.Toast.LENGTH_LONG).show();}catch(Exception e){error(a,e);}})
+            .setPositiveButton("Add",(d,n)->{try{int now=0,later=0;
+                for(int i=0;i<total;i++){if(!picked[i])continue;
+                    if(i<ready.songs.size()){document.getJSONArray("tracks").put(PlaylistSync.phoneSongReference(a,list,ready.paths.get(i),ready.songs.get(i)));now++;}
+                    else{PlaylistSync.addWhenBackedUp(a,list,pending.get(i-ready.songs.size()).mediaId);later++;}}
+                String text=(now>0?now+" songs added. Choose Save playlist to keep them.":"")+(later>0?(now>0?" ":"")+later+" songs are backing up now and join the playlist when the server has them.":"");
+                android.widget.Toast.makeText(a,text.isEmpty()?"Nothing picked.":text,android.widget.Toast.LENGTH_LONG).show();}catch(Exception e){error(a,e);}})
             .setNegativeButton("Cancel",null).show();
     }catch(Exception e){error(a,e);}}
     private static void add(Activity a,JSONObject list,JSONObject document){try{

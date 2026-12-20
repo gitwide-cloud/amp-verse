@@ -245,6 +245,27 @@ fn server_songs(cast: &Cast) -> BTreeMap<String, String> {
             .unwrap_or_default();
         out.entry(hash.to_string()).or_insert(path);
     }
+    // Videos waiting for (or done with) conversion are stored on the server too.
+    for folder in ["ampdj/convert-queue", "ampdj/converted"] {
+        for entry in std::fs::read_dir(cast.root.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(hash) = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".json"))
+                .filter(|h| h.len() == 64)
+            else {
+                continue;
+            };
+            if let Some(path) = crate::convert_queue::known(&cast.root, hash) {
+                out.entry(hash.to_string())
+                    .or_insert_with(|| crate::player_control::portable_path(&path));
+            }
+        }
+    }
     out
 }
 

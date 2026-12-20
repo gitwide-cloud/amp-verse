@@ -235,14 +235,18 @@ final class PlaylistSync {
             final JSONObject musicCapture; final JSONObject musicAccess=sealed;
             synchronized(LOCK){if(authorityGeneration!=selectionGeneration||!deliveryCurrent(c,key,read(c,key)))return;musicCapture=PlaylistSyncModel.copy(read(c,key)).put("_publication_generation",authorityGeneration);}
             PlaylistSyncMusic.wake(c,musicAccess,()->{synchronized(LOCK){return selectionGeneration==musicCapture.optLong("_publication_generation",-1)&&key.equals(active(c))&&subscriptionReady(key);}},(path,mediaId,title)->{
+                JSONArray waitingDocs;
                 synchronized(LOCK){
                     if(!subscriptionReady(key)||!searchCurrent(c,musicCapture))throw new IOException("Selected server changed; backup mapping retained for retry");
                     JSONObject latest=read(c,key);String trackKey=PlaylistSyncModel.trackKey(path);
                     latest.getJSONObject("catalog").put(trackKey,new JSONObject().put("library_id",musicCapture.getString("library_id")).put("relative_path",path).put("track_key",trackKey).put("title",title));
                     latest.getJSONObject("mappings").put(trackKey,mediaId);
                     JSONObject phoneRefs=latest.optJSONObject("phone_music_refs");if(phoneRefs==null){phoneRefs=new JSONObject();latest.put("phone_music_refs",phoneRefs);}phoneRefs.put(mediaId,trackKey);
+                    JSONObject pendingAdds=latest.optJSONObject("pending_phone_adds");waitingDocs=pendingAdds==null?null:(JSONArray)pendingAdds.remove(mediaId);
                     write(c,key,latest);
                 }
+                // Playlists this song was added to before its backup reached the server.
+                if(waitingDocs!=null)addBackedUp(c,key,waitingDocs,new JSONObject().put("library_id",musicCapture.getString("library_id")).put("track_key",PlaylistSyncModel.trackKey(path)).put("relative_path",path));
                 changed();wake(c);
             });
 
@@ -344,6 +348,29 @@ final class PlaylistSync {
      * A phone song backed up to this server, as a playlist reference. The
      * entry plays the phone's own file here and the server copy elsewhere.
      */
+    /** Adds a phone song to a server playlist as soon as its backup is on the server; it backs up first. */
+    static void addWhenBackedUp(Context c,JSONObject list,String mediaId)throws Exception {
+        String key=list.getString("_sync_binding"),doc=list.getJSONObject("_sync_envelope").getString("document_id");
+        synchronized(LOCK){requireEditable(c,current(c,list));JSONObject s=read(c,key);
+            JSONObject pending=s.optJSONObject("pending_phone_adds");if(pending==null){pending=new JSONObject();s.put("pending_phone_adds",pending);}
+            JSONArray docs=pending.optJSONArray(mediaId);if(docs==null){docs=new JSONArray();pending.put(mediaId,docs);}
+            boolean known=false;for(int i=0;i<docs.length();i++)known|=doc.equals(docs.optString(i));if(!known)docs.put(doc);
+            write(c,key,s);}
+        PlaylistSyncMusic.backUpFirst(c,mediaId);wake(c);
+    }
+    /** How many phone songs are waiting for backup before joining this playlist. */
+    static int waitingToJoin(Context c,JSONObject list){try{String doc=list.getJSONObject("_sync_envelope").getString("document_id");JSONObject pending;synchronized(LOCK){pending=read(c,list.getString("_sync_binding")).optJSONObject("pending_phone_adds");}
+        if(pending==null)return 0;int n=0;Iterator<String> ids=pending.keys();while(ids.hasNext()){JSONArray docs=pending.optJSONArray(ids.next());for(int i=0;docs!=null&&i<docs.length();i++)if(doc.equals(docs.optString(i)))n++;}return n;}catch(Exception e){return 0;}}
+    private static void addBackedUp(Context c,String key,JSONArray docs,JSONObject reference){
+        JSONArray all=lists(c,key);
+        for(int d=0;d<docs.length();d++){String doc=docs.optString(d);
+            for(int i=0;i<all.length();i++){JSONObject list=all.optJSONObject(i);
+                try{if(list==null||!doc.equals(list.getJSONObject("_sync_envelope").getString("document_id")))continue;
+                    JSONObject document=PlaylistSyncModel.copy(list.getJSONObject("_sync_envelope").getJSONObject("document"));
+                    document.getJSONArray("tracks").put(PlaylistSyncModel.copy(reference));saved(c,list,document);
+                }catch(Exception skipped){android.util.Log.w("AMPPlaylistSync","Backed-up song not added to playlist: "+skipped.getMessage());}
+            }}
+    }
     static JSONObject phoneSongReference(Context c,JSONObject list,String path,MediaItem song)throws Exception {
         String key=list.getString("_sync_binding");
         synchronized(LOCK){
