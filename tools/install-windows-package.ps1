@@ -99,7 +99,7 @@ try{
  foreach($f in $plan){$target=Join-Path $stage $f.Relative;New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent)|Out-Null;Copy-Item -LiteralPath $f.Source -Destination $target;if((Hash $target) -cne $f.Hash){throw 'Staged copy verification failed.'}}
  foreach($folder in @('settings','AppData','Documents','device')){New-Item -ItemType Directory -Path (Join-Path $stateStage $folder)|Out-Null}
  if($m.role -eq 'Server'){
-  Json (Join-Path $stateStage 'server.json') @{version=1;server_id=[Guid]::NewGuid().ToString('D');station_id=[Guid]::NewGuid().ToString('D');station_name='AMP Verse Server';analysis_enabled=$false;sharing_enabled=$true;analysis_workers=1;scan_interval_seconds=60;pause_analysis_during_radio=$true}
+  Json (Join-Path $stateStage 'server.json') @{version=1;server_id=[Guid]::NewGuid().ToString('D');station_id=[Guid]::NewGuid().ToString('D');station_name='AMP Verse Server';analysis_enabled=$true;sharing_enabled=$true;analysis_workers=1;scan_interval_seconds=60;pause_analysis_during_radio=$true}
   Json (Join-Path $stateStage 'device\device.json') @{version=1;id=[Guid]::NewGuid().ToString('D')}
   Json (Join-Path $stateStage 'server-auth-mode.json') @{protected=$true}
   Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
