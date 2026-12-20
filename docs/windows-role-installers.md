@@ -42,6 +42,15 @@ own:
   the Run entry now starts the server.
 - A server not started by the launcher opens its tray itself.
 
+- Full local-network access: the launcher asks once (a UAC prompt) to add two
+  Windows Firewall rules, `AMPVerse-Server-TCP` and `AMPVerse-Server-UDP`,
+  allowing inbound traffic to this installation's `amp-cast.exe` from the local
+  subnet on any network profile (web UI, streams, pairing, casting, discovery).
+  Declining is remembered (`lan_access_requested` in
+  `windows-integration.json`); delete that field to be asked again. A server
+  that only listened on this computer binds to `0.0.0.0` when it adopts the
+  layout; `-LoopbackOnly` installs are left local and never ask.
+
 A desktop folder that also hosts the server is left to the desktop.
 
 For unattended installation:

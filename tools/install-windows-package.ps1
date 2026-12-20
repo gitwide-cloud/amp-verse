@@ -134,5 +134,5 @@ if($CreateShortcuts){
  $shortcut.Save()
 }
 if($m.role -eq 'Server' -and !$fixture){& (Join-Path $dest 'launch-windows-installed.ps1') -Mode Integrate}
-Write-Output "Installed $($m.role) at $dest. Private state: $stateRoot. $(if($m.role -eq 'Server' -and !$fixture){'Start menu and desktop shortcuts were added, and the server starts with its tray icon when you sign in (turn this off in the tray menu).'}else{'No startup entry was created.'}) No service or firewall rule was created."
+Write-Output "Installed $($m.role) at $dest. Private state: $stateRoot. $(if($m.role -eq 'Server' -and !$fixture){'Start menu and desktop shortcuts were added, and the server starts with its tray icon when you sign in (turn this off in the tray menu).'}else{'No startup entry was created.'}) $(if($m.role -eq 'Server' -and !$fixture){'Windows asks once for administrator approval to let devices on your local network reach the server.'}else{'No firewall rule was created.'}) No service was created."
 if($StartAfterInstall -and !$NoStart){& (Join-Path $dest 'launch-windows-installed.ps1')}

@@ -52,12 +52,19 @@ pub fn plan(facts: &Facts) -> Vec<Step> {
             ip if ip.is_unspecified() || ip.is_loopback() => "127.0.0.1".to_string(),
             ip => ip.to_string(),
         };
+        // An installed server is reachable on the local network. One that only
+        // listened on this computer opens up on its next launch.
+        let bind = if facts.bind.ip().is_loopback() {
+            SocketAddr::from(([0, 0, 0, 0], facts.bind.port()))
+        } else {
+            facts.bind
+        };
         let mut value = json!({
             "schema": 1,
             "role": "Server",
             "music": facts.music,
             "profile": facts.profile,
-            "bind": facts.bind.to_string(),
+            "bind": bind.to_string(),
             "web_url": format!("http://{host}:{}/#cast", facts.bind.port()),
             "fixture": false,
             "adopted": true,
@@ -252,5 +259,19 @@ mod tests {
         };
         assert_eq!(launch["web_url"], "http://192.168.1.20:8787/#cast");
         assert!(launch.get("device").is_none());
+    }
+
+    #[test]
+    fn a_server_that_only_listened_locally_opens_to_the_local_network() {
+        let app = tempfile::tempdir().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(app.path().join(LAUNCHER), b"launcher").unwrap();
+        let mut local = facts(app.path(), profile.path());
+        local.bind = "127.0.0.1:8787".parse().unwrap();
+        let Step::Write(_, launch) = &plan(&local)[0] else {
+            panic!()
+        };
+        assert_eq!(launch["bind"], "0.0.0.0:8787");
+        assert_eq!(launch["web_url"], "http://127.0.0.1:8787/#cast");
     }
 }
